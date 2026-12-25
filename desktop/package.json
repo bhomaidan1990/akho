@@ -1,0 +1,189 @@
+{
+  "name": "continue-desktop",
+  "version": "2.10.0",
+  "private": true,
+  "type": "module",
+  "license": "Apache-2.0",
+  "scripts": {
+    "build:engine": "node scripts/build-engine.mjs",
+    "engine": "node out/engine.cjs",
+    "typecheck": "tsc --noEmit",
+    "test:engine": "node --test test/engine.test.mjs",
+    "build:shell": "node scripts/build-shell.mjs",
+    "build": "npm run build:engine && npm run build:browser-extension && npm run build:shell",
+    "start": "node scripts/start.mjs",
+    "test:shell": "node --test test/shell.test.mjs",
+    "test:resume": "node --test test/resume.test.mjs",
+    "test:model-selection": "node --test test/modelSelection.test.mjs",
+    "dist": "node scripts/desktop-version.mjs --write && npm run build && electron-builder --publish never",
+    "test:security": "node --test test/workspaceFsPolicy.test.ts test/safeFs.test.ts test/contextApprovals.test.ts test/processExecution.test.ts test/webContentsPolicy.test.ts",
+    "test:main-helpers": "node --test test/contextMenu.test.ts test/logThrottle.test.ts test/cappedLog.test.ts test/settingsFile.test.ts test/screenCapture.test.ts test/computerControlLease.test.ts test/computerControlX11.test.ts test/computerControlPolicyGrant.test.ts test/computerControlExecute.test.ts test/toastMessage.test.ts test/safeSend.test.ts test/noticeManager.test.ts",
+    "test:secrets": "node --test test/secretStore.test.mjs test/configSecrets.test.ts test/engineEnv.test.ts",
+    "test:ipc": "node --test test/ipcEnvelope.test.ts",
+    "test:engine-lifecycle": "node --test test/engineManager.test.ts",
+    "test:edit-transactions": "node --test test/editTransactions.test.ts",
+    "test:providers": "node --test test/providerSettings.test.mjs",
+    "test:shell-service": "node --test test/shellService.test.ts",
+    "test:installation-id": "node --test test/installationId.test.ts",
+    "test:bundled-skills": "node --test test/bundledSkills.test.ts",
+    "test:packaging": "node --test scripts/build-desktop.test.mjs",
+    "test:stderr-filters": "node --test test/stderrFilters.test.mjs",
+    "test:start-preflight": "node --test test/startPreflight.test.mjs test/chromiumFeatures.test.ts",
+    "install:desktop-entry": "node scripts/install-desktop-entry.mjs",
+    "test:all": "npm run test:engine && npm run test:shell && npm run test:resume && npm run test:model-selection && npm run test:security && npm run test:main-helpers && npm run test:secrets && npm run test:ipc && npm run test:engine-lifecycle && npm run test:edit-transactions && npm run test:providers && npm run test:shell-service && npm run test:installation-id && npm run test:bundled-skills && npm run test:packaging && npm run test:stderr-filters && npm run test:start-preflight && npm run test:native-host-protocol && npm run test:browser-bridge && npm run test:browser-broker && npm run test:native-host-registration",
+    "test:native-host-protocol": "node --test test/nativeHostProtocol.test.mjs",
+    "test:browser-bridge": "node --test test/browserBridge.test.ts",
+    "build:browser-extension": "npm run build --workspace @continuedev/browser-extension --prefix ..",
+    "test:native-host-registration": "node --test test/nativeHostManifest.test.mjs",
+    "test:browser-broker": "node --test test/browserBroker.test.ts",
+    "postinstall": "electron-rebuild --force --only node-pty"
+  },
+  "dependencies": {
+    "@lancedb/lancedb": "^0.42.1",
+    "@napi-rs/canvas": "^1.2.1",
+    "@vscode/ripgrep": "^1.18.0",
+    "@vscode/sqlite3": "5.1.15-vscode",
+    "apache-arrow": "^21.2.0",
+    "ignore": "^7.0.17",
+    "node-domexception": "file:../backend/vendor/node-domexception",
+    "node-pty": "1.2.0-beta.19",
+    "onnxruntime-node": "1.14.0",
+    "puppeteer-chromium-resolver": "^25.0.0",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@electron/rebuild": "4.2.1",
+    "@types/node": "^24.19.5",
+    "core": "file:../backend",
+    "electron": "45.7.0",
+    "electron-builder": "^26.18.0",
+    "esbuild": "^0.28.2",
+    "typescript": "^6.0.3"
+  },
+  "engines": {
+    "node": ">=24.0.0"
+  },
+  "allowScripts": {
+    "esbuild@0.28.2": true,
+    "onnxruntime-node@1.30.0": true,
+    "protobufjs@7.6.6": true,
+    "puppeteer@26.1.0": true,
+    "puppeteer-chromium-resolver@25.0.0": true,
+    "win-ca@3.5.1": true,
+    "@vscode/sqlite3@5.1.15-vscode": true,
+    "electron-winstaller": false,
+    "node-pty@1.2.0-beta.19": true
+  },
+  "overrides": {
+    "tar": "^8.1.8",
+    "node-gyp": "^13.2.0",
+    "minimatch": "^11.0.13",
+    "glob": "^15.0.3",
+    "adf-to-md": {
+      "eslint-config-nodebb": {
+        "eslint": "^10.17.0"
+      }
+    },
+    "cheerio": {
+      "encoding-sniffer": "^1.0.2"
+    },
+    "protobufjs": "^7.6.6",
+    "css-what": "^8.1.0",
+    "dompurify": "^3.5.1",
+    "node-domexception": "$node-domexception",
+    "semver": "^7.8.6",
+    "global-agent": "^4.1.10",
+    "temp": {
+      "rimraf": "^6.1.5"
+    },
+    "parse5": "^8.1.1",
+    "plist": "^5.2.2",
+    "domutils": "^4.1.2"
+  },
+  "main": "out/main.cjs",
+  "description": "Continue desktop editor for local and bring-your-own-key LLMs",
+  "author": "Continue Desktop contributors",
+  "build": {
+    "appId": "dev.continue.desktop",
+    "productName": "Continue Desktop",
+    "asar": true,
+    "asarUnpack": [
+      "models/**",
+      "out/*.wasm",
+      "out/tree-sitter-wasms/**",
+      "out/pdfjs/**",
+      "out/*Worker*.mjs",
+      "out/xhr-sync-worker.js",
+      "node_modules/@lancedb/**",
+      "node_modules/@napi-rs/**",
+      "node_modules/@parcel/watcher*/**",
+      "node_modules/@puppeteer/**",
+      "node_modules/@vscode/ripgrep/**",
+      "node_modules/@vscode/sqlite3/**",
+      "node_modules/esbuild/**",
+      "node_modules/@esbuild/**",
+      "node_modules/onnxruntime-node/**",
+      "node_modules/puppeteer*/**",
+      "node_modules/node-pty/**"
+    ],
+    "icon": "resources/icon.png",
+    "directories": {
+      "output": "dist"
+    },
+    "files": [
+      "out/**",
+      "!out/**/*.map",
+      "models/**",
+      "package.json",
+      "!node_modules/@huggingface/**",
+      "!node_modules/onnxruntime-web/**",
+      "!node_modules/openai/**",
+      "!node_modules/sharp/**",
+      "!node_modules/@img/**",
+      "!out/browser-extension/**",
+      "!out/native-host.cjs",
+      "!out/native-host/**"
+    ],
+    "linux": {
+      "target": [
+        "deb"
+      ],
+      "category": "Development",
+      "executableName": "continue-desktop",
+      "artifactName": "continue-desktop-${version}-${arch}.${ext}",
+      "extraResources": [
+        {
+          "from": "out/native-host/launcher.sh",
+          "to": "native-host/launcher.sh"
+        },
+        {
+          "from": "out/native-host/native-host.cjs",
+          "to": "native-host/native-host.cjs"
+        },
+        {
+          "from": "out/browser-extension",
+          "to": "browser-extension"
+        }
+      ]
+    },
+    "win": {
+      "target": [
+        "nsis"
+      ],
+      "artifactName": "continue-desktop-${version}-${arch}.${ext}"
+    },
+    "deb": {
+      "maintainer": "Continue Desktop contributors",
+      "afterRemove": "resources/native-host/after-remove.sh"
+    },
+    "npmRebuild": false,
+    "electronFuses": {
+      "runAsNode": true,
+      "enableNodeOptionsEnvironmentVariable": false,
+      "enableNodeCliInspectArguments": false,
+      "onlyLoadAppFromAsar": true
+    }
+  },
+  "homepage": "https://github.com/bhomaidan1990/continue",
+  "desktopName": "continue-desktop.desktop"
+}

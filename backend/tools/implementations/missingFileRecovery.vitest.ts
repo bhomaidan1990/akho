@@ -1,0 +1,213 @@
+import { beforeEach, describe, expect, test, vi } from "vitest";
+
+import { readFileTool } from "@continuedev/shared/tools/definitions/readFile";
+import { readFileRangeTool } from "@continuedev/shared/tools/definitions/readFileRange";
+
+import type { ToolExtras } from "../..";
+import {
+  buildMissingFileError,
+  findPathSuggestions,
+  MAX_PATH_SUGGESTIONS,
+  rankPathSuggestions,
+  resetMissingPathRecordsForTests,
+} from "./missingFileRecovery";
+import { readFileImpl } from "./readFile";
+
+const EXISTING = [
+  "shared/tools/definitions/readSkill.ts",
+  "shared/tools/definitions/searchSkills.ts",
+  "shared/tools/definitions/readFile.ts",
+  "backend/tools/implementations/readSkill.ts",
+  "backend/tools/implementations/searchSkills.ts",
+];
+
+function makeExtras(sessionId = "session-1") {
+  const getFileResults = vi.fn(async (pattern: string) => {
+    const token = pattern.replace(/\*\*\//g, "").replace(/\*/g, "");
+    return EXISTING.filter((path) =>
+      path.toLowerCase().includes(token.toLowerCase()),
+    );
+  });
+  const ide = {
+    getWorkspaceDirs: async () => ["file:///workspace"],
+    fileExists: async (uri: string) => {
+      const path = uri.replace("file:///workspace/", "");
+      return (
+        EXISTING.includes(path) ||
+        path === "shared/tools/definitions" ||
+        path === "shared/tools" ||
+        path === "shared"
+      );
+    },
+    getFileResults,
+    listDir: async () =>
+      EXISTING.filter((path) =>
+        path.startsWith("shared/tools/definitions/"),
+      ).map((path) => [path.split("/").pop() as string, 1] as [string, number]),
+    readFile: async () => "file contents",
+  };
+  const extras = {
+    ide,
+    sessionId,
+    config: { selectedModelByRole: { chat: null } },
+  } as unknown as ToolExtras;
+  return { extras, getFileResults };
+}
+
+beforeEach(() => {
+  resetMissingPathRecordsForTests();
+});
+
+describe("rankPathSuggestions", () => {
+  test("ranks skill files for the hallucinated skillMd.ts path (issue #91)", () => {
+    const suggestions = rankPathSuggestions(
+      "shared/tools/definitions/skillMd.ts",
+      EXISTING,
+    );
+    expect(suggestions.length).toBeGreaterThan(0);
+    expect(suggestions[0]).toContain("Skill");
+    expect(suggestions).toContain("shared/tools/definitions/readSkill.ts");
+    expect(suggestions).not.toContain("shared/tools/definitions/skillMd.ts");
+  });
+
+  test("is bounded, deduped, and drops unrelated candidates", () => {
+    const candidates = [
+      ...EXISTING,
+      ...EXISTING,
+      "docs/unrelated-guide.md",
+      "src/totally-different.py",
+      ...Array.from(
+        { length: 50 },
+        (_, i) => `shared/tools/definitions/skillHelper${i}.ts`,
+      ),
+    ];
+    const suggestions = rankPathSuggestions(
+      "shared/tools/definitions/skillMd.ts",
+      candidates,
+    );
+    expect(suggestions.length).toBeLessThanOrEqual(MAX_PATH_SUGGESTIONS);
+    expect(new Set(suggestions).size).toBe(suggestions.length);
+    expect(suggestions).not.toContain("docs/unrelated-guide.md");
+  });
+
+  test("exact basename elsewhere wins", () => {
+    const suggestions = rankPathSuggestions("src/utils/helpers.ts", [
+      "lib/helpers.ts",
+      "src/utils/helper.ts",
+      "src/utils/other.ts",
+    ]);
+    expect(suggestions[0]).toBe("lib/helpers.ts");
+  });
+});
+
+describe("findPathSuggestions", () => {
+  test("uses one bounded glob search plus parent dir listing", async () => {
+    const { extras, getFileResults } = makeExtras();
+    const suggestions = await findPathSuggestions(
+      extras.ide,
+      "shared/tools/definitions/skillMd.ts",
+    );
+    expect(getFileResults).toHaveBeenCalledTimes(1);
+    expect(getFileResults).toHaveBeenCalledWith("**/*skill*", 100);
+    expect(suggestions).toContain("shared/tools/definitions/readSkill.ts");
+    expect(suggestions.length).toBeLessThanOrEqual(MAX_PATH_SUGGESTIONS);
+  });
+
+  test("never throws when the IDE search fails", async () => {
+    const { extras } = makeExtras();
+    (extras.ide as any).getFileResults = async () => {
+      throw new Error("ripgrep unavailable");
+    };
+    (extras.ide as any).listDir = async () => {
+      throw new Error("nope");
+    };
+    await expect(
+      findPathSuggestions(extras.ide, "shared/tools/definitions/skillMd.ts"),
+    ).resolves.toEqual([]);
+  });
+});
+
+describe("read_file missing-path recovery", () => {
+  test("missing path error names real files and instructs search next", async () => {
+    const { extras } = makeExtras();
+    await expect(
+      readFileImpl({ filepath: "shared/tools/definitions/skillMd.ts" }, extras),
+    ).rejects.toThrow(/does not exist/);
+
+    resetMissingPathRecordsForTests();
+    const error = await buildMissingFileError(
+      extras.ide,
+      "shared/tools/definitions/skillMd.ts",
+      "session-1",
+    );
+    expect(error.message).toContain("Did you mean");
+    expect(error.message).toContain("shared/tools/definitions/readSkill.ts");
+    expect(error.message).toContain("file_glob_search");
+    expect(error.message).toContain("never invent file paths");
+    expect(error.message).toContain("Do not guess another path");
+    expect(error.message).toContain("Workspace root contains:");
+  });
+
+  test("identical repeat in same session is blocked with guidance", async () => {
+    const { extras, getFileResults } = makeExtras();
+    const args = { filepath: "shared/tools/definitions/skillMd.ts" };
+    await expect(readFileImpl(args, extras)).rejects.toThrow(/does not exist/);
+    const callsAfterFirst = getFileResults.mock.calls.length;
+
+    await expect(readFileImpl(args, extras)).rejects.toThrow(
+      /already failed in this session.*blocked/s,
+    );
+    // Repeat is refused from the record, without another search.
+    expect(getFileResults.mock.calls.length).toBe(callsAfterFirst);
+  });
+
+  test("repeat guard is per session and clears once the file exists", async () => {
+    const { extras } = makeExtras("session-a");
+    const args = { filepath: "shared/tools/definitions/skillMd.ts" };
+    await expect(readFileImpl(args, extras)).rejects.toThrow(/does not exist/);
+
+    // A different session gets the full did-you-mean error, not a block.
+    const { extras: otherSession } = makeExtras("session-b");
+    await expect(readFileImpl(args, otherSession)).rejects.toThrow(
+      /Did you mean/,
+    );
+
+    // Once the file exists, the same session can read it.
+    const originalFileExists = extras.ide.fileExists.bind(extras.ide);
+    (extras.ide as any).fileExists = async (uri: string) =>
+      uri.endsWith("skillMd.ts") || originalFileExists(uri);
+    const result = await readFileImpl(args, extras);
+    expect(result[0].content).toBe("file contents");
+  });
+
+  test("existing file still reads normally", async () => {
+    const { extras } = makeExtras();
+    const result = await readFileImpl(
+      { filepath: "shared/tools/definitions/readSkill.ts" },
+      extras,
+    );
+    expect(result[0].content).toBe("file contents");
+    expect(result[0].description).toBe("shared/tools/definitions/readSkill.ts");
+  });
+});
+
+describe("tool prompt grounding", () => {
+  test("read_file description forbids invented paths, requires search first", () => {
+    const description = readFileTool.function.description ?? "";
+    expect(description).toContain("Never invent or guess a filepath");
+    expect(description).toContain("file_glob_search");
+    expect(description).toContain("copy");
+    expect(
+      readFileTool.function.parameters?.properties?.filepath.description,
+    ).toContain("never a guessed or invented path");
+    expect(readFileTool.systemMessageDescription?.prefix).toContain(
+      "Never invent file paths",
+    );
+  });
+
+  test("read_file_range description forbids invented paths", () => {
+    expect(readFileRangeTool.function.description).toContain(
+      "Never invent or guess a filepath",
+    );
+  });
+});

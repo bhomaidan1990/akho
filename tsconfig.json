@@ -1,0 +1,21 @@
+{
+  "extends": "./tsconfig.base.json",
+  "files": [],
+  "references": [
+    {
+      "path": "./shared"
+    },
+    {
+      "path": "./backend"
+    },
+    {
+      "path": "./frontend/chat"
+    },
+    {
+      "path": "./frontend/editor"
+    },
+    {
+      "path": "./desktop"
+    }
+  ]
+}

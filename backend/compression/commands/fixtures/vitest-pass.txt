@@ -1,0 +1,9 @@
+
+ RUN  v5.1.2 /work/project/vt
+
+
+ Test Files  1 passed (1)
+      Tests  30 passed (30)
+   Start at  13:28:49
+   Duration  82ms (import 38%, tests 23%, transform 21%, worker 17%, environment 1%)
+

@@ -1,0 +1,11 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "lib": ["DOM", "DOM.Iterable", "ES2024"],
+    "types": [],
+    "noEmit": true,
+    "noUncheckedSideEffectImports": false,
+    "jsx": "react-jsx"
+  },
+  "include": ["workbench.ts", "workspaceSplit.tsx"]
+}

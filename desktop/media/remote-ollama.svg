@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="860" height="230" viewBox="0 0 860 230" font-family="Helvetica, Arial, sans-serif" font-size="14">
+  <rect width="860" height="230" rx="12" fill="#0f1115"/>
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto">
+      <path d="M0 0L10 5L0 10z" fill="#8b93ff"/>
+    </marker>
+  </defs>
+  <text x="30" y="34" fill="#9aa3b2" font-size="13">Your laptop</text>
+  <rect x="20" y="44" width="520" height="160" rx="10" fill="none" stroke="#2a2f3a" stroke-dasharray="5 4"/>
+  <rect x="40" y="70" width="200" height="110" rx="8" fill="#1a1d24" stroke="#8b93ff"/>
+  <text x="140" y="104" fill="#e6e8ee" font-weight="bold" text-anchor="middle">Continue Desktop</text>
+  <text x="140" y="130" fill="#9aa3b2" text-anchor="middle" font-size="12">OLLAMA_HOST=</text>
+  <text x="140" y="150" fill="#c3c8ff" text-anchor="middle" font-size="12">http://localhost:11435</text>
+  <rect x="320" y="70" width="200" height="110" rx="8" fill="#1a1d24" stroke="#4ade80"/>
+  <text x="420" y="104" fill="#e6e8ee" font-weight="bold" text-anchor="middle">ssh -L tunnel</text>
+  <text x="420" y="130" fill="#9aa3b2" text-anchor="middle" font-size="12">listens on</text>
+  <text x="420" y="150" fill="#bbf7d0" text-anchor="middle" font-size="12">localhost:11435</text>
+  <line x1="240" y1="125" x2="316" y2="125" stroke="#8b93ff" stroke-width="2" marker-end="url(#a)"/>
+  <text x="610" y="34" fill="#9aa3b2" font-size="13">GPU machine</text>
+  <rect x="600" y="44" width="240" height="160" rx="10" fill="none" stroke="#2a2f3a" stroke-dasharray="5 4"/>
+  <rect x="620" y="70" width="200" height="110" rx="8" fill="#1a1d24" stroke="#fbbf24"/>
+  <text x="720" y="104" fill="#e6e8ee" font-weight="bold" text-anchor="middle">ollama serve</text>
+  <text x="720" y="130" fill="#9aa3b2" text-anchor="middle" font-size="12">listens on</text>
+  <text x="720" y="150" fill="#fde68a" text-anchor="middle" font-size="12">127.0.0.1:11434</text>
+  <line x1="520" y1="125" x2="616" y2="125" stroke="#8b93ff" stroke-width="2" marker-end="url(#a)"/>
+  <text x="568" y="115" fill="#9aa3b2" text-anchor="middle" font-size="11">SSH</text>
+</svg>

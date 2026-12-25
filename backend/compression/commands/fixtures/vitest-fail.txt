@@ -1,0 +1,81 @@
+
+ RUN  v5.1.2 /work/project/vt
+
+ ❯ math.test.mjs (62 tests | 3 failed) 10ms
+   ❯ math (41)
+     × divides 3ms
+   ❯ strings (21)
+     × pads 0 0ms
+     × upper 1ms
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 3 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  math.test.mjs > math > divides
+AssertionError: expected 2.5 to be 2 // Object.is equality
+
+- Expected
++ Received
+
+- 2
++ 2.5
+
+ ❯ math.test.mjs:4:38
+      2| describe("math", () => {
+      3|   for (let i = 0; i < 40; i++) it(`adds ${i}`, () => expect(i + 1).toB…
+      4|   it("divides", () => expect(10 / 4).toBe(2));
+       |                                      ^
+      5| });
+      6| describe("strings", () => {
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/3]⎯
+
+ FAIL  math.test.mjs > strings > pads 0
+AssertionError: expected 1 to be +0 // Object.is equality
+
+- Expected
++ Received
+
+- 0
++ 1
+
+ ❯ math.test.mjs:7:88
+      5| });
+      6| describe("strings", () => {
+      7|   for (let i = 0; i < 20; i++) it(`pads ${i}`, () => expect("a".padEnd…
+       |                                                                                        ^
+      8|   it("upper", () => { const s = { name: "x", tags: ["a"] }; expect(s).…
+      9| });
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[2/3]⎯
+
+ FAIL  math.test.mjs > strings > upper
+AssertionError: expected { name: 'x', tags: [ 'a' ] } to deeply equal { name: 'y', tags: [ 'a', 'b' ] }
+
+- Expected
++ Received
+
+  {
+-   "name": "y",
++   "name": "x",
+    "tags": [
+      "a",
+-     "b",
+    ],
+  }
+
+ ❯ math.test.mjs:8:71
+      6| describe("strings", () => {
+      7|   for (let i = 0; i < 20; i++) it(`pads ${i}`, () => expect("a".padEnd…
+      8|   it("upper", () => { const s = { name: "x", tags: ["a"] }; expect(s).…
+       |                                                                       ^
+      9| });
+     10|
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[3/3]⎯
+
+
+ Test Files  1 failed | 1 passed (2)
+      Tests  3 failed | 89 passed (92)
+   Start at  13:28:49
+   Duration  102ms (transform 41%, tests 26%, import 24%, worker 9%)
+

@@ -1,0 +1,153 @@
+:root {
+  color-scheme: light dark;
+  font:
+    13px/1.45 system-ui,
+    sans-serif;
+}
+* {
+  box-sizing: border-box;
+}
+body {
+  margin: 0;
+  min-width: 340px;
+  max-width: 420px;
+}
+main {
+  padding: 16px;
+}
+header {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+.brand-mark {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  background: #315efb;
+  color: white;
+  font-weight: 700;
+}
+h1 {
+  font-size: 15px;
+  margin: 0;
+}
+h2 {
+  font-size: 12px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  margin: 0 0 9px;
+  opacity: 0.8;
+}
+p {
+  margin: 6px 0 10px;
+}
+#status {
+  font-size: 12px;
+  opacity: 0.75;
+}
+section {
+  border-top: 1px solid color-mix(in srgb, currentColor 16%, transparent);
+  padding: 13px 0;
+}
+button,
+select {
+  min-height: 34px;
+  border-radius: 7px;
+  border: 1px solid color-mix(in srgb, currentColor 24%, transparent);
+  padding: 7px 10px;
+  font: inherit;
+  background: #315efb;
+  color: white;
+  cursor: pointer;
+}
+button {
+  margin: 4px 4px 4px 0;
+}
+button:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+button.secondary,
+select {
+  background: transparent;
+  color: inherit;
+}
+button.danger {
+  background: #a92c36;
+}
+button.link {
+  background: transparent;
+  border: 0;
+  color: inherit;
+  text-decoration: underline;
+  padding-left: 0;
+}
+label {
+  display: block;
+  margin-top: 9px;
+  margin-bottom: 4px;
+  opacity: 0.8;
+}
+select {
+  width: 100%;
+}
+.actions {
+  display: flex;
+  gap: 8px;
+}
+.sas {
+  font:
+    700 20px/1.3 ui-monospace,
+    monospace;
+  letter-spacing: 0.12em;
+}
+dl {
+  margin: 8px 0;
+}
+dt {
+  font-size: 11px;
+  opacity: 0.65;
+  margin-top: 6px;
+}
+dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+  font:
+    11px ui-monospace,
+    monospace;
+}
+.hint {
+  font-size: 11px;
+  opacity: 0.7;
+}
+#activity {
+  padding-left: 20px;
+  margin: 0;
+  max-height: 110px;
+  overflow: auto;
+}
+#activity li {
+  margin: 3px 0;
+  font-size: 11px;
+}
+footer {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  border-top: 1px solid color-mix(in srgb, currentColor 16%, transparent);
+}
+#profile {
+  font-size: 10px;
+  opacity: 0.6;
+}
+.error {
+  color: #e05b62;
+  white-space: pre-wrap;
+}
+[hidden] {
+  display: none !important;
+}

@@ -1,0 +1,158 @@
+import type { ContextItem } from "../..";
+import { ToolImpl } from ".";
+import { getBooleanArg, getOptionalStringArg } from "../parseArgs";
+import { TerminalSessionManager } from "../terminalSessions/terminalSessionManager";
+import { normalizeTerminalSessionAction } from "@continuedev/shared/tools/definitions/terminalSession";
+
+import { resolveWorkingDirectory } from "./runTerminalCommand";
+
+/**
+ * Model-facing terminal_session tool (issue #430). One action-field
+ * tool: run / poll / interrupt / close. run_terminal_command is
+ * unchanged. Remote workspaces are refused explicitly: a session
+ * command must never execute on the local host for a remote workspace,
+ * and structured capture is not available through the remote terminal
+ * route today.
+ */
+
+export const terminalSessionManager = new TerminalSessionManager();
+
+// App-exit cleanup so session processes are not orphaned silently.
+process.once("exit", () => {
+  terminalSessionManager.closeAllSessions();
+});
+
+const LOCAL_ONLY = ["", "local"];
+
+function formatResult(fields: {
+  sessionId: string;
+  status: string;
+  exitCode: number | null;
+  cwd: string;
+  envDeltaNames: string[];
+  virtualEnv: string | null;
+  output: string;
+  nextOffset: number;
+  truncated?: boolean;
+}): ContextItem[] {
+  const lines = [
+    `session_id: ${fields.sessionId}`,
+    `status: ${fields.status}`,
+    `exit_code: ${fields.exitCode === null ? "none" : fields.exitCode}`,
+    `cwd: ${fields.cwd}`,
+    // Names only: environment values are never returned or logged.
+    `env_delta_names: ${fields.envDeltaNames.join(",") || "none"}`,
+    `virtual_env: ${fields.virtualEnv ?? "none"}`,
+    `next_offset: ${fields.nextOffset}`,
+  ];
+  if (fields.truncated) {
+    lines.push("output_truncated: true (earlier output was dropped)");
+  }
+  lines.push("output:", fields.output);
+  return [
+    {
+      name: "Terminal Session",
+      description: "Stateful terminal session result",
+      content: lines.join("\n"),
+      status: fields.status,
+      exitCode: fields.exitCode ?? undefined,
+    } as ContextItem,
+  ];
+}
+
+export const terminalSessionImpl: ToolImpl = async (args, extras) => {
+  const action = normalizeTerminalSessionAction(args);
+  if (!action) {
+    const received =
+      typeof args?.action === "string" && args.action.trim()
+        ? ` Received action: ${JSON.stringify(args.action)}.`
+        : "";
+    throw new Error(
+      `terminal_session requires action to be one of "run", "poll", "interrupt", "close".${received} Nothing was executed. Retry with a corrected call, for example {"action":"run","command":"pwd"} or {"action":"poll","session_id":"<session_id from the previous run>"}.`,
+    );
+  }
+
+  const ideInfo = await extras.ide.getIdeInfo();
+  if (!LOCAL_ONLY.includes(ideInfo.remoteName)) {
+    throw new Error(
+      `Terminal sessions are refused for remote workspaces (remote type: ${ideInfo.remoteName || "unknown"}). Session commands are never executed on the local host for a remote workspace, and structured session capture is not available through the remote terminal. Use run_terminal_command, which routes through the remote terminal.`,
+    );
+  }
+  const workspaceDirs = await extras.ide.getWorkspaceDirs();
+  const remoteDir = workspaceDirs.find(
+    (dir) => dir.includes("://") && !dir.startsWith("file:/"),
+  );
+  if (remoteDir) {
+    throw new Error(
+      "Terminal sessions are refused for remote workspaces. Session commands are never executed on the local host for a remote workspace. Use run_terminal_command, which routes through the remote terminal.",
+    );
+  }
+
+  const scope = {
+    workspaceKey: workspaceDirs.join("\n") || "no-workspace",
+    chatScope: extras.sessionId || "default",
+  };
+  const sessionId =
+    getOptionalStringArg(args, "session_id") ??
+    getOptionalStringArg(args, "sessionId");
+
+  switch (action) {
+    case "run": {
+      const command =
+        getOptionalStringArg(args, "command") ??
+        getOptionalStringArg(args, "cmd");
+      if (!command) {
+        throw new Error(
+          'terminal_session action "run" requires a command. Nothing was executed. Retry with {"action":"run","command":"<command>"}.',
+        );
+      }
+      const result = await terminalSessionManager.run({
+        scope,
+        initialCwd: resolveWorkingDirectory(workspaceDirs),
+        sessionId,
+        command,
+        background: getBooleanArg(args, "background", false) ?? false,
+      });
+      return formatResult(result);
+    }
+    case "poll": {
+      if (!sessionId) {
+        throw new Error(
+          'terminal_session action "poll" requires session_id. Nothing was executed. Retry with {"action":"poll","session_id":"<session_id from the previous run>"}.',
+        );
+      }
+      const offset = typeof args?.offset === "number" ? args.offset : undefined;
+      return formatResult(
+        terminalSessionManager.poll({ scope, sessionId, offset }),
+      );
+    }
+    case "interrupt": {
+      if (!sessionId) {
+        throw new Error(
+          'terminal_session action "interrupt" requires session_id. Nothing was executed. Retry with {"action":"interrupt","session_id":"<session_id from the previous run>"}.',
+        );
+      }
+      return formatResult(
+        await terminalSessionManager.interrupt({ scope, sessionId }),
+      );
+    }
+    case "close": {
+      if (!sessionId) {
+        throw new Error(
+          'terminal_session action "close" requires session_id. Nothing was executed. Retry with {"action":"close","session_id":"<session_id from the previous run>"}.',
+        );
+      }
+      terminalSessionManager.close({ scope, sessionId });
+      return [
+        {
+          name: "Terminal Session",
+          description: "Stateful terminal session result",
+          content: `session_id: ${sessionId}\nstatus: closed`,
+          status: "closed",
+        } as ContextItem,
+      ];
+    }
+    default:
+      throw new Error(`Unknown terminal_session action: ${action}`);
+  }
+};

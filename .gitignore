@@ -1,0 +1,54 @@
+# Dependencies and build output
+**/node_modules
+**/out
+**/dist
+build/
+coverage/
+htmlcov/
+.cache
+*.claude
+*.cursor
+
+# Environment and secrets
+.env
+.venv
+venv/
+
+# Logs and test artifacts
+*.log
+.test
+.tiktoken_cache
+cached_embeddings.pkl
+codeql
+
+# Local Continue state
+.continuerc.json
+.continuerules
+**/.continue/assistants/
+/.continue/mcpServers/new-mcp-server.yaml
+.continue-docker/
+.channels_cache.json
+.users_cache.json
+.copy-status
+.copy-log
+keys
+
+# Editor and OS files
+.DS_Store
+.idea/
+*.iml
+Icon
+Icon?
+
+# Notes and local scratch
+notes.txt
+notes.md
+*.notes.md
+.aider*
+manual-testing-sandbox/.idea/**
+manual-testing-sandbox/.continue/**
+
+frontend/chat/playwright-report/
+frontend/chat/test-results/
+reports/mutation/
+artifacts/

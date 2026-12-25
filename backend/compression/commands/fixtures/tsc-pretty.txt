@@ -1,0 +1,126 @@
+[96ma.ts[0m:[93m1[0m:[93m7[0m - [91merror[0m[90m TS2322: [0mType 'string' is not assignable to type 'number'.
+
+[7m1[0m const x: number = "s";
+[7m [0m [91m      ~[0m
+
+[96ma.ts[0m:[93m1[0m:[93m7[0m - [91merror[0m[90m TS2451: [0mCannot redeclare block-scoped variable 'x'.
+
+[7m1[0m const x: number = "s";
+[7m [0m [91m      ~[0m
+
+  [96mb.ts[0m:[93m1[0m:[93m7[0m
+    [7m1[0m const x: number = "s";
+    [7m [0m [96m      ~[0m
+    'x' was also declared here.
+
+[96ma.ts[0m:[93m2[0m:[93m10[0m - [91merror[0m[90m TS2393: [0mDuplicate function implementation.
+
+[7m2[0m function f(a: string): number { return a; }
+[7m [0m [91m         ~[0m
+
+[96ma.ts[0m:[93m2[0m:[93m33[0m - [91merror[0m[90m TS2322: [0mType 'string' is not assignable to type 'number'.
+
+[7m2[0m function f(a: string): number { return a; }
+[7m [0m [91m                                ~~~~~~[0m
+
+[96ma.ts[0m:[93m3[0m:[93m3[0m - [91merror[0m[90m TS2769: [0mNo overload matches this call.
+  Overload 1 of 2, '(a: string): number', gave the following error.
+    Argument of type 'number' is not assignable to parameter of type 'string'.
+  Overload 2 of 2, '(a: string): number', gave the following error.
+    Argument of type 'number' is not assignable to parameter of type 'string'.
+
+[7m3[0m f(1);
+[7m [0m [91m  ~[0m
+
+
+[96ma.ts[0m:[93m4[0m:[93m3[0m - [91merror[0m[90m TS2769: [0mNo overload matches this call.
+  Overload 1 of 2, '(a: string): number', gave the following error.
+    Argument of type 'number' is not assignable to parameter of type 'string'.
+  Overload 2 of 2, '(a: string): number', gave the following error.
+    Argument of type 'number' is not assignable to parameter of type 'string'.
+
+[7m4[0m f(2);
+[7m [0m [91m  ~[0m
+
+
+[96ma.ts[0m:[93m6[0m:[93m7[0m - [91merror[0m[90m TS2451: [0mCannot redeclare block-scoped variable 'p'.
+
+[7m6[0m const p: P = { nam: "x" };
+[7m [0m [91m      ~[0m
+
+  [96mb.ts[0m:[93m6[0m:[93m7[0m
+    [7m6[0m const p: P = { nam: "x" };
+    [7m [0m [96m      ~[0m
+    'p' was also declared here.
+
+[96ma.ts[0m:[93m6[0m:[93m16[0m - [91merror[0m[90m TS2561: [0mObject literal may only specify known properties, but 'nam' does not exist in type 'P'. Did you mean to write 'name'?
+
+[7m6[0m const p: P = { nam: "x" };
+[7m [0m [91m               ~~~[0m
+
+[96mb.ts[0m:[93m1[0m:[93m7[0m - [91merror[0m[90m TS2322: [0mType 'string' is not assignable to type 'number'.
+
+[7m1[0m const x: number = "s";
+[7m [0m [91m      ~[0m
+
+[96mb.ts[0m:[93m1[0m:[93m7[0m - [91merror[0m[90m TS2451: [0mCannot redeclare block-scoped variable 'x'.
+
+[7m1[0m const x: number = "s";
+[7m [0m [91m      ~[0m
+
+  [96ma.ts[0m:[93m1[0m:[93m7[0m
+    [7m1[0m const x: number = "s";
+    [7m [0m [96m      ~[0m
+    'x' was also declared here.
+
+[96mb.ts[0m:[93m2[0m:[93m10[0m - [91merror[0m[90m TS2393: [0mDuplicate function implementation.
+
+[7m2[0m function f(a: string): number { return a; }
+[7m [0m [91m         ~[0m
+
+[96mb.ts[0m:[93m2[0m:[93m33[0m - [91merror[0m[90m TS2322: [0mType 'string' is not assignable to type 'number'.
+
+[7m2[0m function f(a: string): number { return a; }
+[7m [0m [91m                                ~~~~~~[0m
+
+[96mb.ts[0m:[93m3[0m:[93m3[0m - [91merror[0m[90m TS2769: [0mNo overload matches this call.
+  Overload 1 of 2, '(a: string): number', gave the following error.
+    Argument of type 'number' is not assignable to parameter of type 'string'.
+  Overload 2 of 2, '(a: string): number', gave the following error.
+    Argument of type 'number' is not assignable to parameter of type 'string'.
+
+[7m3[0m f(1);
+[7m [0m [91m  ~[0m
+
+
+[96mb.ts[0m:[93m4[0m:[93m3[0m - [91merror[0m[90m TS2769: [0mNo overload matches this call.
+  Overload 1 of 2, '(a: string): number', gave the following error.
+    Argument of type 'number' is not assignable to parameter of type 'string'.
+  Overload 2 of 2, '(a: string): number', gave the following error.
+    Argument of type 'number' is not assignable to parameter of type 'string'.
+
+[7m4[0m f(2);
+[7m [0m [91m  ~[0m
+
+
+[96mb.ts[0m:[93m6[0m:[93m7[0m - [91merror[0m[90m TS2451: [0mCannot redeclare block-scoped variable 'p'.
+
+[7m6[0m const p: P = { nam: "x" };
+[7m [0m [91m      ~[0m
+
+  [96ma.ts[0m:[93m6[0m:[93m7[0m
+    [7m6[0m const p: P = { nam: "x" };
+    [7m [0m [96m      ~[0m
+    'p' was also declared here.
+
+[96mb.ts[0m:[93m6[0m:[93m16[0m - [91merror[0m[90m TS2561: [0mObject literal may only specify known properties, but 'nam' does not exist in type 'P'. Did you mean to write 'name'?
+
+[7m6[0m const p: P = { nam: "x" };
+[7m [0m [91m               ~~~[0m
+
+
+Found 16 errors in 2 files.
+
+Errors  Files
+     8  a.ts[90m:1[0m
+     8  b.ts[90m:1[0m

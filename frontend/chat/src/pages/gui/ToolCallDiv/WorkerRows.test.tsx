@@ -1,0 +1,330 @@
+import { fireEvent, render, screen } from "@testing-library/react";
+import { ToolCallState } from "@continuedev/shared";
+import { describe, expect, it, vi } from "vitest";
+
+import { IdeMessengerContext } from "../../../context/IdeMessenger";
+import { WorkerRows } from "./WorkerRows";
+
+function stateWithSnapshot(workers: unknown[]): ToolCallState {
+  return {
+    toolCallId: "call-1",
+    toolCall: {
+      id: "call-1",
+      type: "function",
+      function: { name: "delegate_research", arguments: "{}" },
+    },
+    status: "calling",
+    parsedArgs: { tasks: [{ title: "Trace", prompt: "trace" }] },
+    output: [
+      {
+        name: "Delegate Research",
+        description: "results",
+        content: JSON.stringify({
+          runId: "run-1",
+          createdAt: 1,
+          workers,
+        }),
+      },
+    ],
+  } as ToolCallState;
+}
+
+const baseWorker = {
+  workerId: "w1",
+  title: "Trace callers",
+  modelTitle: "LFM3 Coder",
+  modelLocation: "Local",
+  elapsedMs: 5000,
+  tokensUsed: 120,
+  contextTokens: 900,
+  toolsAllowed: ["ls", "grep_search", "submit_result"],
+  toolsCalled: ["grep_search"],
+  validationFailures: 0,
+};
+
+describe("WorkerRows", () => {
+  it("renders a running worker with cancel that requests cancellation", async () => {
+    const request = vi.fn().mockResolvedValue({ cancelled: true });
+    render(
+      <IdeMessengerContext.Provider value={{ request } as never}>
+        <WorkerRows
+          toolCallState={stateWithSnapshot([
+            { ...baseWorker, status: "running" },
+          ])}
+        />
+      </IdeMessengerContext.Provider>,
+    );
+    expect(screen.getByText(/Trace callers/)).toBeTruthy();
+    expect(screen.getByText(/Running/)).toBeTruthy();
+    fireEvent.click(screen.getByText("Cancel"));
+    expect(request).toHaveBeenCalledWith("subagents/cancelWorker", {
+      runId: "run-1",
+      workerId: "w1",
+    });
+  });
+
+  it("shows cancelled workers gray, never as completed", () => {
+    render(
+      <IdeMessengerContext.Provider value={{ request: vi.fn() } as never}>
+        <WorkerRows
+          toolCallState={stateWithSnapshot([
+            {
+              ...baseWorker,
+              status: "cancelled",
+              result: {
+                schemaVersion: 1,
+                status: "cancelled",
+                summary: "Cancelled by the user.",
+                findings: [],
+                filesRead: [],
+                blockers: [],
+              },
+            },
+          ])}
+        />
+      </IdeMessengerContext.Provider>,
+    );
+    const row = screen.getByTestId("worker-row-w1");
+    expect(row.getAttribute("data-status")).toBe("cancelled");
+    expect(screen.getByText(/Cancelled/)).toBeTruthy();
+    expect(screen.queryByText("Cancel")).toBeNull();
+  });
+
+  it("expands detail with evidence and tools", () => {
+    render(
+      <IdeMessengerContext.Provider value={{ request: vi.fn() } as never}>
+        <WorkerRows
+          toolCallState={stateWithSnapshot([
+            {
+              ...baseWorker,
+              status: "completed",
+              result: {
+                schemaVersion: 1,
+                status: "completed",
+                summary: "Found it",
+                findings: [
+                  {
+                    claim: "dispatch is a switch",
+                    evidence: [
+                      {
+                        path: "backend/tools/callTool.ts",
+                        line: 410,
+                        observation: "switch",
+                      },
+                    ],
+                  },
+                ],
+                filesRead: ["backend/tools/callTool.ts"],
+                blockers: [],
+              },
+            },
+          ])}
+        />
+      </IdeMessengerContext.Provider>,
+    );
+    fireEvent.click(screen.getByText(/Trace callers/));
+    expect(screen.getByText(/backend\/tools\/callTool.ts:410/)).toBeTruthy();
+    expect(screen.getByText(/Tools called: grep_search/)).toBeTruthy();
+  });
+
+  it("shows write diff with apply and reject, apply calls protocol", async () => {
+    const request = vi.fn().mockResolvedValue({
+      status: "success",
+      content: { applied: true, appliedFiles: ["hello.txt"] },
+    });
+    render(
+      <IdeMessengerContext.Provider value={{ request } as never}>
+        <WorkerRows
+          toolCallState={stateWithSnapshot([
+            {
+              ...baseWorker,
+              status: "completed",
+              mode: "write",
+              applyState: "pending",
+              diff: {
+                baseCommit: "abcdef123456",
+                files: [
+                  {
+                    path: "hello.txt",
+                    status: "A",
+                    additions: 1,
+                    deletions: 0,
+                  },
+                ],
+                patchPreview: "+hello",
+              },
+            },
+          ])}
+        />
+      </IdeMessengerContext.Provider>,
+    );
+    expect(screen.getByTestId("worker-diff")).toBeTruthy();
+    expect(screen.getByText(/Main tree unchanged/)).toBeTruthy();
+    fireEvent.click(screen.getByTestId("worker-diff-apply"));
+    expect(request).toHaveBeenCalledWith("subagents/applyWorkerDiff", {
+      runId: "run-1",
+    });
+    expect(await screen.findByText(/Applied to main tree/)).toBeTruthy();
+  });
+});
+
+describe("WorkerRows pending label", () => {
+  it("delegate_write waiting approval never says Research worker Queued", () => {
+    const state = {
+      toolCallId: "c2",
+      toolCall: {
+        id: "c2",
+        type: "function",
+        function: { name: "delegate_write", arguments: "{}" },
+      },
+      status: "generated",
+      parsedArgs: {},
+    } as never;
+    render(
+      <IdeMessengerContext.Provider value={{ request: vi.fn() } as never}>
+        <WorkerRows toolCallState={state} />
+      </IdeMessengerContext.Provider>,
+    );
+    expect(screen.getByText(/Write worker/)).toBeTruthy();
+    expect(screen.getByText(/Waiting for approval/)).toBeTruthy();
+    expect(screen.queryByText(/Research worker/)).toBeNull();
+  });
+});
+
+describe("WorkerRows apply/reject errors (review item 7)", () => {
+  const writeWorker = {
+    ...baseWorker,
+    status: "completed",
+    mode: "write",
+    applyState: "pending",
+    diff: {
+      baseCommit: "abcdef123456",
+      files: [{ path: "hello.txt", status: "A", additions: 1, deletions: 0 }],
+      patchPreview: "+hello",
+    },
+  };
+
+  it("apply communication failure keeps pending state and allows retry", async () => {
+    const request = vi
+      .fn()
+      .mockRejectedValueOnce(new Error("socket closed"))
+      .mockResolvedValueOnce({
+        status: "success",
+        content: { applied: true, appliedFiles: ["hello.txt"] },
+      });
+    render(
+      <IdeMessengerContext.Provider value={{ request } as never}>
+        <WorkerRows toolCallState={stateWithSnapshot([writeWorker])} />
+      </IdeMessengerContext.Provider>,
+    );
+    fireEvent.click(screen.getByTestId("worker-diff-apply"));
+    expect(await screen.findByText(/still pending/)).toBeTruthy();
+    expect(screen.getByTestId("worker-diff-apply")).toBeTruthy();
+    fireEvent.click(screen.getByTestId("worker-diff-apply"));
+    expect(await screen.findByText(/Applied to main tree/)).toBeTruthy();
+  });
+
+  it("apply conflict is shown distinctly and reject failure stays pending", async () => {
+    const request = vi
+      .fn()
+      .mockResolvedValueOnce({
+        status: "success",
+        content: {
+          applied: false,
+          error: "Conflict: main moved from base abc to def.",
+        },
+      })
+      .mockRejectedValueOnce(new Error("down"));
+    render(
+      <IdeMessengerContext.Provider value={{ request } as never}>
+        <WorkerRows toolCallState={stateWithSnapshot([writeWorker])} />
+      </IdeMessengerContext.Provider>,
+    );
+    fireEvent.click(screen.getByTestId("worker-diff-apply"));
+    expect(await screen.findByText(/Conflict: main moved/)).toBeTruthy();
+    fireEvent.click(screen.getByTestId("worker-diff-reject"));
+    expect(
+      await screen.findByText(/Reject could not reach the backend/),
+    ).toBeTruthy();
+    expect(screen.getByTestId("worker-diff-reject")).toBeTruthy();
+  });
+});
+
+describe("WorkerRows interrupted recovery (second review)", () => {
+  it("interrupted write row shows diff and abandon frees the slot", async () => {
+    const request = vi.fn().mockResolvedValue({
+      status: "success",
+      content: { abandoned: true },
+    });
+    render(
+      <IdeMessengerContext.Provider value={{ request } as never}>
+        <WorkerRows
+          toolCallState={stateWithSnapshot([
+            {
+              ...baseWorker,
+              status: "interrupted",
+              mode: "write",
+              applyState: "pending",
+              diff: {
+                baseCommit: "abcdef123456",
+                files: [{ path: "partial.txt", status: "A" }],
+                patchPreview: "+p",
+              },
+            },
+          ])}
+        />
+      </IdeMessengerContext.Provider>,
+    );
+    expect(screen.getByText(/Interrupted write run recovered/)).toBeTruthy();
+    expect(screen.getByText(/partial\.txt/)).toBeTruthy();
+    fireEvent.click(screen.getByTestId("worker-diff-abandon"));
+    expect(request).toHaveBeenCalledWith("subagents/abandonWorkerRun", {
+      runId: "run-1",
+    });
+    expect(
+      await screen.findByText(/Abandoned\. Worktree discarded/),
+    ).toBeTruthy();
+  });
+
+  it("terminal delegate_write without snapshot fetches recovered runs", async () => {
+    const request = vi.fn().mockResolvedValue({
+      status: "success",
+      content: {
+        runs: [
+          {
+            runId: "run-dead",
+            title: "Partial task",
+            state: "interrupted",
+            baseCommit: "abcdef123456",
+            createdAt: 1,
+            diff: {
+              baseCommit: "abcdef123456",
+              files: [{ path: "partial.txt", status: "A" }],
+              patchPreview: "+p",
+            },
+          },
+        ],
+      },
+    });
+    const state = {
+      toolCallId: "c3",
+      toolCall: {
+        id: "c3",
+        type: "function",
+        function: { name: "delegate_write", arguments: "{}" },
+      },
+      status: "canceled",
+      parsedArgs: { tasks: [{ title: "Partial task", prompt: "x" }] },
+    } as never;
+    render(
+      <IdeMessengerContext.Provider value={{ request } as never}>
+        <WorkerRows toolCallState={state} />
+      </IdeMessengerContext.Provider>,
+    );
+    expect(
+      await screen.findByText(/Interrupted write run recovered/),
+    ).toBeTruthy();
+    expect(request).toHaveBeenCalledWith("subagents/recoveredWriteRuns", {});
+    expect(screen.getByTestId("worker-diff-abandon")).toBeTruthy();
+  });
+});

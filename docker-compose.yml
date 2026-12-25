@@ -1,0 +1,18 @@
+services:
+  continue:
+    build: .
+    image: continue-engine:local
+    init: true
+    stdin_open: true
+    restart: unless-stopped
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    user: "${CONTINUE_UID:-1000}:${CONTINUE_GID:-1000}"
+    env_file:
+      - path: .env
+        required: false
+    volumes:
+      - ${WORKSPACE_DIR:-.}:/workspace
+      - ${CONTINUE_HOME:-./.continue-docker}:/continue
+    extra_hosts:
+      - host.docker.internal:host-gateway

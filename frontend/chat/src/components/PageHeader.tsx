@@ -1,0 +1,32 @@
+import { ArrowLeftIcon } from "@heroicons/react/24/outline";
+
+export interface PageHeaderProps {
+  onTitleClick?: () => void;
+  title?: string;
+  showBorder?: boolean;
+}
+
+export function PageHeader({
+  onTitleClick,
+  title,
+  showBorder = true,
+}: PageHeaderProps) {
+  return (
+    <div
+      className={`sticky top-0 z-20 m-0 flex items-center justify-between border border-x-0 border-command-border ${showBorder ? "border-b" : "border-b-0"} border-t-0 border-solid bg-inherit py-3.5`}
+    >
+      <button
+        type="button"
+        aria-label={title ? `Back to ${title}` : "Back"}
+        className="flex cursor-pointer items-center border-none bg-transparent p-0 text-inherit transition-colors duration-200 hover:brightness-125"
+        onClick={onTitleClick}
+      >
+        <ArrowLeftIcon
+          aria-hidden="true"
+          className="ml-3 inline-block h-3 w-3"
+        />
+        {title && <span className="mx-2 inline-block font-bold">{title}</span>}
+      </button>
+    </div>
+  );
+}

@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Continue Browser Bridge</title>
+    <link rel="stylesheet" href="./popup.css" />
+  </head>
+  <body>
+    <main>
+      <header>
+        <div class="brand-mark">C</div>
+        <div>
+          <h1>Continue Browser Bridge</h1>
+          <p id="status" role="status">Stopped</p>
+        </div>
+      </header>
+
+      <section aria-labelledby="desktop-title">
+        <h2 id="desktop-title">Desktop connection</h2>
+        <button id="discover" class="secondary">Find Continue Desktop</button>
+        <label for="instances">Desktop instance</label>
+        <select id="instances"></select>
+        <button id="connect">Connect</button>
+      </section>
+
+      <section aria-labelledby="pairing-title">
+        <h2 id="pairing-title">Pairing</h2>
+        <p id="pairing-state">Not paired</p>
+        <button id="pair" class="secondary">Pair with Desktop</button>
+        <div id="challenge" hidden>
+          <p>Compare this authentication string in both trusted UIs:</p>
+          <p id="sas" class="sas"></p>
+          <dl>
+            <dt>Desktop key fingerprint</dt>
+            <dd id="desktop-fingerprint"></dd>
+            <dt>Extension key fingerprint</dt>
+            <dd id="extension-fingerprint"></dd>
+          </dl>
+          <button id="confirm-pair">Confirm this pairing</button>
+        </div>
+      </section>
+
+      <section aria-labelledby="session-title">
+        <h2 id="session-title">Browser session</h2>
+        <p>Start only when you are ready for Continue to access granted tabs.</p>
+        <div class="actions">
+          <button id="start">Start</button>
+          <button id="stop" class="danger">Stop</button>
+        </div>
+      </section>
+
+      <section aria-labelledby="site-title">
+        <h2 id="site-title">Site permission</h2>
+        <p id="site-origin">Select a website tab to grant an exact origin and port.</p>
+        <button id="grant" class="secondary">Grant this site</button>
+        <p class="hint">Chrome permission and Desktop approval are both required. A grant does not authorize mutations.</p>
+      </section>
+
+      <section aria-labelledby="activity-title">
+        <h2 id="activity-title">Recent activity</h2>
+        <ol id="activity"></ol>
+      </section>
+
+      <footer>
+        <button id="disconnect" class="link">Disconnect</button>
+        <span id="profile"></span>
+      </footer>
+      <p id="error" class="error" role="alert"></p>
+    </main>
+    <script type="module" src="./popup.js"></script>
+  </body>
+</html>

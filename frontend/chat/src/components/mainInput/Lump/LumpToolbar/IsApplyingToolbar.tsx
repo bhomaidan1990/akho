@@ -1,0 +1,31 @@
+import { useContext } from "react";
+import { IdeMessengerContext } from "../../../../context/IdeMessenger";
+import { useAppDispatch } from "../../../../redux/hooks";
+import { cancelStream } from "../../../../redux/thunks/cancelStream";
+import { getMetaKeyLabel } from "../../../../util";
+import { GeneratingIndicator } from "./GeneratingIndicator";
+
+export const IsApplyingToolbar = () => {
+  const ideMessenger = useContext(IdeMessengerContext);
+  const dispatch = useAppDispatch();
+
+  return (
+    <div className="flex w-full items-center justify-between">
+      <GeneratingIndicator text="Applying" testId={"notch-applying-text"} />
+      <div
+        data-testid="notch-applying-cancel-button"
+        className="cursor-pointer p-0.5 pr-1 text-2xs text-description hover:brightness-125"
+        onClick={() => {
+          // Note that this will NOT stop generation but once apply is cancelled will show the Generating/cancel option
+          // Apply is prioritized because it can be more catastrophic
+          // Intentional to be more WYSIWYG for now
+          // Keyboard shortcut is handled in chat
+          void dispatch(cancelStream());
+          ideMessenger.post("rejectDiff", {});
+        }}
+      >
+        {getMetaKeyLabel()} ⌫ Cancel
+      </div>
+    </div>
+  );
+};

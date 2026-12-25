@@ -1,0 +1,22 @@
+{
+  "name": "@continuedev/editor",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "tsc:check": "tsc --noEmit",
+    "test": "node --test shellPanelInput.test.ts modelLocation.test.ts modelOverrides.test.ts review.test.ts settingsTopbar.test.ts autocomplete.test.ts searchSettings.test.ts settingsStatus.test.ts planPreview.test.ts planPanel.test.ts",
+    "test:all": "npm test"
+  },
+  "dependencies": {
+    "@continuedev/shared": "1.0.0",
+    "allotment": "^1.20.6",
+    "monaco-editor": "^0.58.0",
+    "pdfjs-dist": "^6.5.438",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "devDependencies": {
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0"
+  }
+}

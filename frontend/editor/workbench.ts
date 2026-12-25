@@ -1,0 +1,3105 @@
+import type {
+  ApplyState,
+  ChatModel,
+  ChatModels,
+  Desktop,
+  ModelState,
+  PlaintextSecretInfo,
+  PlanPanelState,
+  ProjectState,
+  ProviderInfo,
+  ReviewState,
+  ShellOutcome,
+  SshConnection,
+} from "@continuedev/shared/editor";
+import * as monaco from "monaco-editor";
+
+import "./workbench.css";
+import { completionEndColumn } from "./autocomplete";
+import { fileIcon, folderIcon } from "./icons";
+import { sidebarModelLocation } from "./modelLocation";
+import {
+  collectModelOverrides,
+  mergeOverrideRowValues,
+  modelsForOverrideRows,
+  type OverrideRowValues,
+} from "./modelOverrides";
+import { renderPdf } from "./pdfPreview";
+import { isManagedPlanPath, renderPlanPreview } from "./planPreview";
+import { renderPlanPanel } from "./planPanel";
+import {
+  changeAt,
+  reconcileReview,
+  rejectChange,
+  removeReview,
+  reviewKey,
+  saveTab,
+  selectReview,
+  sessionReviews,
+  type Tab,
+  visibleReview,
+} from "./review";
+import { filterSettings } from "./searchSettings";
+import { parseArgvInput } from "./shellPanelInput";
+import { mountWorkspaceSplit, type WorkspaceSplit } from "./workspaceSplit";
+import { loadYaml, savedLine } from "./settingsStatus";
+
+const desktop = (window as unknown as { desktop: Desktop }).desktop;
+const byId = <T extends HTMLElement>(id: string) =>
+  document.getElementById(id) as T;
+
+self.MonacoEnvironment = {
+  getWorkerUrl: () => "./editor.worker.js",
+};
+
+monaco.editor.defineTheme("continue-dark", {
+  base: "vs-dark",
+  inherit: true,
+  rules: [],
+  colors: {
+    "editor.background": "#0f1115",
+    "editor.lineHighlightBackground": "#151920",
+    "editorLineNumber.foreground": "#4a5163",
+    "editorLineNumber.activeForeground": "#8b93a7",
+    "editorGutter.background": "#0f1115",
+    "diffEditor.insertedTextBackground": "#3ecf8e22",
+    "diffEditor.removedTextBackground": "#f26d6d22",
+    "diffEditor.insertedLineBackground": "#3ecf8e14",
+    "diffEditor.removedLineBackground": "#f26d6d14",
+    "scrollbarSlider.background": "#262c3880",
+  },
+});
+
+monaco.editor.defineTheme("continue-light", {
+  base: "vs",
+  inherit: true,
+  rules: [],
+  colors: {
+    "editor.background": "#f6f7fb",
+    "editor.lineHighlightBackground": "#eef0f6",
+    "editorLineNumber.foreground": "#a0a7b8",
+    "editorLineNumber.activeForeground": "#4a5163",
+    "editorGutter.background": "#f6f7fb",
+    "diffEditor.insertedTextBackground": "#1f9d6326",
+    "diffEditor.removedTextBackground": "#d6454526",
+    "diffEditor.insertedLineBackground": "#1f9d6314",
+    "diffEditor.removedLineBackground": "#d6454514",
+    "scrollbarSlider.background": "#c3c9d680",
+  },
+});
+
+const lightScheme = window.matchMedia("(prefers-color-scheme: light)");
+const monacoTheme = () =>
+  lightScheme.matches ? "continue-light" : "continue-dark";
+lightScheme.addEventListener("change", () =>
+  monaco.editor.setTheme(monacoTheme()),
+);
+
+const editorOptions: monaco.editor.IStandaloneEditorConstructionOptions = {
+  theme: monacoTheme(),
+  automaticLayout: true,
+  fontFamily:
+    "'JetBrains Mono', 'Fira Code', 'Cascadia Code', ui-monospace, monospace",
+  fontSize: 13,
+  minimap: { enabled: false },
+  scrollBeyondLastLine: false,
+  smoothScrolling: true,
+  padding: { top: 10 },
+  renderLineHighlight: "line",
+};
+
+void document.fonts
+  .load("13px 'JetBrains Mono'")
+  .then(() => monaco.editor.remeasureFonts());
+
+const app = byId<HTMLDivElement>("app");
+const chatSlot = byId("chat-slot");
+const editorHost = byId<HTMLDivElement>("editor");
+const tabsEl = byId<HTMLDivElement>("tabs");
+const reviewBar = byId<HTMLDivElement>("review-bar");
+const settings = byId("settings");
+const settingsMain = byId("settings-main");
+const settingsButtons = Array.from(
+  document.querySelectorAll<HTMLButtonElement>("#settings-nav button"),
+);
+const panelTabs = Array.from(
+  document.querySelectorAll<HTMLButtonElement>("[data-panel]"),
+);
+let settingsChannel: BroadcastChannel | undefined;
+let settingsOpener: HTMLElement | null = null;
+let tabs: Tab[] = [];
+let workspacePath = "";
+let activeTab: Tab | undefined;
+let split: WorkspaceSplit;
+let activeProjectId: string | null = null;
+const projectTabs = new Map<string, { tabs: Tab[]; activeTab?: Tab }>();
+/**
+ * Pending edit reviews for the active project (PR-2.1): a queue, not
+ * a single slot — a second proposed edit must not replace the first
+ * in the UI while both transactions sit proposed in the DB.
+ */
+let reviewQueue: ApplyState[] = [];
+let reviewScope: ReviewState | undefined;
+let review: ApplyState | undefined;
+let reviewChanges: monaco.editor.ILineChange[] | undefined;
+const reviewUndo = new Map<string, string[]>();
+let editor: monaco.editor.IStandaloneCodeEditor | undefined;
+let diffEditor: monaco.editor.IStandaloneDiffEditor | undefined;
+
+// Read buffers on demand, including unsaved changes. Never use the foreground
+// workspace's editor when a background engine requests context.
+desktop.onContextRequest((projectId, query) => {
+  const state =
+    projectId === activeProjectId
+      ? { tabs, activeTab }
+      : projectTabs.get(projectId);
+  if (!state) return {};
+  if (query.kind === "open") {
+    return { open: state.tabs.map((tab) => tab.model.uri.toString()) };
+  }
+  const model = state.activeTab?.model;
+  if (query.kind === "current" && model) {
+    return {
+      current: {
+        path: model.uri.toString(),
+        contents: model.getValue(),
+        isUntitled: false,
+      },
+    };
+  }
+  if (query.kind === "problems") {
+    const resource = query.fileUri
+      ? state.tabs.find((tab) => tab.model.uri.toString() === query.fileUri)
+          ?.model.uri
+      : model?.uri;
+    if (!resource) return {};
+    return {
+      problems: monaco.editor
+        .getModelMarkers({ resource, take: 100 })
+        .filter((m) => m.severity >= monaco.MarkerSeverity.Warning)
+        .map((m) => ({
+          filepath: resource.toString(),
+          message: m.message,
+          range: {
+            start: {
+              line: m.startLineNumber - 1,
+              character: m.startColumn - 1,
+            },
+            end: { line: m.endLineNumber - 1, character: m.endColumn - 1 },
+          },
+        })),
+    };
+  }
+  return {};
+});
+
+monaco.languages.registerInlineCompletionsProvider(
+  { scheme: "file" },
+  {
+    async provideInlineCompletions(model, position, context, token) {
+      if (!activeProjectId || model !== activeTab?.model) return { items: [] };
+      const suggestion = context.selectedSuggestionInfo;
+      const [completion] = await desktop.complete(activeProjectId, {
+        isUntitledFile: false,
+        completionId: crypto.randomUUID(),
+        filepath: model.uri.toString(),
+        pos: { line: position.lineNumber - 1, character: position.column - 1 },
+        recentlyVisitedRanges: [],
+        recentlyEditedRanges: [],
+        manuallyPassFileContents: model.getValue(
+          monaco.editor.EndOfLinePreference.LF,
+        ),
+        selectedCompletionInfo: suggestion && {
+          text: suggestion.text,
+          range: {
+            start: {
+              line: suggestion.range.startLineNumber - 1,
+              character: suggestion.range.startColumn - 1,
+            },
+            end: {
+              line: suggestion.range.endLineNumber - 1,
+              character: suggestion.range.endColumn - 1,
+            },
+          },
+        },
+      });
+      if (!completion || token.isCancellationRequested) return { items: [] };
+      const { text: insertText, replaces } = completion;
+      if (replaces) {
+        const endLine = replaces.startLine + replaces.text.split("\n").length;
+        const range = model.validateRange(
+          new monaco.Range(
+            replaces.startLine + 1,
+            1,
+            endLine,
+            Number.MAX_SAFE_INTEGER,
+          ),
+        );
+        const current = model.getValueInRange(
+          range,
+          monaco.editor.EndOfLinePreference.LF,
+        );
+        if (current !== replaces.text || insertText === current) {
+          return { items: [] };
+        }
+        return { items: [{ insertText, range, isInlineEdit: true }] };
+      }
+      if (!insertText) return { items: [] };
+      return {
+        items: [
+          {
+            insertText,
+            range: new monaco.Range(
+              position.lineNumber,
+              position.column,
+              position.lineNumber,
+              completionEndColumn(
+                insertText,
+                model.getLineContent(position.lineNumber),
+                position.column,
+              ),
+            ),
+          },
+        ],
+      };
+    },
+    disposeInlineCompletions() {},
+  },
+);
+
+function syncChatBounds() {
+  for (const button of document.querySelectorAll(
+    "[data-command][aria-controls]",
+  )) {
+    const panel = byId(button.getAttribute("aria-controls")!);
+    const expanded = panel ? panel.checkVisibility() : false;
+    button.setAttribute("aria-expanded", String(expanded));
+    button.setAttribute("aria-pressed", String(expanded));
+  }
+  const slot = settingsMain.dataset.tab ? settingsMain : chatSlot;
+  const rect = slot.getBoundingClientRect();
+  if (!byId("palette").hidden) renderPalette();
+  desktop.layout({
+    x: Math.round(rect.x),
+    y: Math.round(rect.y),
+    width: Math.round(rect.width),
+    height: Math.round(rect.height),
+  });
+}
+
+function languageFor(path: string) {
+  const ext = "." + path.split(".").pop();
+  return monaco.languages
+    .getLanguages()
+    .find((language) => language.extensions?.includes(ext))?.id;
+}
+
+function toRelative(path: string) {
+  const plain = path.startsWith("file://")
+    ? decodeURIComponent(new URL(path).pathname)
+    : path;
+  return plain.startsWith(workspacePath + "/")
+    ? plain.slice(workspacePath.length + 1)
+    : plain;
+}
+
+function showEditor() {
+  diffEditor?.dispose();
+  diffEditor = undefined;
+  if (!editor) {
+    editor = monaco.editor.create(editorHost, editorOptions);
+    editor.addCommand(
+      monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS,
+      () => void saveActive(),
+    );
+    editor.addAction({
+      id: "continue.editSelection",
+      label: "Edit Selection with AI",
+      keybindings: [monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyI],
+      contextMenuGroupId: "1_modification",
+      run: editSelection,
+    });
+    // Monaco finishes restoring its alternative version after notifying
+    // the editor of undo/redo. Read the dirty state once the edit settles.
+    editor.onDidChangeModelContent(() => queueMicrotask(renderTabs));
+  }
+  return editor;
+}
+
+function renderTabs() {
+  const focused = tabsEl.contains(document.activeElement);
+  tabsEl.replaceChildren(
+    ...tabs.map((tab) => {
+      const el = document.createElement("div");
+      const dirty =
+        !tab.planPreview &&
+        tab.model.getAlternativeVersionId() !== tab.savedVersion;
+      el.className = `tab${tab === activeTab ? " active" : ""}${dirty ? " dirty" : ""}`;
+      el.title = tab.path;
+      el.setAttribute("role", "tab");
+      el.setAttribute("aria-selected", String(tab === activeTab));
+      el.tabIndex = tab === activeTab ? 0 : -1;
+      const name = document.createElement("span");
+      name.className = "name";
+      name.textContent = tab.path.split("/").pop()!;
+      const icon = element("span", "icon");
+      icon.innerHTML = fileIcon(name.textContent);
+      if (tab.savedVersion === null) {
+        name.textContent = `Conflict: ${name.textContent}`;
+        el.title = `${tab.path} changed on disk. Saving will ask before overwriting.`;
+      }
+      const close = document.createElement("button");
+      close.className = "close";
+      close.tabIndex = -1;
+      close.setAttribute("aria-label", `Close ${name.textContent}`);
+      close.textContent = "×";
+      close.onclick = (event) => {
+        event.stopPropagation();
+        closeTab(tab);
+      };
+      el.append(icon, name, close);
+      el.onclick = () => activate(tab);
+      el.onauxclick = (event) => {
+        if (event.button === 1) {
+          event.preventDefault();
+          closeTab(tab);
+        }
+      };
+      return el;
+    }),
+  );
+  if (focused) tabsEl.querySelector<HTMLElement>(".tab.active")?.focus();
+  app.classList.toggle("has-file", tabs.length > 0 || !!review);
+  document
+    .querySelectorAll(".node[data-path]")
+    .forEach((node) =>
+      node.classList.toggle(
+        "active",
+        (node as HTMLElement).dataset.path === activeTab?.path,
+      ),
+    );
+}
+
+const IMAGE_EXTENSIONS = new Set([
+  "png",
+  "jpg",
+  "jpeg",
+  "gif",
+  "webp",
+  "bmp",
+  "svg",
+  "avif",
+  "ico",
+]);
+const BINARY_EXTENSIONS = new Set([
+  "zip",
+  "gz",
+  "tar",
+  "exe",
+  "dll",
+  "so",
+  "dylib",
+  "bin",
+  "mp3",
+  "mp4",
+  "mov",
+  "wav",
+  "ogg",
+  "woff",
+  "woff2",
+  "ttf",
+  "otf",
+]);
+const extensionOf = (path: string) =>
+  path.split(".").pop()?.toLowerCase() ?? "";
+
+let pdfShown: { tab: Tab; dispose: () => void } | undefined;
+
+function showPreview(tab: Tab | undefined) {
+  const host = byId("image-preview");
+  const show = Boolean(tab?.imageDataUrl) && !review;
+  const pdf = !review && tab?.pdfData ? tab : undefined;
+  if (pdfShown?.tab !== pdf) {
+    pdfShown?.dispose();
+    pdfShown = pdf && {
+      tab: pdf,
+      dispose: renderPdf(byId("pdf-preview"), pdf.pdfData!, pdf.path),
+    };
+  }
+  byId("pdf-preview").hidden = !pdf;
+  host.hidden = !show;
+  const plan = !review && tab?.planPreview ? tab : undefined;
+  const planHost = byId("plan-preview");
+  planHost.hidden = !plan;
+  if (plan) {
+    planHost.innerHTML = renderPlanPreview(plan.model.getValue());
+  }
+  editorHost.style.display = show || pdf || plan ? "none" : "";
+  if (show && tab) {
+    const img = byId<HTMLImageElement>("image-preview-img");
+    img.src = tab.imageDataUrl!;
+    img.alt = tab.path;
+    img.onclick = () => host.classList.toggle("zoomed");
+    img.onload = () => {
+      byId("image-preview-meta").textContent =
+        `${tab.path} · ${img.naturalWidth}×${img.naturalHeight} · click to zoom`;
+    };
+  }
+}
+
+function reportTab(tab: Tab, change: "opened" | "closed") {
+  if (activeProjectId) {
+    desktop.tabChanged(activeProjectId, change, tab.model.uri.toString());
+  }
+}
+
+function reportEdits(model: monaco.editor.ITextModel) {
+  let before = model.getValue();
+  model.onDidChangeContent(({ changes, isFlush }) => {
+    const fileContentsBefore = before;
+    before = model.getValue();
+    const edit = changes.at(-1);
+    if (!activeProjectId || !edit || isFlush) return;
+    const { startLineNumber, startColumn, endLineNumber, endColumn } =
+      edit.range;
+    const start = { line: startLineNumber - 1, character: startColumn - 1 };
+    const cursor = model.getPositionAt(edit.rangeOffset + edit.text.length);
+    desktop.fileEdited(activeProjectId, {
+      filepath: model.uri.toString(),
+      range: {
+        start,
+        end: { line: endLineNumber - 1, character: endColumn - 1 },
+      },
+      fileContents: before,
+      fileContentsBefore,
+      editText: edit.text,
+      beforeCursorPos: start,
+      afterCursorPos: {
+        line: cursor.lineNumber - 1,
+        character: cursor.column - 1,
+      },
+      workspaceDir: monaco.Uri.file(workspacePath).toString(),
+    });
+  });
+}
+
+function activate(tab: Tab) {
+  activeTab = tab;
+  reportTab(tab, "opened");
+  if (!review) {
+    if (tab.imageDataUrl || tab.pdfData || tab.planPreview) {
+      showPreview(tab);
+    } else {
+      showPreview(undefined);
+      const view = showEditor();
+      view.setModel(tab.model);
+      view.updateOptions({ readOnly: Boolean(tab.binary) });
+    }
+  }
+  renderTabs();
+}
+
+type GentleChoice = { id: string; label: string; primary?: boolean };
+
+/** Small elegant in-app card. Never a native modal, never steals focus. */
+function askGentle(
+  title: string,
+  message: string,
+  choices: GentleChoice[],
+): Promise<string> {
+  return new Promise((resolve) => {
+    document.querySelector(".gentle-card")?.remove();
+    const card = element("div", "gentle-card");
+    card.setAttribute("role", "alertdialog");
+    card.setAttribute("aria-label", title);
+    const head = element("div", "gentle-card-head");
+    const icon = element("span", "gentle-card-icon", "!");
+    const text = element("div", "gentle-card-text");
+    text.append(
+      element("div", "gentle-card-title", title),
+      element("div", "gentle-card-message", message),
+    );
+    const dismiss = element("button", "gentle-card-dismiss", "\u00d7");
+    dismiss.setAttribute("aria-label", "Dismiss");
+    head.append(icon, text, dismiss);
+    const actions = element("div", "gentle-card-actions");
+    const settle = (id: string) => {
+      card.remove();
+      resolve(id);
+    };
+    dismiss.onclick = () => settle("dismiss");
+    for (const choice of choices) {
+      const button = element(
+        "button",
+        choice.primary ? "button primary small" : "button secondary small",
+        choice.label,
+      );
+      button.onclick = () => settle(choice.id);
+      actions.append(button);
+    }
+    card.append(head, actions);
+    document.body.append(card);
+  });
+}
+
+function noticeGentle(message: string) {
+  void askGentle("Continue", message, [
+    { id: "ok", label: "OK", primary: true },
+  ]);
+}
+
+async function closeTab(tab: Tab) {
+  if (
+    !tab.planPreview &&
+    tab.model.getAlternativeVersionId() !== tab.savedVersion
+  ) {
+    const choice = await askGentle(
+      "Unsaved changes",
+      `${tab.path} has unsaved changes. Close it anyway? History is preserved.`,
+      [
+        { id: "keep", label: "Keep open" },
+        { id: "close", label: "Close anyway", primary: true },
+      ],
+    );
+    if (choice !== "close") {
+      return;
+    }
+  }
+  tabs.splice(tabs.indexOf(tab), 1);
+  reportTab(tab, "closed");
+  tab.model.dispose();
+  if (activeTab === tab) {
+    activeTab = tabs[tabs.length - 1];
+    if (activeTab) {
+      activate(activeTab);
+    } else if (!review) {
+      showPreview(undefined);
+      editor?.setModel(null);
+    }
+  }
+  renderTabs();
+}
+
+async function openFile(path: string, txId?: string) {
+  const pending = txId
+    ? selectReview(sessionReviews(reviewQueue, reviewScope), txId)
+    : undefined;
+  if (pending) {
+    renderReview(pending);
+    desktop.sendToChat("desktop/focusSettings", "navigation");
+    diffEditor?.focus();
+    if (pending.kind === "create") return;
+  } else {
+    if (review) renderReview();
+    if (txId) {
+      noticeGentle("This edit is no longer pending.");
+      return;
+    }
+  }
+  const relative = toRelative(pending?.filepath ?? path);
+  const projectId = activeProjectId;
+  let tab = tabs.find((t) => t.path === relative);
+  if (tab?.planPreview && !pending) {
+    const content = await desktop.read(relative);
+    if (projectId !== activeProjectId) return;
+    if (content !== tab.model.getValue()) {
+      tab.model.setValue(content);
+      tab.savedVersion = tab.model.getAlternativeVersionId();
+    }
+    activate(tab);
+    return;
+  }
+  if (!tab) {
+    const ext = extensionOf(relative);
+    let imageDataUrl: string | undefined;
+    let pdfData: Uint8Array | undefined;
+    let content: string;
+    const binary = !pending && BINARY_EXTENSIONS.has(ext);
+    if (!pending && IMAGE_EXTENSIONS.has(ext)) {
+      // Images render as a preview tab, never as Monaco binary text.
+      imageDataUrl = (await desktop.readImage(relative)).dataUrl;
+      content = "";
+    } else if (!pending && ext === "pdf") {
+      pdfData = await desktop.readPdf(relative);
+      content = "";
+    } else if (binary) {
+      content = `${relative} is a binary file and cannot be shown as text.`;
+    } else {
+      content = pending?.originalFileContent ?? (await desktop.read(relative));
+    }
+    if (projectId !== activeProjectId) return;
+    tab = tabs.find((t) => t.path === relative);
+    if (tab) {
+      activate(tab);
+      return;
+    }
+    const model = monaco.editor.createModel(
+      content,
+      imageDataUrl || pdfData ? undefined : languageFor(relative),
+      monaco.Uri.file(`${workspacePath}/${relative}`),
+    );
+    tab = {
+      path: relative,
+      model,
+      savedVersion: model.getAlternativeVersionId(),
+      imageDataUrl,
+      pdfData,
+      binary,
+      planPreview: !pending && isManagedPlanPath(relative),
+    };
+    if (!tab.planPreview) reportEdits(model);
+    tabs.push(tab);
+  }
+  activate(tab);
+}
+
+function insertText(text: string) {
+  const selection =
+    review ||
+    activeTab?.imageDataUrl ||
+    activeTab?.pdfData ||
+    activeTab?.planPreview
+      ? undefined
+      : editor?.getSelection();
+  if (
+    !editor ||
+    !selection ||
+    !editor.executeEdits("chat", [
+      { range: selection, text, forceMoveMarkers: true },
+    ])
+  ) {
+    noticeGentle("Open a text file in the editor to insert code.");
+    return;
+  }
+  editor.pushUndoStop();
+  editor.focus();
+}
+
+function editSelection() {
+  const selection = editor?.getSelection();
+  if (!activeTab || !selection || activeTab.binary || activeTab.planPreview)
+    return;
+  const { model, savedVersion } = activeTab;
+  if (model.getAlternativeVersionId() !== savedVersion) {
+    noticeGentle("Save the file before editing it with AI.");
+    return;
+  }
+  const { startLineNumber, endColumn } = selection;
+  const endLineNumber =
+    endColumn === 1 && selection.endLineNumber > startLineNumber
+      ? selection.endLineNumber - 1
+      : selection.endLineNumber;
+  const range = new monaco.Range(
+    startLineNumber,
+    1,
+    endLineNumber,
+    model.getLineMaxColumn(endLineNumber),
+  );
+  chatCommand("setCodeToEdit", {
+    filepath: model.uri.toString(),
+    range: {
+      start: { line: startLineNumber - 1, character: 0 },
+      end: { line: endLineNumber - 1, character: range.endColumn - 1 },
+    },
+    contents: model.getValueInRange(range),
+  });
+  desktop.sendToChat("desktop/focusSettings", "content");
+  desktop.sendToChat("focusEdit", undefined);
+}
+
+async function saveActive() {
+  if (!activeTab || diffEditor) {
+    return;
+  }
+  await saveTab(activeTab, desktop, confirm);
+  renderTabs();
+}
+
+function renderStats(changes: monaco.editor.ILineChange[]) {
+  const count = (start: number, end: number) => (end > 0 ? end - start + 1 : 0);
+  const added = changes.reduce(
+    (sum, c) => sum + count(c.modifiedStartLineNumber, c.modifiedEndLineNumber),
+    0,
+  );
+  const removed = changes.reduce(
+    (sum, c) => sum + count(c.originalStartLineNumber, c.originalEndLineNumber),
+    0,
+  );
+  byId("review-stats").innerHTML =
+    `<span class="added">+${added}</span><span class="removed">-${removed}</span>`;
+}
+
+function renderChanges() {
+  if (!diffEditor || !review) return;
+  const changes = reviewChanges ?? [];
+  if (reviewChanges) {
+    const line = diffEditor.getModifiedEditor().getPosition()?.lineNumber ?? 1;
+    byId("review-change").textContent = changes.length
+      ? `Change ${changeAt(changes, line) + 1} of ${changes.length}`
+      : "No changes left";
+    renderStats(changes);
+  }
+  for (const id of ["previous-change", "next-change", "reject-change"]) {
+    byId<HTMLButtonElement>(id).disabled = reviewChanges?.length === 0;
+  }
+  byId<HTMLButtonElement>("undo-change").disabled = !reviewUndo.get(
+    reviewKey(review),
+  )?.length;
+}
+
+function goToChange(step: number) {
+  if (!diffEditor || !reviewChanges?.length) return;
+  const view = diffEditor.getModifiedEditor();
+  const count = reviewChanges.length;
+  const index = changeAt(reviewChanges, view.getPosition()?.lineNumber ?? 1);
+  const { modifiedStartLineNumber } =
+    reviewChanges[(index + step + count) % count];
+  const lineNumber = Math.max(1, modifiedStartLineNumber);
+  view.setPosition({ lineNumber, column: 1 });
+  view.revealLineInCenter(lineNumber);
+}
+
+function sendReviewedContent(content: string) {
+  if (!review?.txId || !reviewScope || !activeProjectId) return;
+  reviewChanges = undefined;
+  desktop.reviewDiff({
+    sessionId: reviewScope.sessionId,
+    txId: review.txId,
+    workspaceId: activeProjectId,
+    content,
+  });
+}
+
+function rejectCurrentChange() {
+  if (!diffEditor || !review || !reviewChanges?.length) return;
+  const line = diffEditor.getModifiedEditor().getPosition()?.lineNumber ?? 1;
+  const current = review.fileContent ?? "";
+  const key = reviewKey(review);
+  reviewUndo.set(key, [...(reviewUndo.get(key) ?? []), current]);
+  sendReviewedContent(
+    rejectChange(
+      review.originalFileContent ?? "",
+      current,
+      reviewChanges[changeAt(reviewChanges, line)],
+    ),
+  );
+}
+
+function undoRejectedChange() {
+  if (!review || !reviewChanges) return;
+  const content = reviewUndo.get(reviewKey(review))?.pop();
+  if (content !== undefined) sendReviewedContent(content);
+}
+
+function renderReviewTitle(state: ApplyState, path: string) {
+  byId("review-file").title = path;
+  const pending = sessionReviews(reviewQueue, reviewScope);
+  const pendingFiles = new Set(pending.map((item) => item.filepath)).size;
+  byId("review-file").textContent =
+    path +
+    (state.kind === "create" ? " (new file)" : "") +
+    (pending.length > 1
+      ? ` (${pending.length} edits in ${pendingFiles} pending ${pendingFiles === 1 ? "file" : "files"})`
+      : "");
+}
+
+function renderReview(selected?: ApplyState) {
+  const visible =
+    diffEditor &&
+    review &&
+    selected &&
+    reviewKey(review) === reviewKey(selected)
+      ? diffEditor
+      : undefined;
+  const focused = editorHost.contains(document.activeElement);
+  const previousContent = review?.fileContent;
+  review = selected;
+  if (!review) {
+    const models = diffEditor?.getModel();
+    diffEditor?.dispose();
+    models?.original.dispose();
+    models?.modified.dispose();
+    diffEditor = undefined;
+    reviewBar.hidden = true;
+    if (activeTab) {
+      activate(activeTab);
+      if (focused) editor?.focus();
+    }
+    renderTabs();
+    return;
+  }
+  const state = review;
+  const path = toRelative(state.filepath ?? "");
+  renderReviewTitle(state, path);
+  if (visible) {
+    if (state.fileContent !== previousContent) {
+      const view = visible.getModifiedEditor();
+      const position = view.getPosition();
+      view.setValue(state.fileContent ?? "");
+      if (position) view.setPosition(position);
+    } else {
+      reviewChanges = visible.getLineChanges() ?? undefined;
+    }
+    renderChanges();
+    return;
+  }
+  editor?.dispose();
+  editor = undefined;
+  showPreview(undefined);
+  const oldModels = diffEditor?.getModel();
+  diffEditor?.dispose();
+  oldModels?.original.dispose();
+  oldModels?.modified.dispose();
+  diffEditor = monaco.editor.createDiffEditor(editorHost, {
+    ...editorOptions,
+    readOnly: true,
+    ignoreTrimWhitespace: false,
+    renderSideBySide: editorHost.clientWidth > 900,
+  });
+  const language = languageFor(path);
+  diffEditor.setModel({
+    original: monaco.editor.createModel(
+      state.originalFileContent ?? "",
+      language,
+    ),
+    modified: monaco.editor.createModel(state.fileContent ?? "", language),
+  });
+  byId("review-stats").replaceChildren();
+  byId("review-change").textContent = "";
+  reviewChanges = undefined;
+  diffEditor.onDidUpdateDiff(() => {
+    reviewChanges = diffEditor?.getLineChanges() ?? undefined;
+    renderChanges();
+  });
+  diffEditor.getModifiedEditor().onDidChangeCursorPosition(renderChanges);
+  renderChanges();
+  if (focused) diffEditor.focus();
+  reviewBar.hidden = false;
+  renderTabs();
+}
+
+function syncReviews(scope?: ReviewState) {
+  const next = visibleReview(reviewQueue, reviewScope, scope, review);
+  reviewScope = scope;
+  if (review || (next && !editor?.hasTextFocus())) renderReview(next);
+}
+
+function showReview(state: ApplyState) {
+  // Replay (restore/activate) re-emits pending states; dedupe by tx.
+  const key = reviewKey(state);
+  const existing = reviewQueue.findIndex((s) => reviewKey(s) === key);
+  if (existing >= 0) {
+    reviewQueue[existing] = state;
+    if (review && reviewKey(review) === key) {
+      renderReview(state);
+    }
+    return;
+  }
+  reviewQueue.push(state);
+}
+
+function closeReview(state: ApplyState) {
+  reviewUndo.delete(reviewKey(state));
+  const remaining = removeReview(reviewQueue, state, review);
+  if (!remaining) {
+    return;
+  }
+  const path = toRelative(state.filepath ?? "");
+  const open = tabs.find((tab) => tab.path === path);
+  if (open) reconcileReview(open, state);
+  if (review) {
+    renderReview(remaining.visible);
+  } else {
+    renderTabs();
+  }
+}
+
+const chevronIcon =
+  '<svg aria-hidden="true" viewBox="0 0 16 16"><path d="M6 4l4 4-4 4" /></svg>';
+
+const openDirs = new Set<string>();
+
+function watchOpenDirs() {
+  desktop.watchDirs([
+    ".",
+    ...[...openDirs].filter((dir) =>
+      dir
+        .split("/")
+        .slice(0, -1)
+        .every((_, index, parts) =>
+          openDirs.has(parts.slice(0, index + 1).join("/")),
+        ),
+    ),
+  ]);
+}
+
+async function renderDir(dir: string, container: HTMLElement, depth: number) {
+  const projectId = activeProjectId;
+  const entries = await desktop.list(dir);
+  if (projectId !== activeProjectId) return;
+  const focusedPath =
+    document.activeElement instanceof HTMLElement &&
+    container.contains(document.activeElement)
+      ? document.activeElement.dataset.path
+      : undefined;
+  container.dataset.dir = dir;
+  container.dataset.depth = String(depth);
+  container.replaceChildren(
+    ...entries.map((entry) => {
+      const path = dir && dir !== "." ? `${dir}/${entry.name}` : entry.name;
+      const wrapper = document.createElement("div");
+      const node = document.createElement("div");
+      node.className = "node";
+      node.style.paddingLeft = `${14 + depth * 14}px`;
+      node.dataset.path = path;
+      node.setAttribute("role", "treeitem");
+      node.tabIndex = 0;
+      if (entry.isDir) {
+        node.setAttribute("aria-expanded", "false");
+      }
+      const twisty = document.createElement("span");
+      twisty.className = "twisty";
+      twisty.innerHTML = entry.isDir ? chevronIcon : "";
+      const label = document.createElement("span");
+      label.className = "label";
+      label.textContent = entry.name;
+      const icon = element("span", "icon");
+      icon.innerHTML = entry.isDir
+        ? folderIcon(entry.name, false)
+        : fileIcon(entry.name);
+      node.append(twisty, icon, label);
+      node.title = entry.name;
+      wrapper.append(node);
+      if (entry.isDir) {
+        const children = document.createElement("div");
+        children.hidden = true;
+        wrapper.append(children);
+        const show = async (opening: boolean) => {
+          icon.innerHTML = folderIcon(entry.name, opening);
+          node.classList.toggle("open", opening);
+          node.setAttribute("aria-expanded", String(opening));
+          children.hidden = !opening;
+          if (opening) {
+            await renderDir(path, children, depth + 1);
+          }
+        };
+        if (openDirs.has(path)) void show(true);
+        node.onclick = async () => {
+          const opening = Boolean(children.hidden);
+          if (opening) openDirs.add(path);
+          else openDirs.delete(path);
+          watchOpenDirs();
+          await show(opening);
+        };
+      } else {
+        node.onclick = () => void openFile(path);
+      }
+      node.onkeydown = (event) => {
+        if (event.key === "Enter" || event.key === " ") {
+          event.preventDefault();
+          node.click();
+        }
+        const expanded = node.getAttribute("aria-expanded");
+        if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+          event.preventDefault();
+          const nodes = [...tree.querySelectorAll<HTMLElement>(".node")].filter(
+            (item) => item.checkVisibility(),
+          );
+          const step = event.key === "ArrowDown" ? 1 : -1;
+          nodes[nodes.indexOf(node) + step]?.focus();
+        } else if (event.key === "ArrowRight" && expanded === "false") {
+          event.preventDefault();
+          node.click();
+        } else if (event.key === "ArrowLeft") {
+          event.preventDefault();
+          if (expanded === "true") node.click();
+          else
+            (container.previousElementSibling as HTMLElement | null)?.focus();
+        }
+      };
+      return wrapper;
+    }),
+  );
+  if (focusedPath !== undefined) {
+    container
+      .querySelector<HTMLElement>(
+        `.node[data-path="${CSS.escape(focusedPath)}"]`,
+      )
+      ?.focus();
+  }
+  // Re-apply the open-file highlight: refresh/project switch rebuild nodes.
+  renderTabs();
+}
+
+const providerLabels: Record<string, string> = {
+  openai: "OpenAI",
+  anthropic: "Anthropic",
+  gemini: "Google Gemini",
+  openrouter: "OpenRouter",
+  mistral: "Mistral",
+  deepseek: "DeepSeek",
+  groq: "Groq",
+  "openai-compatible": "OpenAI-compatible",
+  ollama: "Ollama",
+};
+
+const modelPlaceholders: Record<string, string> = {
+  openai: "gpt-5-mini, gpt-5",
+  anthropic: "claude-sonnet-5-5, claude-haiku-5-5",
+  gemini: "gemini-3-pro",
+  openrouter: "qwen/qwen3-coder",
+  mistral: "codestral-latest",
+  deepseek: "deepseek-chat",
+  groq: "llama-4-scout",
+  "openai-compatible": "my-model",
+  ollama: "Leave empty to use every model on the server",
+};
+
+const tree = byId("tree");
+const overlays = ["settings", "palette"].map((id) => byId(id));
+
+let modelState: ModelState | undefined;
+
+const selectSignatures = new WeakMap<HTMLSelectElement, string>();
+function setSelectOptions(
+  select: HTMLSelectElement,
+  options: HTMLOptionElement[],
+) {
+  const signature = options
+    .map(
+      (o) =>
+        `${o.value}\u0000${o.textContent}\u0000${o.selected}\u0000${o.disabled}`,
+    )
+    .join("\u0001");
+  if (selectSignatures.get(select) === signature) return;
+  // Never rebuild the focused select: that closes its open dropdown.
+  if (document.activeElement === select) return;
+  selectSignatures.set(select, signature);
+  select.replaceChildren(...options);
+}
+
+function renderSettingsState() {
+  // Settings can open before a workspace is ready, or from Home after
+  // leaving a workspace. Only an active workspace can receive changes.
+  const ready = Boolean(activeProjectId && modelState);
+  for (const select of document.querySelectorAll<HTMLSelectElement>(
+    ".task-models select, #config-profile",
+  )) {
+    select.disabled = !ready;
+    select.title = ready ? "" : "Open a folder to choose models";
+  }
+  byId<HTMLButtonElement>("auto-compact").disabled = !ready;
+  if (!activeProjectId || !modelState) {
+    byId<HTMLInputElement>("compact-threshold").disabled = true;
+    return;
+  }
+  const profile = byId<HTMLSelectElement>("config-profile");
+  setSelectOptions(profile, [
+    ...modelState.profiles.map((p) =>
+      Object.assign(element("option", "", p.title), {
+        value: p.id,
+        selected: p.id === modelState!.selectedProfileId,
+      }),
+    ),
+    Object.assign(element("option", "", "+ New config..."), {
+      value: "__new__",
+    }),
+  ]);
+  for (const select of document.querySelectorAll<HTMLSelectElement>(
+    ".task-models select",
+  )) {
+    const role = modelState.roles[select.dataset.role!];
+    const canOff = ["autocomplete", "embed", "imageDescription"].includes(
+      select.dataset.role!,
+    );
+    const qualify = (m: ChatModel) => {
+      // SSH models: clean name only, yellow grouping/icon elsewhere.
+      if (m.origin === "ssh") return m.title.replace(/ \(SSH: .+\)$/, "");
+      const { kind } = modelLocation(
+        m.provider,
+        m.apiBase,
+        "",
+        [],
+        m.origin,
+        m.originName,
+      );
+      const where =
+        m.provider === "transformers.js"
+          ? "built in"
+          : kind === "ssh"
+            ? ""
+            : kind === "local"
+              ? "local"
+              : (providerLabels[m.provider] ?? m.provider).toLowerCase();
+      const clean = m.title.replace(/ \([^)]*\)$/, "");
+      return where ? `${clean} · ${where}` : clean;
+    };
+    setSelectOptions(select, [
+      ...(canOff || (!role?.selected && role?.models.length)
+        ? [
+            Object.assign(
+              element("option", "", canOff ? "Off" : "Choose a model"),
+              {
+                value: "",
+                selected: !role?.selected,
+                disabled: !canOff,
+              },
+            ),
+          ]
+        : []),
+      ...(role?.models.length
+        ? role.models.map((m) =>
+            Object.assign(element("option", "", qualify(m)), {
+              value: m.title,
+              selected: m.title === role.selected,
+            }),
+          )
+        : canOff
+          ? []
+          : [Object.assign(element("option", "", "Off"), { value: "" })]),
+    ]);
+    select.disabled = !role?.models.length && !canOff;
+  }
+  const { enabled, thresholdPercent } = modelState.autoCompact;
+  byId("auto-compact").setAttribute("aria-checked", String(enabled));
+  byId<HTMLInputElement>("compact-threshold").value = String(thresholdPercent);
+  byId<HTMLInputElement>("compact-threshold").disabled = !enabled;
+  byId("compact-threshold-value").textContent = `${thresholdPercent}%`;
+}
+
+async function renderOllamaRow() {
+  const status = await desktop.ollamaStatus();
+  const { kind } = modelLocation("ollama", undefined, status.url);
+  const online = status.models !== null;
+  const row = byId("ollama-row");
+  const text = element("span", "provider-text");
+  text.append(
+    element(
+      "span",
+      "provider-name",
+      kind === "local" ? "Ollama" : `Ollama on ${new URL(status.url).host}`,
+    ),
+    element(
+      "span",
+      "muted server-subline",
+      online
+        ? `${status.url} · ${status.models!.length} model${status.models!.length === 1 ? "" : "s"}`
+        : status.url,
+    ),
+  );
+  const state = element("span", `server-status ${online ? "" : "off"}`);
+  state.append(
+    element("span", "dot"),
+    element("span", "", online ? "Connected" : "Offline"),
+  );
+  const test = element("button", "button secondary small", "Test");
+  test.onclick = () => void renderOllamaRow();
+  const edit = element("button", "button secondary small", "Edit");
+  edit.onclick = () => {
+    const box = byId("ollama-edit");
+    box.hidden = !box.hidden;
+  };
+  row.replaceChildren(
+    element(
+      "span",
+      `server-badge ${kind}`,
+      kind === "local" ? "Local" : "Remote",
+    ),
+    text,
+    state,
+    test,
+    edit,
+  );
+}
+
+function applySettingsSearch(query: string) {
+  const q = query.trim().toLowerCase();
+  const section = document.querySelector<HTMLElement>(
+    '#settings-nav [aria-current="true"]',
+  )?.dataset.section;
+  const blocks = document.querySelectorAll<HTMLElement>(
+    "#settings-form .setting-block",
+  );
+  for (const block of blocks) {
+    if (section) block.hidden = !q && block.dataset.section !== section;
+  }
+  byId("settings-search-status").textContent = filterSettings(blocks, q);
+  byId("settings-main").scrollTop = 0;
+}
+
+async function showYaml(on: boolean) {
+  byId("settings-yaml").hidden = !on;
+  byId("settings-form").hidden = on;
+  byId("settings-saved").hidden = on;
+  const toggle = byId("settings-yaml-toggle");
+  toggle.setAttribute("aria-pressed", String(on));
+  toggle.textContent = on ? "Edit as form" : "Edit as YAML";
+  if (on) {
+    await loadYaml(() => desktop.readConfig(), {
+      path: byId("yaml-path"),
+      text: byId<HTMLTextAreaElement>("yaml-text"),
+      status: byId("yaml-status"),
+      save: byId<HTMLButtonElement>("yaml-save"),
+    });
+  }
+}
+
+function setYamlStatus(ok: boolean, error = "") {
+  const status = byId("yaml-status");
+  status.className = `pill ${ok ? "" : "bad"}`;
+  status.textContent = ok ? "Valid" : "Invalid";
+  status.title = error;
+}
+
+function leaveConfigTab() {
+  if (!settingsMain.dataset.tab) return;
+  desktop.setChatVisible(false);
+  delete settingsMain.dataset.tab;
+  desktop.sendToChat("navigateTo", { path: "/" });
+}
+
+function showSettingsSection(button: HTMLButtonElement, fromChat = false) {
+  const { section, configTab } = button.dataset;
+  for (const other of settingsButtons) {
+    other.removeAttribute("aria-current");
+    other.tabIndex = other === button ? 0 : -1;
+  }
+  button.setAttribute("aria-current", "true");
+  button.scrollIntoView({ block: "nearest" });
+  void showYaml(false);
+  const search = byId<HTMLInputElement>("settings-search");
+  if (search.value) {
+    search.value = "";
+    applySettingsSearch("");
+  }
+  search.disabled = !!configTab;
+  byId<HTMLButtonElement>("settings-yaml-toggle").disabled = !!configTab;
+  settingsMain.scrollTop = 0;
+  if (configTab) {
+    settingsMain.dataset.tab = configTab;
+    syncChatBounds();
+    if (!fromChat) {
+      desktop.sendToChat("navigateTo", { path: `/config?tab=${configTab}` });
+    }
+    return;
+  }
+  leaveConfigTab();
+  for (const block of document.querySelectorAll<HTMLElement>(
+    "#settings-form .setting-block",
+  )) {
+    block.hidden = block.dataset.section !== section;
+  }
+}
+
+function connectSettings(projectId: string) {
+  const channel = new BroadcastChannel(`settings:${projectId}`);
+  channel.onmessage = ({ data }) => {
+    if (data === "back") {
+      if (settingsMain.dataset.tab) {
+        delete settingsMain.dataset.tab;
+        closeOverlays();
+      }
+      return;
+    }
+    if (data === "navigation" && settingsMain.dataset.tab) {
+      desktop.sendToChat("desktop/focusSettings", "navigation");
+      byId("settings-nav")
+        .querySelector<HTMLElement>("[aria-current]")
+        ?.focus();
+      return;
+    }
+    const button =
+      settingsButtons.find(
+        (item) =>
+          item.dataset.configTab && item.dataset.configTab === data?.tab,
+      ) ??
+      (data?.tab === "models"
+        ? settingsButtons.find((item) => item.dataset.section === "models")
+        : undefined);
+    if (!button) return;
+    if (!data.fromWorkbench) {
+      if (settings.hidden) void openSettings(button, true);
+      else showSettingsSection(button, true);
+      if (!button.dataset.configTab) channel.postMessage("dismiss");
+    }
+    if (settingsMain.dataset.tab === data.tab) {
+      desktop.setChatVisible(true);
+      if (!data.fromWorkbench)
+        desktop.sendToChat("desktop/focusSettings", "content");
+    }
+  };
+  return channel;
+}
+
+function wireSettingsPage() {
+  byId<HTMLSelectElement>("config-profile").onchange = (event) => {
+    const value = (event.target as HTMLSelectElement).value;
+    if (value === "__new__") {
+      desktop.sendToChat("desktop/newConfig", undefined);
+      renderSettingsState();
+      return;
+    }
+    desktop.sendToChat("desktop/selectProfile", { id: value });
+  };
+  for (const select of document.querySelectorAll<HTMLSelectElement>(
+    ".task-models select",
+  )) {
+    select.onchange = () => {
+      if (select.dataset.role === "imageDescription") {
+        desktop.sendToChat("desktop/updateSharedConfig", {
+          imageDescriptionModel: select.value,
+        });
+        return;
+      }
+      const roles =
+        select.dataset.role === "edit"
+          ? ["edit", "apply"]
+          : [select.dataset.role!];
+      for (const role of roles) {
+        desktop.sendToChat("desktop/selectModel", {
+          role,
+          title: select.value,
+        });
+      }
+    };
+  }
+  byId("auto-compact").onclick = () => {
+    const enabled =
+      byId("auto-compact").getAttribute("aria-checked") !== "true";
+    byId("auto-compact").setAttribute("aria-checked", String(enabled));
+    byId<HTMLInputElement>("compact-threshold").disabled = !enabled;
+    desktop.sendToChat("desktop/updateSharedConfig", {
+      autoCompactEnabled: enabled,
+    });
+  };
+  const threshold = byId<HTMLInputElement>("compact-threshold");
+  threshold.oninput = () => {
+    byId("compact-threshold-value").textContent = `${threshold.value}%`;
+  };
+  threshold.onchange = () =>
+    desktop.sendToChat("desktop/updateSharedConfig", {
+      autoCompactThresholdPercent: Number(threshold.value),
+    });
+  byId("server-add").onclick = byId("server-ssh").onclick = (event) => {
+    const add = byId<HTMLDetailsElement>("provider-add");
+    resetProviderForm();
+    add.open = true;
+    if (event.currentTarget === byId("server-ssh") || !managesConfigState) {
+      add.querySelector<HTMLButtonElement>('[data-connection="ssh"]')!.click();
+      byId("ssh-host").focus();
+    }
+    add.scrollIntoView({ block: "nearest" });
+  };
+  for (const button of settingsButtons) {
+    button.onclick = () => showSettingsSection(button);
+  }
+  byId("settings-nav").onkeydown = (event) => {
+    const buttons = settingsButtons.filter((button) => !button.disabled);
+    const index = buttons.indexOf(event.target as HTMLButtonElement);
+    if (event.key === "Tab" && !event.shiftKey && settingsMain.dataset.tab) {
+      event.preventDefault();
+      desktop.sendToChat("desktop/focusSettings", "content");
+      settingsChannel?.postMessage("content");
+      return;
+    }
+    const next = {
+      ArrowDown: (index + 1) % buttons.length,
+      ArrowUp: (index + buttons.length - 1) % buttons.length,
+      Home: 0,
+      End: buttons.length - 1,
+    }[event.key];
+    if (next === undefined) return;
+    event.preventDefault();
+    buttons[next].focus();
+    buttons[next].click();
+  };
+  byId<HTMLInputElement>("settings-search").oninput = (event) =>
+    applySettingsSearch((event.target as HTMLInputElement).value);
+  byId("settings-yaml-toggle").onclick = () =>
+    void showYaml(byId("settings-yaml").hidden === true);
+  byId<HTMLTextAreaElement>("yaml-text").oninput = () =>
+    byId("yaml-status").classList.add("subtle");
+  byId("yaml-save").onclick = async () => {
+    try {
+      const yamlText = byId<HTMLTextAreaElement>("yaml-text");
+      const result = await desktop.writeConfig(yamlText.value);
+      setYamlStatus(result.ok, result.error);
+      if (result.text !== undefined) yamlText.value = result.text;
+      if (result.moved) {
+        byId("yaml-status").textContent =
+          `Saved, ${result.moved} ${result.moved === 1 ? "key" : "keys"} moved to the system keychain`;
+      }
+      if (!result.ok && result.error) {
+        byId("yaml-status").textContent = result.error;
+      }
+    } catch (error) {
+      setYamlStatus(false, String(error));
+      byId("yaml-status").textContent = String(error);
+    }
+  };
+  byId("settings-show-logs").onclick = showLogs;
+  byId("settings-copy-logs").onclick = () => void desktop.copyLogs();
+  byId("settings-save-logs").onclick = () => void desktop.saveLogs();
+  byId("settings-open-config").onclick = () => void desktop.openConfig();
+}
+
+const modelIcons = {
+  local:
+    '<svg aria-hidden="true" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg>',
+  ssh: '<svg aria-hidden="true" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M7 9l2 2-2 2M11 13h4M8 20h8M12 16v4"/></svg>',
+  remote:
+    '<svg aria-hidden="true" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="7" rx="2"/><rect x="3" y="13" width="18" height="7" rx="2"/><path d="M7 7.5h.01M7 16.5h.01"/></svg>',
+  cloud:
+    '<svg aria-hidden="true" viewBox="0 0 24 24"><path d="M7 18h10a4 4 0 0 0 .5-8A6 6 0 0 0 6 9.5 4.3 4.3 0 0 0 7 18z"/></svg>',
+};
+
+function modelLocation(
+  provider: string,
+  apiBase: string | undefined,
+  ollamaUrl: string,
+  providers: ProviderInfo[] = [],
+  origin?: string,
+  originName?: string,
+) {
+  return sidebarModelLocation(
+    provider,
+    apiBase,
+    ollamaUrl,
+    providerLabels,
+    providers,
+    origin,
+    originName,
+  );
+}
+
+function element<K extends keyof HTMLElementTagNameMap>(
+  tag: K,
+  className = "",
+  text = "",
+) {
+  const el = document.createElement(tag);
+  el.className = className;
+  el.textContent = text;
+  return el;
+}
+
+function setOverlay(
+  overlay: HTMLElement | undefined,
+  switchingProject = false,
+) {
+  const leavingSettings = !settings.hidden && overlay !== settings;
+  if (switchingProject && settingsMain.dataset.tab) {
+    settingsChannel?.postMessage("dismiss");
+    delete settingsMain.dataset.tab;
+  } else if (leavingSettings) {
+    leaveConfigTab();
+  }
+  for (const el of overlays) {
+    el.hidden = el !== overlay;
+  }
+  // Settings is a page below the topbar, not a modal over it: keep the
+  // topbar (theme toggle, search, menus, project tabs) controllable while
+  // Settings is open, and inert only the workspace regions it covers.
+  for (const child of app.children) {
+    if (child instanceof HTMLElement && child.id !== "topbar") {
+      child.inert = overlay === settings;
+    }
+  }
+  if (leavingSettings) syncChatBounds();
+  desktop.setChatVisible(!overlay);
+  if (leavingSettings && !overlay && !switchingProject) {
+    if (settingsOpener) {
+      desktop.sendToChat("desktop/focusSettings", "navigation");
+      settingsOpener.focus({ preventScroll: true });
+    } else {
+      desktop.sendToChat("desktop/focusSettings", "content");
+      desktop.sendToChat("focusContinueInputWithoutClear", undefined);
+    }
+  }
+}
+
+function closeOverlays() {
+  setOverlay(undefined);
+}
+
+async function refreshOllama() {
+  const status = await desktop.ollamaStatus();
+  const online = status.models !== null;
+  const host = new URL(status.url).host;
+  const box = byId("welcome-models");
+  if (!online) {
+    box.replaceChildren(
+      element("p", "muted", `No Ollama server answers at ${status.url}.`),
+      Object.assign(
+        element("button", "button secondary", "Set server address"),
+        {
+          onclick: () => void openSettings(),
+        },
+      ),
+    );
+    return;
+  }
+  const list = element("ul", "model-list");
+  list.append(
+    ...status.models!.map((name) => {
+      const item = element("li");
+      item.append(element("span", "dot ok"), element("span", "", name));
+      return item;
+    }),
+  );
+  box.replaceChildren(
+    element(
+      "p",
+      "muted",
+      `Connected to ${host}. Pick a model in the chat composer.`,
+    ),
+    list,
+  );
+}
+
+async function renderRecent() {
+  const recent = await desktop.recent();
+  const list = byId("recent");
+  if (!recent.length) {
+    list.replaceChildren(
+      element("li", "muted empty", "Folders you open appear here."),
+    );
+    return;
+  }
+  list.replaceChildren(
+    ...recent.map((entry) => {
+      const item = element("li", entry.exists ? "" : "missing");
+      const open = element("button", "recent-open");
+      const icon = element("span", "icon");
+      icon.innerHTML = folderIcon(entry.name, false);
+      const text = element("span", "recent-text");
+      text.append(
+        element("span", "recent-name", entry.name),
+        element("span", "recent-path", entry.path),
+      );
+      open.append(icon, text);
+      open.disabled = !entry.exists;
+      open.onclick = () => void desktop.openRecent(entry.path);
+      const forget = element("button", "icon-button small forget");
+      forget.title = "Remove from list";
+      forget.innerHTML =
+        '<svg aria-hidden="true" viewBox="0 0 16 16"><path d="M4 4l8 8M12 4l-8 8" /></svg>';
+      forget.onclick = async () => {
+        await desktop.forgetRecent(entry.path);
+        await renderRecent();
+      };
+      item.append(open, forget);
+      return item;
+    }),
+  );
+}
+
+async function closeFolder(project: { id: string; name: string }) {
+  const dirty = (
+    projectTabs.get(project.id)?.tabs ??
+    (project.id === activeProjectId ? tabs : [])
+  ).some((t) => t.model.getAlternativeVersionId() !== t.savedVersion);
+  const running =
+    project.id === activeProjectId && planPanelState?.running === true;
+  if (running) {
+    const choice = await askGentle(
+      "Run in progress",
+      `A run is active in ${project.name}. Keep it running in the background, or stop it and close the folder? Chat history is preserved either way.`,
+      [
+        { id: "background", label: "Keep running in background" },
+        { id: "stop-close", label: "Stop and close", primary: true },
+        { id: "cancel", label: "Cancel" },
+      ],
+    );
+    if (choice !== "stop-close") {
+      return;
+    }
+  } else if (dirty) {
+    const choice = await askGentle(
+      "Unsaved files",
+      `${project.name} has unsaved files. Close it anyway? Chat history is preserved.`,
+      [
+        { id: "keep", label: "Keep open" },
+        { id: "close", label: "Close anyway", primary: true },
+      ],
+    );
+    if (choice !== "close") {
+      return;
+    }
+  }
+  void desktop.closeProject(project.id);
+}
+
+function renderProjectTabs(state: ProjectState) {
+  const tabStrip = byId("project-tabs");
+  tabStrip.hidden = state.projects.length < 1;
+  tabStrip.replaceChildren(
+    ...state.projects.map((project) => {
+      const tab = element(
+        "div",
+        `project-tab${project.id === state.activeId ? " active" : ""}`,
+      );
+      tab.setAttribute("role", "tab");
+      tab.title = project.path;
+      const icon = element("span", "icon");
+      icon.innerHTML = folderIcon(project.name, project.id === state.activeId);
+      const close = element("button", "close");
+      close.title = "Close folder";
+      close.innerHTML =
+        '<svg aria-hidden="true" viewBox="0 0 16 16"><path d="M4.5 4.5l7 7M11.5 4.5l-7 7" /></svg>';
+      close.onclick = (event) => {
+        event.stopPropagation();
+        closeFolder(project);
+      };
+      tab.append(icon, element("span", "name", project.name), close);
+      tab.onclick = () => void desktop.activate(project.id);
+      tab.onauxclick = (event) => {
+        if (event.button === 1) {
+          event.preventDefault();
+          closeFolder(project);
+        }
+      };
+      return tab;
+    }),
+  );
+  byId("home").classList.toggle("active", !state.activeId);
+}
+
+async function switchProject(state: ProjectState) {
+  if (state.activeId !== activeProjectId) {
+    if (!settings.hidden) setOverlay(undefined, true);
+    if (activeProjectId) {
+      projectTabs.set(activeProjectId, { tabs, activeTab });
+    }
+  }
+  // Closing a background folder changes the live set, not the active ID.
+  const live = new Set(state.projects.map((p) => p.id));
+  for (const [id, saved] of projectTabs) {
+    if (!live.has(id)) {
+      saved.tabs.forEach((tab) => tab.model.dispose());
+      projectTabs.delete(id);
+    }
+  }
+  if (state.activeId === activeProjectId) {
+    syncReviews(state.reviewState);
+    syncPlanPanel(state.planState);
+    return;
+  }
+  activeProjectId = state.activeId;
+  openDirs.clear();
+  settingsChannel?.close();
+  settingsChannel = activeProjectId
+    ? connectSettings(activeProjectId)
+    : undefined;
+  // Reviews belong to the previous project; main replays the new
+  // active project's pending transactions on activate (PR-2.1).
+  reviewQueue = [];
+  reviewScope = state.reviewState;
+  syncPlanPanel(state.planState);
+  const restored = activeProjectId
+    ? projectTabs.get(activeProjectId)
+    : undefined;
+  tabs = restored?.tabs ?? [];
+  activeTab = restored?.activeTab;
+  app.classList.toggle("home", !activeProjectId);
+  if (!activeTab) {
+    editor?.setModel(null);
+  }
+  renderReview();
+  if (!activeProjectId) {
+    if (openPanel === "terminal") showPanel(null);
+    workspacePath = "";
+    document.title = "Continue";
+    tree.replaceChildren();
+    desktop.watchDirs([]);
+    await Promise.all([renderRecent(), refreshOllama()]);
+    return;
+  }
+  const info = await desktop.info();
+  if (state.activeId !== activeProjectId) return;
+  workspacePath = info.path;
+  document.title = `${info.name} - Continue`;
+  byId("workspace-name").textContent = info.name;
+  const branch = byId("branch");
+  branch.hidden = !info.branch;
+  branch.textContent = info.branch;
+  await renderDir(".", tree, 0);
+  watchOpenDirs();
+  syncChatBounds();
+}
+
+// Provider being edited in the connect form (3A), or null when adding.
+// The form is write-only for keys: blank keeps, a value rotates,
+// "Remove stored key" deletes. UI payloads carry hasKey only.
+let editingProvider: ProviderInfo | null = null;
+// False when config.yaml is hand-maintained: non-SSH providers are
+// read-only here, SSH servers persist in app settings instead.
+let managesConfigState = true;
+
+// Per-model context/output override rows, one per listed model.
+// Blank means engine defaults. Values round-trip through
+// modelOverrides helpers and are bounded again in main on save.
+// Values typed in the current form session, preserved only across
+// model-input changes. Cleared on every form reset so limits never
+// leak from one provider into another with the same model name.
+let preservedOverrideRows: Record<string, OverrideRowValues> = {};
+
+function clearModelOverrideRows() {
+  preservedOverrideRows = {};
+  byId("provider-model-overrides").replaceChildren();
+}
+
+function renderModelOverrideRows(overrides?: ProviderInfo["modelOverrides"]) {
+  const container = byId("provider-model-overrides");
+  const listed = byId<HTMLInputElement>("provider-models")
+    .value.split(",")
+    .map((m) => m.trim())
+    .filter(Boolean);
+  if (overrides) {
+    // Editing a provider: its stored limits are the whole state.
+    preservedOverrideRows = {};
+  } else {
+    container
+      .querySelectorAll<HTMLElement>("[data-override-model]")
+      .forEach((row) => {
+        preservedOverrideRows[row.dataset.overrideModel!] = {
+          contextLength: row.querySelector<HTMLInputElement>(
+            "[data-override-context]",
+          )!.value,
+          maxTokens: row.querySelector<HTMLInputElement>("[data-override-max]")!
+            .value,
+        };
+      });
+  }
+  const models = modelsForOverrideRows(listed, overrides);
+  const values = mergeOverrideRowValues(
+    models,
+    overrides,
+    preservedOverrideRows,
+  );
+  container.replaceChildren(
+    ...models.map((model) => {
+      const row = element("div", "provider-model-override");
+      row.dataset.overrideModel = model;
+      const label = element(
+        "span",
+        "muted",
+        model === "AUTODETECT"
+          ? "Discovered models (AUTODETECT) limits (optional)"
+          : `${model} limits (optional)`,
+      );
+      const context = document.createElement("input");
+      context.type = "number";
+      context.min = "256";
+      context.max = "1048576";
+      context.placeholder = "Context, e.g. 131072";
+      context.dataset.overrideContext = "";
+      context.value = values[model].contextLength;
+      context.setAttribute("aria-label", `${model} context length`);
+      const max = document.createElement("input");
+      max.type = "number";
+      max.min = "256";
+      max.max = "262144";
+      max.placeholder = "Max output, e.g. 32768";
+      max.dataset.overrideMax = "";
+      max.value = values[model].maxTokens;
+      max.setAttribute("aria-label", `${model} max output tokens`);
+      row.append(label, context, max);
+      return row;
+    }),
+  );
+}
+
+function readModelOverrides() {
+  const rows: Record<string, OverrideRowValues> = {};
+  byId("provider-model-overrides")
+    .querySelectorAll<HTMLElement>("[data-override-model]")
+    .forEach((row) => {
+      rows[row.dataset.overrideModel!] = {
+        contextLength: row.querySelector<HTMLInputElement>(
+          "[data-override-context]",
+        )!.value,
+        maxTokens: row.querySelector<HTMLInputElement>("[data-override-max]")!
+          .value,
+      };
+    });
+  return collectModelOverrides(rows);
+}
+
+function resetProviderForm() {
+  editingProvider = null;
+  byId<HTMLFormElement>("provider-form").reset();
+  clearModelOverrideRows();
+  renderModelOverrideRows();
+  byId("provider-error").textContent = "";
+  byId("provider-add-summary").textContent = "Connect a provider";
+  byId("provider-submit").textContent = "Connect";
+  byId<HTMLInputElement>("provider-key").placeholder = "sk-...";
+  byId<HTMLInputElement>("provider-key").disabled = false;
+  byId("provider-clear-key-label").hidden = true;
+  const kind = byId<HTMLSelectElement>("provider-kind");
+  kind.value = "ollama";
+  kind.dispatchEvent(new Event("change"));
+}
+
+function startEditProvider(provider: ProviderInfo) {
+  resetProviderForm();
+  editingProvider = provider;
+  const kind = byId<HTMLSelectElement>("provider-kind");
+  const ssh = provider.ssh;
+  if (ssh) {
+    byId<HTMLInputElement>("ssh-name").value = provider.title;
+    byId<HTMLSelectElement>("ssh-mode").value =
+      ssh.mode === "managed" && ssh.startOllama ? "start" : ssh.mode;
+    byId<HTMLInputElement>("ssh-local").value = String(ssh.localPort ?? "");
+    if (ssh.mode === "managed") {
+      byId<HTMLInputElement>("ssh-host").value = ssh.user
+        ? `${ssh.user}@${ssh.host}`
+        : ssh.host;
+      byId<HTMLInputElement>("ssh-port").value = String(ssh.sshPort ?? "");
+      byId<HTMLInputElement>("ssh-remote").value = String(ssh.remotePort);
+      byId<HTMLSelectElement>("ssh-port-mode").value = ssh.localPort
+        ? "manual"
+        : "auto";
+      byId<HTMLInputElement>("ssh-startup").checked = ssh.autoConnect;
+    }
+  }
+  kind.value = ssh
+    ? "ssh"
+    : provider.apiBase && provider.provider === "openai"
+      ? "openai-compatible"
+      : provider.provider;
+  kind.dispatchEvent(new Event("change"));
+  byId<HTMLInputElement>("provider-models").value = provider.models.join(", ");
+  renderModelOverrideRows(provider.modelOverrides);
+  byId<HTMLInputElement>("provider-base").value = provider.apiBase ?? "";
+  const key = byId<HTMLInputElement>("provider-key");
+  key.value = "";
+  key.placeholder = provider.hasKey
+    ? "Leave blank to keep current key"
+    : "sk-...";
+  byId<HTMLInputElement>("provider-clear-key").checked = false;
+  byId("provider-clear-key-label").hidden = !provider.hasKey;
+  byId("provider-add-summary").textContent = `Edit ${provider.title}`;
+  byId<HTMLDetailsElement>("provider-add").open = true;
+  byId("provider-add").scrollIntoView({ block: "nearest" });
+}
+
+async function renderProviders() {
+  const info = await desktop.settings();
+  const list = byId("provider-list");
+  list.replaceChildren(
+    ...info.providers.map((provider) => {
+      const { ssh, sshStatus } = provider;
+      const row = element("div", ssh ? "provider ssh-server" : "provider");
+      const text = element("div", "provider-text");
+      text.append(
+        element(
+          "span",
+          "provider-name",
+          ssh
+            ? provider.title
+            : (providerLabels[
+                provider.apiBase && provider.provider === "openai"
+                  ? "openai-compatible"
+                  : provider.provider
+              ] ?? provider.title),
+        ),
+        element("span", "muted", provider.models.join(", ")),
+      );
+      const key = element("span", "", "");
+      const edit = element("button", "button secondary small", "Edit");
+      edit.onclick = () => startEditProvider(provider);
+      const test = element("button", "button secondary small", "Test");
+      const remove = element("button", "button secondary small", "Remove");
+      remove.onclick = async () => {
+        // Removing deletes the stored key from the keychain (main).
+        await desktop.removeProvider(provider.id);
+        if (editingProvider?.id === provider.id) {
+          resetProviderForm();
+          byId<HTMLDetailsElement>("provider-add").open = false;
+        }
+        await renderProviders();
+      };
+      let host = providerLabels[provider.provider] ?? provider.provider;
+      try {
+        if (provider.apiBase) {
+          host = new URL(provider.apiBase).host;
+        }
+      } catch {
+        host = provider.apiBase ?? host;
+      }
+      const subline = text.lastElementChild as HTMLElement;
+      subline.className = "muted server-subline";
+      subline.textContent =
+        provider.provider === "ollama"
+          ? `${provider.apiBase ?? host} · ${provider.models.join(", ") || "autodetect models"}`
+          : `${host} · ${
+              provider.hasKey
+                ? info.canStoreKeys
+                  ? "key in system keychain"
+                  : "key this session only"
+                : "no key"
+            }`;
+      const status = element("span", "server-status");
+      const dot = element("span", "dot");
+      // Cloud rows are not probed until Test is pressed: no fake green.
+      dot.style.background = "var(--faint)";
+      key.textContent =
+        provider.provider === "ollama"
+          ? "Checking…"
+          : provider.hasKey
+            ? "Not tested"
+            : "No key";
+      status.append(dot, key);
+      test.onclick = async () => {
+        test.disabled = true;
+        key.textContent = "Testing…";
+        try {
+          const result = await desktop.testProvider(provider.id);
+          dot.style.background = result.ok ? "var(--success)" : "var(--error)";
+          key.textContent = result.detail;
+        } catch (error) {
+          dot.style.background = "var(--error)";
+          key.textContent = String(error);
+        } finally {
+          test.disabled = false;
+        }
+      };
+      const kind = ssh
+        ? "ssh"
+        : modelLocation(provider.provider, provider.apiBase, info.ollamaUrl)
+            .kind;
+      if (ssh) {
+        const port = sshStatus?.port ?? ssh.localPort;
+        subline.textContent =
+          ssh.mode === "existing"
+            ? `Existing tunnel · 127.0.0.1:${port}`
+            : `${ssh.startOllama ? "Start Ollama" : "Tunnel only"} · ${port ? `127.0.0.1:${port}` : "Automatic"} → ${ssh.host}:${ssh.remotePort}`;
+        key.textContent = sshStatus?.detail ?? "Disconnected";
+        status.setAttribute("role", "status");
+        dot.style.background =
+          sshStatus?.state === "connected"
+            ? "var(--success)"
+            : sshStatus?.state === "connecting"
+              ? "var(--warning)"
+              : sshStatus
+                ? "var(--error)"
+                : "var(--faint)";
+        test.disabled = !sshStatus?.port || sshStatus.state === "connecting";
+      } else if (provider.provider === "ollama") {
+        void desktop.ollamaStatus(provider.apiBase).then((result) => {
+          status.classList.toggle("off", result.models === null);
+          dot.style.background =
+            result.models === null ? "var(--error)" : "var(--success)";
+          key.textContent =
+            result.models === null
+              ? "Offline"
+              : `Connected · ${result.models.length} model${result.models.length === 1 ? "" : "s"}`;
+        });
+      }
+      subline.title = subline.textContent ?? "";
+      row.append(
+        element(
+          "span",
+          `server-badge ${kind}`,
+          {
+            local: "Local",
+            ssh: "SSH",
+            remote: "Remote",
+            cloud: "Cloud",
+          }[kind],
+        ),
+        text,
+      );
+      if (!ssh) row.append(status);
+      if (ssh?.mode === "managed") {
+        const running = sshStatus && sshStatus.state !== "failed";
+        const toggle = element(
+          "button",
+          "button secondary small",
+          running ? "Disconnect" : "Connect",
+        );
+        toggle.onclick = async () => {
+          toggle.disabled = true;
+          await desktop.setSshConnected(provider.id, !running);
+          await renderProviders();
+        };
+        row.append(toggle);
+      }
+      row.append(test, edit, remove);
+      if (ssh) row.append(status);
+      return row;
+    }),
+  );
+  const note = byId("config-note");
+  note.hidden = info.managesConfig && info.canStoreKeys;
+  // Hand-maintained config is a normal state, not a fault, so that
+  // message gets the calm info treatment. The no-keychain message
+  // below is a real limitation and keeps the warning styling.
+  note.classList.toggle("note-info", !info.managesConfig);
+  note.replaceChildren();
+  if (!info.managesConfig) {
+    note.append(
+      element("span", "note-info-marker", "i"),
+      element(
+        "span",
+        "",
+        `Your config.yaml (${info.configPath}) is hand-maintained, so ` +
+          "providers from it are read-only here. SSH servers added " +
+          "here are stored in app settings. Edit config.yaml to add " +
+          "or change other providers.",
+      ),
+      Object.assign(
+        element("button", "button secondary small", "Open config.yaml"),
+        {
+          onclick: () => void desktop.openConfig(),
+        },
+      ),
+    );
+  } else if (!info.canStoreKeys) {
+    note.append(
+      element(
+        "span",
+        "",
+        "No system keychain is available, so persistence is disabled: " +
+          "keys are kept for this session only, or supplied via " +
+          "environment variables. No plaintext fallback is written.",
+      ),
+    );
+  }
+  await renderPlaintextSecrets(info.canStoreKeys);
+  managesConfigState = info.managesConfig;
+  // The form stays available: SSH servers can be added and edited
+  // with a hand-maintained config (they persist in app settings).
+  byId<HTMLDetailsElement>("provider-add").hidden = false;
+  byId("ollama-row").hidden = info.providers.some(
+    (provider) =>
+      provider.provider === "ollama" &&
+      !provider.ssh &&
+      provider.apiBase?.toLowerCase() ===
+        info.ollamaUrl.replace(/\/+$/, "").toLowerCase(),
+  );
+  const addServer = byId<HTMLButtonElement>("server-add");
+  // Never a dead button: the form opens even with a hand-maintained
+  // config.yaml (SSH servers persist in app settings; non-SSH saves
+  // explain that config.yaml must be edited instead).
+  addServer.disabled = false;
+  addServer.title = info.managesConfig
+    ? ""
+    : "Add an SSH server here; non-SSH providers are edited in hand-maintained config.yaml";
+  const addSsh = byId<HTMLButtonElement>("server-ssh");
+  addSsh.disabled = false;
+  addSsh.title = info.managesConfig
+    ? ""
+    : "SSH servers are stored in app settings, config.yaml is not changed";
+  // Local/cloud connection types only take effect through a managed
+  // config.yaml, so they stay unavailable with a hand-maintained one.
+  for (const button of document.querySelectorAll<HTMLButtonElement>(
+    "[data-connection]",
+  )) {
+    if (button.dataset.connection !== "ssh" && !info.managesConfig) {
+      button.disabled = true;
+      button.title =
+        "config.yaml is hand-maintained; edit it to add non-SSH providers";
+    }
+  }
+  return info;
+}
+
+/**
+ * Legacy plaintext secrets (.env / preset config apiKey), listed per
+ * item with hasKey only. Migration is explicit per item and never
+ * automatic; declining leaves the item listed with this warning.
+ */
+async function renderPlaintextSecrets(canStoreKeys: boolean) {
+  const box = byId("plaintext-secrets");
+  let items: PlaintextSecretInfo[] = [];
+  try {
+    items = await desktop.listPlaintextSecrets();
+  } catch {
+    items = [];
+  }
+  box.hidden = items.length === 0;
+  box.replaceChildren();
+  if (!items.length) {
+    return;
+  }
+  box.append(
+    element("span", "note-title", "Plaintext API keys found"),
+    element(
+      "span",
+      "note-body",
+      canStoreKeys
+        ? "Migrate each one into the system keychain; config will keep " +
+            "only a secret reference and the plaintext will be removed. " +
+            "Nothing is migrated automatically."
+        : "OS encryption is unavailable, so migration is disabled and " +
+            "the keys stay where they are. Unlock or enable your system " +
+            "keychain (GNOME Keyring or KWallet), restart Continue, and " +
+            "migrate from here. No plaintext fallback is written.",
+    ),
+  );
+  const status = element("span", "error-text");
+  status.hidden = true;
+  for (const item of items) {
+    const row = element("div", "provider");
+    const text = element("div", "provider-text");
+    const name = element("span", "provider-name", item.label);
+    name.title = item.label;
+    const ref = element(
+      "span",
+      "muted",
+      item.secretRef + (item.replacesExisting ? " (replaces stored key)" : ""),
+    );
+    ref.title = ref.textContent ?? "";
+    text.append(name, ref);
+    const migrate = element(
+      "button",
+      "button secondary small",
+      "Migrate to keychain",
+    );
+    migrate.disabled = !canStoreKeys;
+    if (!canStoreKeys) {
+      migrate.title = "OS encryption is unavailable";
+    }
+    migrate.onclick = async () => {
+      migrate.disabled = true;
+      migrate.textContent = "Migrating...";
+      status.hidden = true;
+      try {
+        const result = await desktop.migratePlaintextSecret(item.id);
+        if (result.ok) {
+          await renderProviders();
+          return;
+        }
+        // One clear message, reused on retry, never stacked.
+        status.textContent = result.message;
+        status.hidden = false;
+      } catch {
+        status.textContent =
+          "Migration failed unexpectedly; the key was left where it " +
+          "is. Retrying is safe.";
+        status.hidden = false;
+      }
+      migrate.disabled = !canStoreKeys;
+      migrate.textContent = "Migrate to keychain";
+    };
+    row.append(text, migrate);
+    box.append(row);
+  }
+  box.append(status);
+}
+
+async function openSettings(
+  button = settingsButtons.find((item) => item.dataset.section === "models")!,
+  fromChat = false,
+) {
+  if (settings.hidden) {
+    settingsOpener =
+      !fromChat &&
+      document.hasFocus() &&
+      document.activeElement instanceof HTMLElement
+        ? document.activeElement
+        : null;
+    setOverlay(settings);
+  }
+  // Chat-dependent controls are dead without an open folder; say so
+  // instead of silently dropping the change.
+  const chatReady = Boolean(modelState);
+  for (const button of document.querySelectorAll<HTMLButtonElement>(
+    "#settings-nav [data-config-tab]",
+  )) {
+    button.disabled = !activeProjectId;
+    button.title = activeProjectId
+      ? ""
+      : "Open a folder to configure this feature";
+  }
+  for (const select of document.querySelectorAll<HTMLSelectElement>(
+    ".task-models select, #config-profile",
+  )) {
+    select.disabled = !chatReady;
+    select.title = chatReady ? "" : "Open a folder to choose models";
+  }
+  byId<HTMLButtonElement>("auto-compact").disabled = !chatReady;
+  byId<HTMLInputElement>("compact-threshold").disabled = !chatReady;
+  showSettingsSection(button, fromChat);
+  if (!fromChat) {
+    desktop.sendToChat("desktop/focusSettings", "navigation");
+    button.focus();
+  }
+  renderSettingsState();
+  const info = await renderProviders();
+  byId<HTMLInputElement>("ollama-url").value = info.ollamaUrl;
+  byId("ollama-result").replaceChildren();
+  byId("settings-config-path").textContent = info.configPath;
+  renderSavedLine();
+  await renderOllamaRow();
+}
+
+function renderSavedLine() {
+  const configPath = byId("settings-config-path").textContent!;
+  byId("settings-saved").dataset.state = modelState?.save ?? "saved";
+  byId("settings-saved-text").textContent = savedLine(
+    modelState?.save,
+    configPath,
+  );
+}
+
+function showOllamaResult(result: { url: string; models: string[] | null }) {
+  const box = byId("ollama-result");
+  box.className = `result ${result.models ? "ok" : "off"}`;
+  box.textContent = result.models
+    ? `Reached ${result.url}: ${result.models.length} model${result.models.length === 1 ? "" : "s"} (${result.models.slice(0, 4).join(", ")}${result.models.length > 4 ? ", ..." : ""})`
+    : `Nothing answers at ${result.url}.`;
+}
+
+function wireSettings() {
+  desktop.onSshStatus(() => {
+    if (!byId("settings").hidden) void renderProviders();
+  });
+  const urlInput = byId<HTMLInputElement>("ollama-url");
+  byId("ollama-test").onclick = async () =>
+    showOllamaResult(await desktop.ollamaStatus(urlInput.value));
+  byId<HTMLFormElement>("ollama-form").onsubmit = async (event) => {
+    event.preventDefault();
+    const result = await desktop.ollamaStatus(urlInput.value);
+    showOllamaResult(result);
+    try {
+      await desktop.setOllama(urlInput.value);
+    } catch (error) {
+      byId("ollama-result").className = "result off";
+      byId("ollama-result").textContent = String(error);
+      return;
+    }
+    await refreshOllama();
+    await renderOllamaRow();
+    await renderProviders();
+  };
+  const kind = byId<HTMLSelectElement>("provider-kind");
+  const base = byId<HTMLInputElement>("provider-base");
+  const models = byId<HTMLInputElement>("provider-models");
+  const form = byId<HTMLFormElement>("provider-form");
+  const fields = byId<HTMLFieldSetElement>("ssh-fields");
+  const managed = byId<HTMLFieldSetElement>("ssh-managed");
+  const mode = byId<HTMLSelectElement>("ssh-mode");
+  const portMode = byId<HTMLSelectElement>("ssh-port-mode");
+  const local = byId<HTMLInputElement>("ssh-local");
+  const remote = byId<HTMLInputElement>("ssh-remote");
+  const host = byId<HTMLInputElement>("ssh-host");
+  const sshPort = byId<HTMLInputElement>("ssh-port");
+  const saveOnly = byId<HTMLButtonElement>("ssh-save");
+  const buttons = form.querySelectorAll<HTMLButtonElement>("[data-connection]");
+  const syncSsh = () => {
+    const existing = mode.value === "existing";
+    const start = mode.value === "start";
+    const auto = !existing && portMode.value === "auto";
+    managed.disabled = managed.hidden = existing;
+    byId("ssh-auth").hidden = existing;
+    local.disabled = byId("ssh-local-label").hidden = auto;
+    saveOnly.hidden = existing || fields.disabled;
+    byId<HTMLInputElement>("ssh-name").placeholder = existing
+      ? "Defaults to local port"
+      : "Defaults to SSH host";
+    if (!fields.disabled) {
+      byId("provider-submit").textContent = start
+        ? "Save & start Ollama"
+        : "Save & connect";
+    }
+    const localRoute = auto
+      ? "Automatic · free local port"
+      : `127.0.0.1:${local.value || "port"}`;
+    const conflict = !auto && local.valueAsNumber === 11434;
+    local.setCustomValidity(
+      conflict ? "Port 11434 is reserved for local Ollama." : "",
+    );
+    byId("ssh-route").textContent = conflict
+      ? "Port 11434 is reserved for local Ollama. Choose another port."
+      : existing
+        ? `${localRoute} · Start and stop this tunnel yourself.`
+        : `${localRoute} → ${host.value.trim() || "SSH host"}:${remote.value || "port"}` +
+          (start
+            ? " · Runs ollama serve on the remote machine for this SSH session."
+            : "");
+  };
+  fields.oninput = syncSsh;
+  saveOnly.onclick = () => form.requestSubmit();
+  const readSsh = (): SshConnection => {
+    if (mode.value === "existing")
+      return { mode: "existing", localPort: local.valueAsNumber };
+    const target = host.value.trim();
+    const at = target.indexOf("@");
+    return {
+      mode: "managed",
+      host: target.slice(at + 1),
+      user: at < 0 ? undefined : target.slice(0, at),
+      sshPort: sshPort.value ? sshPort.valueAsNumber : undefined,
+      remotePort: remote.valueAsNumber,
+      localPort: local.disabled ? undefined : local.valueAsNumber,
+      autoConnect: byId<HTMLInputElement>("ssh-startup").checked,
+      startOllama: mode.value === "start",
+    };
+  };
+  const syncKind = () => {
+    const ssh = kind.value === "ssh";
+    const ollama = kind.value === "ollama" || ssh;
+    const connection = ssh ? "ssh" : ollama ? "local" : "cloud";
+    for (const button of buttons) {
+      const selected = button.dataset.connection === connection;
+      button.setAttribute("aria-pressed", String(selected));
+      button.disabled =
+        (Boolean(editingProvider) && !selected) ||
+        (!managesConfigState && button.dataset.connection !== "ssh");
+    }
+    byId("provider-kind-label").hidden = ollama;
+    byId("provider-key-label").hidden = byId("provider-base-label").hidden =
+      ssh;
+    fields.disabled = fields.hidden = !ssh;
+    syncSsh();
+    if (!ssh)
+      byId("provider-submit").textContent = editingProvider
+        ? "Save changes"
+        : "Connect";
+    models.placeholder = modelPlaceholders[ollama ? "ollama" : kind.value];
+    base.required =
+      kind.value === "ollama" || kind.value === "openai-compatible";
+    base.placeholder = ollama
+      ? "http://localhost:11435"
+      : "https://api.example.com/v1";
+    byId("provider-base-label").querySelector(".muted")!.textContent =
+      base.required ? "required" : "optional";
+    byId("provider-models-label").querySelector(".muted")!.textContent = ollama
+      ? "optional, comma separated"
+      : "comma separated";
+  };
+  for (const button of buttons) {
+    const connection = button.dataset.connection as keyof typeof modelIcons;
+    button.insertAdjacentHTML("afterbegin", modelIcons[connection]);
+    button.onclick = () => {
+      if (button.getAttribute("aria-pressed") === "true") return;
+      kind.value =
+        connection === "local"
+          ? "ollama"
+          : connection === "ssh"
+            ? "ssh"
+            : "openai";
+      base.value =
+        models.value =
+        byId<HTMLInputElement>("provider-key").value =
+          "";
+      byId("provider-error").textContent = "";
+      clearModelOverrideRows();
+      renderModelOverrideRows();
+      syncKind();
+    };
+  }
+  kind.onchange = syncKind;
+  models.oninput = () => renderModelOverrideRows();
+  resetProviderForm();
+  byId("provider-cancel-edit").onclick = () => {
+    resetProviderForm();
+    byId<HTMLDetailsElement>("provider-add").open = false;
+  };
+  byId<HTMLInputElement>("provider-clear-key").onchange = (event) => {
+    const clear = (event.target as HTMLInputElement).checked;
+    const keyInput = byId<HTMLInputElement>("provider-key");
+    keyInput.disabled = clear;
+    if (clear) keyInput.value = "";
+  };
+  form.onsubmit = async (event) => {
+    event.preventDefault();
+    const error = byId("provider-error");
+    error.textContent = "";
+    let saveResult: { warning?: string } = {};
+    if (!managesConfigState && kind.value !== "ssh") {
+      error.textContent =
+        "config.yaml is hand-maintained; edit it to add or change " +
+        "non-SSH providers. SSH servers can be added here.";
+      return;
+    }
+    try {
+      const ssh = kind.value === "ssh" ? readSsh() : undefined;
+      saveResult = await desktop.saveProvider({
+        ...(editingProvider ? { id: editingProvider.id } : {}),
+        provider: ssh
+          ? "ollama"
+          : kind.value === "openai-compatible"
+            ? "openai"
+            : kind.value,
+        title: ssh
+          ? byId<HTMLInputElement>("ssh-name").value.trim() ||
+            (ssh.mode === "managed" ? ssh.host : `Tunnel ${ssh.localPort}`)
+          : (editingProvider?.title ?? providerLabels[kind.value]),
+        ssh,
+        connect: event.submitter !== null,
+        models: models.value.split(","),
+        modelOverrides: readModelOverrides() ?? {},
+        apiKey: ssh ? undefined : byId<HTMLInputElement>("provider-key").value,
+        apiBase: ssh ? undefined : base.value,
+        clearKey: byId<HTMLInputElement>("provider-clear-key").checked,
+      });
+    } catch (e) {
+      error.textContent = String(e).replace(
+        /^Error: (Error invoking remote method '[^']+': )?(Error: )?/,
+        "",
+      );
+      return;
+    }
+    resetProviderForm();
+    byId<HTMLDetailsElement>("provider-add").open = false;
+    await renderProviders();
+    if (saveResult.warning) {
+      error.textContent = saveResult.warning;
+    }
+  };
+}
+
+interface Command {
+  label: string;
+  hint?: string;
+  run: () => unknown;
+}
+
+let paletteCommands: Command[] = [];
+let paletteIndex = 0;
+
+function toggleExplorer() {
+  split.setExplorerVisible(!app.classList.toggle("no-explorer"));
+  syncChatBounds();
+}
+
+/**
+ * Terminal panel (3E). The renderer only sends requests; main
+ * (ShellRunManager -> processExecution) validates, confines cwd,
+ * caps output/time, and — for raw shell — asks for explicit per-run
+ * confirmation natively. Nothing here can grant or remember approval.
+ */
+let shellRunId: string | undefined;
+
+const SHELL_HINTS: Record<string, { placeholder: string; hint: string }> = {
+  argv: {
+    placeholder: "git status --short",
+    hint: "Argv execution, no shell: quotes group words; ; | && $(...) * are literal argument text. Output and time are capped; Cancel kills the process tree.",
+  },
+  "raw-shell": {
+    placeholder: "npm test 2>&1 | tail -20",
+    hint: "Raw shell: full shell syntax with your privileges. The main process asks for explicit confirmation of the exact command on every run — never auto-approved, never remembered.",
+  },
+};
+
+function showTerminalNeedsProjectHint() {
+  const hint = document.getElementById("welcome-terminal-hint");
+  if (hint) {
+    hint.textContent =
+      "Terminal needs an open folder: open one first, then use the Terminal tab at the bottom or Ctrl ` to run commands in that workspace.";
+    hint.classList.add("attention");
+  }
+  byId<HTMLButtonElement>("welcome-open")?.focus();
+}
+
+type PanelTab = "terminal" | "logs" | "plan" | "plan-execution";
+let openPanel: PanelTab | null = null;
+
+function showPanel(next: PanelTab | null) {
+  if (next === "terminal" && !activeProjectId) {
+    // Visible-but-gated: never a silent no-op. The panel is confined to a
+    // workspace cwd in main, so without a project we explain instead of
+    // pretending to open (and keep aria-expanded/pressed false).
+    showTerminalNeedsProjectHint();
+    return;
+  }
+  openPanel = next;
+  for (const tab of panelTabs) {
+    const selected = tab.dataset.panel === next;
+    tab.setAttribute("aria-selected", String(selected));
+    byId(`panel-${tab.dataset.panel}`).hidden = !selected;
+  }
+  app.classList.toggle("panel-open", next !== null);
+  syncChatBounds();
+  if (next === "terminal") {
+    byId<HTMLInputElement>("shell-input").focus();
+  } else if (next === "logs") {
+    void refreshLogs(true);
+  }
+}
+
+function togglePanel(tab: PanelTab) {
+  showPanel(openPanel === tab ? null : tab);
+}
+
+function showLogs() {
+  closeOverlays();
+  showPanel("logs");
+}
+
+async function refreshLogs(scrollToEnd = false) {
+  const output = byId<HTMLPreElement>("logs-output");
+  const text = (await desktop.readLogs()) || "No log entries yet.";
+  const atEnd =
+    scrollToEnd ||
+    output.scrollTop + output.clientHeight >= output.scrollHeight - 40;
+  if (output.textContent !== text) {
+    output.textContent = text;
+  }
+  if (atEnd) {
+    output.scrollTop = output.scrollHeight;
+  }
+}
+
+let planPanelState: PlanPanelState | undefined;
+
+function syncPlanPanel(state: PlanPanelState | undefined) {
+  planPanelState = state;
+  for (const bodyId of ["plan-execution-panel-body"]) {
+    wirePlanPanelBody(byId(bodyId), state);
+  }
+}
+
+function wirePlanPanelBody(
+  body: HTMLElement,
+  state: PlanPanelState | undefined,
+) {
+  body.innerHTML = renderPlanPanel(state);
+  const open = body.querySelector<HTMLButtonElement>("[data-plan-open]");
+  if (open) {
+    open.onclick = () => void openFile(open.dataset.planOpen ?? "");
+  }
+  const start = body.querySelector<HTMLButtonElement>("[data-plan-start]");
+  if (start && state) {
+    start.onclick = () =>
+      desktop.sendToChat("desktop/planAction", {
+        sessionId: state.sessionId,
+        action: "start",
+      });
+  }
+  for (const accept of body.querySelectorAll<HTMLButtonElement>(
+    "[data-plan-accept]",
+  )) {
+    accept.onclick = () => {
+      if (!state) return;
+      desktop.sendToChat("desktop/planAction", {
+        sessionId: state.sessionId,
+        action: "acceptReview",
+        taskId: accept.dataset.planAccept,
+        snapshot: accept.dataset.planSnapshot || undefined,
+      });
+    };
+  }
+}
+
+function wirePanel() {
+  for (const tab of panelTabs) {
+    tab.onclick = () => togglePanel(tab.dataset.panel as PanelTab);
+  }
+  byId("panel-close").onclick = () => showPanel(null);
+  byId("logs-copy").onclick = () => void desktop.copyLogs();
+  byId("logs-save").onclick = () => void desktop.saveLogs();
+  setInterval(() => {
+    if (openPanel === "logs") void refreshLogs();
+  }, 3000);
+}
+
+function wireShellPanel() {
+  const mode = byId<HTMLSelectElement>("shell-mode");
+  const input = byId<HTMLInputElement>("shell-input");
+  const hint = byId<HTMLElement>("shell-hint");
+  const output = byId<HTMLPreElement>("shell-output");
+  const status = byId<HTMLElement>("shell-status");
+  const runButton = byId<HTMLButtonElement>("shell-run");
+  const cancelButton = byId<HTMLButtonElement>("shell-cancel");
+
+  const syncMode = () => {
+    const spec = SHELL_HINTS[mode.value];
+    input.placeholder = spec.placeholder;
+    hint.textContent = spec.hint;
+  };
+  mode.onchange = syncMode;
+  syncMode();
+
+  desktop.onShellStarted(({ runId }) => {
+    shellRunId = runId;
+    cancelButton.disabled = false;
+  });
+  cancelButton.onclick = () => {
+    if (shellRunId) {
+      void desktop.shellCancel(shellRunId);
+    }
+  };
+
+  const run = async () => {
+    if (runButton.disabled) {
+      return;
+    }
+    let request: () => Promise<ShellOutcome>;
+    try {
+      if (mode.value === "argv") {
+        const parsed = parseArgvInput(input.value);
+        request = () => desktop.shellRunArgv(parsed);
+      } else {
+        const command = input.value.trim();
+        if (!command) {
+          throw new Error("Enter a shell command.");
+        }
+        request = () => desktop.shellRunRawShell({ command });
+      }
+    } catch (error) {
+      status.textContent =
+        error instanceof Error ? error.message : String(error);
+      return;
+    }
+    runButton.disabled = true;
+    status.textContent =
+      mode.value === "raw-shell"
+        ? "Waiting for confirmation in the main process…"
+        : "Running…";
+    output.textContent = "";
+    try {
+      const outcome = await request();
+      if (outcome.error) {
+        status.textContent = outcome.errorCode
+          ? `${outcome.errorCode}: ${outcome.error}`
+          : outcome.error;
+      } else {
+        const parts = [
+          outcome.killReason
+            ? `killed (${outcome.killReason})`
+            : `exit ${outcome.exitCode ?? outcome.signal ?? "?"}`,
+          `${outcome.durationMs ?? 0} ms`,
+        ];
+        if (outcome.truncated?.stdout || outcome.truncated?.stderr) {
+          parts.push("output truncated at cap");
+        }
+        status.textContent = parts.join(" · ");
+        // Output arrives already byte-capped from main; render as text.
+        output.textContent = [outcome.stdout, outcome.stderr]
+          .filter(Boolean)
+          .join("\n");
+      }
+    } finally {
+      shellRunId = undefined;
+      runButton.disabled = false;
+      cancelButton.disabled = true;
+    }
+  };
+  runButton.onclick = () => void run();
+  input.onkeydown = (event) => {
+    if (event.key === "Enter") {
+      void run();
+    }
+  };
+}
+
+function chatCommand(messageType: string, data: unknown = undefined) {
+  closeOverlays();
+  desktop.sendToChat(messageType, data);
+}
+
+async function commandsFor(): Promise<Command[]> {
+  const [state, recent] = await Promise.all([
+    desktop.projects(),
+    desktop.recent(),
+  ]);
+  const inProject = !!state.activeId;
+  return [
+    {
+      label: "Open Folder...",
+      hint: "Ctrl O",
+      run: () => desktop.openFolder(),
+    },
+    ...state.projects
+      .filter((p) => p.id === state.activeId)
+      .map((p) => ({
+        label: "Close Folder",
+        hint: p.path,
+        run: () => closeFolder(p),
+      })),
+    ...(inProject
+      ? [
+          {
+            label: "New Chat",
+            hint: "Ctrl N",
+            run: () => chatCommand("newSession"),
+          },
+          {
+            label: "Chat History",
+            hint: "Ctrl H",
+            run: () =>
+              chatCommand("navigateTo", { path: "/history", toggle: true }),
+          },
+          ...settingsButtons
+            .filter((button) => button.dataset.configTab)
+            .map((button) => ({
+              label: button.textContent!.trim(),
+              run: () => openSettings(button),
+            })),
+          { label: "Toggle Explorer", hint: "Ctrl B", run: toggleExplorer },
+        ]
+      : []),
+    {
+      label: "Toggle Terminal",
+      hint: inProject ? "Ctrl `" : "Open a folder first",
+      run: () => togglePanel("terminal"),
+    },
+    { label: "Model Servers", hint: "Ctrl ,", run: openSettings },
+    { label: "Show Logs", run: showLogs },
+    { label: "Home", run: () => desktop.activate(null) },
+    ...state.projects.map((p) => ({
+      label: `Switch to ${p.name}`,
+      hint: p.path,
+      run: () => desktop.activate(p.id),
+    })),
+    ...recent
+      .filter((r) => r.exists && !state.projects.some((p) => p.path === r.path))
+      .map((r) => ({
+        label: `Open ${r.name}`,
+        hint: r.path,
+        run: () => desktop.openRecent(r.path),
+      })),
+  ];
+}
+
+function renderPalette() {
+  const query = byId<HTMLInputElement>("palette-input").value.toLowerCase();
+  const commands = [...paletteCommands];
+  if (activeProjectId) {
+    commands.push(
+      { label: "Widen Chat", run: () => split.resizeChat(32) },
+      { label: "Narrow Chat", run: () => split.resizeChat(-32) },
+    );
+  }
+  const matches = commands.filter((c) =>
+    `${c.label} ${c.hint ?? ""}`.toLowerCase().includes(query),
+  );
+  paletteIndex = Math.min(paletteIndex, Math.max(0, matches.length - 1));
+  byId("palette-list").replaceChildren(
+    ...matches.map((command, index) => {
+      const item = element("li", index === paletteIndex ? "selected" : "");
+      item.setAttribute("role", "option");
+      item.append(
+        element("span", "", command.label),
+        element("span", "hint", command.hint ?? ""),
+      );
+      item.onmousemove = () => {
+        if (paletteIndex !== index) {
+          paletteIndex = index;
+          renderPalette();
+        }
+      };
+      item.onclick = () => runCommand(command);
+      return item;
+    }),
+  );
+  byId("palette-list").children[paletteIndex]?.scrollIntoView({
+    block: "nearest",
+  });
+  return matches;
+}
+
+function runCommand(command: Command) {
+  closeOverlays();
+  void command.run();
+}
+
+async function openPalette() {
+  paletteCommands = await commandsFor();
+  paletteIndex = 0;
+  const input = byId<HTMLInputElement>("palette-input");
+  input.value = "";
+  setOverlay(byId("palette"));
+  renderPalette();
+  input.focus();
+}
+
+function wirePalette() {
+  const input = byId<HTMLInputElement>("palette-input");
+  input.oninput = () => {
+    paletteIndex = 0;
+    renderPalette();
+  };
+  input.onkeydown = (event) => {
+    const matches = renderPalette();
+    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+      event.preventDefault();
+      const step = event.key === "ArrowDown" ? 1 : -1;
+      paletteIndex =
+        (paletteIndex + step + matches.length) % Math.max(1, matches.length);
+      renderPalette();
+    } else if (event.key === "Enter" && matches[paletteIndex]) {
+      runCommand(matches[paletteIndex]);
+    }
+  };
+}
+
+function focusNextPane() {
+  if (!activeProjectId || overlays.some((overlay) => !overlay.hidden)) return;
+  const panes = [
+    { host: tree, target: tree.querySelector<HTMLElement>(".node") },
+    { host: tabsEl, target: tabsEl.querySelector<HTMLElement>(".tab.active") },
+    {
+      host: byId("editor-pane"),
+      target: editorHost.checkVisibility()
+        ? (diffEditor ?? (activeTab && editor))
+        : undefined,
+    },
+  ].filter(
+    ({ host, target }) =>
+      target &&
+      host.checkVisibility() &&
+      (!(target instanceof HTMLElement) || target.checkVisibility()),
+  );
+  const current = document.hasFocus()
+    ? panes.findIndex(({ host }) => host.contains(document.activeElement))
+    : -1;
+  const next = panes[current + 1]?.target;
+  desktop.sendToChat("desktop/focusSettings", next ? "navigation" : "content");
+  if (next) next.focus();
+  else desktop.sendToChat("focusContinueInputWithoutClear", undefined);
+}
+
+function runShortcut(command: string) {
+  const inProject = !!activeProjectId;
+  const actions: Record<string, () => unknown> = {
+    "open-folder": () => {
+      closeOverlays();
+      return desktop.openFolder();
+    },
+    "close-folder": async () => {
+      closeOverlays();
+      const state = await desktop.projects();
+      const project = state.projects.find((p) => p.id === state.activeId);
+      if (project) void closeFolder(project);
+    },
+    "close-tab-or-folder": async () => {
+      if (activeTab) {
+        void closeTab(activeTab);
+        return;
+      }
+      const state = await desktop.projects();
+      const project = state.projects.find((p) => p.id === state.activeId);
+      if (project) void closeFolder(project);
+    },
+    palette: openPalette,
+    settings: openSettings,
+    "ollama-ssh": () => {
+      void openSettings();
+      byId("server-ssh").click();
+    },
+    "toggle-theme": () => desktop.toggleTheme(),
+    "new-chat": () => inProject && chatCommand("newSession"),
+    history: () =>
+      inProject &&
+      chatCommand("navigateTo", { path: "/history", toggle: true }),
+    "toggle-explorer": () => inProject && toggleExplorer(),
+    "toggle-terminal": () => togglePanel("terminal"),
+    "next-pane": focusNextPane,
+    "show-logs": showLogs,
+  };
+  void actions[command]?.();
+}
+
+async function init() {
+  const showExplorer = window.innerWidth >= 1100;
+  app.classList.toggle("no-explorer", !showExplorer);
+  split = mountWorkspaceSplit(
+    byId("workspace-split"),
+    { explorer: byId("explorer"), editor: byId("editor-pane"), chat: chatSlot },
+    showExplorer,
+  );
+  for (const button of document.querySelectorAll<HTMLButtonElement>(
+    "[data-command]",
+  )) {
+    button.onclick = () => runShortcut(button.dataset.command!);
+  }
+  for (const button of document.querySelectorAll<HTMLButtonElement>(
+    "#workspace-nav [data-config-tab]",
+  )) {
+    button.onclick = () =>
+      void openSettings(
+        settingsButtons.find(
+          (item) => item.dataset.configTab === button.dataset.configTab,
+        )!,
+      );
+  }
+  wireSettings();
+  wirePalette();
+  wireShellPanel();
+  wirePanel();
+  byId("home").onclick = () => void desktop.activate(null);
+  byId("welcome-open").onclick = () => void desktop.openFolder();
+  byId("welcome-settings").onclick = () => void openSettings();
+  for (const overlay of overlays) {
+    overlay.onclick = (event) => {
+      if (event.target === overlay) {
+        closeOverlays();
+      }
+    };
+  }
+  document
+    .querySelectorAll<HTMLElement>(".close-overlay")
+    .forEach((button) => (button.onclick = closeOverlays));
+  window.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && overlays.some((o) => !o.hidden)) {
+      closeOverlays();
+    }
+  });
+
+  const settleReview = (accept: boolean) => {
+    if (
+      !review?.txId ||
+      !reviewScope?.txIds.includes(review.txId) ||
+      !activeProjectId
+    ) {
+      return;
+    }
+    desktop.settleDiff(accept, {
+      sessionId: reviewScope.sessionId,
+      txId: review.txId,
+      workspaceId: activeProjectId,
+    });
+  };
+  byId("accept").onclick = () => settleReview(true);
+  byId("reject").onclick = () => settleReview(false);
+  byId("previous-change").onclick = () => goToChange(-1);
+  byId("next-change").onclick = () => goToChange(1);
+  byId("reject-change").onclick = rejectCurrentChange;
+  byId("undo-change").onclick = undoRejectedChange;
+
+  const reviewShortcuts: Record<string, () => void> = {
+    "Alt+ArrowUp": () => goToChange(-1),
+    "Alt+ArrowDown": () => goToChange(1),
+    "Alt+Backspace": rejectCurrentChange,
+    "Ctrl+z": undoRejectedChange,
+    "Ctrl+Shift+Backspace": () => settleReview(false),
+    "Ctrl+Enter": () => settleReview(true),
+  };
+  window.addEventListener(
+    "keydown",
+    (event) => {
+      const inReview =
+        event.target === document.body ||
+        byId("editor-pane").contains(event.target as Node);
+      if (!review || !inReview || overlays.some((o) => !o.hidden)) return;
+      const keys = [
+        (event.ctrlKey || event.metaKey) && "Ctrl",
+        event.altKey && "Alt",
+        event.shiftKey && "Shift",
+        event.key,
+      ];
+      const run = reviewShortcuts[keys.filter(Boolean).join("+")];
+      if (!run) return;
+      event.preventDefault();
+      event.stopPropagation();
+      run();
+    },
+    true,
+  );
+  tabsEl.onkeydown = (event) => {
+    if (!activeTab) return;
+    const index = tabs.indexOf(activeTab);
+    const targets: Record<string, number> = {
+      ArrowLeft: index - 1,
+      ArrowRight: index + 1,
+      Home: 0,
+      End: tabs.length - 1,
+    };
+    if (event.key in targets) {
+      event.preventDefault();
+      activate(tabs.at(targets[event.key] % tabs.length)!);
+    } else if (event.key === "Delete") {
+      event.preventDefault();
+      closeTab(activeTab);
+    }
+  };
+
+  desktop.onOpenFile(({ filepath, txId }) => void openFile(filepath, txId));
+  setInterval(() => {
+    const tab = activeTab;
+    if (!tab?.planPreview || review) return;
+    const projectId = activeProjectId;
+    void desktop
+      .read(tab.path)
+      .then((content) => {
+        if (
+          projectId !== activeProjectId ||
+          activeTab !== tab ||
+          content === tab.model.getValue()
+        ) {
+          return;
+        }
+        tab.model.setValue(content);
+        tab.savedVersion = tab.model.getAlternativeVersionId();
+        showPreview(tab);
+        renderTabs();
+      })
+      .catch(() => undefined);
+  }, 1000);
+  desktop.onInsertText(insertText);
+  desktop.onFilesChanged((dir) => {
+    const container =
+      dir === "."
+        ? tree
+        : tree.querySelector<HTMLElement>(`[data-dir="${CSS.escape(dir)}"]`);
+    if (container && !container.hidden && container.dataset.depth) {
+      void renderDir(dir, container, Number(container.dataset.depth));
+    }
+  });
+  desktop.onPlanState((state) => {
+    syncPlanPanel(state);
+  });
+  desktop.onModelState((state) => {
+    modelState = state;
+    renderSettingsState();
+    renderSavedLine();
+  });
+  wireSettingsPage();
+  const menubar = byId("menubar");
+  if (desktop.platform === "darwin") {
+    menubar.hidden = true;
+  } else {
+    document.body.classList.add("custom-titlebar");
+    for (const button of menubar.querySelectorAll("button")) {
+      button.setAttribute("aria-haspopup", "menu");
+      button.setAttribute("aria-expanded", "false");
+      button.onclick = () => {
+        for (const other of menubar.querySelectorAll("button")) {
+          other.setAttribute("aria-expanded", String(other === button));
+        }
+        const rect = button.getBoundingClientRect();
+        desktop.popupMenu(button.textContent ?? "", rect.left, rect.bottom);
+        window.setTimeout(
+          () => button.setAttribute("aria-expanded", "false"),
+          300,
+        );
+      };
+    }
+  }
+  desktop.onApplyState((state) => {
+    if (state.workspaceId && state.workspaceId !== activeProjectId) {
+      return; // another project's edit; it replays on activate
+    }
+    if (state.status === "done" || !state.status) {
+      showReview(state);
+    } else if (state.status === "closed") {
+      closeReview(state);
+    }
+  });
+  desktop.onCommand(runShortcut);
+  desktop.onProjects((state) => {
+    renderProjectTabs(state);
+    void switchProject(state);
+  });
+
+  const boundsObserver = new ResizeObserver(syncChatBounds);
+  boundsObserver.observe(app);
+  boundsObserver.observe(chatSlot);
+  boundsObserver.observe(byId("editor-pane"));
+  boundsObserver.observe(settingsMain);
+  const state = await desktop.projects();
+  renderProjectTabs(state);
+  activeProjectId = "";
+  await switchProject(state);
+  syncChatBounds();
+  setInterval(() => void refreshOllama(), 15000);
+}
+
+void init();

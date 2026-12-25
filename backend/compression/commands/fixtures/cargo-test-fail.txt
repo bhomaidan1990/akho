@@ -1,0 +1,37 @@
+   Compiling demo v0.1.0 (/work/project/rs)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.27s
+     Running unittests src/lib.rs (target/debug/deps/demo-5d464ed6742d1409)
+
+running 8 tests
+test tests::ok_1 ... ok
+test tests::bad_unwrap ... FAILED
+test tests::bad_sum ... FAILED
+test tests::ok_2 ... ok
+test tests::ok_3 ... ok
+test tests::ok_4 ... ok
+test tests::ok_5 ... ok
+test tests::ok_6 ... ok
+
+failures:
+
+---- tests::bad_unwrap stdout ----
+
+thread 'tests::bad_unwrap' (214608) panicked at src/lib.rs:12:60:
+called `Option::unwrap()` on a `None` value
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- tests::bad_sum stdout ----
+
+thread 'tests::bad_sum' (214607) panicked at src/lib.rs:11:28:
+assertion `left == right` failed: sum mismatch
+  left: 4
+ right: 5
+
+
+failures:
+    tests::bad_sum
+    tests::bad_unwrap
+
+test result: FAILED. 6 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+error: test failed, to rerun pass `--lib`

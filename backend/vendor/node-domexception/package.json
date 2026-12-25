@@ -1,0 +1,13 @@
+{
+  "name": "node-domexception",
+  "version": "1.0.0",
+  "description": "Compatibility shim using Node.js native DOMException",
+  "main": "index.cjs",
+  "type": "commonjs",
+  "exports": {
+    ".": {
+      "import": "./index.cjs",
+      "require": "./index.cjs"
+    }
+  }
+}

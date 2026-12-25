@@ -1,0 +1,68 @@
+import { describe, expect, it } from "vitest";
+
+import { dedupeSshDuplicates, markTunnelModels } from "./sshModelDedupe";
+
+const model = (over: Record<string, unknown>) =>
+  ({
+    providerName: "ollama",
+    model: "bonsai-2:latest",
+    apiBase: "http://localhost:11435",
+    roles: ["chat"],
+    capabilities: {},
+    ...over,
+  }) as never;
+
+describe("dedupeSshDuplicates", () => {
+  it("drops the config copy of an SSH model on the same endpoint", () => {
+    const ssh = model({
+      title: "bonsai-2:latest (SSH: ai-pc)",
+      apiBase: "http://127.0.0.1:11435",
+      origin: "ssh",
+      originName: "ai-pc",
+      roles: [],
+    });
+    const local = model({
+      title: "Bonsai 2 (ai-pc)",
+      contextLength: 32768,
+      capabilities: { tools: true },
+    });
+    const other = model({ model: "lfm3-vl:latest", title: "LFM3 VL (ai-pc)" });
+    const result = dedupeSshDuplicates([local, ssh, other] as never[]);
+    expect(result).toHaveLength(2);
+    expect((result[0] as { origin?: string }).origin).toBe("ssh");
+    expect((result[0] as { roles?: string[] }).roles).toContain("chat");
+    expect((result[0] as { _contextLength?: number })._contextLength).toBe(
+      32768,
+    );
+  });
+
+  it("drops manual-tunnel copy when tunnel port differs", () => {
+    const ssh = model({
+      title: "bonsai-2:latest (SSH: ai-pc)",
+      apiBase: "http://127.0.0.1:34161",
+      origin: "ssh",
+      originName: "ai-pc",
+    });
+    const local = model({ title: "Bonsai 2 (ai-pc)" });
+    const result = dedupeSshDuplicates([local, ssh] as never[]);
+    expect(result).toHaveLength(1);
+    expect((result[0] as { origin?: string }).origin).toBe("ssh");
+  });
+
+  it("marks manual tunnel entries as ssh with clean name", () => {
+    const local = model({ title: "Bonsai 2 (ai-pc)" });
+    const [marked] = markTunnelModels([local] as never[]) as unknown as {
+      origin?: string;
+      originName?: string;
+      title?: string;
+    }[];
+    expect(marked.origin).toBe("ssh");
+    expect(marked.originName).toBe("ai-pc");
+    expect(marked.title).toBe("Bonsai 2");
+  });
+
+  it("keeps genuinely local models", () => {
+    const local = model({ apiBase: "http://localhost:11434" });
+    expect(dedupeSshDuplicates([local] as never[])).toHaveLength(1);
+  });
+});

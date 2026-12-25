@@ -1,0 +1,80 @@
+{
+  "name": "continue",
+  "private": true,
+  "workspaces": [
+    "backend",
+    "frontend/chat",
+    "frontend/editor",
+    "shared",
+    "browser-extension"
+  ],
+  "scripts": {
+    "check:boundaries": "node .github/scripts/check-boundaries.mjs",
+    "check:mcp-gui-gate": "node .github/scripts/check-mcp-gui-gate.mjs",
+    "tsc:watch": "concurrently -n gui,core -c cyan,yellow \"npm run tsc:watch:gui\" \"npm run tsc:watch:core\"",
+    "tsc:watch:gui": "tsc --project frontend/chat/tsconfig.json --watch --noEmit --pretty",
+    "tsc:watch:core": "tsc --project backend/tsconfig.json --watch --noEmit --pretty",
+    "format": "prettier --write \"**/*.{js,jsx,ts,tsx,json,css,md}\" --ignore-path .gitignore --ignore-path .prettierignore",
+    "format:check": "prettier --check \"**/*.{js,jsx,ts,tsx,json,css,md}\" --ignore-path .gitignore --ignore-path .prettierignore",
+    "build:desktop": "node desktop/scripts/build-desktop.mjs",
+    "test:build-scripts": "node --test desktop/scripts/build-desktop.test.mjs",
+    "test:all:backend": "npm run test:all --workspace @continuedev/core",
+    "test:all:frontend": "npm run test:all --workspace gui && npm run test:all --workspace @continuedev/editor",
+    "test:all:desktop": "npm run build:engine --prefix desktop && npm run build --workspace gui && npm run build:browser-extension --prefix desktop && npm run build:shell --prefix desktop && npm run test:all --prefix desktop",
+    "test:all": "npm run test:all:backend && npm run test:all:shared && npm run test:all:frontend && npm run test:all:desktop && npm run test:ci-checkers && npm run test:all:browser-extension",
+    "test:inventory": "node .github/scripts/test-inventory.mjs",
+    "test:quarantine": "node .github/scripts/check-test-quarantine.mjs",
+    "coverage:scope": "node .github/scripts/check-coverage-scope.mjs",
+    "coverage:diff": "node .github/scripts/report-diff-coverage.mjs",
+    "test:backend:vitest": "npm run vitest --workspace @continuedev/core -- --coverage",
+    "test:backend:jest": "npm test --workspace @continuedev/core -- --coverage",
+    "test:frontend:chat": "npm run test:coverage --workspace gui",
+    "test:frontend:editor": "npm test --workspace @continuedev/editor",
+    "test:desktop": "npm run test:all --prefix desktop",
+    "test:ci-checkers": "node --test .github/scripts/*.test.mjs",
+    "test:all:shared": "npm run test:all --workspace @continuedev/shared",
+    "test:flake-audit": "node .github/scripts/run-flake-audit.mjs",
+    "build:browser-extension": "npm run build --workspace @continuedev/browser-extension",
+    "test:all:browser-extension": "npm run build:browser-extension && npm run test --workspace @continuedev/browser-extension"
+  },
+  "dependencies": {
+    "node-domexception": "file:backend/vendor/node-domexception"
+  },
+  "devDependencies": {
+    "concurrently": "^10.1.0",
+    "fast-check": "4.11.0",
+    "prettier": "3.10.3",
+    "prettier-plugin-tailwindcss": "0.8.1",
+    "typescript": "^6.0.3"
+  },
+  "overrides": {
+    "picomatch": "^4.0.4",
+    "glob": "^15.0.3",
+    "minimatch": "^11.0.13",
+    "tar": "^8.1.8",
+    "protobufjs": "^7.6.6",
+    "css-what": "^8.1.0",
+    "dompurify": "^3.5.1",
+    "katex": "^0.18.2",
+    "adf-to-md": {
+      "eslint-config-nodebb": {
+        "eslint": "^10.17.0"
+      }
+    },
+    "node-domexception": "$node-domexception",
+    "qs": "^6.17.2",
+    "parse5": "^8.1.1",
+    "domutils": "^4.1.2"
+  },
+  "allowScripts": {
+    "@parcel/watcher@2.6.0": true,
+    "@vscode/sqlite3@5.1.15-vscode": true,
+    "esbuild@0.28.2": true,
+    "onnxruntime-node@1.30.0": true,
+    "protobufjs@7.6.6": true,
+    "puppeteer@26.1.0": true,
+    "puppeteer-chromium-resolver@25.0.0": true,
+    "win-ca@3.5.1": true,
+    "@swc/core@1.16.30": true
+  }
+}

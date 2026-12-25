@@ -1,0 +1,54 @@
+name: "Setup Workspace"
+description: "Install the root npm workspace"
+
+runs:
+  using: "composite"
+  steps:
+    - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+      with:
+        node-version-file: ".nvmrc"
+
+    - name: Restore installed workspace dependencies
+      id: modules
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+      with:
+        path: |
+          ~/.cache/node-gyp
+          node_modules
+          backend/node_modules
+          browser-extension/node_modules
+          frontend/chat/node_modules
+          frontend/editor/node_modules
+          shared/node_modules
+        key: >-
+          workspace-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles(
+          '.nvmrc',
+          'package.json',
+          'package-lock.json',
+          'backend/package.json',
+          'browser-extension/package.json',
+          'frontend/chat/package.json',
+          'frontend/editor/package.json',
+          'shared/package.json',
+          '.github/actions/setup-workspace/action.yml') }}
+
+    - name: Install workspace dependencies
+      if: steps.modules.outputs.cache-hit != 'true'
+      shell: bash
+      run: npm ci
+      env:
+        PUPPETEER_SKIP_DOWNLOAD: "true"
+
+    - name: Save installed workspace dependencies
+      if: steps.modules.outputs.cache-hit != 'true'
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+      with:
+        path: |
+          ~/.cache/node-gyp
+          node_modules
+          backend/node_modules
+          browser-extension/node_modules
+          frontend/chat/node_modules
+          frontend/editor/node_modules
+          shared/node_modules
+        key: ${{ steps.modules.outputs.cache-primary-key }}

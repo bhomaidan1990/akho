@@ -1,0 +1,15 @@
+{
+  "extends": "../tsconfig.base.json",
+  "compilerOptions": {
+    "lib": ["DOM", "DOM.Iterable", "ES2024"],
+    "allowJs": true,
+    "jsx": "react-jsx",
+    "types": ["jest", "node"],
+    "outDir": "dist",
+    "rootDir": "..",
+    "declaration": true,
+    "declarationMap": true
+  },
+  "include": ["./**/*.ts", "**/*.js", "./**/*.d.ts"],
+  "exclude": ["test", "dist"]
+}

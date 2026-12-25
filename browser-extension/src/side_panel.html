@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Continue Browser Activity</title>
+    <link rel="stylesheet" href="./popup.css" />
+  </head>
+  <body>
+    <main>
+      <header>
+        <div class="brand-mark">C</div>
+        <div><h1>Browser activity</h1><p id="status">Stopped</p></div>
+      </header>
+      <section>
+        <p>The side panel shows connection and activity only. Site permissions must be requested from the toolbar popup after a user gesture.</p>
+        <button id="stop" class="danger">Stop browser access</button>
+      </section>
+      <section>
+        <h2>Recent activity</h2>
+        <ol id="activity"></ol>
+      </section>
+      <script type="module" src="./side_panel.js"></script>
+    </main>
+  </body>
+</html>

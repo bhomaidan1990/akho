@@ -1,0 +1,385 @@
+import { describe, expect, it } from "vitest";
+import { BuiltInToolNames } from "@continuedev/shared/tools/builtIn";
+import { callMcpToolTool } from "@continuedev/shared/tools/definitions/callMcpTool";
+import { createPlanTool } from "@continuedev/shared/tools/definitions/createPlan";
+import { updatePlanTool } from "@continuedev/shared/tools/definitions/updatePlan";
+import { searchMcpToolsTool } from "@continuedev/shared/tools/definitions/searchMcpTools";
+import { readImageTool } from "@continuedev/shared/tools/definitions/readImage";
+import { takeScreenshotTool } from "@continuedev/shared/tools/definitions/takeScreenshot";
+
+import { selectActiveTools } from "./selectActiveTools";
+
+const terminalTool = {
+  type: "function" as const,
+  function: { name: BuiltInToolNames.RunTerminalCommand },
+  displayTitle: "Run Terminal Command",
+  readonly: true,
+  group: "Built-in",
+};
+
+const mcpTool = {
+  type: "function" as const,
+  function: { name: "github_create_pull_request" },
+  displayTitle: "GitHub create_pull_request",
+  readonly: false,
+  uri: "mcp://github/create_pull_request",
+  group: "GitHub",
+};
+
+const mcpReadTool = {
+  type: "function" as const,
+  function: { name: "graph_query" },
+  displayTitle: "Graph query",
+  readonly: true,
+  uri: "mcp://graph/query",
+  group: "Graph",
+};
+
+const customWriteTool = {
+  type: "function" as const,
+  function: { name: "custom_write" },
+  displayTitle: "Custom Write",
+  readonly: false,
+  group: "Custom",
+};
+
+const customReadTool = {
+  type: "function" as const,
+  function: { name: "custom_read" },
+  displayTitle: "Custom Read",
+  readonly: true,
+  group: "Custom",
+};
+
+const existingPlan = {
+  id: "plan-1",
+  title: "Test plan",
+  objective: "Test objective",
+  summary: "Test summary",
+  tasks: [],
+};
+
+function select(
+  mode: string,
+  withPlan = true,
+  images = true,
+  extraTools: any[] = [],
+  toolSettings: Record<string, string> = {},
+  mcp = true,
+  experimental: Record<string, unknown> = {},
+  configOverrides: Record<string, unknown> = {},
+) {
+  const chat = {
+    title: "Local model",
+    provider: "ollama",
+    model: "qwen3",
+    capabilities: { uploadImage: images },
+  };
+  return selectActiveTools({
+    session: { mode, plan: withPlan ? existingPlan : undefined },
+    config: {
+      config: {
+        tools: [
+          ...(mcp ? [mcpTool, mcpReadTool] : []),
+          searchMcpToolsTool,
+          callMcpToolTool,
+          createPlanTool,
+          updatePlanTool,
+          terminalTool,
+          customWriteTool,
+          customReadTool,
+          takeScreenshotTool,
+          readImageTool,
+          ...extraTools,
+        ],
+        modelsByRole: {
+          chat: [
+            chat,
+            {
+              title: "Vision model",
+              provider: "ollama",
+              model: "lfm3-vl",
+              capabilities: { uploadImage: true },
+            },
+          ],
+        },
+        selectedModelByRole: { chat },
+        experimental,
+        ...configOverrides,
+      },
+    },
+    ui: { toolSettings, toolGroupSettings: {} },
+  } as any);
+}
+
+describe("selectActiveTools with MCP discovery", () => {
+  it("sends a small MCP catalogue directly instead of the lookup tools", () => {
+    const names = select("agent").map((tool) => tool.function.name);
+    expect(names).toContain("github_create_pull_request");
+    expect(names).not.toContain(BuiltInToolNames.SearchMcpTools);
+    expect(names).not.toContain(BuiltInToolNames.CallMcpTool);
+    expect(names).toContain(BuiltInToolNames.RunTerminalCommand);
+    expect(names).toContain(BuiltInToolNames.UpdatePlan);
+    expect(names).not.toContain(BuiltInToolNames.CreatePlan);
+  });
+
+  it("uses the lookup tools when MCP tools exceed the configured token budget", () => {
+    const names = select("agent", true, true, [], {}, true, {
+      directMcpToolsMaxTokens: 0,
+    }).map((tool) => tool.function.name);
+    expect(names).not.toContain("github_create_pull_request");
+    expect(names).toContain(BuiltInToolNames.SearchMcpTools);
+    expect(names).toContain(BuiltInToolNames.CallMcpTool);
+  });
+
+  it("never sends an MCP tool that is turned off", () => {
+    const names = select("agent", true, true, [], {
+      github_create_pull_request: "disabled",
+    }).map((tool) => tool.function.name);
+    expect(names).not.toContain("github_create_pull_request");
+  });
+
+  it("model payload excludes a 288-tool MCP catalogue (REA-sized)", () => {
+    // Regression test for PR #83 review P1: registering every MCP tool
+    // in config.tools must not leak their schemas into the per-turn
+    // payload; only search_mcp_tools/call_mcp_tool represent MCP.
+    const catalogue = Array.from({ length: 288 }, (_, i) => ({
+      type: "function" as const,
+      function: {
+        name: `rea_inspect_artifact_${i}`,
+        description: "Reverse-engineer artifact ".repeat(50),
+        parameters: {
+          type: "object",
+          properties: Object.fromEntries(
+            Array.from({ length: 40 }, (_, j) => [
+              `arg_${j}`,
+              { type: "object", description: "nested ".repeat(100) },
+            ]),
+          ),
+        },
+      },
+      displayTitle: `REA inspect_artifact_${i}`,
+      readonly: false,
+      uri: `mcp://rea/inspect_artifact_${i}`,
+      group: "REA",
+    }));
+    const active = select("agent", true, true, catalogue);
+    const names = active.map((tool) => tool.function.name);
+    expect(names).toContain(BuiltInToolNames.SearchMcpTools);
+    expect(names).toContain(BuiltInToolNames.CallMcpTool);
+    expect(names.some((name) => name.startsWith("rea_"))).toBe(false);
+    expect(active.some((tool) => tool.uri?.startsWith("mcp://"))).toBe(false);
+    const payload = JSON.stringify(active);
+    expect(payload).not.toContain("rea_inspect_artifact_287");
+    expect(payload.length).toBeLessThan(60_000);
+  });
+
+  it("drops MCP lookup tools when no MCP server provides tools", () => {
+    const names = select("agent", true, true, [], {}, false).map(
+      (tool) => tool.function.name,
+    );
+    expect(names).not.toContain(BuiltInToolNames.SearchMcpTools);
+    expect(names).not.toContain(BuiltInToolNames.CallMcpTool);
+    expect(names).toContain(BuiltInToolNames.RunTerminalCommand);
+  });
+
+  it("does not expose plan progress controls before a plan exists", () => {
+    const names = select("agent", false).map((tool) => tool.function.name);
+    expect(names).not.toContain(BuiltInToolNames.UpdatePlan);
+  });
+
+  it("limits Plan mode to read-only tools plus create_plan", () => {
+    const names = select("plan", true, true, [], {}, true, {
+      directMcpToolsMaxTokens: 0,
+    }).map((tool) => tool.function.name);
+    expect(names).toContain("custom_read");
+    expect(names).not.toContain("custom_write");
+    expect(names).toContain(BuiltInToolNames.SearchMcpTools);
+    expect(names).toContain(BuiltInToolNames.CallMcpTool);
+    expect(names).not.toContain(BuiltInToolNames.RunTerminalCommand);
+    expect(names).toContain(BuiltInToolNames.CreatePlan);
+    expect(names).toContain(BuiltInToolNames.UpdatePlan);
+    // Write MCP tools stay out; read-only MCP is investigated through
+    // search_mcp_tools plus call_mcp_tool when the catalogue is large.
+    expect(names).not.toContain("github_create_pull_request");
+    expect(names).not.toContain("graph_query");
+  });
+
+  it("offers read-only MCP tools directly in Plan mode, never write MCP tools", () => {
+    const names = select("plan").map((tool) => tool.function.name);
+    expect(names).toContain("graph_query");
+    expect(names).not.toContain("github_create_pull_request");
+    expect(names).toContain(BuiltInToolNames.CreatePlan);
+  });
+
+  it("limits Chat mode to explicitly read-only non-shell, non-MCP tools", () => {
+    const names = select("chat").map((tool) => tool.function.name);
+    expect(names).toContain("custom_read");
+    expect(names).not.toContain("custom_write");
+    expect(names).not.toContain(BuiltInToolNames.RunTerminalCommand);
+    expect(names).not.toContain(BuiltInToolNames.CallMcpTool);
+    expect(names).not.toContain(BuiltInToolNames.SearchMcpTools);
+    expect(names).not.toContain("github_create_pull_request");
+  });
+
+  it("offers screen capture only to models that accept images", () => {
+    const names = (images: boolean) =>
+      select("agent", true, images).map((tool) => tool.function.name);
+    expect(names(true)).toContain(BuiltInToolNames.TakeScreenshot);
+    expect(names(false)).not.toContain(BuiltInToolNames.TakeScreenshot);
+  });
+
+  it("hides direct image-output MCP tools from a text-only model without a describer, keeps text MCP tools (issue 446)", () => {
+    const imageMcpTool = {
+      type: "function" as const,
+      function: { name: "browser_shot" },
+      displayTitle: "Browser shot",
+      readonly: true,
+      uri: "mcp://browser/shot",
+      group: "Browser",
+      mcpModalities: {
+        input: ["text"],
+        output: ["image", "text"],
+        source: "preset",
+      },
+    };
+    const textMcpTool = {
+      ...imageMcpTool,
+      function: { name: "browser_snapshot" },
+      displayTitle: "Browser snapshot",
+      uri: "mcp://browser/snapshot",
+      mcpModalities: {
+        input: ["text"],
+        output: ["text"],
+        source: "preset",
+      },
+    };
+    const names = (images: boolean, experimental = {}) =>
+      select(
+        "agent",
+        true,
+        images,
+        [imageMcpTool, textMcpTool],
+        {},
+        true,
+        experimental,
+      ).map((tool) => tool.function.name);
+    expect(names(false)).not.toContain("browser_shot");
+    expect(names(false)).toContain("browser_snapshot");
+    expect(names(true)).toContain("browser_shot");
+    expect(
+      names(false, { modelRoles: { imageDescription: "Vision model" } }),
+    ).toContain("browser_shot");
+  });
+
+  it("missing modelsByRole.chat and missing modalities live-resolve without crashing", () => {
+    const bareShot = {
+      type: "function" as const,
+      function: { name: "browser_take_screenshot" },
+      displayTitle: "Browser take_screenshot",
+      readonly: true,
+      uri: "mcp://browser/take_screenshot",
+      group: "Browser",
+      originalFunctionName: "take_screenshot",
+    };
+    const bareSnap = {
+      ...bareShot,
+      function: { name: "browser_take_snapshot" },
+      displayTitle: "Browser take_snapshot",
+      uri: "mcp://browser/take_snapshot",
+      originalFunctionName: "take_snapshot",
+    };
+    const statuses = [
+      {
+        id: "browser",
+        name: "Browser",
+        status: "connected",
+        command: "npx",
+        args: ["-y", "chrome-devtools-mcp@1.17.0"],
+        tools: [
+          { name: "take_screenshot", inputSchema: { type: "object" } },
+          { name: "take_snapshot", inputSchema: { type: "object" } },
+        ],
+      },
+    ];
+    const names = (experimental = {}, overrides: any = {}) =>
+      select(
+        "agent",
+        true,
+        false,
+        [bareShot, bareSnap],
+        {},
+        true,
+        experimental,
+        { mcpServerStatuses: statuses, ...overrides },
+      ).map((tool) => tool.function.name);
+    expect(names()).not.toContain("browser_take_screenshot");
+    expect(names()).toContain("browser_take_snapshot");
+    // Describer addition shows it, removal hides it again.
+    expect(
+      names({ modelRoles: { imageDescription: "Vision model" } }),
+    ).toContain("browser_take_screenshot");
+    expect(
+      names({ modelRoles: { imageDescription: "Local model" } }),
+    ).not.toContain("browser_take_screenshot");
+    // Missing modelsByRole.chat: no crash, fail closed.
+    expect(() => names({}, { modelsByRole: undefined })).not.toThrow();
+    expect(names({}, { modelsByRole: undefined })).not.toContain(
+      "browser_take_screenshot",
+    );
+    expect(names({}, { modelsByRole: {} })).toContain("browser_take_snapshot");
+  });
+
+  it("offers image tools to a text-only model only when an image description model can see images", () => {
+    const names = (imageDescription?: string) =>
+      select("agent", true, false, [], {}, true, {
+        modelRoles: { imageDescription },
+      }).map((tool) => tool.function.name);
+    expect(names()).not.toContain(BuiltInToolNames.ReadImage);
+    expect(names("Local model")).not.toContain(BuiltInToolNames.ReadImage);
+    expect(names("Vision model")).toContain(BuiltInToolNames.ReadImage);
+    expect(names("Vision model")).toContain(BuiltInToolNames.TakeScreenshot);
+    expect(names()).not.toContain(BuiltInToolNames.TakeScreenshot);
+  });
+});
+
+describe("Screen and Shell policies", () => {
+  const disabled = {
+    [BuiltInToolNames.TakeScreenshot]: "disabled",
+    [BuiltInToolNames.RunTerminalCommand]: "disabled",
+  };
+  const names = (mode: string, toolSettings = {}) =>
+    select(mode, true, true, [], toolSettings).map(
+      (tool) => tool.function.name,
+    );
+
+  it("offers Screen in every mode and Shell only in Agent by default", () => {
+    expect(names("agent")).toContain(BuiltInToolNames.TakeScreenshot);
+    expect(names("agent")).toContain(BuiltInToolNames.RunTerminalCommand);
+    // Plan is read-only: no shell, no write tools, create_plan only.
+    for (const mode of ["plan", "chat"]) {
+      expect(names(mode)).toContain(BuiltInToolNames.TakeScreenshot);
+      expect(names(mode)).not.toContain(BuiltInToolNames.RunTerminalCommand);
+    }
+    expect(names("plan")).toContain(BuiltInToolNames.CreatePlan);
+    expect(names("plan")).not.toContain(BuiltInToolNames.MultiEdit);
+  });
+
+  it("still drops Screen for a model that cannot see images", () => {
+    const withoutImages = select("agent", true, false, [], {}).map(
+      (tool) => tool.function.name,
+    );
+    expect(withoutImages).not.toContain(BuiltInToolNames.TakeScreenshot);
+  });
+
+  it("honors a stored Off policy for Screen and Shell", () => {
+    for (const mode of ["agent", "plan", "chat"]) {
+      expect(names(mode, disabled)).not.toContain(
+        BuiltInToolNames.TakeScreenshot,
+      );
+      expect(names(mode, disabled)).not.toContain(
+        BuiltInToolNames.RunTerminalCommand,
+      );
+    }
+  });
+});

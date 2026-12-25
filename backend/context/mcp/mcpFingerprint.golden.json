@@ -1,0 +1,159 @@
+[
+  {
+    "canonical": "mcp-fp-v1\n{\"args\":[\"echo.mjs\",\"--port\",\"3000\"],\"command\":\"node\",\"cwd\":\"/ws/tools\",\"envKeys\":[\"DEBUG\",\"TOKEN\"],\"transport\":\"stdio\",\"url\":null}",
+    "fingerprint": "mcp-fp-v1:804e4c3383394911c3be19f76f46dda267b7f2865c85808397ec0e48758dfb85",
+    "name": "stdio-basic",
+    "server": {
+      "args": ["echo.mjs", "--port", "3000"],
+      "command": "node",
+      "comment": "a comment",
+      "cwd": "/ws/tools",
+      "env": {
+        "DEBUG": "1",
+        "TOKEN": "secret-value-1"
+      },
+      "id": "echo",
+      "name": "echo",
+      "sourceFile": "file:///ws/.mcp.json",
+      "timeout": 30,
+      "type": "stdio"
+    }
+  },
+  {
+    "canonical": "mcp-fp-v1\n{\"args\":[],\"command\":\"npx\",\"cwd\":null,\"envKeys\":[],\"transport\":\"stdio\",\"url\":null}",
+    "fingerprint": "mcp-fp-v1:37957db51e00dced31787fa153e6d112416ce1ea60b8c0d1929ad45becdca093",
+    "name": "stdio-minimal",
+    "server": {
+      "command": "npx",
+      "id": "min",
+      "name": "min"
+    }
+  },
+  {
+    "canonical": "mcp-fp-v1\n{\"args\":[\"serve\",\"héllo-✓\"],\"command\":\"C:/tools/node.exe\",\"cwd\":\"C:/ws/tools\",\"envKeys\":[],\"transport\":\"stdio\",\"url\":null}",
+    "fingerprint": "mcp-fp-v1:c81de72a9c4418800405ce7d0131c1e1d40e94648bd8ef8808d2516c14f6e88e",
+    "name": "stdio-windows-cwd-unicode",
+    "server": {
+      "args": ["serve", "héllo-✓"],
+      "command": "C:\\tools\\node.exe",
+      "cwd": "C:\\ws\\tools\\",
+      "env": {},
+      "id": "win",
+      "name": "win"
+    }
+  },
+  {
+    "canonical": "mcp-fp-v1\n{\"args\":[],\"command\":null,\"cwd\":null,\"envKeys\":[],\"transport\":\"streamable-http\",\"url\":\"https://example.com/Mcp?mode=Fast\"}",
+    "fingerprint": "mcp-fp-v1:aa52301ff57a9fd54ab407323a030e9ed5b1ec33f5f58ba26b68a3bfa9b39fb6",
+    "name": "http-default-port",
+    "server": {
+      "apiKey": "secret-api-key",
+      "id": "web",
+      "name": "web",
+      "requestOptions": {
+        "headers": {
+          "Authorization": "Bearer secret"
+        }
+      },
+      "type": "streamable-http",
+      "url": "HTTPS://Example.COM:443/Mcp?mode=Fast#frag"
+    }
+  },
+  {
+    "canonical": "mcp-fp-v1\n{\"args\":[],\"command\":null,\"cwd\":null,\"envKeys\":[],\"transport\":\"sse\",\"url\":\"http://localhost:8080/sse\"}",
+    "fingerprint": "mcp-fp-v1:039a57a18d77c0a11968d42d4c7d8d12b20b587d000ecbcda72343e1e2646fc2",
+    "name": "sse-nondefault-port",
+    "server": {
+      "id": "sse",
+      "name": "sse",
+      "type": "sse",
+      "url": "http://localhost:8080/sse"
+    }
+  },
+  {
+    "canonical": "mcp-fp-v1\n{\"args\":[],\"command\":null,\"cwd\":null,\"envKeys\":[],\"transport\":\"websocket\",\"url\":\"wss://example.com/socket\"}",
+    "fingerprint": "mcp-fp-v1:8b63a9d9648685fc811cbcc8db17f6c2b9aa739a300acfecf3eeda818864fe71",
+    "name": "websocket",
+    "server": {
+      "id": "ws",
+      "name": "ws",
+      "type": "websocket",
+      "url": "wss://example.com:443/socket"
+    }
+  },
+  {
+    "canonical": "mcp-fp-v1\n{\"args\":[],\"command\":null,\"cwd\":null,\"envKeys\":[],\"transport\":\"streamable-http\",\"url\":\"https://present:present@example.com/mcp\"}",
+    "fingerprint": "mcp-fp-v1:3d72f116c1ef3581a4b3b8e6f66f699db66d1a4de8e692d8b046798ca01b8345",
+    "name": "http-userinfo-redacted",
+    "server": {
+      "id": "u",
+      "name": "u",
+      "url": "https://alice:hunter2@example.com/mcp"
+    }
+  },
+  {
+    "canonical": "mcp-fp-v2\n{\"apiKey\":null,\"args\":[\"echo.mjs\",\"--port\",\"3000\"],\"command\":\"node\",\"cwd\":\"/ws/tools\",\"envKeys\":[\"DEBUG\",\"TOKEN\"],\"headers\":[],\"transport\":\"stdio\",\"url\":null}",
+    "fingerprint": "mcp-fp-v2:b2048ab7ddd2590b833891ae27c10bd11705b7c751eb3671d65dc57168350c41",
+    "name": "stdio-basic-v2",
+    "server": {
+      "args": ["echo.mjs", "--port", "3000"],
+      "command": "node",
+      "cwd": "/ws/tools",
+      "env": {
+        "DEBUG": "1",
+        "TOKEN": "secret-value-1"
+      },
+      "id": "echo",
+      "name": "echo",
+      "sourceFile": "file:///ws/.mcp.json",
+      "type": "stdio"
+    }
+  },
+  {
+    "canonical": "mcp-fp-v2\n{\"apiKey\":\"secret-ref:API_KEY\",\"args\":[],\"command\":null,\"cwd\":null,\"envKeys\":[],\"headers\":[\"authorization=Bearer secret-ref:TOKEN\",\"x-api-key=present\",\"x-team=core\"],\"transport\":\"streamable-http\",\"url\":\"https://example.com/Mcp?mode=Fast\"}",
+    "fingerprint": "mcp-fp-v2:a3806c10b431389c73d20dd3460ab15aaf713e6a0d9fb2ffb1725a1de86e26e8",
+    "name": "http-headers-apikey-ref",
+    "server": {
+      "apiKey": "${{ secrets.API_KEY }}",
+      "id": "web",
+      "name": "web",
+      "requestOptions": {
+        "headers": {
+          "Authorization": "Bearer ${{ secrets.TOKEN }}",
+          "X-Api-Key": "plaintext-key",
+          "X-Team": "core"
+        }
+      },
+      "type": "streamable-http",
+      "url": "HTTPS://Example.COM:443/Mcp?mode=Fast#frag"
+    }
+  },
+  {
+    "canonical": "mcp-fp-v2\n{\"apiKey\":\"present\",\"args\":[],\"command\":null,\"cwd\":null,\"envKeys\":[],\"headers\":[\"authorization=Bearer present\"],\"transport\":\"streamable-http\",\"url\":\"https://example.com/mcp\"}",
+    "fingerprint": "mcp-fp-v2:381d3c390868ac3350ff95bc1938e10a8d850c2c1ead53b31848f7b0903a4cf4",
+    "name": "http-plaintext-auth",
+    "server": {
+      "apiKey": "secret-api-key",
+      "id": "web",
+      "name": "web",
+      "requestOptions": {
+        "headers": {
+          "Authorization": "Bearer hunter2"
+        }
+      },
+      "type": "streamable-http",
+      "url": "https://example.com/mcp"
+    }
+  },
+  {
+    "canonical": "mcp-fp-v2\n{\"apiKey\":null,\"args\":[],\"command\":null,\"cwd\":null,\"envKeys\":[],\"headers\":[],\"transport\":\"sse\",\"url\":\"http://localhost:8080/sse\"}",
+    "fingerprint": "mcp-fp-v2:b939c163740608dd36c8a64f0abb21f366b26bff889231f127294678ed6d1f0d",
+    "name": "sse-no-auth-v2",
+    "server": {
+      "id": "sse",
+      "name": "sse",
+      "type": "sse",
+      "url": "http://localhost:8080/sse"
+    }
+  }
+]

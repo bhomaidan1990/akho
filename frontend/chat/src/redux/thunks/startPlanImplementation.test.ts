@@ -1,0 +1,886 @@
+import {
+  ChatHistoryItem,
+  ModelDescription,
+  PlanDocument,
+  Session,
+  Tool,
+} from "@continuedev/shared";
+import { modelSelectionKey } from "@continuedev/shared/llm/modelSelection";
+import { fetchUrlContentTool } from "@continuedev/shared/tools/definitions/fetchUrlContent";
+import { loadToolsTool } from "@continuedev/shared/tools/definitions/loadTools";
+import { readSkillTool } from "@continuedev/shared/tools/definitions/readSkill";
+import { searchSkillsTool } from "@continuedev/shared/tools/definitions/searchSkills";
+import { describe, expect, it, vi } from "vitest";
+import { MockIdeMessenger } from "../../context/MockIdeMessenger";
+import { createMockStore, getEmptyRootState } from "../../util/test/mockStore";
+import { updateConfig } from "../slices/configSlice";
+import {
+  newSession,
+  setPlan,
+  updateHistoryItemAtIndex,
+} from "../slices/sessionSlice";
+import { loadSession } from "./session";
+import {
+  approveChangedPlan,
+  findPlanRequest,
+  formatTaskForImplementation,
+  formatValidationForImplementation,
+  measurePlanTaskContext,
+  startPlanImplementation,
+} from "./startPlanImplementation";
+
+const REQUEST = "Rename the port setting,\nbut keep the old name working.";
+const plan: PlanDocument = {
+  id: "plan-1",
+  title: "Rename port",
+  objective: "Rename port to listenPort",
+  summary: "Read both names.",
+  tasks: [
+    {
+      id: "task-1",
+      title: "Update the reader",
+      description: "Accept both names",
+      files: ["src/settings.ts"],
+      status: "pending",
+    },
+  ],
+  risks: [],
+  testStrategy: [],
+  status: "draft",
+  createdAt: 1,
+  updatedAt: 1,
+};
+
+function user(content: string, mode?: "plan"): ChatHistoryItem {
+  return {
+    message: { role: "user", content },
+    contextItems: [],
+    editorState: {
+      type: "doc",
+      content: [
+        { type: "paragraph", content: [{ type: "text", text: content }] },
+      ],
+    },
+    mode,
+  };
+}
+
+function assistant(content: string): ChatHistoryItem {
+  return {
+    message: { role: "assistant", content },
+    contextItems: [],
+  };
+}
+
+function setup(
+  implementationModel?: string,
+  completeTasks = true,
+  workspaceDirectory = "/workspace",
+  sessionId = "planning",
+) {
+  const state = getEmptyRootState();
+  state.config.config.selectedModelByRole.chat = {
+    title: "Model",
+    model: "model",
+    provider: "ollama",
+    underlyingProviderName: "ollama",
+  };
+  const cloud: ModelDescription = {
+    title: "Cloud",
+    model: "cloud",
+    provider: "gemini",
+    underlyingProviderName: "gemini",
+  };
+  state.config.config.modelsByRole.chat = [
+    state.config.config.selectedModelByRole.chat,
+    cloud,
+  ];
+  state.config.config.ui = { implementationModel };
+  state.profiles.profiles = [
+    {
+      id: "local",
+      fullSlug: { ownerSlug: "", packageSlug: "", versionSlug: "" },
+      title: "Local",
+      iconUrl: "",
+      errors: undefined,
+      uri: "",
+    },
+  ];
+  state.profiles.selectedProfileId = "local";
+  state.session = {
+    ...state.session,
+    id: sessionId,
+    title: "Planning",
+    mode: "plan",
+    plan,
+    history: [
+      user(REQUEST, "plan"),
+      assistant("PLANNING NOTES"),
+      user("LATER ANSWER", "plan"),
+      assistant("PLAN SAVED"),
+    ] as typeof state.session.history,
+  };
+  const messenger = new MockIdeMessenger();
+  const files = new Map<string, string>();
+  messenger.responseHandlers["fileExists"] = async ({ filepath }) =>
+    files.has(filepath);
+  messenger.responseHandlers["readFile"] = async ({ filepath }) =>
+    files.get(filepath) ?? "";
+  messenger.responseHandlers["writeFile"] = async ({ path, contents }) => {
+    files.set(path, contents);
+  };
+  const saved = new Map<string, Session>();
+  messenger.responseHandlers["history/save"] = async (session) => {
+    saved.set(session.sessionId, structuredClone(session));
+  };
+  messenger.responseHandlers["history/load"] = async ({ id }) => saved.get(id)!;
+  state.session.workspaceDirectory = workspaceDirectory;
+  const store = createMockStore(state, messenger);
+  if (completeTasks) {
+    // Simulate the Act model finishing its scoped task via update_plan.
+    messenger.llmStreamChat = async function* () {
+      const session = (store.getState() as typeof state).session;
+      if (
+        session.plan &&
+        !session.plan.currentTaskId &&
+        session.plan.tasks.every((task) => task.status === "completed")
+      ) {
+        store.dispatch(setPlan({ ...session.plan, status: "completed" }));
+      }
+      if (session.plan?.currentTaskId) {
+        store.dispatch(
+          setPlan({
+            ...session.plan,
+            tasks: session.plan.tasks.map((task) =>
+              task.id === session.plan!.currentTaskId
+                ? { ...task, status: "completed" as const }
+                : task,
+            ),
+          }),
+        );
+      }
+      yield [{ role: "assistant", content: "task done" }] as any;
+      return undefined;
+    };
+  }
+  const request = vi.spyOn(messenger, "request");
+  const start = () => store.dispatch(startPlanImplementation()).unwrap();
+  const session = () => (store.getState() as typeof state).session;
+  const chatModel = () =>
+    (store.getState() as typeof state).config.config.selectedModelByRole.chat;
+  return {
+    chatModel,
+    files,
+    cloud,
+    config: state.config.config,
+    messenger,
+    request,
+    saved,
+    session,
+    start,
+    store,
+  };
+}
+
+describe("startPlanImplementation", () => {
+  it("sends a task packet with the original request but without planning messages", async () => {
+    const { request, session, start } = setup();
+    await start();
+
+    const compile = request.mock.calls.find(
+      ([type]) => type === "llm/compileChat",
+    )![1] as { messages: { role: string; content: unknown }[] };
+    const sent = JSON.stringify(
+      compile.messages.filter((message) => message.role !== "system"),
+    );
+    expect(sent).toContain(JSON.stringify(REQUEST).slice(1, -1));
+    expect(sent).toContain("Original user request");
+    expect(sent).toContain("historical context");
+    expect(sent).toContain("planning-only instructions");
+    expect(sent).toContain("Do not call create_plan");
+    expect(sent).toContain("Task: Update the reader");
+    expect(sent).toContain("Fresh context for plan task 1 of 1 only");
+    expect(sent).toContain("src/settings.ts");
+    expect(sent).not.toContain("PLANNING NOTES");
+    expect(sent).not.toContain("LATER ANSWER");
+    expect(sent).not.toContain("PLAN SAVED");
+    expect(
+      request.mock.calls.some(([type]) => type === "context/getContextItems"),
+    ).toBe(false);
+    expect(session().mode).toBe("agent");
+    expect(session().title).toBe("Planning");
+    expect(session().history[0]).toMatchObject({ displayOnly: true });
+    expect(session().history.some((item) => item.hiddenFromDisplay)).toBe(true);
+  });
+
+  it("implements with the chosen model and returns to the planning model", async () => {
+    const { chatModel, cloud, saved, session, start, store } = setup("Cloud");
+    await start();
+
+    expect(session().runModelKey).toBe(modelSelectionKey(cloud));
+    expect(chatModel()?.title).toBe("Cloud");
+    expect(saved.get("planning")!.chatModelTitle).toBe("Model");
+
+    await store.dispatch(
+      loadSession({ sessionId: "planning", saveCurrentSession: true }) as any,
+    );
+    expect(chatModel()?.title).toBe("Model");
+  });
+
+  it("selects plan tools without repeating tools and skills in the task packet", async () => {
+    const { config, request, start, store } = setup();
+    store.dispatch(
+      updateConfig({
+        ...config,
+        selectedModelByRole: {
+          ...config.selectedModelByRole,
+          chat: {
+            ...config.selectedModelByRole.chat!,
+            capabilities: { tools: true },
+          },
+        },
+        tools: [
+          fetchUrlContentTool,
+          readSkillTool(),
+          searchSkillsTool,
+          loadToolsTool,
+        ],
+      }),
+    );
+    store.dispatch(
+      setPlan({ ...plan, tools: ["fetch_url_content"], skills: ["review"] }),
+    );
+    await start();
+
+    const compile = request.mock.calls.find(
+      ([type]) => type === "llm/compileChat",
+    )![1] as { messages: unknown; options: { tools: Tool[] } };
+    const sent = JSON.stringify(compile.messages);
+    expect(sent).not.toContain("Skills: review");
+    expect(sent).not.toContain("Tools the plan expects to use");
+    expect(compile.options.tools.map((tool) => tool.function.name)).toEqual([
+      "fetch_url_content",
+      "read_skill",
+      "load_tools",
+    ]);
+  });
+
+  it.each([undefined, "Removed model"])(
+    "keeps the planning model when the choice is %s",
+    async (choice) => {
+      const { chatModel, session, start } = setup(choice);
+      await start();
+      expect(chatModel()?.title).toBe("Model");
+      expect(session().runModelKey).toBe(modelSelectionKey(chatModel()!));
+    },
+  );
+
+  it("links both chats and keeps the link after the planning chat is restored", async () => {
+    const { saved, session, start, store } = setup();
+    await start();
+
+    const implementationId = session().id;
+    expect(implementationId).not.toBe("planning");
+    expect(session().plan).toMatchObject({
+      status: "completed",
+      planningSessionId: "planning",
+      checkBaseline: "a".repeat(40),
+    });
+    expect(saved.get("planning")!.history).toHaveLength(4);
+
+    await store.dispatch(
+      loadSession({ sessionId: "planning", saveCurrentSession: true }) as any,
+    );
+    expect(session().id).toBe("planning");
+    expect(session().mode).toBe("plan");
+    expect(session().plan?.implementationSessionId).not.toBe(implementationId);
+    expect(saved.get(implementationId)!.plan?.planningSessionId).toBe(
+      "planning",
+    );
+  });
+
+  it("runs each task in its own fresh session in sequence and rewrites PLAN.md checkboxes", async () => {
+    const { files, saved, session, start, store } = setup();
+    store.dispatch(
+      setPlan({
+        ...plan,
+        tasks: [
+          plan.tasks[0],
+          {
+            id: "task-2",
+            title: "Update docs",
+            description: "Document listenPort",
+            files: ["README.md"],
+            status: "pending",
+          },
+        ],
+      }),
+    );
+    await start();
+    const taskSessions = [...saved.values()].filter(
+      (entry) => entry.plan?.planningSessionId === "planning",
+    );
+    expect(taskSessions).toHaveLength(3); // 2 tasks plus validation
+    expect(new Set(taskSessions.map((entry) => entry.sessionId)).size).toBe(3);
+    expect(session().plan?.status).toBe("completed");
+    const markdown = [...files.values()].at(-1)!;
+    expect(markdown).toContain("- [x] Update the reader");
+    expect(markdown).toContain("- [x] Update docs");
+  });
+
+  it("stops the sequence when a task is not completed", async () => {
+    const { saved, session, start, store } = setup(undefined, false);
+    store.dispatch(
+      setPlan({
+        ...plan,
+        tasks: [
+          plan.tasks[0],
+          {
+            id: "task-2",
+            title: "Update docs",
+            description: "Document listenPort",
+            files: [],
+            status: "pending",
+          },
+        ],
+      }),
+    );
+    await start();
+    const taskSessions = [...saved.values()].filter(
+      (entry) => entry.plan?.planningSessionId === "planning",
+    );
+    expect(taskSessions).toHaveLength(1);
+    expect(session().plan?.tasks[1].status).toBe("pending");
+    expect(session().userNotice?.title).toContain("Plan stopped at task 1");
+    expect(session().userNotice?.details).toContain("Cause:");
+  });
+
+  it("waits through a tool approval pause instead of stopping the task", async () => {
+    const { messenger, session, start, store } = setup(undefined, false);
+    let calls = 0;
+    messenger.llmStreamChat = async function* () {
+      calls++;
+      const current = session();
+      if (!current.plan?.currentTaskId) {
+        if (current.plan) {
+          store.dispatch(setPlan({ ...current.plan, status: "completed" }));
+        }
+        yield [{ role: "assistant", content: "validated" }] as any;
+        return undefined;
+      }
+      yield [{ role: "assistant", content: "working" }] as any;
+      // Stream dispatch returns with the tool call still generated,
+      // waiting for approval, exactly like the real approval pause.
+      // Attach to the hidden packet item so stream processing does not
+      // rewrite the pending state before the runner observes it.
+      const index = session().history.length - 2;
+      const toolCallState = {
+        toolCallId: "call-ls",
+        toolCall: {
+          id: "call-ls",
+          type: "function" as const,
+          function: { name: "ls", arguments: "{}" },
+        },
+        status: "generated" as const,
+        parsedArgs: {},
+      };
+      store.dispatch(
+        updateHistoryItemAtIndex({
+          index,
+          updates: { toolCallStates: [toolCallState] },
+        }),
+      );
+      setTimeout(() => {
+        const latest = session();
+        store.dispatch(
+          updateHistoryItemAtIndex({
+            index,
+            updates: {
+              toolCallStates: [{ ...toolCallState, status: "done" as const }],
+            },
+          }),
+        );
+        if (latest.plan) {
+          store.dispatch(
+            setPlan({
+              ...latest.plan,
+              tasks: latest.plan.tasks.map((task) => ({
+                ...task,
+                status: "completed" as const,
+              })),
+            }),
+          );
+        }
+      }, 600);
+      return undefined;
+    };
+    await start();
+    expect(session().plan?.status).toBe("completed");
+    expect(session().userNotice?.title).toContain("Plan completed");
+    // Task turn plus validation only: no bounded continuation was needed.
+    expect(calls).toBe(2);
+  });
+
+  it("parses user edits from PLAN.md before starting Act", async () => {
+    const { files, session, start } = setup();
+    files.set(
+      "/workspace/.continue/plans/plan-1/PLAN.md",
+      [
+        "# Edited title",
+        "",
+        "## Objective",
+        "",
+        "Edited objective",
+        "",
+        "## Summary",
+        "",
+        "Edited summary",
+        "",
+        "## Tasks",
+        "",
+        '- [ ] Edited task <!-- continue-task: {"id":"task-1","status":"pending"} -->',
+        "  Edited description",
+        "",
+      ].join("\n"),
+    );
+    await start();
+    expect(session().plan?.title).toBe("Edited title");
+    expect(session().plan?.tasks[0].title).toBe("Edited task");
+    expect(session().plan?.status).toBe("completed");
+  });
+
+  it("refuses to start Act from a malformed PLAN.md", async () => {
+    const { files, session, start } = setup();
+    files.set("/workspace/.continue/plans/plan-1/PLAN.md", "not a plan");
+    await expect(start()).rejects.toThrow(/PLAN\.md/);
+    expect(session().id).toBe("planning");
+    expect(session().mode).toBe("plan");
+  });
+
+  it("does not overwrite another tab switched to during a task", async () => {
+    const { messenger, saved, session, start, store } = setup(undefined, false);
+    messenger.llmStreamChat = async function* () {
+      const { newSession } = await import("../slices/sessionSlice");
+      store.dispatch(
+        newSession({
+          sessionId: "other-tab",
+          title: "Other",
+          workspaceDirectory: "/workspace",
+          history: [],
+          mode: "agent",
+        } as any),
+      );
+      yield [{ role: "assistant", content: "done" }] as any;
+      return undefined;
+    };
+    await start();
+    expect(session().id).toBe("other-tab");
+    expect(session().plan).toBeUndefined();
+    expect(saved.has("other-tab")).toBe(false);
+  });
+
+  it("stops when PLAN.md persistence fails after a task", async () => {
+    const { files, messenger, session, start, store } = setup();
+    store.dispatch(
+      setPlan({
+        ...plan,
+        tasks: [
+          plan.tasks[0],
+          {
+            id: "task-2",
+            title: "Docs",
+            description: "Docs",
+            files: [],
+            status: "pending",
+          },
+        ],
+      }),
+    );
+    let writes = 0;
+    messenger.responseHandlers["writeFile"] = async ({ path, contents }) => {
+      writes++;
+      if (writes >= 3) throw new Error("disk full");
+      files.set(path, contents);
+    };
+    await start();
+    expect(session().plan?.tasks[0].status).toBe("in_progress");
+    expect(session().plan?.tasks[1].status).toBe("pending");
+    expect(session().userNotice?.message).toContain("could not be saved");
+  });
+
+  it("aborts on PLAN.md read errors instead of stale fallback", async () => {
+    const { messenger, session, start } = setup();
+    messenger.responseHandlers["fileExists"] = async () => {
+      throw new Error("permission denied");
+    };
+    await expect(start()).rejects.toThrow(/permission denied|PLAN/);
+    expect(session().id).toBe("planning");
+  });
+
+  it("resumes skipping completed tasks", async () => {
+    const { session, start, store } = setup();
+    store.dispatch(
+      setPlan({
+        ...plan,
+        status: "in_progress",
+        planningSessionId: "planning",
+        tasks: [
+          { ...plan.tasks[0], status: "completed", result: "reader done" },
+          {
+            id: "task-2",
+            title: "Docs",
+            description: "Docs",
+            files: [],
+            status: "pending",
+          },
+        ],
+      }),
+    );
+    await start();
+    expect(session().plan?.status).toBe("completed");
+    expect(session().title).toBe("Planning");
+  });
+
+  it("rejects concurrent execution of the same plan", async () => {
+    const { start } = setup();
+    const first = start();
+    await expect(start()).rejects.toThrow();
+    await first;
+  });
+
+  it("stays in the planning chat with a draft plan when saving fails", async () => {
+    const { messenger, request, session, start } = setup();
+    messenger.responseHandlers["history/save"] = async () => {
+      throw new Error("disk full");
+    };
+    await expect(start()).rejects.toThrow("disk full");
+    expect(session().id).toBe("planning");
+    expect(session().plan).toEqual(plan);
+    expect(
+      request.mock.calls.some(([type]) => type === "llm/compileChat"),
+    ).toBe(false);
+  });
+});
+
+describe("PR 467 review bug regressions", () => {
+  it("does not start a validation session when every task is already completed", async () => {
+    const { request, saved, session, start, store } = setup();
+    store.dispatch(
+      setPlan({
+        ...plan,
+        status: "in_progress",
+        tasks: [{ ...plan.tasks[0], status: "completed", result: "done" }],
+      }),
+    );
+    await start();
+    expect(
+      request.mock.calls.some(([type]) => type === "llm/compileChat"),
+    ).toBe(false);
+    expect(session().id).toBe("planning");
+    expect(session().title).toBe("Planning");
+    expect(session().plan?.status).toBe("completed");
+    expect(session().userNotice?.message).toContain("already completed");
+    expect(session().userNotice?.message).toContain(
+      "no task or validation session",
+    );
+    expect(saved.has("planning")).toBe(true);
+  });
+
+  it("allows the same plan id in independent workspaces to run concurrently", async () => {
+    const first = setup(undefined, true, "/workspace-a");
+    const second = setup(undefined, true, "/workspace-b");
+    const firstRun = first.start();
+    const secondRun = second.start();
+    await Promise.all([firstRun, secondRun]);
+    expect(first.session().plan?.status).toBe("completed");
+    expect(second.session().plan?.status).toBe("completed");
+  });
+
+  it("blocks a duplicate run of the same plan in the same workspace from another session", async () => {
+    const first = setup(undefined, true, "/workspace", "planning");
+    const second = setup(undefined, true, "/workspace", "planning-2");
+    const firstRun = first.start();
+    await expect(second.start()).rejects.toThrow();
+    await firstRun;
+    expect(first.session().plan?.status).toBe("completed");
+  });
+
+  it("releases the concurrency guard after an error so a retry can run", async () => {
+    const { files, session, start } = setup();
+    files.set("/workspace/.continue/plans/plan-1/PLAN.md", "not a plan");
+    await expect(start()).rejects.toThrow(/PLAN\.md/);
+    files.delete("/workspace/.continue/plans/plan-1/PLAN.md");
+    await start();
+    expect(session().plan?.status).toBe("completed");
+  });
+
+  it("warns visibly and keeps task identity when PLAN.md metadata was stripped", async () => {
+    const { files, session, start } = setup();
+    files.set(
+      "/workspace/.continue/plans/plan-1/PLAN.md",
+      [
+        "# Rename port",
+        "",
+        "## Objective",
+        "",
+        "Rename port to listenPort",
+        "",
+        "## Summary",
+        "",
+        "Read both names.",
+        "",
+        "## Tasks",
+        "",
+        "- [ ] Update the reader",
+        "  Accept both names",
+        "  Continue files: src/settings.ts",
+        "",
+      ].join("\n"),
+    );
+    await start();
+    expect(session().plan?.tasks[0].id).toBe("task-1");
+    expect(session().plan?.status).toBe("completed");
+    const notice = `${session().userNotice?.message ?? ""} ${session().userNotice?.details ?? ""}`;
+    expect(notice).toMatch(/metadata/i);
+  });
+});
+
+describe("findPlanRequest", () => {
+  it("starts at the latest Plan mode stretch and falls back to the first message", () => {
+    const request = user("plan this", "plan");
+    expect(
+      findPlanRequest([
+        user("other topic"),
+        assistant("a"),
+        request,
+        assistant("question"),
+        user("answer", "plan"),
+      ]),
+    ).toBe(request);
+    const first = user("old chat");
+    expect(findPlanRequest([first, user("more")])).toBe(first);
+    expect(findPlanRequest([])).toBeUndefined();
+  });
+});
+
+describe("Plan to Act review regressions", () => {
+  const richPlan: PlanDocument = {
+    ...plan,
+    summary: "Keep old name working. Constraint: no config migration.",
+    originalRequest:
+      "Original constraint only in the prompt: never migrate config files.",
+    risks: ["Old configs break"],
+    decisions: ["Reader accepts both names, writer emits listenPort"],
+    testStrategy: ["Run settings integration tests"],
+    tools: ["fetch_url_content"],
+    skills: ["review"],
+    tasks: [
+      {
+        id: "task-1",
+        title: "Update the reader",
+        description: "Accept both names",
+        files: ["src/settings.ts"],
+        status: "completed",
+        result: "reader accepts both names",
+        acceptanceCriteria: ["old port still loads"],
+        check: { command: "npm test -- settings", exitCode: 0 },
+      },
+      {
+        id: "task-2",
+        title: "Unrelated docs",
+        description: "Docs",
+        files: ["README.md"],
+        status: "completed",
+        result: "docs-only secret result",
+      },
+      {
+        id: "task-3",
+        title: "Update writer",
+        description: "Emit listenPort",
+        files: ["src/writer.ts"],
+        status: "pending",
+        dependencies: ["task-1"],
+        acceptanceCriteria: ["writer emits listenPort only"],
+      },
+    ],
+  };
+
+  it("packet contains only dependency results and decisions, no transcript or irrelevant plan fields", () => {
+    const packet = formatTaskForImplementation(richPlan, richPlan.tasks[2], 2);
+    expect(packet).toContain("reader accepts both names");
+    expect(packet).toContain(
+      "Original constraint only in the prompt: never migrate config files.",
+    );
+    expect(packet).not.toContain("docs-only secret result");
+    expect(packet).toContain("Architectural decisions:");
+    expect(packet).toContain("writer emits listenPort");
+    expect(packet).toContain("Acceptance criteria:");
+    expect(packet).not.toContain("Old configs break");
+    expect(packet).not.toContain("Run settings integration tests");
+    expect(packet).not.toContain("fetch_url_content");
+    expect(packet).not.toContain("Skills: review");
+    expect(packet).not.toContain("PLANNING NOTES");
+  });
+
+  it("measures packet budget with session, dependency count and source breakdown", () => {
+    const packet = formatTaskForImplementation(richPlan, richPlan.tasks[2], 2);
+    const budget = measurePlanTaskContext(
+      richPlan,
+      richPlan.tasks[2],
+      2,
+      "fresh-session-3",
+      packet,
+    );
+    expect(budget.sessionId).toBe("fresh-session-3");
+    expect(budget.packetChars).toBe(packet.length);
+    expect(budget.estimatedTokens).toBe(Math.ceil(packet.length / 4));
+    expect(budget.dependencyResults).toBe(1);
+    expect(budget.sources.originalRequest).toBeGreaterThan(0);
+    expect(budget.sources.dependencies).toBeGreaterThan(0);
+    expect(budget.sources.task).toBeGreaterThan(0);
+    expect(
+      Object.values(budget.sources).reduce((a, b) => a + b, 0),
+    ).toBeLessThanOrEqual(packet.length);
+  });
+
+  it("validation packet carries original plan, acceptance, decisions, files, checks and diff instruction", () => {
+    const packet = formatValidationForImplementation({
+      ...richPlan,
+      tasks: richPlan.tasks.map((task) => ({ ...task, status: "completed" })),
+    });
+    for (const text of [
+      "Rename port to listenPort",
+      "never migrate config files",
+      "no config migration",
+      "Old configs break",
+      "Reader accepts both names",
+      "old port still loads",
+      "writer emits listenPort only",
+      "reader accepts both names",
+      "src/settings.ts",
+      "npm test -- settings",
+      "git status",
+      "git diff",
+      "aggregate",
+    ]) {
+      expect(packet).toContain(text);
+    }
+    expect(packet).not.toContain("PLANNING NOTES");
+  });
+
+  it.each(["read", "write", "snapshot"] as const)(
+    "tab switch during PLAN.md %s never mutates or saves the other tab",
+    async (phase) => {
+      const { files, messenger, request, saved, session, start, store } =
+        setup();
+      files.set(
+        "/workspace/.continue/plans/plan-1/PLAN.md",
+        '# T\n\n## Objective\n\nx\n\n## Summary\n\ny\n\n## Tasks\n\n- [ ] Edited task <!-- continue-task: {"id":"task-1","status":"pending"} -->\n  Edited description\n',
+      );
+      const switchTab = () =>
+        store.dispatch(
+          newSession({
+            sessionId: "other-tab",
+            title: "Other",
+            workspaceDirectory: "/workspace",
+            history: [],
+            mode: "agent",
+          } as any),
+        );
+      if (phase === "read") {
+        const read = messenger.responseHandlers["readFile"];
+        messenger.responseHandlers["readFile"] = async (args: any) => {
+          const result = await read!(args);
+          switchTab();
+          return result;
+        };
+      } else if (phase === "write") {
+        const write = messenger.responseHandlers["writeFile"];
+        let switched = false;
+        messenger.responseHandlers["writeFile"] = async (args: any) => {
+          await write!(args);
+          if (!switched) {
+            switched = true;
+            switchTab();
+          }
+        };
+      } else {
+        messenger.responseHandlers["plan/snapshot"] = async () => {
+          switchTab();
+          return { snapshot: "a".repeat(40), diff: "", state: "state" };
+        };
+      }
+      await start();
+      expect(session().id).toBe("other-tab");
+      expect(session().plan).toBeUndefined();
+      expect(saved.has("other-tab")).toBe(false);
+      expect(
+        request.mock.calls.some(([type]) => type === "llm/compileChat"),
+      ).toBe(false);
+    },
+  );
+
+  it("approving an edited plan persists it and runs unfinished tasks in fresh sessions only", async () => {
+    const { files, request, saved, session, store } = setup();
+    store.dispatch(
+      setPlan({
+        ...richPlan,
+        status: "draft",
+        planningSessionId: "planning",
+        tasks: richPlan.tasks.map((task) => ({
+          ...task,
+          status: task.id === "task-1" ? "completed" : "pending",
+        })),
+      }),
+    );
+    await store.dispatch(approveChangedPlan() as any);
+    const markdown = [...files.values()].at(-1)!;
+    expect(markdown).toContain("- [x] Update the reader");
+    expect(markdown).toContain("- [x] Update writer");
+    const fresh = [...saved.values()].filter(
+      (entry) =>
+        entry.sessionId !== "planning" &&
+        entry.plan?.planningSessionId === "planning",
+    );
+    expect(fresh).toHaveLength(3);
+    expect(new Set(fresh.map((entry) => entry.sessionId)).size).toBe(3);
+    expect(saved.get("planning")!.history).toHaveLength(4);
+    const compiles = request.mock.calls.filter(
+      ([type]) => type === "llm/compileChat",
+    );
+    expect(compiles).toHaveLength(3);
+    const sent = JSON.stringify(compiles.map(([, args]) => args));
+    expect(sent).not.toContain("PLANNING NOTES");
+    expect(sent).not.toContain("The user changed the plan and approved it");
+    expect(session().title).toBe("Planning");
+    expect(session().plan?.tasks[2].contextBudget?.sessionId).toBeTruthy();
+    expect(session().plan?.tasks[2].contextBudget?.dependencyResults).toBe(1);
+  });
+
+  it("tab switch during plan approval write never applies plan to other tab", async () => {
+    const { messenger, request, saved, session, store } = setup();
+    store.dispatch(
+      setPlan({ ...plan, status: "draft", planningSessionId: "planning" }),
+    );
+    const write = messenger.responseHandlers["writeFile"];
+    messenger.responseHandlers["writeFile"] = async (args: any) => {
+      await write!(args);
+      store.dispatch(
+        newSession({
+          sessionId: "other-tab",
+          title: "Other",
+          workspaceDirectory: "/workspace",
+          history: [],
+          mode: "agent",
+        } as any),
+      );
+    };
+    await store.dispatch(approveChangedPlan() as any);
+    expect(session().id).toBe("other-tab");
+    expect(session().plan).toBeUndefined();
+    expect(saved.has("other-tab")).toBe(false);
+    expect(
+      request.mock.calls.some(([type]) => type === "llm/compileChat"),
+    ).toBe(false);
+  });
+});

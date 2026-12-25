@@ -1,0 +1,41 @@
+name: Mutation testing
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "0 5 * * 1"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mutation-testing-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  shared-critical-modules:
+    name: Shared permission and compaction mutants
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-workspace
+      - name: Install pinned Stryker without changing lockfiles
+        # Installed into the workspace so Stryker resolves the workspace
+        # typescript peer; npx cache isolation breaks that resolution.
+        run: >-
+          npm install --no-save --package-lock=false
+          @stryker-mutator/core@10.1.1
+          @stryker-mutator/vitest-runner@10.1.1
+      - name: Run bounded Stryker scope
+        run: npx stryker run stryker.config.mjs
+      - name: Upload mutation reports
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: shared-mutation-report
+          path: reports/mutation/
+          if-no-files-found: warn
+          retention-days: 30

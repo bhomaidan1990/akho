@@ -1,0 +1,262 @@
+import { describe, expect, it, vi } from "vitest";
+import { compileChatMessages } from "../countTokens";
+import Ollama, { emptyOllamaResponseError } from "./Ollama";
+
+function makeOllama(chunks: string[]) {
+  const instance: any = Object.create(Ollama.prototype);
+  instance.model = "muse-glimmer:latest";
+  instance.completionOptions = {};
+  instance.ensureModelInfo = async () => {};
+  instance._getModel = () => instance.model;
+  instance._getModelFileParams = () => ({});
+  instance.getEndpoint = (p: string) => `http://localhost:11435/${p}`;
+  instance.fetch = vi.fn(async () => ({
+    status: 200,
+    body: (async function* () {
+      for (const c of chunks) {
+        yield new TextEncoder().encode(c);
+      }
+    })(),
+  }));
+  return instance;
+}
+
+async function collect(gen: AsyncGenerator<any>) {
+  const out = [];
+  for await (const m of gen) {
+    out.push(m);
+  }
+  return out;
+}
+
+it.each([true, false])(
+  "sends screenshot bytes after pruning only with vision enabled (%s)",
+  async (supportsImages) => {
+    const ollama = makeOllama([
+      '{"message":{"role":"assistant","content":"ok"},"done":true}\n',
+    ]);
+    ollama.model = "lfm3-vl:latest";
+    const captures = [["QUFB", "QkJC"], ["Q0ND"]];
+    const { compiledChatMessages, didPrune } = compileChatMessages({
+      modelName: ollama.model,
+      knownContextLength: 8192,
+      maxTokens: 256,
+      supportsImages,
+      msgs: [
+        ...Array.from({ length: 100 }, () => ({
+          role: "user" as const,
+          content: "old ".repeat(150),
+        })),
+        ...captures.map((screens) => ({
+          role: "user" as const,
+          content: [
+            { type: "text" as const, text: "Screenshot:" },
+            ...screens.map((data) => ({
+              type: "imageUrl" as const,
+              imageUrl: { url: `data:image/jpeg;base64,${data}` },
+            })),
+          ],
+        })),
+      ],
+    });
+    expect(didPrune).toBe(true);
+    await collect(
+      ollama._streamChat(compiledChatMessages, new AbortController().signal, {
+        stream: true,
+      }),
+    );
+    const request = JSON.parse(ollama.fetch.mock.calls[0][1].body);
+    expect(request.model).toBe(ollama.model);
+    expect(
+      request.messages
+        .slice(-2)
+        .map((message: { images?: string[] }) => message.images),
+    ).toEqual(supportsImages ? captures : [undefined, undefined]);
+    expect(JSON.stringify(request)).not.toContain("base64,");
+  },
+);
+
+describe("Ollama thinking with tools", () => {
+  it("keeps thinking when tools are merely available, lowers only on explicit tool-call phase", async () => {
+    const chunk =
+      '{"message":{"role":"assistant","content":"ok"},"done":true}\n';
+    const withTools = makeOllama([chunk]);
+    await collect(
+      withTools._streamChat(
+        [{ role: "user", content: "use the available tool" }],
+        new AbortController().signal,
+        {
+          reasoning: true,
+          tools: [
+            {
+              type: "function",
+              function: { name: "call_mcp_tool", parameters: {} },
+            },
+          ],
+        },
+      ),
+    );
+    // Tools available is not a tool-call turn: high thinking stays.
+    expect(JSON.parse(withTools.fetch.mock.calls[0][1].body).think).toBe(true);
+
+    const forced = makeOllama([chunk]);
+    await collect(
+      forced._streamChat(
+        [{ role: "user", content: "call the tool" }],
+        new AbortController().signal,
+        {
+          reasoning: true,
+          toolChoice: { type: "function", function: { name: "call_mcp_tool" } },
+          tools: [
+            {
+              type: "function",
+              function: { name: "call_mcp_tool", parameters: {} },
+            },
+          ],
+        },
+      ),
+    );
+    expect(JSON.parse(forced.fetch.mock.calls[0][1].body).think).toBe(false);
+
+    const plainChat = makeOllama([chunk]);
+    await collect(
+      plainChat._streamChat(
+        [{ role: "user", content: "hello" }],
+        new AbortController().signal,
+        { reasoning: true },
+      ),
+    );
+    expect(JSON.parse(plainChat.fetch.mock.calls[0][1].body).think).toBe(true);
+  });
+});
+
+describe("Ollama empty response", () => {
+  it("error message mentions maxTokens for length + thinking", () => {
+    expect(emptyOllamaResponseError("length", true).message).toContain(
+      "maxTokens",
+    );
+    expect(emptyOllamaResponseError("stop", false).message).toContain(
+      "empty reply",
+    );
+    expect(
+      emptyOllamaResponseError("length", true, {
+        title: "LFM Vision & Tools",
+        model: "lfm3-vl:latest",
+      }).message,
+    ).toContain('Model "LFM Vision & Tools" (lfm3-vl:latest) used');
+    expect(
+      emptyOllamaResponseError("length", true, {
+        title: "mistral-5-nano:latest",
+        model: "mistral-5-nano:latest",
+      }).message,
+    ).toContain('Model "mistral-5-nano:latest" used');
+  });
+
+  it("throws instead of yielding empty reply when thinking eats budget", async () => {
+    const chunk =
+      JSON.stringify({
+        model: "muse-glimmer:latest",
+        created_at: "2026-12-16T20:00:00Z",
+        message: { role: "assistant", content: "", thinking: "hmm..." },
+        done: true,
+        done_reason: "length",
+      }) + "\n";
+    const ollama = makeOllama([chunk]);
+    await expect(
+      collect(
+        ollama._streamChat(
+          [{ role: "user", content: "hi" }],
+          new AbortController().signal,
+          { stream: true },
+        ),
+      ),
+    ).rejects.toThrow("entire output budget on thinking");
+  });
+
+  it("does not throw when content is present", async () => {
+    const chunk =
+      JSON.stringify({
+        model: "muse-glimmer:latest",
+        created_at: "2026-12-16T20:00:00Z",
+        message: { role: "assistant", content: "hello" },
+        done: true,
+        done_reason: "stop",
+      }) + "\n";
+    const ollama = makeOllama([chunk]);
+    const msgs = await collect(
+      ollama._streamChat(
+        [{ role: "user", content: "hi" }],
+        new AbortController().signal,
+        { stream: true },
+      ),
+    );
+    expect(msgs).toEqual([{ role: "assistant", content: "hello" }]);
+  });
+
+  it("does not mask an abort as an empty reply", async () => {
+    const chunk =
+      JSON.stringify({
+        model: "muse-glimmer:latest",
+        message: { role: "assistant", content: "" },
+        done: true,
+        done_reason: "stop",
+      }) + "\n";
+    const ollama = makeOllama([chunk]);
+    const controller = new AbortController();
+    controller.abort();
+    await expect(
+      collect(
+        ollama._streamChat(
+          [{ role: "user", content: "hi" }],
+          controller.signal,
+          { stream: true },
+        ),
+      ),
+    ).rejects.toThrow(/abort/i);
+  });
+
+  it("does not throw for a tool-call-only reply", async () => {
+    const chunk =
+      JSON.stringify({
+        model: "muse-glimmer:latest",
+        message: {
+          role: "assistant",
+          content: "",
+          tool_calls: [
+            {
+              function: {
+                name: "read_image",
+                arguments: { filepath: "x.jpg" },
+              },
+            },
+          ],
+        },
+        done: true,
+        done_reason: "stop",
+      }) + "\n";
+    const ollama = makeOllama([chunk]);
+    const msgs = await collect(
+      ollama._streamChat(
+        [{ role: "user", content: "hi" }],
+        new AbortController().signal,
+        { stream: true },
+      ),
+    );
+    expect(msgs[0].toolCalls).toHaveLength(1);
+  });
+
+  it("surfaces a server error verbatim, not as a parse error", async () => {
+    const ollama = makeOllama([
+      JSON.stringify({ error: "model not found" }) + "\n",
+    ]);
+    await expect(
+      collect(
+        ollama._streamChat(
+          [{ role: "user", content: "hi" }],
+          new AbortController().signal,
+          { stream: true },
+        ),
+      ),
+    ).rejects.toThrow(/^model not found$/);
+  });
+});

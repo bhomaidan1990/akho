@@ -1,0 +1,182 @@
+name: Desktop package and release
+
+# Packaging runs on push to main (release path), on PRs to main, or when a
+# PR carries the ci:package label. Ordinary feature PRs to devel skip both
+# jobs below. There is deliberately no paths filter on the pull_request
+# trigger: a paths filter would block the labeled event for PRs whose files
+# do not match, so ci:package could not force packaging there. Job-level
+# conditions below do the gating instead, and skipped jobs cost no runner.
+on:
+  pull_request:
+    branches: [devel, main]
+    types: [opened, synchronize, reopened, labeled, unlabeled]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  version:
+    name: Calculate desktop version
+    runs-on: ubuntu-22.04
+    if: >-
+      (github.event_name == 'push' && github.ref == 'refs/heads/main') || github.base_ref == 'main' || (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'ci:package'))
+    outputs:
+      new_version: ${{ steps.floor.outputs.new_version }}
+      new_tag: ${{ steps.floor.outputs.new_tag }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Calculate desktop version
+        id: tag
+        uses: mathieudutour/github-tag-action@af99e60ce8132224b8e6ebab5023449fe256ed46 # v7.0.0
+        with:
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+          release_branches: main
+          tag_prefix: desktop-v
+          fetch_all_tags: true
+          dry_run: true
+          default_bump: patch
+          custom_release_rules: "feat:minor,fix:patch,perf:patch,build:patch,ci:patch,chore:patch,docs:patch,refactor:patch,revert:patch,test:patch"
+
+      # Historical desktop-v0.x tags compute 0.x versions; this fork
+      # never ships below major 2 (0.11.0 -> 2.11.0, tag desktop-v2.11.0).
+      - name: Floor desktop version at major 2
+        id: floor
+        env:
+          RAW_VERSION: ${{ steps.tag.outputs.new_version }}
+        run: |
+          floored="$(node desktop/scripts/desktop-version.mjs --version "${RAW_VERSION}")"
+          echo "new_version=${floored}" >> "${GITHUB_OUTPUT}"
+          if [ -n "${{ steps.tag.outputs.new_tag }}" ]; then
+            echo "new_tag=desktop-v${floored}" >> "${GITHUB_OUTPUT}"
+          else
+            echo "new_tag=" >> "${GITHUB_OUTPUT}"
+          fi
+
+  package:
+    name: Package desktop app (${{ matrix.name }})
+    needs: version
+    if: >-
+      (github.event_name == 'push' && github.ref == 'refs/heads/main') || github.base_ref == 'main' || (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'ci:package'))
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: linux-x64
+            os: ubuntu-22.04
+            files: desktop/dist/*.deb
+            executable: desktop/dist/linux-unpacked/continue-desktop
+          - name: windows-x64
+            os: windows-latest
+            files: desktop/dist/*.exe
+            executable: desktop/dist/win-unpacked/Continue Desktop.exe
+    defaults:
+      run:
+        shell: bash
+    env:
+      CSC_IDENTITY_AUTO_DISCOVERY: "false"
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version-file: .nvmrc
+
+      # Single ordered build: stamp version -> serialized
+      # native installs (root workspace, desktop) -> backend and chat -> desktop dist.
+      - name: Build and package desktop app
+        env:
+          DESKTOP_VERSION: ${{ needs.version.outputs.new_version }}
+        run: node desktop/scripts/build-desktop.mjs --ci --dist
+
+      - name: Smoke test packaged capability discovery
+        if: github.event_name == 'pull_request'
+        env:
+          TEST_DESKTOP_EXECUTABLE: ${{ github.workspace }}/${{ matrix.executable }}
+          TEMP: ${{ runner.temp }}
+        run: node --test --test-name-pattern='engine refreshes capabilities' desktop/test/engine.test.mjs
+
+      - name: Quit and resume a run in the packaged app
+        env:
+          DESKTOP_EXECUTABLE: ${{ github.workspace }}/${{ matrix.executable }}
+          TEMP: ${{ runner.temp }}
+        run: npm run test:resume --prefix desktop
+
+      - name: Check workspace file policy on Windows
+        if: runner.os == 'Windows'
+        run: node --test desktop/test/safeFs.test.ts desktop/test/workspaceFsPolicy.test.ts
+
+      - name: Upload package
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: continue-desktop-${{ matrix.name }}
+          path: ${{ matrix.files }}
+          if-no-files-found: error
+          retention-days: 7
+
+  release:
+    name: Release desktop app
+    needs: [version, package]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.version.outputs.new_tag != ''
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          pattern: continue-desktop-*
+          path: dist
+          merge-multiple: true
+
+      - name: Checksum release files
+        run: cd dist && sha256sum *.deb *.exe > SHA256SUMS
+
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@977bb373ede98d70efdf65b84cb5f73e068dcc2a # v3
+        with:
+          subject-path: |
+            dist/*.deb
+            dist/*.exe
+
+      - name: Create desktop tag
+        id: publish-tag
+        uses: mathieudutour/github-tag-action@af99e60ce8132224b8e6ebab5023449fe256ed46 # v7.0.0
+        with:
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+          release_branches: main
+          tag_prefix: desktop-v
+          fetch_all_tags: true
+          custom_tag: ${{ needs.version.outputs.new_version }}
+
+      - name: Publish desktop release
+        if: steps.publish-tag.outputs.new_tag != ''
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
+        with:
+          tag_name: ${{ steps.publish-tag.outputs.new_tag }}
+          name: Continue Desktop ${{ steps.publish-tag.outputs.new_tag }}
+          target_commitish: ${{ github.sha }}
+          generate_release_notes: true
+          files: |
+            dist/*.deb
+            dist/*.exe
+            dist/SHA256SUMS

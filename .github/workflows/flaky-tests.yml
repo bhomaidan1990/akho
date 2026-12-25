@@ -1,0 +1,53 @@
+name: Flaky test diagnostics
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "0 4 * * 1"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: flaky-test-diagnostics-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  repeat-deterministic-suites:
+    name: Repeat ${{ matrix.suite.name }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        suite:
+          - { name: backend-vitest, script: test:backend:vitest }
+          - { name: backend-jest, script: test:backend:jest }
+          - { name: shared, script: test:all:shared }
+          - { name: frontend-chat, script: test:frontend:chat }
+          - { name: frontend-editor, script: test:frontend:editor }
+          - { name: desktop, script: test:desktop, desktop: true }
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-workspace
+      - name: Install desktop dependencies with native-build serialization
+        if: matrix.suite.desktop
+        run: .github/scripts/ci-local.sh desktop
+        env:
+          PUPPETEER_SKIP_DOWNLOAD: "true"
+          ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
+      - name: Build desktop engine test target
+        if: matrix.suite.desktop
+        run: npm run build:engine --prefix desktop
+      - name: Run both diagnostic passes (never retry to green)
+        run: node .github/scripts/run-flake-audit.mjs ${{ matrix.suite.script }}
+      - name: Upload both logs and classification
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: flaky-${{ matrix.suite.name }}
+          path: artifacts/test-results/flaky/
+          if-no-files-found: warn
+          retention-days: 30

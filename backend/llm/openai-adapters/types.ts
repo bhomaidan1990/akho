@@ -1,0 +1,195 @@
+import * as z from "zod";
+
+export const ClientCertificateOptionsSchema = z.object({
+  cert: z.string(),
+  key: z.string(),
+  passphrase: z.string().optional(),
+});
+
+export const RequestOptionsSchema = z.object({
+  timeout: z.number().optional(),
+  verifySsl: z.boolean().optional(),
+  caBundlePath: z.union([z.string(), z.array(z.string())]).optional(),
+  proxy: z.string().optional(),
+  headers: z.record(z.string(), z.string()).optional(),
+  extraBodyProperties: z.record(z.string(), z.unknown()).optional(),
+  noProxy: z.array(z.string()).optional(),
+  clientCertificate: z.lazy(() => ClientCertificateOptionsSchema).optional(),
+});
+
+// Base config objects
+export const BaseConfig = z.object({
+  provider: z.string(),
+  requestOptions: RequestOptionsSchema.optional(),
+});
+
+export const BasePlusConfig = BaseConfig.extend({
+  apiBase: z.string().optional(),
+  apiKey: z.string().optional(),
+});
+
+// OpenAI and compatible
+export const OpenAIConfigSchema = BasePlusConfig.extend({
+  useResponsesApi: z.boolean().optional(),
+  provider: z.union([
+    z.literal("openai"),
+    z.literal("mistral"),
+    z.literal("voyage"),
+    z.literal("deepinfra"),
+    z.literal("groq"),
+    z.literal("nvidia"),
+    z.literal("ovhcloud"),
+    z.literal("fireworks"),
+    z.literal("together"),
+    z.literal("novita"),
+    z.literal("nebius"),
+    z.literal("function-network"),
+    z.literal("llama.cpp"),
+    z.literal("llamafile"),
+    z.literal("lmstudio"),
+    z.literal("ollama"),
+    z.literal("cerebras"),
+    z.literal("kindo"),
+    z.literal("msty"),
+    z.literal("openrouter"),
+    z.literal("clawrouter"),
+    z.literal("sambanova"),
+    z.literal("text-gen-webui"),
+    z.literal("vllm"),
+    z.literal("xAI"),
+    z.literal("zAI"),
+    z.literal("scaleway"),
+    z.literal("tensorix"),
+    z.literal("ncompass"),
+    z.literal("relace"),
+    z.literal("huggingface-inference-api"),
+  ]),
+});
+export type OpenAIConfig = z.infer<typeof OpenAIConfigSchema>;
+
+export const MoonshotConfigSchema = OpenAIConfigSchema.extend({
+  provider: z.literal("moonshot"),
+});
+export type MoonshotConfig = z.infer<typeof MoonshotConfigSchema>;
+
+export const DeepseekConfigSchema = OpenAIConfigSchema.extend({
+  provider: z.literal("deepseek"),
+});
+export type DeepseekConfig = z.infer<typeof DeepseekConfigSchema>;
+
+export const MiniMaxConfigSchema = OpenAIConfigSchema.extend({
+  provider: z.literal("minimax"),
+});
+export type MiniMaxConfig = z.infer<typeof MiniMaxConfigSchema>;
+
+export const LlamastackConfigSchema = OpenAIConfigSchema.extend({
+  provider: z.literal("llamastack"),
+});
+export type LlamastackConfig = z.infer<typeof LlamastackConfigSchema>;
+
+export const MockConfigSchema = BasePlusConfig.extend({
+  provider: z.literal("mock"),
+});
+
+export type MockConfig = z.infer<typeof MockConfigSchema>;
+
+// Other APIs
+export const CometAPIConfigSchema = OpenAIConfigSchema.extend({
+  provider: z.literal("cometapi"),
+});
+export type CometAPIConfig = z.infer<typeof CometAPIConfigSchema>;
+
+/**
+ * AskSage tool format (OpenAI-compatible)
+ */
+export interface AskSageTool {
+  type: string;
+  function: {
+    name: string;
+    description?: string;
+    parameters?: Record<string, unknown>;
+  };
+}
+
+export type AskSageToolChoice =
+  "auto" | "none" | { type: "function"; function: { name: string } };
+
+export interface AskSageToolCall {
+  id: string;
+  type: "function";
+  function: {
+    name: string;
+    arguments: string;
+  };
+}
+
+/**
+ * AskSage API response format
+ */
+export interface AskSageResponse {
+  text?: string;
+  answer?: string;
+  message?: string;
+  status?: number | string;
+  response?: unknown;
+  tool_calls?: AskSageToolCall[];
+  choices?: Array<{
+    message?: {
+      content?: string;
+      tool_calls?: AskSageToolCall[];
+    };
+  }>;
+}
+
+export interface AskSageTokenResponse {
+  status: number | string;
+  response: {
+    access_token: string;
+  };
+}
+
+export const GeminiConfigSchema = OpenAIConfigSchema.extend({
+  provider: z.literal("gemini"),
+  apiKey: z.string(),
+});
+export type GeminiConfig = z.infer<typeof GeminiConfigSchema>;
+
+export const AnthropicConfigSchema = OpenAIConfigSchema.extend({
+  provider: z.literal("anthropic"),
+  apiKey: z.string(),
+});
+export type AnthropicConfig = z.infer<typeof AnthropicConfigSchema>;
+
+export const InceptionConfigSchema = OpenAIConfigSchema.extend({
+  provider: z.literal("inception"),
+});
+export type InceptionConfig = z.infer<typeof InceptionConfigSchema>;
+
+export const VertexAIConfigSchema = BasePlusConfig.extend({
+  provider: z.literal("vertexai"),
+  env: z
+    .object({
+      region: z.string().optional(),
+      projectId: z.string().optional(),
+      keyFile: z.string().optional(),
+      keyJson: z.string().optional(),
+    })
+    .optional(),
+});
+export type VertexAIConfig = z.infer<typeof VertexAIConfigSchema>;
+
+// Discriminated union
+export const LLMConfigSchema = z.discriminatedUnion("provider", [
+  OpenAIConfigSchema,
+  MoonshotConfigSchema,
+  DeepseekConfigSchema,
+  MiniMaxConfigSchema,
+  GeminiConfigSchema,
+  AnthropicConfigSchema,
+  MockConfigSchema,
+  InceptionConfigSchema,
+  VertexAIConfigSchema,
+  LlamastackConfigSchema,
+  CometAPIConfigSchema,
+]);
+export type LLMConfig = z.infer<typeof LLMConfigSchema>;

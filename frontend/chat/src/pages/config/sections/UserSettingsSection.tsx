@@ -1,0 +1,451 @@
+import {
+  SharedConfigSchema,
+  modifyAnyConfigWithSharedConfig,
+} from "@continuedev/shared/config/sharedConfig";
+import {
+  MAX_AUTO_COMPACT_THRESHOLD_PERCENT,
+  MIN_AUTO_COMPACT_THRESHOLD_PERCENT,
+  resolveAutoCompactSettings,
+} from "@continuedev/shared/util/compactionPolicy";
+import { useContext, useEffect, useState } from "react";
+import { Card, Toggle, useFontSize } from "../../../components/ui";
+import { IdeMessengerContext } from "../../../context/IdeMessenger";
+import { useAppDispatch, useAppSelector } from "../../../redux/hooks";
+import { updateConfig } from "../../../redux/slices/configSlice";
+import {
+  getCloudRequestLimit,
+  getLocalRequestLimit,
+} from "../../../redux/modelQueue";
+import { getPlanCheckAttempts } from "../../../util/clientTools/planCheck";
+import { setLocalStorage } from "../../../util/localStorage";
+import { resolvePlanSwitchPreference } from "../../../util/planSuggestion";
+import { ConfigHeader } from "../components/ConfigHeader";
+import { UserSetting } from "../components/UserSetting";
+
+export function UserSettingsSection() {
+  /////// User settings section //////
+  const dispatch = useAppDispatch();
+  const ideMessenger = useContext(IdeMessengerContext);
+  const config = useAppSelector((state) => state.config.config);
+
+  const [showExperimental, setShowExperimental] = useState(false);
+
+  function handleUpdate(sharedConfig: SharedConfigSchema) {
+    // Optimistic update
+    const updatedConfig = modifyAnyConfigWithSharedConfig(config, sharedConfig);
+    dispatch(updateConfig(updatedConfig));
+    // IMPORTANT no need for model role updates (separate logic for selected model roles)
+    // simply because this function won't be used to update model roles
+
+    // Actual update to core which propagates back with config update event
+    ideMessenger.post("config/updateSharedConfig", sharedConfig);
+  }
+
+  // Disable autocomplete
+  const disableAutocompleteInFiles = (
+    config.tabAutocompleteOptions?.disableInFiles ?? []
+  ).join(", ");
+  const [formDisableAutocomplete, setFormDisableAutocomplete] = useState(
+    disableAutocompleteInFiles,
+  );
+
+  useEffect(() => {
+    // Necessary so that reformatted/trimmed values don't cause dirty state
+    setFormDisableAutocomplete(disableAutocompleteInFiles);
+  }, [disableAutocompleteInFiles]);
+
+  // Workspace prompts
+  const promptPath = config.experimental?.promptPath || "";
+
+  // TODO defaults are in multiple places, should be consolidated and probably not explicit here
+  const showSessionTabs = config.ui?.showSessionTabs ?? false;
+  const continueAfterToolRejection =
+    config.ui?.continueAfterToolRejection ?? false;
+  const planCheckAttempts = getPlanCheckAttempts(config);
+  const codeWrap = config.ui?.codeWrap ?? false;
+  const showChatScrollbar = config.ui?.showChatScrollbar ?? false;
+  const readResponseTTS = config.experimental?.readResponseTTS ?? false;
+  const displayRawMarkdown = config.ui?.displayRawMarkdown ?? false;
+  const disableSessionTitles = config.disableSessionTitles ?? false;
+  const compressToolOutputs =
+    config.experimental?.toolOutputCompression?.enabled !== false;
+  const autoCompact = resolveAutoCompactSettings(config.experimental);
+  const autoCompactOptions: { label: string; value: string }[] = [];
+  for (
+    let percent = MIN_AUTO_COMPACT_THRESHOLD_PERCENT;
+    percent <= MAX_AUTO_COMPACT_THRESHOLD_PERCENT;
+    percent += 5
+  ) {
+    autoCompactOptions.push({ label: `${percent}%`, value: String(percent) });
+  }
+  const enableSkillCatalog = config.experimental?.enableSkillCatalog ?? false;
+  const useCurrentFileAsContext =
+    config.experimental?.useCurrentFileAsContext ?? false;
+  const enableExperimentalTools =
+    config.experimental?.enableExperimentalTools ?? false;
+  const enableSubagentsPhaseA =
+    config.experimental?.enableSubagentsPhaseA ?? false;
+  const enableSubagentsPhaseB =
+    config.experimental?.enableSubagentsPhaseB ?? false;
+  const enableSubagentsPhaseBTestExecution =
+    config.experimental?.enableSubagentsPhaseBTestExecution ?? false;
+  const enableSubagentsPhaseC =
+    config.experimental?.enableSubagentsPhaseC ?? false;
+  const onlyUseSystemMessageTools =
+    config.experimental?.onlyUseSystemMessageTools ?? false;
+  const codebaseToolCallingOnly =
+    config.experimental?.codebaseToolCallingOnly ?? false;
+  const allowAnonymousTelemetry = config.allowAnonymousTelemetry ?? true;
+
+  const useAutocompleteMultilineCompletions =
+    config.tabAutocompleteOptions?.multilineCompletions ?? "auto";
+  const modelTimeout = config.tabAutocompleteOptions?.modelTimeout ?? 150;
+  const debounceDelay = config.tabAutocompleteOptions?.debounceDelay ?? 250;
+  const fontSize = useFontSize();
+
+  const cancelChangeDisableAutocomplete = () => {
+    setFormDisableAutocomplete(disableAutocompleteInFiles);
+  };
+  const handleDisableAutocompleteSubmit = () => {
+    handleUpdate({
+      disableAutocompleteInFiles: formDisableAutocomplete
+        .split(",")
+        .map((val) => val.trim())
+        .filter((val) => !!val),
+    });
+  };
+
+  const disableTelemetryToggle = false;
+
+  return (
+    <div>
+      <div className="flex flex-col">
+        <ConfigHeader title="User Settings" />
+        <div className="space-y-6">
+          {/* Chat Interface Settings */}
+          <div>
+            <ConfigHeader title="Chat" variant="sm" />
+            <Card>
+              <div className="flex flex-col gap-4">
+                <UserSetting
+                  type="toggle"
+                  title="Show Session Tabs"
+                  description="Displays tabs above the chat as an alternative way to organize and access your sessions."
+                  value={showSessionTabs}
+                  onChange={(value) => handleUpdate({ showSessionTabs: value })}
+                />
+                <UserSetting
+                  type="toggle"
+                  title="Wrap Codeblocks"
+                  description="Wraps long lines in code blocks instead of showing horizontal scroll."
+                  value={codeWrap}
+                  onChange={(value) => handleUpdate({ codeWrap: value })}
+                />
+                <UserSetting
+                  type="toggle"
+                  title="Show Chat Scrollbar"
+                  description="Enables a scrollbar in the chat window."
+                  value={showChatScrollbar}
+                  onChange={(value) =>
+                    handleUpdate({ showChatScrollbar: value })
+                  }
+                />
+                <UserSetting
+                  type="toggle"
+                  title="Text-to-Speech Output"
+                  description="Reads LLM responses aloud with TTS."
+                  value={readResponseTTS}
+                  onChange={(value) => handleUpdate({ readResponseTTS: value })}
+                />
+                <UserSetting
+                  type="toggle"
+                  title="Enable Session Titles"
+                  description="Generates summary titles for each chat session after the first message, using the current Chat model."
+                  value={!disableSessionTitles}
+                  onChange={(value) =>
+                    handleUpdate({ disableSessionTitles: !value })
+                  }
+                />
+                <UserSetting
+                  type="toggle"
+                  title="Auto-compact"
+                  description="Replaces older messages with a summary when the context fills up. The originals stay visible, and deleting the summary brings them back."
+                  value={autoCompact.enabled}
+                  onChange={(value) =>
+                    handleUpdate({ autoCompactEnabled: value })
+                  }
+                />
+                <UserSetting
+                  type="select"
+                  title="Compact At"
+                  description="Share of the model's usable context."
+                  value={String(autoCompact.thresholdPercent)}
+                  disabled={!autoCompact.enabled}
+                  options={autoCompactOptions}
+                  onChange={(value) =>
+                    handleUpdate({ autoCompactThresholdPercent: Number(value) })
+                  }
+                />
+                <UserSetting
+                  type="toggle"
+                  title="Compress Tool Outputs"
+                  description="On by default. Shortens and caps long terminal, file, web and MCP results before the model reads them, to save tokens. Caps are tuned for a 32768-token context; with a large-context model the model can expand omitted parts on request, or turn this off to send full tool results."
+                  value={compressToolOutputs}
+                  onChange={(value) =>
+                    handleUpdate({ enableToolOutputCompression: value })
+                  }
+                />
+                <UserSetting
+                  type="toggle"
+                  title="Search Skill Catalog"
+                  description="Lets the agent find skills that are not installed and ask you to install one. Downloads a list of about 3,900 third-party skills from GitHub on first use. Searches stay on this computer."
+                  value={enableSkillCatalog}
+                  onChange={(value) =>
+                    handleUpdate({ enableSkillCatalog: value })
+                  }
+                />
+                <UserSetting
+                  type="toggle"
+                  title="Format Markdown"
+                  description="If off, shows responses as raw text."
+                  value={!displayRawMarkdown}
+                  onChange={(value) =>
+                    handleUpdate({ displayRawMarkdown: !value })
+                  }
+                />
+              </div>
+            </Card>
+          </div>
+
+          {/* Appearance Settings */}
+          <div>
+            <ConfigHeader title="Appearance" variant="sm" />
+            <Card>
+              <div className="flex flex-col gap-4">
+                <UserSetting
+                  type="number"
+                  title="Font Size"
+                  description="Specifies base font size for UI elements."
+                  value={fontSize}
+                  onChange={(val) => {
+                    setLocalStorage("fontSize", val);
+                    handleUpdate({ fontSize: val });
+                  }}
+                  min={7}
+                  max={50}
+                />
+              </div>
+            </Card>
+          </div>
+
+          {/* Autocomplete Settings */}
+          <div>
+            <ConfigHeader title="Autocomplete" variant="sm" />
+            <Card>
+              <div className="flex flex-col gap-4">
+                <UserSetting
+                  type="select"
+                  title="Multiline Autocompletions"
+                  description="Controls multiline completions for autocomplete."
+                  value={useAutocompleteMultilineCompletions}
+                  onChange={(value) =>
+                    handleUpdate({
+                      useAutocompleteMultilineCompletions: value as
+                        "auto" | "always" | "never",
+                    })
+                  }
+                  options={[
+                    { label: "Auto", value: "auto" },
+                    { label: "Always", value: "always" },
+                    { label: "Never", value: "never" },
+                  ]}
+                />
+                <UserSetting
+                  type="number"
+                  title="Autocomplete Timeout (ms)"
+                  description="Maximum time in milliseconds for autocomplete request/retrieval."
+                  value={modelTimeout}
+                  onChange={(val) => handleUpdate({ modelTimeout: val })}
+                  min={100}
+                  max={5000}
+                />
+                <UserSetting
+                  type="number"
+                  title="Autocomplete Debounce (ms)"
+                  description="Minimum time in milliseconds to trigger an autocomplete request after a change."
+                  value={debounceDelay}
+                  onChange={(val) => handleUpdate({ debounceDelay: val })}
+                  min={0}
+                  max={2500}
+                />
+                <UserSetting
+                  type="input"
+                  title="Disable autocomplete in files"
+                  description="List of comma-separated glob pattern to disable autocomplete in matching files."
+                  placeholder="**/*.(txt,md)"
+                  value={formDisableAutocomplete}
+                  onChange={setFormDisableAutocomplete}
+                  onSubmit={handleDisableAutocompleteSubmit}
+                  onCancel={cancelChangeDisableAutocomplete}
+                  isDirty={
+                    formDisableAutocomplete !== disableAutocompleteInFiles
+                  }
+                  isValid={formDisableAutocomplete.trim() !== ""}
+                />
+              </div>
+            </Card>
+          </div>
+
+          {/* Experimental Settings */}
+          <div>
+            <ConfigHeader title="Experimental" variant="sm" />
+            <Card>
+              <Toggle
+                isOpen={showExperimental}
+                onToggle={() => setShowExperimental(!showExperimental)}
+                title="Show Experimental Settings"
+              >
+                <div className="flex flex-col gap-x-1 gap-y-4">
+                  <UserSetting
+                    type="toggle"
+                    title="Add Current File by Default"
+                    description=" the currently open file is added as context in every new conversation."
+                    value={useCurrentFileAsContext}
+                    onChange={(value) =>
+                      handleUpdate({ useCurrentFileAsContext: value })
+                    }
+                  />
+                  <UserSetting
+                    type="toggle"
+                    title="Enable experimental tools"
+                    description=" enables access to experimental tools that are still in development."
+                    value={enableExperimentalTools}
+                    onChange={(value) =>
+                      handleUpdate({ enableExperimentalTools: value })
+                    }
+                  />
+                  <UserSetting
+                    type="toggle"
+                    title="Enable read-only research workers (Phase A)"
+                    description=" lets the model delegate independent research to up to 3 read-only workers with typed evidence results and per-worker cancel. Workers cannot edit files, run commands, or browse."
+                    value={enableSubagentsPhaseA}
+                    onChange={(value) =>
+                      handleUpdate({ enableSubagentsPhaseA: value })
+                    }
+                  />
+                  <UserSetting
+                    type="toggle"
+                    title="Enable write worker (Phase B)"
+                    description=" lets the model delegate one write task to a worker in an isolated git worktree. You review the diff and explicitly apply or reject it. Main tree is untouched until you apply."
+                    value={enableSubagentsPhaseB}
+                    onChange={(value) =>
+                      handleUpdate({ enableSubagentsPhaseB: value })
+                    }
+                  />
+                  <UserSetting
+                    type="toggle"
+                    title="Allow write worker to run tests (host execution)"
+                    description=" lets the write worker run the repository test script (npm test). This executes repository code with your user permissions and is not sandboxed. Leave off unless you trust the repository code."
+                    value={enableSubagentsPhaseBTestExecution}
+                    onChange={(value) =>
+                      handleUpdate({
+                        enableSubagentsPhaseBTestExecution: value,
+                      })
+                    }
+                  />
+                  <UserSetting
+                    type="toggle"
+                    title="Enable parallel writers and async workers (Phase C)"
+                    description=" lets the model run up to 2 write workers in parallel, each in its own isolated worktree with human apply, plus asynchronous research workers with a durable journal. Off restores single-writer Phase B."
+                    value={enableSubagentsPhaseC}
+                    onChange={(value) =>
+                      handleUpdate({ enableSubagentsPhaseC: value })
+                    }
+                  />
+                  <UserSetting
+                    type="toggle"
+                    title="Only use system message tools"
+                    description=" Continue will not attempt to use native tool calling and will only use system message tools."
+                    value={onlyUseSystemMessageTools}
+                    onChange={(value) =>
+                      handleUpdate({ onlyUseSystemMessageTools: value })
+                    }
+                  />
+                  <UserSetting
+                    type="toggle"
+                    title="@Codebase: use tool calling only"
+                    description=" @codebase context provider will only use tool calling for code retrieval."
+                    value={codebaseToolCallingOnly}
+                    onChange={(value) =>
+                      handleUpdate({ codebaseToolCallingOnly: value })
+                    }
+                  />
+                  <UserSetting
+                    type="toggle"
+                    title="Stream after tool rejection"
+                    description=" streaming will continue after the tool call is rejected."
+                    value={continueAfterToolRejection}
+                    onChange={(value) =>
+                      handleUpdate({ continueAfterToolRejection: value })
+                    }
+                  />
+                  <UserSetting
+                    type="select"
+                    title="Complex requests"
+                    description=" Always ask shows a Plan switch card with a 10 second countdown, Never stays in Agent, Always run switches to Plan without asking. Nothing is sent until you do."
+                    value={resolvePlanSwitchPreference(config.ui)}
+                    onChange={(value) =>
+                      handleUpdate({
+                        planSwitchPreference: value as
+                          "ask" | "never" | "always",
+                        suggestPlan: value !== "never",
+                      })
+                    }
+                    options={[
+                      { label: "Ask", value: "ask" },
+                      { label: "Never", value: "never" },
+                      { label: "Always", value: "always" },
+                    ]}
+                  />
+                  <UserSetting
+                    type="number"
+                    title="Plan check attempts"
+                    description=" a plan task is blocked and the run stops after this many failed checks."
+                    value={planCheckAttempts}
+                    onChange={(value) =>
+                      handleUpdate({ planCheckAttempts: value })
+                    }
+                    min={1}
+                    max={10}
+                  />
+                  <UserSetting
+                    type="number"
+                    title="Local model requests at once"
+                    description=" chats that use the same Ollama server wait for each other above this number."
+                    value={getLocalRequestLimit(config.ui)}
+                    onChange={(value) =>
+                      handleUpdate({ localRequestLimit: value })
+                    }
+                    min={1}
+                    max={10}
+                  />
+                  <UserSetting
+                    type="number"
+                    title="Cloud model requests at once"
+                    description=" chats that use other providers wait for each other above this number."
+                    value={getCloudRequestLimit(config.ui)}
+                    onChange={(value) =>
+                      handleUpdate({ cloudRequestLimit: value })
+                    }
+                    min={1}
+                    max={10}
+                  />
+                </div>
+              </Toggle>
+            </Card>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}

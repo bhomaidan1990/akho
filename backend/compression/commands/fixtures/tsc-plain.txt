@@ -1,0 +1,32 @@
+a.ts(1,7): error TS2322: Type 'string' is not assignable to type 'number'.
+a.ts(1,7): error TS2451: Cannot redeclare block-scoped variable 'x'.
+a.ts(2,10): error TS2393: Duplicate function implementation.
+a.ts(2,33): error TS2322: Type 'string' is not assignable to type 'number'.
+a.ts(3,3): error TS2769: No overload matches this call.
+  Overload 1 of 2, '(a: string): number', gave the following error.
+    Argument of type 'number' is not assignable to parameter of type 'string'.
+  Overload 2 of 2, '(a: string): number', gave the following error.
+    Argument of type 'number' is not assignable to parameter of type 'string'.
+a.ts(4,3): error TS2769: No overload matches this call.
+  Overload 1 of 2, '(a: string): number', gave the following error.
+    Argument of type 'number' is not assignable to parameter of type 'string'.
+  Overload 2 of 2, '(a: string): number', gave the following error.
+    Argument of type 'number' is not assignable to parameter of type 'string'.
+a.ts(6,7): error TS2451: Cannot redeclare block-scoped variable 'p'.
+a.ts(6,16): error TS2561: Object literal may only specify known properties, but 'nam' does not exist in type 'P'. Did you mean to write 'name'?
+b.ts(1,7): error TS2322: Type 'string' is not assignable to type 'number'.
+b.ts(1,7): error TS2451: Cannot redeclare block-scoped variable 'x'.
+b.ts(2,10): error TS2393: Duplicate function implementation.
+b.ts(2,33): error TS2322: Type 'string' is not assignable to type 'number'.
+b.ts(3,3): error TS2769: No overload matches this call.
+  Overload 1 of 2, '(a: string): number', gave the following error.
+    Argument of type 'number' is not assignable to parameter of type 'string'.
+  Overload 2 of 2, '(a: string): number', gave the following error.
+    Argument of type 'number' is not assignable to parameter of type 'string'.
+b.ts(4,3): error TS2769: No overload matches this call.
+  Overload 1 of 2, '(a: string): number', gave the following error.
+    Argument of type 'number' is not assignable to parameter of type 'string'.
+  Overload 2 of 2, '(a: string): number', gave the following error.
+    Argument of type 'number' is not assignable to parameter of type 'string'.
+b.ts(6,7): error TS2451: Cannot redeclare block-scoped variable 'p'.
+b.ts(6,16): error TS2561: Object literal may only specify known properties, but 'nam' does not exist in type 'P'. Did you mean to write 'name'?

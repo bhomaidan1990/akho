@@ -1,0 +1,28 @@
+{
+  "manifest_version": 3,
+  "name": "Continue Browser Bridge",
+  "version": "1.0.0",
+  "description": "User-controlled Chrome bridge for Continue Desktop.",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAwFTMQEPJV7drT3I1tFNqvIfEDpulw8lapKjg1a+mMdfrwTwzZA+fUpoHXJMFn6rCWaWfL6toViFV7c2e1/oiMceKSCGmkqhyIcjTRgX+uvfo/5o4SY3v/D+UaM+dfpqzJfLhf6zS2qxhIpZeIV8VGOF6ZYop6FeveBkb+pSLWYJlxJ5JgcJUCgxuufkUNhNlJC/Vz1WcTmZNR1b3RvthTA/eKlj2LxWV2T21TwkXR2Kc003bUoPKRGmd6Fx8V2fA3Up82jgZUxUetcMx5PQqiFRzUuOJM+o3mLd/4rUir+5fF/+yDo/AX/VmVjlcqO9BSMaFhZmvxJWHfzCNopuwnwIDAQAB",
+  "permissions": [
+    "activeTab",
+    "debugger",
+    "tabs",
+    "scripting",
+    "storage",
+    "sidePanel",
+    "nativeMessaging"
+  ],
+  "optional_host_permissions": ["https://*/*", "http://*/*"],
+  "background": {
+    "service_worker": "service_worker.js",
+    "type": "module"
+  },
+  "action": {
+    "default_title": "Continue Browser Bridge",
+    "default_popup": "src/popup.html"
+  },
+  "side_panel": {
+    "default_path": "src/side_panel.html"
+  }
+}

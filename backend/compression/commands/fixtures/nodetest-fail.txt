@@ -1,0 +1,68 @@
+▶ suite
+  ✔ case 0 (0.46471ms)
+  ✔ case 1 (0.057369ms)
+  ✔ case 2 (0.040092ms)
+  ✔ case 3 (0.033593ms)
+  ✔ case 4 (0.035738ms)
+  ✔ case 5 (0.032103ms)
+  ✔ case 6 (0.030204ms)
+  ✔ case 7 (0.038895ms)
+  ✔ case 8 (0.052554ms)
+  ✔ case 9 (0.071658ms)
+  ✔ case 10 (0.036157ms)
+  ✔ case 11 (0.025786ms)
+  ✔ case 12 (0.020336ms)
+  ✔ case 13 (0.019859ms)
+  ✔ case 14 (0.020635ms)
+  ✔ case 15 (0.021411ms)
+  ✔ case 16 (0.019435ms)
+  ✔ case 17 (0.019139ms)
+  ✔ case 18 (0.017919ms)
+  ✔ case 19 (0.017657ms)
+  ✔ case 20 (0.561556ms)
+  ✔ case 21 (0.031855ms)
+  ✔ case 22 (0.019935ms)
+  ✔ case 23 (0.017227ms)
+  ✔ case 24 (0.018254ms)
+  ✔ case 25 (0.016365ms)
+  ✔ case 26 (0.016413ms)
+  ✔ case 27 (0.016814ms)
+  ✔ case 28 (0.016393ms)
+  ✔ case 29 (0.016393ms)
+  ✖ fails (0.962763ms)
+✖ suite (3.78096ms)
+ℹ tests 31
+ℹ suites 1
+ℹ pass 30
+ℹ fail 1
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 45.170762
+
+✖ failing tests:
+
+test at a.test.mjs:5:3
+✖ fails (0.962763ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:
+  + actual - expected
+  
+    {
+  +   a: 1
+  -   a: 2
+    }
+  
+      at TestContext.<anonymous> (file:///work/project/nt/a.test.mjs:5:30)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Suite.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Suite.processPendingSubtests (node:internal/test_runner/test:1004:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: { a: 1 },
+    expected: { a: 2 },
+    operator: 'deepStrictEqual',
+    diff: 'simple'
+  }

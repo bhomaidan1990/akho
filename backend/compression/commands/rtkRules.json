@@ -1,0 +1,857 @@
+[
+  {
+    "name": "ansible-playbook",
+    "matchCommand": "^ansible-playbook\\b",
+    "stripAnsi": true,
+    "stripLinesMatching": ["^\\s*$", "^ok: \\[", "^skipping: \\["],
+    "maxLines": 60
+  },
+  {
+    "name": "basedpyright",
+    "matchCommand": "^basedpyright\\b",
+    "stripAnsi": true,
+    "stripLinesMatching": [
+      "^\\s*$",
+      "^Searching for source files",
+      "^Found \\d+ source file",
+      "^Pyright \\d+\\.\\d+",
+      "^basedpyright \\d+\\.\\d+"
+    ],
+    "maxLines": 50,
+    "onEmpty": "basedpyright: ok"
+  },
+  {
+    "name": "biome",
+    "matchCommand": "^biome\\b",
+    "stripAnsi": true,
+    "stripLinesMatching": [
+      "^\\s*$",
+      "^Checked \\d+ file",
+      "^Fixed \\d+ file",
+      "^The following command",
+      "^Run it with"
+    ],
+    "maxLines": 50,
+    "onEmpty": "biome: ok"
+  },
+  {
+    "name": "brew-install",
+    "matchCommand": "^brew\\s+(install|upgrade)\\b",
+    "stripAnsi": true,
+    "stripLinesMatching": [
+      "^\\s*$",
+      "^==> Downloading",
+      "^==> Pouring",
+      "^Already downloaded:",
+      "^###",
+      "^==> Fetching"
+    ],
+    "matchOutput": [
+      {
+        "pattern": "already installed",
+        "message": "ok (already installed)",
+        "unless": "(?i)error|failed"
+      }
+    ],
+    "maxLines": 20
+  },
+  {
+    "name": "bundle-install",
+    "matchCommand": "^bundle\\s+(install|update)\\b",
+    "stripAnsi": true,
+    "stripLinesMatching": [
+      "^Using ",
+      "^\\s*$",
+      "^Fetching gem metadata",
+      "^Resolving dependencies"
+    ],
+    "matchOutput": [
+      {
+        "pattern": "Bundle complete!",
+        "message": "ok bundle: complete"
+      },
+      {
+        "pattern": "Bundle updated!",
+        "message": "ok bundle: updated"
+      }
+    ],
+    "maxLines": 30
+  },
+  {
+    "name": "composer-install",
+    "matchCommand": "^composer\\s+(install|update|require)\\b",
+    "stripAnsi": true,
+    "stripLinesMatching": [
+      "^\\s*$",
+      "^  - Downloading ",
+      "^  - Installing ",
+      "^Loading composer",
+      "^Updating dependencies"
+    ],
+    "matchOutput": [
+      {
+        "pattern": "Nothing to install, update or remove",
+        "message": "ok (up to date)"
+      }
+    ],
+    "maxLines": 30
+  },
+  {
+    "name": "df",
+    "matchCommand": "^df(\\s|$)",
+    "stripAnsi": true,
+    "truncateLinesAt": 80,
+    "maxLines": 20
+  },
+  {
+    "name": "dotnet-build",
+    "matchCommand": "^dotnet\\s+build\\b",
+    "stripAnsi": true,
+    "stripLinesMatching": [
+      "^\\s*$",
+      "^Microsoft \\(R\\)",
+      "^Copyright \\(C\\)",
+      "^  Determining projects"
+    ],
+    "matchOutput": [
+      {
+        "pattern": "0 Warning\\(s\\)\\n\\s+0 Error\\(s\\)",
+        "message": "ok (build succeeded)"
+      }
+    ],
+    "maxLines": 40
+  },
+  {
+    "name": "du",
+    "matchCommand": "^du\\b",
+    "stripLinesMatching": ["^\\s*$"],
+    "truncateLinesAt": 120,
+    "maxLines": 40
+  },
+  {
+    "name": "fail2ban-client",
+    "matchCommand": "^fail2ban-client\\b",
+    "stripLinesMatching": ["^\\s*$"],
+    "maxLines": 30
+  },
+  {
+    "name": "gcc",
+    "matchCommand": "^g(cc|\\+\\+)\\b",
+    "stripAnsi": true,
+    "stripLinesMatching": [
+      "^\\s*$",
+      "^\\s+\\|\\s*$",
+      "^In file included from",
+      "^\\s+from\\s",
+      "^\\d+ warnings? generated",
+      "^\\d+ errors? generated"
+    ],
+    "maxLines": 50,
+    "onEmpty": "gcc: ok"
+  },
+  {
+    "name": "gcloud",
+    "matchCommand": "^gcloud\\b",
+    "stripAnsi": true,
+    "stripLinesMatching": ["^\\s*$"],
+    "truncateLinesAt": 120,
+    "maxLines": 30
+  },
+  {
+    "name": "hadolint",
+    "matchCommand": "^hadolint\\b",
+    "stripAnsi": true,
+    "stripLinesMatching": ["^\\s*$"],
+    "truncateLinesAt": 120,
+    "maxLines": 40
+  },
+  {
+    "name": "helm",
+    "matchCommand": "^helm\\b",
+    "stripAnsi": true,
+    "stripLinesMatching": ["^\\s*$", "^W\\d{4}"],
+    "truncateLinesAt": 120
+  },
+  {
+    "name": "iptables",
+    "matchCommand": "^iptables\\b",
+    "stripLinesMatching": ["^\\s*$", "^Chain DOCKER", "^Chain BR-"],
+    "maxLines": 50,
+    "truncateLinesAt": 120
+  },
+  {
+    "name": "jira",
+    "matchCommand": "^jira\\b",
+    "stripAnsi": true,
+    "stripLinesMatching": ["^\\s*$", "^\\s*--"],
+    "truncateLinesAt": 120,
+    "maxLines": 40
+  },
+  {
+    "name": "jj",
+    "matchCommand": "^jj\\s+log(\\s.*)?$",
+    "excludeCommand": "\\s(?:(?:-p|--patch|-s|--summary|--stat|--git|--color-words|--name-only|--types)(?:\\s|$)|--tool(?:=|\\s|$))",
+    "stripAnsi": true,
+    "stripLinesMatching": ["^\\s*$", "^Hint:", "^Working copy now at:"],
+    "maxLines": 30,
+    "truncateLinesAt": 120
+  },
+  {
+    "name": "jq",
+    "matchCommand": "^jq\\b",
+    "stripAnsi": true,
+    "stripLinesMatching": ["^\\s*$"],
+    "maxLines": 40,
+    "truncateLinesAt": 120
+  },
+  {
+    "name": "just",
+    "matchCommand": "^just\\b",
+    "stripAnsi": true,
+    "stripLinesMatching": [
+      "^\\s*$",
+      "^\\s*Available recipes:",
+      "^\\s*just --list"
+    ],
+    "truncateLinesAt": 150,
+    "maxLines": 50
+  },
+  {
+    "name": "liquibase",
+    "matchCommand": "^liquibase(?:\\s|$)",
+    "stripAnsi": true,
+    "stripLinesMatching": [
+      "^\\s*$",
+      "^Starting Liquibase at",
+      "^Liquibase (?:Community|Open Source)",
+      "^Liquibase Home:",
+      "^Java Home",
+      "^Libraries:",
+      "^\\s*-\\s+\\S+\\.jar",
+      "^INFO \\[liquibase\\.integration\\]",
+      "^INFO \\[liquibase\\.core\\] Reading resource",
+      "^INFO \\[liquibase\\.core\\] Parsing",
+      "^(?:\\[?INFO\\]?\\s*)?#+$",
+      "^\\s*##"
+    ],
+    "onEmpty": "liquibase: ok",
+    "maxLines": 200
+  },
+  {
+    "name": "make",
+    "matchCommand": "^make\\b",
+    "stripLinesMatching": ["^make\\[\\d+\\]:", "^\\s*$", "^Nothing to be done"],
+    "tailLines": 50,
+    "onEmpty": "make: ok"
+  },
+  {
+    "name": "markdownlint",
+    "matchCommand": "^markdownlint\\b",
+    "stripAnsi": true,
+    "stripLinesMatching": ["^\\s*$"],
+    "maxLines": 50,
+    "truncateLinesAt": 120
+  },
+  {
+    "name": "mise",
+    "matchCommand": "^mise\\s+(run|exec|install|upgrade)\\b",
+    "stripAnsi": true,
+    "stripLinesMatching": [
+      "^\\s*$",
+      "^mise\\s+(trust|install|upgrade).*✓",
+      "^mise\\s+Installing\\s",
+      "^mise\\s+Downloading\\s",
+      "^mise\\s+Extracting\\s",
+      "^mise\\s+\\w+@[\\d.]+ installed"
+    ],
+    "truncateLinesAt": 150,
+    "maxLines": 50,
+    "onEmpty": "mise: ok"
+  },
+  {
+    "name": "mix-compile",
+    "matchCommand": "^mix\\s+compile(\\s|$)",
+    "stripAnsi": true,
+    "stripLinesMatching": ["^Compiling \\d+ file", "^\\s*$", "^Generated\\s"],
+    "maxLines": 40,
+    "onEmpty": "mix compile: ok"
+  },
+  {
+    "name": "mix-format",
+    "matchCommand": "^mix\\s+format(\\s|$)",
+    "onEmpty": "mix format: ok",
+    "maxLines": 20
+  },
+  {
+    "name": "nx",
+    "matchCommand": "^(pnpm\\s+)?nx\\b",
+    "stripAnsi": true,
+    "stripLinesMatching": [
+      "^\\s*$",
+      "^\\s*>\\s*NX\\s+Running target",
+      "^\\s*>\\s*NX\\s+Nx read the output",
+      "^\\s*>\\s*NX\\s+View logs",
+      "^———————",
+      "^—————————",
+      "^\\s+Nx \\(powered by"
+    ],
+    "truncateLinesAt": 150,
+    "maxLines": 60
+  },
+  {
+    "name": "ollama",
+    "matchCommand": "^ollama\\s+run\\b",
+    "stripAnsi": true,
+    "stripLinesMatching": ["^[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏\\s]*$", "^\\s*$"]
+  },
+  {
+    "name": "oxlint",
+    "matchCommand": "^oxlint\\b",
+    "stripAnsi": true,
+    "stripLinesMatching": [
+      "^\\s*$",
+      "^Finished in \\d+",
+      "^Found \\d+ warning"
+    ],
+    "maxLines": 50,
+    "onEmpty": "oxlint: ok"
+  },
+  {
+    "name": "ping",
+    "matchCommand": "^ping\\b",
+    "stripAnsi": true,
+    "stripLinesMatching": [
+      "^PING ",
+      "^Pinging ",
+      "^\\d+ bytes from ",
+      "^Reply from .+: bytes=",
+      "^\\s*$"
+    ],
+    "tailLines": 4
+  },
+  {
+    "name": "pio-run",
+    "matchCommand": "^pio\\s+run(\\s|$|[;|&()<>])",
+    "stripAnsi": true,
+    "stripLinesMatching": [
+      "^\\s*$",
+      "^Verbose mode",
+      "^CONFIGURATION:",
+      "^LDF:",
+      "^Library Manager:",
+      "^Compiling\\s",
+      "^Linking\\s",
+      "^Building\\s",
+      "^Checking size"
+    ],
+    "maxLines": 30,
+    "onEmpty": "pio run: ok"
+  },
+  {
+    "name": "poetry-install",
+    "matchCommand": "^poetry\\s+(install|lock|update)\\b",
+    "stripAnsi": true,
+    "stripLinesMatching": [
+      "^\\s*$",
+      "^  [-•] Downloading ",
+      "^  [-•] Installing .* \\(",
+      "^Creating virtualenv",
+      "^Using virtualenv"
+    ],
+    "matchOutput": [
+      {
+        "pattern": "No dependencies to install or update|No changes\\.",
+        "message": "ok (up to date)"
+      }
+    ],
+    "maxLines": 30
+  },
+  {
+    "name": "pre-commit",
+    "matchCommand": "^pre-commit\\b",
+    "stripAnsi": true,
+    "stripLinesMatching": [
+      "^\\[INFO\\] Installing environment",
+      "^\\[INFO\\] Once installed this environment will be reused",
+      "^\\[INFO\\] This may take a few minutes",
+      "^\\s*$"
+    ],
+    "maxLines": 40
+  },
+  {
+    "name": "ps",
+    "matchCommand": "^ps(\\s|$)",
+    "stripAnsi": true,
+    "truncateLinesAt": 120,
+    "maxLines": 30
+  },
+  {
+    "name": "pulumi-destroy",
+    "matchCommand": "^pulumi\\s+destroy(\\s|$)",
+    "stripAnsi": true,
+    "stripLinesMatching": [
+      "^\\s*$",
+      "^Destroying \\(",
+      "^Previewing (update|destroy)",
+      "^View in Browser",
+      "^View Live:",
+      "^Duration:",
+      "^Permalink:",
+      "^\\s*Type\\s+Name\\s+",
+      "^Loading policy packs",
+      "^@ (Previewing (update|destroy)|Destroying)",
+      "^More information at:",
+      "^Use `pulumi ",
+      "^The resources in the stack have been deleted",
+      "^If you want to remove the stack completely",
+      "^\\s+-\\s+.*\\bdeleting\\s+\\(",
+      "^\\s{4,}at\\s+\\S+\\s*\\(",
+      "^\\s{4,}at\\s+/",
+      "^\\s+at\\s+processTicksAndRejections",
+      "^\\s+promise:\\s+Promise",
+      "^\\s+\\[Circular",
+      "^\\s*<ref\\s+\\*\\d"
+    ],
+    "onEmpty": "pulumi destroy: nothing to destroy"
+  },
+  {
+    "name": "pulumi-preview",
+    "matchCommand": "^pulumi\\s+preview(\\s|$)",
+    "stripAnsi": true,
+    "stripLinesMatching": [
+      "^\\s*$",
+      "^Previewing update",
+      "^View in Browser",
+      "^View Live:",
+      "^Duration:",
+      "^Permalink:",
+      "^\\s*Type\\s+Name\\s+",
+      "^Loading policy packs",
+      "^@ Previewing update",
+      "^More information at:",
+      "^Use `pulumi ",
+      "^\\s{4,}at\\s+\\S+\\s*\\(",
+      "^\\s{4,}at\\s+/",
+      "^\\s+at\\s+processTicksAndRejections",
+      "^\\s+promise:\\s+Promise",
+      "^\\s+\\[Circular",
+      "^\\s*<ref\\s+\\*\\d",
+      "^\\s+pulumi:pulumi:Stack\\s+\\S+\\s+running\\s*$",
+      "^\\s+\\S+\\s+\\S+\\s+\\d+\\s+errors?\\s*$",
+      "^\\s+\\S+\\s+\\S+(?:\\s+\\S+)?\\s+\\d+\\s+errors?\\s*$"
+    ],
+    "onEmpty": "pulumi preview: no changes"
+  },
+  {
+    "name": "pulumi-refresh",
+    "matchCommand": "^pulumi\\s+refresh(\\s|$)",
+    "stripAnsi": true,
+    "stripLinesMatching": [
+      "^\\s*$",
+      "^Refreshing \\(",
+      "^Previewing (refresh|update)",
+      "^View in Browser",
+      "^View Live:",
+      "^Duration:",
+      "^Permalink:",
+      "^\\s*Type\\s+Name\\s+",
+      "^Loading policy packs",
+      "^@ (Previewing refresh|Refreshing)",
+      "^More information at:",
+      "^Use `pulumi ",
+      "^\\s+.*\\brefreshing\\s+\\(",
+      "^\\s+[~+\\-]\\s+[^ ]+\\s+\\S+\\s+refreshing\\s*$",
+      "^\\s{4,}at\\s+\\S+\\s*\\(",
+      "^\\s{4,}at\\s+/",
+      "^\\s+at\\s+processTicksAndRejections",
+      "^\\s+promise:\\s+Promise",
+      "^\\s+\\[Circular",
+      "^\\s*<ref\\s+\\*\\d"
+    ],
+    "onEmpty": "pulumi refresh: no drift"
+  },
+  {
+    "name": "pulumi-stack",
+    "matchCommand": "^pulumi\\s+stack(\\s+(ls|output|history|select|init|rm|rename|tag|unselect|change-secrets-provider)\\b|\\s*$)",
+    "stripAnsi": true,
+    "matchOutput": [
+      {
+        "pattern": "No stacks found",
+        "message": "pulumi stack: empty"
+      }
+    ],
+    "stripLinesMatching": [
+      "^\\s*$",
+      "^Please choose a stack",
+      "^More information at:",
+      "^Use `pulumi ",
+      "^Current stack outputs \\(0\\):",
+      "^\\s+No output values currently"
+    ],
+    "onEmpty": "pulumi stack: ok"
+  },
+  {
+    "name": "pulumi-up",
+    "matchCommand": "^pulumi\\s+up(\\s|$)",
+    "stripAnsi": true,
+    "stripLinesMatching": [
+      "^\\s*$",
+      "^Updating \\(",
+      "^Previewing update",
+      "^View in Browser",
+      "^View Live:",
+      "^Duration:",
+      "^Permalink:",
+      "^\\s*Type\\s+Name\\s+",
+      "^Loading policy packs",
+      "^@ (Previewing update|Updating)",
+      "^More information at:",
+      "^Use `pulumi ",
+      "^\\s+\\+\\s+.*\\bcreating\\s+\\(",
+      "^\\s+~\\s+.*\\bupdating\\s+\\(",
+      "^\\s{4,}at\\s+\\S+\\s*\\(",
+      "^\\s{4,}at\\s+/",
+      "^\\s+at\\s+processTicksAndRejections",
+      "^\\s+promise:\\s+Promise",
+      "^\\s+\\[Circular",
+      "^\\s*<ref\\s+\\*\\d"
+    ],
+    "onEmpty": "pulumi up: no changes"
+  },
+  {
+    "name": "quarto-render",
+    "matchCommand": "^quarto\\s+render(\\s|$|[;|&()<>])",
+    "stripAnsi": true,
+    "stripLinesMatching": [
+      "^\\s*$",
+      "^\\s*processing file:",
+      "^\\s*\\d+/\\d+\\s",
+      "^\\s*running",
+      "^\\s*Rendering",
+      "^pandoc ",
+      "^  Validating",
+      "^  Resolving"
+    ],
+    "matchOutput": [
+      {
+        "pattern": "Output created:",
+        "message": "ok (output created)"
+      }
+    ],
+    "maxLines": 20
+  },
+  {
+    "name": "rsync",
+    "matchCommand": "^rsync\\b",
+    "stripAnsi": true,
+    "stripLinesMatching": [
+      "^\\s*$",
+      "^sending incremental file list",
+      "^sent \\d"
+    ],
+    "matchOutput": [
+      {
+        "pattern": "total size is",
+        "message": "ok (synced)",
+        "unless": "(?i)error|failed|No such file|DRY RUN|deleting "
+      }
+    ],
+    "maxLines": 20
+  },
+  {
+    "name": "shellcheck",
+    "matchCommand": "^shellcheck\\b",
+    "stripAnsi": true,
+    "stripLinesMatching": ["^\\s*$"],
+    "maxLines": 50
+  },
+  {
+    "name": "shopify-theme",
+    "matchCommand": "^shopify\\s+theme\\s+(push|pull)(\\s|$|[;|&()<>])",
+    "stripAnsi": true,
+    "stripLinesMatching": ["^\\s*$", "^\\s*Uploading", "^\\s*Downloading"],
+    "tailLines": 5,
+    "maxLines": 15,
+    "onEmpty": "shopify theme: ok"
+  },
+  {
+    "name": "skopeo",
+    "matchCommand": "^skopeo\\b",
+    "stripAnsi": true,
+    "stripLinesMatching": [
+      "^\\s*$",
+      "^Getting image source signatures",
+      "^Copying blob",
+      "^Copying config",
+      "^Writing manifest",
+      "^Storing signatures"
+    ],
+    "maxLines": 30,
+    "truncateLinesAt": 120,
+    "onEmpty": "skopeo: ok"
+  },
+  {
+    "name": "sops",
+    "matchCommand": "^sops\\b",
+    "stripAnsi": true,
+    "stripLinesMatching": ["^\\s*$"],
+    "maxLines": 40
+  },
+  {
+    "name": "spring-boot",
+    "matchCommand": "^(mvn\\s+spring-boot:run|java\\s+-jar\\s+(?:\\S*[/\\\\])?[^/\\\\\\s]*(?i:spring)[^/\\\\\\s]*\\.jar|gradle\\s+.*bootRun)",
+    "stripAnsi": true,
+    "keepLinesMatching": [
+      "Started\\s.*\\sin\\s",
+      "Tomcat started on port",
+      "ERROR",
+      "WARN",
+      "Exception",
+      "Caused by:",
+      "Application run failed",
+      "BUILD\\s",
+      "Tests run:",
+      "FAILURE",
+      "listening on port"
+    ],
+    "maxLines": 30
+  },
+  {
+    "name": "ssh",
+    "matchCommand": "^ssh(?:\\s|$)",
+    "stripAnsi": true,
+    "stripLinesMatching": [
+      "^\\s*$",
+      "^Warning: Permanently added",
+      "^Connection to .+ closed",
+      "^Authenticated to",
+      "^debug1:",
+      "^OpenSSH_",
+      "^Pseudo-terminal"
+    ],
+    "maxLines": 200,
+    "truncateLinesAt": 120
+  },
+  {
+    "name": "stat",
+    "matchCommand": "^stat\\b",
+    "stripAnsi": true,
+    "stripLinesMatching": ["^\\s*$", "^\\s*Device:", "^\\s*Birth:"],
+    "truncateLinesAt": 120,
+    "maxLines": 20
+  },
+  {
+    "name": "swift-build",
+    "matchCommand": "^swift\\s+build\\b",
+    "stripAnsi": true,
+    "stripLinesMatching": ["^\\s*$", "^Compiling ", "^Linking "],
+    "matchOutput": [
+      {
+        "pattern": "Build complete!",
+        "message": "ok (build complete)",
+        "unless": "warning:|error:"
+      }
+    ],
+    "maxLines": 40
+  },
+  {
+    "name": "systemctl-status",
+    "matchCommand": "^systemctl\\s+status\\b",
+    "stripAnsi": true,
+    "stripLinesMatching": ["^\\s*$"],
+    "maxLines": 20
+  },
+  {
+    "name": "task",
+    "matchCommand": "^task\\b",
+    "stripAnsi": true,
+    "stripLinesMatching": [
+      "^\\s*$",
+      "^task: \\[.*\\] ",
+      "^task: Task .* is up to date"
+    ],
+    "truncateLinesAt": 150,
+    "maxLines": 50,
+    "onEmpty": "task: ok"
+  },
+  {
+    "name": "terraform-plan",
+    "matchCommand": "^terraform\\s+plan(\\s|$|[;|&()<>])",
+    "stripAnsi": true,
+    "stripLinesMatching": [
+      "^Refreshing state",
+      "^\\s*#.*unchanged",
+      "^\\s*$",
+      "^Acquiring state lock",
+      "^Releasing state lock"
+    ],
+    "maxLines": 80,
+    "onEmpty": "terraform plan: no changes detected"
+  },
+  {
+    "name": "tofu-fmt",
+    "matchCommand": "^tofu\\s+fmt(\\s|$)",
+    "stripAnsi": true,
+    "onEmpty": "tofu fmt: ok (no changes)",
+    "maxLines": 30
+  },
+  {
+    "name": "tofu-init",
+    "matchCommand": "^tofu\\s+init(\\s|$)",
+    "stripAnsi": true,
+    "stripLinesMatching": [
+      "^- Downloading",
+      "^- Installing",
+      "^- Using previously-installed",
+      "^\\s*$",
+      "^Initializing provider",
+      "^Initializing the backend",
+      "^Initializing modules"
+    ],
+    "maxLines": 20,
+    "onEmpty": "tofu init: ok"
+  },
+  {
+    "name": "tofu-plan",
+    "matchCommand": "^tofu\\s+plan(\\s|$)",
+    "stripAnsi": true,
+    "stripLinesMatching": [
+      "^Refreshing state",
+      "^\\s*#.*unchanged",
+      "^\\s*$",
+      "^Acquiring state lock",
+      "^Releasing state lock"
+    ],
+    "maxLines": 80,
+    "onEmpty": "tofu plan: no changes detected"
+  },
+  {
+    "name": "tofu-validate",
+    "matchCommand": "^tofu\\s+validate(\\s|$)",
+    "stripAnsi": true,
+    "matchOutput": [
+      {
+        "pattern": "Success! The configuration is valid",
+        "message": "ok (valid)"
+      }
+    ]
+  },
+  {
+    "name": "trunk-build",
+    "matchCommand": "^trunk\\s+build(\\s|$|[;|&()<>])",
+    "stripAnsi": true,
+    "stripLinesMatching": [
+      "^\\s*$",
+      "^\\s*Compiling\\s",
+      "^\\s*Downloading\\s",
+      "^\\s*Fetching\\s",
+      "^\\s*Fresh\\s",
+      "^\\s*Checking\\s"
+    ],
+    "tailLines": 10,
+    "maxLines": 30,
+    "onEmpty": "trunk build: ok"
+  },
+  {
+    "name": "turbo",
+    "matchCommand": "^turbo\\b",
+    "stripAnsi": true,
+    "stripLinesMatching": [
+      "^\\s*$",
+      "^\\s*cache (hit|miss|bypass)",
+      "^\\s*\\d+ packages in scope",
+      "^\\s*Tasks:\\s+\\d+",
+      "^\\s*Duration:\\s+",
+      "^\\s*Remote caching (enabled|disabled)"
+    ],
+    "truncateLinesAt": 150,
+    "maxLines": 50,
+    "onEmpty": "turbo: ok"
+  },
+  {
+    "name": "ty",
+    "matchCommand": "^ty\\b",
+    "stripAnsi": true,
+    "stripLinesMatching": ["^\\s*$", "^Checking \\d+ file", "^ty \\d+\\.\\d+"],
+    "maxLines": 50,
+    "onEmpty": "ty: ok"
+  },
+  {
+    "name": "uv-sync",
+    "matchCommand": "^uv\\s+(sync|pip\\s+install)\\b",
+    "stripAnsi": true,
+    "stripLinesMatching": [
+      "^\\s*$",
+      "^\\s+Downloading ",
+      "^\\s+Using cached ",
+      "^\\s+Preparing "
+    ],
+    "matchOutput": [
+      {
+        "pattern": "Audited \\d+ package",
+        "message": "ok (up to date)"
+      }
+    ],
+    "maxLines": 20
+  },
+  {
+    "name": "xcodebuild",
+    "matchCommand": "^xcodebuild\\b",
+    "stripAnsi": true,
+    "stripLinesMatching": [
+      "^\\s*$",
+      "^CompileC\\s",
+      "^CompileSwift\\s",
+      "^Ld\\s",
+      "^CreateBuildDirectory\\s",
+      "^MkDir\\s",
+      "^ProcessInfoPlistFile\\s",
+      "^CopySwiftLibs\\s",
+      "^CodeSign\\s",
+      "^Signing Identity:",
+      "^RegisterWithLaunchServices",
+      "^Validate\\s",
+      "^ProcessProductPackaging",
+      "^Touch\\s",
+      "^LinkStoryboards",
+      "^CompileStoryboard",
+      "^CompileAssetCatalog",
+      "^GenerateDSYMFile",
+      "^PhaseScriptExecution",
+      "^PBXCp\\s",
+      "^SetMode\\s",
+      "^SetOwnerAndGroup\\s",
+      "^Ditto\\s",
+      "^CpResource\\s",
+      "^CpHeader\\s",
+      "^\\s+cd\\s+/",
+      "^\\s+export\\s",
+      "^\\s+/Applications/Xcode",
+      "^\\s+/usr/bin/",
+      "^\\s+builtin-",
+      "^note: Using new build system"
+    ],
+    "maxLines": 60,
+    "onEmpty": "xcodebuild: ok"
+  },
+  {
+    "name": "yadm",
+    "matchCommand": "^yadm\\b",
+    "stripAnsi": true,
+    "stripLinesMatching": [
+      "^\\s*$",
+      "^\\s*\\(use \"git ",
+      "^\\s*\\(use \"yadm "
+    ],
+    "truncateLinesAt": 120,
+    "maxLines": 40
+  },
+  {
+    "name": "yamllint",
+    "matchCommand": "^yamllint\\b",
+    "stripAnsi": true,
+    "stripLinesMatching": ["^\\s*$"],
+    "maxLines": 50,
+    "truncateLinesAt": 120
+  }
+]

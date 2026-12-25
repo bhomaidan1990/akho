@@ -1,0 +1,23 @@
+
+/work/project/es/a.js
+  1:7   warning  'unused1' is assigned a value but never used  no-unused-vars
+  2:7   warning  'unused2' is assigned a value but never used  no-unused-vars
+  3:7   warning  'unused3' is assigned a value but never used  no-unused-vars
+  4:10  warning  'f' is defined but never used                 no-unused-vars
+  4:15  warning  'b' is defined but never used                 no-unused-vars
+  4:27  error    'undefinedThing' is not defined               no-undef
+  5:12  warning  'x' is assigned a value but never used        no-unused-vars
+  6:7   warning  'unused4' is assigned a value but never used  no-unused-vars
+
+/work/project/es/b.js
+  1:7   warning  'unused1' is assigned a value but never used  no-unused-vars
+  2:7   warning  'unused2' is assigned a value but never used  no-unused-vars
+  3:7   warning  'unused3' is assigned a value but never used  no-unused-vars
+  4:10  warning  'f' is defined but never used                 no-unused-vars
+  4:15  warning  'b' is defined but never used                 no-unused-vars
+  4:27  error    'undefinedThing' is not defined               no-undef
+  5:12  warning  'x' is assigned a value but never used        no-unused-vars
+  6:7   warning  'unused4' is assigned a value but never used  no-unused-vars
+
+✖ 16 problems (2 errors, 14 warnings)
+

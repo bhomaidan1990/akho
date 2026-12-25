@@ -1,0 +1,182 @@
+import { CheckIcon, ChevronUpDownIcon } from "@heroicons/react/24/outline";
+import { ModelDescription } from "@continuedev/shared";
+import { LLMConfigurationStatuses } from "@continuedev/shared/llm/constants";
+import { MouseEvent, ReactNode, useContext } from "react";
+import { defaultBorderRadius } from "../../../components";
+import InfoHover from "../../../components/InfoHover";
+import { ModelLocationBadge } from "../../../components/modelSelection/ModelLocationBadge";
+import {
+  Listbox,
+  ListboxButton,
+  ListboxOption,
+  ListboxOptions,
+  Transition,
+} from "../../../components/ui";
+import { IdeMessengerContext } from "../../../context/IdeMessenger";
+import { fontSize } from "../../../util";
+
+interface ModelRoleSelectorProps {
+  models: ModelDescription[];
+  selectedModel: ModelDescription | null;
+  onSelect: (model: ModelDescription | null) => void;
+  displayName: string;
+  description: string | ReactNode;
+  setupURL: string;
+  hideTitle?: boolean;
+}
+
+const ModelRoleSelector = ({
+  models,
+  selectedModel,
+  onSelect,
+  displayName,
+  description,
+  setupURL,
+  hideTitle = false,
+}: ModelRoleSelectorProps) => {
+  const ideMessenger = useContext(IdeMessengerContext);
+
+  const noConfiguredModels = models.every(
+    (model) => model.configurationStatus !== LLMConfigurationStatuses.VALID,
+  );
+
+  function handleSelect(title: string | null) {
+    onSelect(models.find((m) => m.title === title) ?? null);
+  }
+
+  function handleOptionClick(
+    showMissingApiKeyMsg: boolean,
+    e: MouseEvent<HTMLLIElement>,
+  ) {
+    if (showMissingApiKeyMsg) {
+      e.preventDefault();
+      e.stopPropagation();
+    }
+  }
+
+  return (
+    <>
+      {!hideTitle && (
+        <div className="mt-2 flex flex-row items-center gap-1 sm:mt-0">
+          <span style={{ fontSize: fontSize(-1) }}>{displayName}</span>
+          <InfoHover size="3" id={displayName} msg={description} />
+        </div>
+      )}
+
+      <Listbox value={selectedModel?.title ?? null} onChange={handleSelect}>
+        <div className="relative">
+          {models.length === 0 ? (
+            <ListboxButton
+              onClick={() => ideMessenger.post("openUrl", setupURL)}
+              className="w-full justify-between rounded border border-command-border bg-input px-2 py-1.5 text-description underline hover:bg-list-active hover:text-list-active-foreground hover:underline"
+            >
+              <span className="line-clamp-1" style={{ fontSize: fontSize(-1) }}>
+                Setup {displayName} model
+              </span>
+            </ListboxButton>
+          ) : (
+            <>
+              <ListboxButton
+                disabled={models.length === 0}
+                className="w-full justify-between rounded border border-command-border bg-input px-2 py-1.5 hover:bg-list-active hover:text-list-active-foreground"
+              >
+                {models.length === 0 || noConfiguredModels ? (
+                  <span className="line-clamp-1 italic text-lightgray">
+                    {`No ${models.length === 0 ? "" : "valid "}${displayName} models${
+                      ["Chat", "Apply", "Edit"].includes(displayName)
+                        ? ". Using Chat model"
+                        : ""
+                    }`}
+                  </span>
+                ) : (
+                  <span
+                    className="line-clamp-1"
+                    style={{ fontSize: fontSize(-1) }}
+                  >
+                    {selectedModel?.title ?? `Select ${displayName} model`}
+                  </span>
+                )}
+
+                {models.length > 0 && (
+                  <div className="pointer-events-none flex items-center">
+                    <ChevronUpDownIcon className="h-3 w-3" aria-hidden="true" />
+                  </div>
+                )}
+              </ListboxButton>
+              <Transition>
+                <ListboxOptions
+                  style={{ borderRadius: defaultBorderRadius }}
+                  className="min-w-40"
+                >
+                  {[...models]
+                    .sort((a, b) => a.title.localeCompare(b.title))
+                    .map((option, idx) => {
+                      const isConfigInvalid =
+                        option.configurationStatus !==
+                        LLMConfigurationStatuses.VALID;
+                      let invalidMessage = "(Invalid config)";
+                      if (
+                        option.configurationStatus ===
+                        LLMConfigurationStatuses.MISSING_ENV_SECRET
+                      ) {
+                        invalidMessage = "(Missing env secret)";
+                      }
+                      if (
+                        option.configurationStatus ===
+                        LLMConfigurationStatuses.MISSING_API_KEY
+                      ) {
+                        invalidMessage = "(Missing API Key)";
+                      }
+
+                      return (
+                        <ListboxOption
+                          key={idx}
+                          value={option.title}
+                          disabled={isConfigInvalid}
+                          onClick={(e: any) =>
+                            handleOptionClick(isConfigInvalid, e)
+                          }
+                          className=""
+                        >
+                          <div className="flex w-full items-center justify-between gap-2">
+                            <div className="flex min-w-0 flex-1 items-center gap-2">
+                              <ModelLocationBadge
+                                provider={option.provider}
+                                apiBase={option.apiBase}
+                                modelTitle={option.title}
+                                origin={option.origin}
+                                originName={option.originName}
+                              />
+                              <span
+                                className="line-clamp-1 truncate"
+                                style={{ fontSize: fontSize(-1) }}
+                              >
+                                {option.title}
+                                {isConfigInvalid && (
+                                  <span className="ml-2 text-[10px] italic">
+                                    {invalidMessage}
+                                  </span>
+                                )}
+                              </span>
+                            </div>
+
+                            <div className="flex-shrink-0">
+                              {option.title === selectedModel?.title && (
+                                <CheckIcon className="h-3 w-3" />
+                              )}
+                            </div>
+                          </div>
+                        </ListboxOption>
+                      );
+                    })}
+                </ListboxOptions>
+              </Transition>
+            </>
+          )}
+        </div>
+      </Listbox>
+    </>
+  );
+};
+
+export default ModelRoleSelector;

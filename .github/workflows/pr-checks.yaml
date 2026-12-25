@@ -1,0 +1,520 @@
+name: CI
+
+# Branch roles: feature PRs to devel run the fast path (formatting, core
+# checks, and only the suites whose areas changed). Pushes to devel and PRs
+# to main run the full suite. Labels force extra jobs on a feature PR:
+# ci:desktop, ci:browser, ci:audit, ci:full here, ci:package in the desktop
+# package workflow. Labeled and unlabeled rerun CI so a label takes effect
+# immediately; concurrency cancels the superseded run.
+on:
+  pull_request:
+    branches: [main, devel]
+    types: [opened, synchronize, reopened, labeled, unlabeled]
+  push:
+    branches: [devel]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  changes:
+    name: Detect changed areas
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      backend: ${{ steps.filter.outputs.backend }}
+      frontend: ${{ steps.filter.outputs.frontend }}
+      desktop: ${{ steps.filter.outputs.desktop }}
+      browser: ${{ steps.filter.outputs.browser }}
+      deps: ${{ steps.filter.outputs.deps }}
+      ci: ${{ steps.filter.outputs.ci }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      # No third-party paths-filter action: every action in this repo is
+      # pinned to a commit, and a plain diff keeps that supply chain as is.
+      # On push every flag is true, so devel always runs the full suite.
+      # If the diff cannot be computed, every flag is true (fail safe).
+      - name: Classify changed files
+        id: filter
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          backend=false
+          frontend=false
+          desktop=false
+          browser=false
+          deps=false
+          ci=false
+          write_outputs() {
+            {
+              echo "backend=$backend"
+              echo "frontend=$frontend"
+              echo "desktop=$desktop"
+              echo "browser=$browser"
+              echo "deps=$deps"
+              echo "ci=$ci"
+            } >> "$GITHUB_OUTPUT"
+            echo "backend=$backend frontend=$frontend desktop=$desktop"
+            echo "browser=$browser deps=$deps ci=$ci"
+          }
+          all_true() {
+            backend=true
+            frontend=true
+            desktop=true
+            browser=true
+            deps=true
+            ci=true
+          }
+          if [ "$EVENT_NAME" = "push" ]; then
+            echo "Push event: full suite, all areas marked changed."
+            all_true
+            write_outputs
+            exit 0
+          fi
+          if [ -z "$BASE_SHA" ] || [ -z "$HEAD_SHA" ] ||
+            ! files="$(git diff --name-only "$BASE_SHA...$HEAD_SHA")"; then
+            echo "Diff unavailable: marking all areas changed."
+            all_true
+            write_outputs
+            exit 0
+          fi
+          echo "Changed files:"
+          printf '%s\n' "$files"
+          while IFS= read -r file; do
+            case "$file" in
+              backend/* | shared/* | package.json | package-lock.json)
+                backend=true
+                ;;&
+              frontend/* | shared/*)
+                frontend=true
+                ;;&
+              desktop/* | backend/* | frontend/* | shared/* | \
+                browser-extension/* | package.json | package-lock.json | \
+                .github/scripts/ci-local.sh)
+                desktop=true
+                ;;&
+              browser-extension/*)
+                browser=true
+                ;;&
+              package.json | */package.json | package-lock.json | \
+                */package-lock.json | .nvmrc)
+                deps=true
+                ;;&
+              .github/*)
+                ci=true
+                ;;
+            esac
+          done < <(printf '%s\n' "$files")
+          write_outputs
+
+  dependency-security-audit:
+    name: Dependency security audit
+    runs-on: ubuntu-latest
+    needs: changes
+    if: >-
+      github.event_name == 'push' || github.base_ref == 'main' || (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'ci:full')) || (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'ci:audit')) || needs.changes.outputs.deps == 'true'
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version-file: .nvmrc
+      - name: Audit every independently locked dependency tree
+        run: node .github/scripts/dependency-audit.mjs
+      - name: Upload machine-readable and Markdown reports
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: dependency-security-audit
+          path: |
+            dependency-audit-report.md
+            dependency-audit/
+          if-no-files-found: warn
+          retention-days: 30
+      - name: Add audit summary to workflow
+        if: always()
+        run: |
+          if [ -f dependency-audit-report.md ]; then
+            cat dependency-audit-report.md >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "Audit report was not generated." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+  formatting:
+    name: Formatting
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-workspace
+      - name: Check formatting across the complete repository
+        run: npm run format:check
+      - name: Check CI scripts with the same Prettier configuration
+        if: always()
+        run: >-
+          npx prettier --check
+          ".github/scripts/**/*.mjs"
+          "stryker.config.mjs"
+          ".github/workflows/flaky-tests.yml"
+          ".github/workflows/mutation-testing.yml"
+          ".github/workflows/e2e-tests.yml"
+          ".github/workflows/pr-checks.yaml"
+          ".github/workflows/desktop-release.yml"
+          --ignore-path .gitignore
+          --ignore-path .prettierignore
+
+  core-checks:
+    name: Core checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: ./.github/actions/setup-workspace
+      - name: Check desktop boundaries and renderer contracts
+        run: |
+          npm run check:boundaries
+          npm run tsc:check -w shared
+          npm run tsc:check -w frontend/chat
+          npm run tsc:check -w frontend/editor
+      - name: Backend type-check
+        working-directory: backend
+        run: npm run tsc:check
+      - name: Inventory maintained test suites
+        run: npm run test:inventory
+      - name: Enforce test quarantine and focused-test policy
+        run: npm run test:quarantine
+      - name: Test CI checker scripts
+        if: always()
+        run: npm run test:ci-checkers
+      - name: Check MCP live GUI gate document and template
+        if: always()
+        run: npm run check:mcp-gui-gate
+      - name: Upload test inventory
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: maintained-test-inventory
+          path: artifacts/test-inventory/
+          if-no-files-found: warn
+          retention-days: 30
+
+  backend-vitest:
+    name: Backend Vitest
+    runs-on: ubuntu-latest
+    needs: changes
+    if: >-
+      github.event_name == 'push' || github.base_ref == 'main' || (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'ci:full')) || needs.changes.outputs.backend == 'true'
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-workspace
+      - name: Run backend Vitest suite with coverage
+        run: npm run test:backend:vitest
+        env:
+          CI: "true"
+      - name: Measure browser audit append and fsync latency
+        run: npm run test:audit-benchmark --prefix backend > browser-audit-benchmark.json
+      - name: Add browser audit benchmark to workflow summary
+        if: always() && hashFiles('browser-audit-benchmark.json') != ''
+        run: cat browser-audit-benchmark.json >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload Vitest coverage and test log
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: backend-vitest-coverage
+          path: backend/coverage/vitest/
+          if-no-files-found: warn
+          retention-days: 30
+
+  backend-jest:
+    name: Backend Jest
+    runs-on: ubuntu-latest
+    needs: changes
+    if: >-
+      github.event_name == 'push' || github.base_ref == 'main' || (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'ci:full')) || needs.changes.outputs.backend == 'true'
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-workspace
+      - name: Run backend Jest suite with coverage
+        run: npm run test:backend:jest
+        env:
+          CI: "true"
+      - name: Upload Jest coverage
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: backend-jest-coverage
+          path: backend/coverage/jest/
+          if-no-files-found: warn
+          retention-days: 30
+
+  shared-tests:
+    name: Shared package contracts
+    runs-on: ubuntu-latest
+    needs: changes
+    if: >-
+      github.event_name == 'push' || github.base_ref == 'main' || (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'ci:full')) || needs.changes.outputs.backend == 'true' || needs.changes.outputs.frontend == 'true' || needs.changes.outputs.desktop == 'true'
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-workspace
+      - name: Run shared contract and property tests with coverage
+        run: npm run test:all:shared
+        env:
+          CI: "true"
+      - name: Upload shared coverage
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: shared-coverage
+          path: shared/coverage/
+          if-no-files-found: warn
+          retention-days: 30
+
+  frontend-chat:
+    name: Frontend chat Vitest
+    runs-on: ubuntu-latest
+    needs: changes
+    if: >-
+      github.event_name == 'push' || github.base_ref == 'main' || (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'ci:full')) || needs.changes.outputs.frontend == 'true'
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-workspace
+      - name: Run frontend chat suite with coverage
+        run: npm run test:frontend:chat
+        env:
+          CI: "true"
+      - name: Upload frontend chat coverage
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: frontend-chat-coverage
+          path: frontend/chat/coverage/
+          if-no-files-found: warn
+          retention-days: 30
+
+  frontend-editor:
+    name: Frontend editor Node tests
+    runs-on: ubuntu-latest
+    needs: changes
+    if: >-
+      github.event_name == 'push' || github.base_ref == 'main' || (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'ci:full')) || needs.changes.outputs.frontend == 'true'
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-workspace
+      - name: Run frontend editor tests
+        run: npm run test:frontend:editor
+        env:
+          CI: "true"
+
+  desktop-tests:
+    name: Desktop Node tests
+    runs-on: ubuntu-latest
+    if: >-
+      github.event_name == 'push' || github.base_ref == 'main' || (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'ci:full')) || (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'ci:desktop'))
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-workspace
+      - name: Cache npm downloads for desktop dependencies
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ~/.npm
+          key: desktop-npm-${{ runner.os }}-${{ hashFiles('desktop/package-lock.json') }}
+      - name: Install desktop dependencies with native-build serialization
+        run: .github/scripts/ci-local.sh desktop
+        env:
+          PUPPETEER_SKIP_DOWNLOAD: "true"
+      - name: Desktop type-check
+        run: npm run typecheck --prefix desktop
+      - name: Ensure xvfb for the Electron shell tests
+        run: command -v xvfb-run || (sudo apt-get update && sudo apt-get install -y xvfb)
+      - name: Build desktop engine, chat GUI and shell test targets
+        run: |
+          npm run build:engine --prefix desktop
+          npm run build -w frontend/chat
+          npm run build:browser-extension --prefix desktop
+          npm run build:shell --prefix desktop
+      - name: Run all maintained desktop Node tests
+        run: npm run test:desktop
+        env:
+          CI: "true"
+
+  browser-extension-tests:
+    name: Browser extension tests
+    runs-on: ubuntu-latest
+    if: >-
+      github.event_name == 'push' || github.base_ref == 'main' || (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'ci:full')) || (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'ci:browser'))
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-workspace
+      - name: Install pinned Chrome for Testing for extension integration
+        working-directory: browser-extension
+        run: |
+          CHROME_BIN="$(npx puppeteer browsers install chrome@159.0.8154.112 | awk '{print $2}')"
+          echo "CHROME_BIN=$CHROME_BIN" >> "$GITHUB_ENV"
+          "$CHROME_BIN" --version
+      - name: Ensure Xvfb for headful Chrome extension tests
+        run: command -v xvfb-run || (sudo apt-get update && sudo apt-get install -y xvfb)
+      - name: Run browser extension and pinned Chrome integration tests
+        run: xvfb-run -a npm run test:all:browser-extension
+        env:
+          CI: "true"
+
+  coverage-report:
+    name: Coverage scope and diff report
+    runs-on: ubuntu-latest
+    needs: [backend-vitest, backend-jest, frontend-chat, shared-tests]
+    if: >-
+      always() &&
+      needs.backend-vitest.result == 'success' &&
+      needs.backend-jest.result == 'success' &&
+      needs.frontend-chat.result == 'success' &&
+      needs.shared-tests.result == 'success'
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version-file: .nvmrc
+      - name: Download backend Vitest coverage
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: backend-vitest-coverage
+          path: backend/coverage/vitest/
+      - name: Download backend Jest coverage
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: backend-jest-coverage
+          path: backend/coverage/jest/
+      - name: Download frontend chat coverage
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: frontend-chat-coverage
+          path: frontend/chat/coverage/
+      - name: Download shared coverage
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: shared-coverage
+          path: shared/coverage/
+      - name: Summarize measured coverage
+        run: node .github/scripts/summarize-coverage.mjs >> "$GITHUB_STEP_SUMMARY"
+      - name: Verify coverage source scope integrity
+        run: node .github/scripts/check-coverage-scope.mjs
+      - name: Report changed-code coverage
+        run: node .github/scripts/report-diff-coverage.mjs >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload combined coverage diagnostics
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: combined-coverage-diagnostics
+          path: |
+            backend/coverage/
+            frontend/chat/coverage/
+            shared/coverage/
+            artifacts/test-results/
+          if-no-files-found: warn
+          retention-days: 30
+
+  required-quality-gates:
+    name: Required quality gates
+    runs-on: ubuntu-latest
+    # Run when a needed job fails so gates report failure, but not when
+    # the whole run was cancelled (superseded by a label event or a new
+    # push, or cancelled manually): plain always() left a red gates check
+    # beside the green superseding run. A cancelled run never reports
+    # green gates; this job is cancelled or skipped with the run.
+    if: ${{ !cancelled() && always() }}
+    needs:
+      - changes
+      - dependency-security-audit
+      - formatting
+      - core-checks
+      - backend-vitest
+      - backend-jest
+      - shared-tests
+      - frontend-chat
+      - frontend-editor
+      - desktop-tests
+      - browser-extension-tests
+      - coverage-report
+    steps:
+      - name: Require every quality gate
+        env:
+          CHANGES: ${{ needs.changes.result }}
+          AUDIT: ${{ needs.dependency-security-audit.result }}
+          FORMATTING: ${{ needs.formatting.result }}
+          CORE: ${{ needs.core-checks.result }}
+          BACKEND_VITEST: ${{ needs.backend-vitest.result }}
+          BACKEND_JEST: ${{ needs.backend-jest.result }}
+          SHARED: ${{ needs.shared-tests.result }}
+          FRONTEND_CHAT: ${{ needs.frontend-chat.result }}
+          FRONTEND_EDITOR: ${{ needs.frontend-editor.result }}
+          DESKTOP: ${{ needs.desktop-tests.result }}
+          BROWSER_EXTENSION: ${{ needs.browser-extension-tests.result }}
+          COVERAGE: ${{ needs.coverage-report.result }}
+        run: |
+          printf '%-22s %s\n' \
+            changes "$CHANGES" \
+            audit "$AUDIT" \
+            formatting "$FORMATTING" \
+            core-checks "$CORE" \
+            backend-vitest "$BACKEND_VITEST" \
+            backend-jest "$BACKEND_JEST" \
+            shared-tests "$SHARED" \
+            frontend-chat "$FRONTEND_CHAT" \
+            frontend-editor "$FRONTEND_EDITOR" \
+            desktop "$DESKTOP" \
+            browser-extension "$BROWSER_EXTENSION" \
+            coverage "$COVERAGE"
+          # Skipped is OK: fast feature PRs skip expensive jobs by design.
+          # Only a job that ran and failed, or was cancelled while the run
+          # itself was not cancelled (for example a job timeout), fails
+          # gates. Whole-run cancellation never reaches this script.
+          for result in "$CHANGES" "$AUDIT" "$FORMATTING" "$CORE" \
+            "$BACKEND_VITEST" "$BACKEND_JEST" "$SHARED" "$FRONTEND_CHAT" \
+            "$FRONTEND_EDITOR" "$DESKTOP" "$BROWSER_EXTENSION" "$COVERAGE"; do
+            if [ "$result" = "failure" ] || [ "$result" = "cancelled" ]; then
+              echo "A required quality gate did not succeed: $result" >&2
+              exit 1
+            fi
+          done
+          echo "All required quality gates succeeded or were skipped by design."

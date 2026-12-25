@@ -1,0 +1,92 @@
+import { TrashIcon } from "@heroicons/react/24/outline";
+import { ChevronDownIcon, ChevronUpIcon } from "@heroicons/react/24/solid";
+import { ChatHistoryItem } from "@continuedev/shared";
+import { useState } from "react";
+import { useAppSelector } from "../../redux/hooks";
+import { useDeleteCompaction } from "../../util/compactConversation";
+import { AnimatedEllipsis } from "../AnimatedEllipsis";
+import HeaderButtonWithToolTip from "../gui/HeaderButtonWithToolTip";
+import StyledMarkdownPreview from "../StyledMarkdownPreview";
+
+interface ConversationSummaryProps {
+  item: ChatHistoryItem;
+  index: number;
+}
+
+export default function ConversationSummary(props: ConversationSummaryProps) {
+  const [open, setOpen] = useState(true);
+  const isLoading = useAppSelector(
+    (state) => state.session.compactionLoading[props.index] || false,
+  );
+  const deleteCompaction = useDeleteCompaction();
+
+  if (!props.item.conversationSummary && !isLoading) {
+    return null;
+  }
+
+  // Loading state - much simpler
+  if (isLoading) {
+    return (
+      <div className="mx-1.5 mb-4 mt-2">
+        <div className="compaction-summary">
+          <div className="flex items-center justify-start px-3 py-2 text-xs text-accent">
+            <span>Generating conversation summary</span>
+            <AnimatedEllipsis />
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  // Normal state with content
+  return (
+    <div className="mx-1.5 mb-4 mt-2">
+      <div className="compaction-summary">
+        <div
+          className="flex cursor-pointer items-center gap-2 px-3 py-2 text-xs font-medium text-accent transition-colors duration-200 hover:brightness-105"
+          onClick={() => setOpen(!open)}
+        >
+          {open ? (
+            <ChevronUpIcon className="h-3 w-3" />
+          ) : (
+            <ChevronDownIcon className="h-3 w-3" />
+          )}
+          <span className="flex-1">
+            {props.item.compaction?.trigger === "auto"
+              ? "Auto-compacted"
+              : "Conversation summary"}
+            {props.item.compaction
+              ? ` · ${props.item.compaction.coveredMessageCount} messages summarized`
+              : ""}
+          </span>
+          <HeaderButtonWithToolTip
+            text="Delete summary"
+            onClick={(e) => {
+              e.stopPropagation();
+              deleteCompaction(props.index);
+            }}
+          >
+            <TrashIcon className="h-3 w-3 text-description-muted" />
+          </HeaderButtonWithToolTip>
+        </div>
+        {open && (
+          <>
+            <div className="border-0 border-t border-solid border-border"></div>
+            <div className="px-3 pt-2 text-xs text-description">
+              Original messages above are dimmed but kept. Delete this summary
+              to revert to the full history.
+            </div>
+            <div className="max-h-[400px] overflow-y-auto px-3 pb-3 pt-2">
+              <StyledMarkdownPreview
+                isRenderingInStepContainer
+                source={props.item.conversationSummary}
+                itemIndex={props.index}
+                useParentBackgroundColor
+              />
+            </div>
+          </>
+        )}
+      </div>
+    </div>
+  );
+}

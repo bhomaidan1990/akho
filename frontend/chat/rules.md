@@ -1,0 +1,1 @@
+- For links to `continue.dev` in `frontend/chat`, use the IDE's `openUrl` command to open the URL in the user's default browser.

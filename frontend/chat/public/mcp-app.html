@@ -1,0 +1,18 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+  </head>
+  <body>
+    <script>
+      addEventListener("message", function write(event) {
+        const html = event.data?.mcpAppDocument;
+        if (event.source !== parent || typeof html !== "string") return;
+        removeEventListener("message", write);
+        document.open();
+        document.write(html);
+        document.close();
+      });
+    </script>
+  </body>
+</html>

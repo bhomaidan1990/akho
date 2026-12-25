@@ -1,0 +1,14 @@
+{
+  "name": "@continuedev/browser-extension",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "vite build --config vite.config.ts",
+    "test": "node --test test/*.test.mjs"
+  },
+  "devDependencies": {
+    "vite": "8.4.3",
+    "puppeteer": "^26.1.0"
+  }
+}

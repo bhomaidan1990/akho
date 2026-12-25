@@ -1,0 +1,18 @@
+{
+  "extends": "../tsconfig.base.json",
+  "compilerOptions": {
+    "lib": ["DOM", "DOM.Iterable", "ES2024"],
+    "noEmit": true,
+    "allowJs": true,
+    "allowImportingTsExtensions": true,
+    "noUncheckedSideEffectImports": false,
+    "types": ["node"],
+    "paths": {
+      "core/engine": ["../backend/engine.ts"],
+      "core/scheduler": ["../backend/scheduler/index.ts"],
+      "core/audit/browserAuditLog": ["../backend/audit/browserAuditLog.ts"],
+      "core/audit/durableAuditLog": ["../backend/audit/durableAuditLog.ts"]
+    }
+  },
+  "include": ["src/**/*.ts"]
+}

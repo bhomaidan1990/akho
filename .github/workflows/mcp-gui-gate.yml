@@ -1,0 +1,57 @@
+name: MCP live GUI gate
+
+# Deterministic PR compliance for docs/quality/MCP_GUI_GATE.md. This
+# never runs Ollama or a live GUI and installs nothing: it only checks
+# the label, declaration, exact-head line, and A/B/C evidence table in
+# the PR body against the changed files. No branches filter, so stacked
+# PRs are checked too. Edited, labeled, and draft-state events rerun it
+# so fixing the body, label, or draft state takes effect immediately.
+# Phase 1 runs the checker from the PR head with read-only permissions;
+# see the anti-tamper note in the gate document.
+on:
+  pull_request:
+    types:
+      [
+        opened,
+        synchronize,
+        reopened,
+        labeled,
+        unlabeled,
+        edited,
+        ready_for_review,
+        converted_to_draft,
+      ]
+
+permissions:
+  contents: read
+  pull-requests: read
+
+concurrency:
+  group: mcp-gui-gate-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  compliance:
+    name: MCP GUI gate declaration
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version-file: .nvmrc
+      - name: Check gate declaration against changed files
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          gh api --paginate \
+            "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}/files?per_page=100" \
+            --jq '.[] | .filename, (.previous_filename // empty)' \
+            > "${RUNNER_TEMP}/changed-files.txt"
+          cat "${RUNNER_TEMP}/changed-files.txt"
+          node .github/scripts/mcp-gui-gate-pr.mjs \
+            --event "${GITHUB_EVENT_PATH}" \
+            --changed-files "${RUNNER_TEMP}/changed-files.txt"

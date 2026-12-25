@@ -1,0 +1,73 @@
+import { compactConversation } from "./conversationCompaction.js";
+
+function fakeHistoryManager(history: any[]) {
+  let saved: any;
+  return {
+    load: () => ({ sessionId: "s1", history, title: "t" }),
+    save: (session: any) => {
+      saved = session;
+    },
+    get saved() {
+      return saved;
+    },
+  } as any;
+}
+
+const history = [
+  {
+    message: { role: "user", content: "codeword BANANA-7741" },
+    contextItems: [],
+  },
+  { message: { role: "assistant", content: "noted" }, contextItems: [] },
+];
+
+describe("compactConversation", () => {
+  it("persists reversible summary, originals untouched", async () => {
+    const hm = fakeHistoryManager(structuredClone(history));
+    const model = {
+      chat: async () => ({ content: "Summary: BANANA-7741" }),
+    } as any;
+    const summary = await compactConversation({
+      sessionId: "s1",
+      index: 1,
+      historyManager: hm,
+      currentModel: model,
+      trigger: "slash",
+    });
+    expect(summary).toContain("BANANA-7741");
+    expect(hm.saved.history).toHaveLength(2);
+    expect(hm.saved.history[0].message.content).toContain("BANANA-7741");
+    expect(hm.saved.history[1].conversationSummary).toContain("BANANA-7741");
+    expect(hm.saved.history[1].compaction).toMatchObject({
+      trigger: "slash",
+      coveredMessageCount: 2,
+    });
+  });
+
+  it("rejects empty summary and does not save", async () => {
+    const hm = fakeHistoryManager(structuredClone(history));
+    const model = { chat: async () => ({ content: "   " }) } as any;
+    await expect(
+      compactConversation({
+        sessionId: "s1",
+        index: 1,
+        historyManager: hm,
+        currentModel: model,
+      }),
+    ).rejects.toThrow("empty summary");
+    expect(hm.saved).toBeUndefined();
+  });
+
+  it("rejects out-of-range index", async () => {
+    const hm = fakeHistoryManager(structuredClone(history));
+    const model = { chat: async () => ({ content: "x" }) } as any;
+    await expect(
+      compactConversation({
+        sessionId: "s1",
+        index: 5,
+        historyManager: hm,
+        currentModel: model,
+      }),
+    ).rejects.toThrow("Cannot compact");
+  });
+});
