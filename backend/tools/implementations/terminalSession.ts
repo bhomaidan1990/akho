@@ -68,7 +68,7 @@ export const terminalSessionImpl: ToolImpl = async (args, extras) => {
         ? ` Received action: ${JSON.stringify(args.action)}.`
         : "";
     throw new Error(
-      `terminal_session requires action to be one of "run", "poll", "interrupt", "close".${received} Nothing was executed. Retry with a corrected call, for example {"action":"run","command":"pwd"} or {"action":"poll","session_id":"<session_id from the previous run>"}.`,
+      `terminal_session requires action to be one of "run", "poll", "interrupt", "close".${received} Nothing was executed. Retry with a corrected call, for example {"action":"run","command":"pwd"} or {"action":"poll","session_id":"the session_id from the previous run"}.`,
     );
   }
 
@@ -103,7 +103,7 @@ export const terminalSessionImpl: ToolImpl = async (args, extras) => {
         getOptionalStringArg(args, "cmd");
       if (!command) {
         throw new Error(
-          'terminal_session action "run" requires a command. Nothing was executed. Retry with {"action":"run","command":"<command>"}.',
+          'terminal_session action "run" requires a command. Nothing was executed. Retry with {"action":"run","command":"pwd"}.',
         );
       }
       const result = await terminalSessionManager.run({
@@ -118,7 +118,7 @@ export const terminalSessionImpl: ToolImpl = async (args, extras) => {
     case "poll": {
       if (!sessionId) {
         throw new Error(
-          'terminal_session action "poll" requires session_id. Nothing was executed. Retry with {"action":"poll","session_id":"<session_id from the previous run>"}.',
+          'terminal_session action "poll" requires session_id. Nothing was executed. Retry with {"action":"poll","session_id":"the session_id from the previous run"}.',
         );
       }
       const offset = typeof args?.offset === "number" ? args.offset : undefined;
@@ -129,7 +129,7 @@ export const terminalSessionImpl: ToolImpl = async (args, extras) => {
     case "interrupt": {
       if (!sessionId) {
         throw new Error(
-          'terminal_session action "interrupt" requires session_id. Nothing was executed. Retry with {"action":"interrupt","session_id":"<session_id from the previous run>"}.',
+          'terminal_session action "interrupt" requires session_id. Nothing was executed. Retry with {"action":"interrupt","session_id":"the session_id from the previous run"}.',
         );
       }
       return formatResult(
@@ -139,7 +139,7 @@ export const terminalSessionImpl: ToolImpl = async (args, extras) => {
     case "close": {
       if (!sessionId) {
         throw new Error(
-          'terminal_session action "close" requires session_id. Nothing was executed. Retry with {"action":"close","session_id":"<session_id from the previous run>"}.',
+          'terminal_session action "close" requires session_id. Nothing was executed. Retry with {"action":"close","session_id":"the session_id from the previous run"}.',
         );
       }
       terminalSessionManager.close({ scope, sessionId });

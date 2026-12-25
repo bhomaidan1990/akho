@@ -924,6 +924,64 @@ class Ollama extends BaseLLM implements ModelInstaller {
     options: CompletionOptions,
     window?: ChatContextWindow,
   ): AsyncGenerator<ChatMessage> {
+    // Some Ollama models emit tool calls as XML that the server parses
+    // itself. A truncated or malformed call ends the turn with a server
+    // error such as "XML syntax error on line 24: unexpected EOF"
+    // instead of a reply, and nothing was executed. Retry that turn
+    // once, with a repair note so a low-temperature model does not
+    // repeat the same malformed output. Never retry after assistant
+    // content or a tool call was yielded, and never retry other errors.
+    let yieldedAssistant = false;
+    try {
+      for await (const msg of this._streamChatOnce(
+        messages,
+        signal,
+        options,
+        window,
+      )) {
+        if (
+          msg.role === "assistant" &&
+          ((typeof msg.content === "string" && msg.content.trim()) ||
+            msg.toolCalls?.length)
+        ) {
+          yieldedAssistant = true;
+        }
+        yield msg;
+      }
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      if (
+        yieldedAssistant ||
+        signal.aborted ||
+        !/XML syntax error/i.test(message)
+      ) {
+        throw error;
+      }
+      console.warn(
+        `Ollama could not parse the model reply (${message}); retrying once with a repair note.`,
+      );
+      yield* this._streamChatOnce(
+        [
+          ...messages,
+          {
+            role: "user",
+            content:
+              "Your previous reply could not be parsed because its tool call markup was incomplete or malformed, so nothing was executed. Reply again with one complete, well-formed tool call, or plain text if no tool is needed. Keep argument values free of unescaped angle brackets and placeholder text.",
+          },
+        ],
+        signal,
+        options,
+        window,
+      );
+    }
+  }
+
+  private async *_streamChatOnce(
+    messages: ChatMessage[],
+    signal: AbortSignal,
+    options: CompletionOptions,
+    window?: ChatContextWindow,
+  ): AsyncGenerator<ChatMessage> {
     await this.ensureModelInfo();
     const ollamaMessages = this._reorderMessagesForToolCompat(
       messages.flatMap((message, index) => {
