@@ -56,7 +56,7 @@ export const createPlanTool: Tool = {
                 type: "object",
                 required: ["command"],
                 description:
-                  "A command that proves the task is done, such as its test. The app runs it when the task is marked completed. Omit it when no command can prove the task.",
+                  "A command that proves the task is done, such as its test. The app runs it when the task is marked completed. Omit check entirely when no command can prove the task. Never send an empty check object or an empty command.",
                 properties: {
                   command: { type: "string" },
                   exit_code: {
