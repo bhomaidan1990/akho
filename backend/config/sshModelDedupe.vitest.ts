@@ -62,9 +62,15 @@ describe("dedupeSshDuplicates", () => {
   });
 
   it("keeps local and tunnel config models with no managed SSH overlay", () => {
-    const local = model({ title: "Local One", model: "local-one:latest", apiBase: undefined });
+    const local = model({
+      title: "Local One",
+      model: "local-one:latest",
+      apiBase: undefined,
+    });
     const tunnel = model({ title: "Tunnel One", model: "remote-one:latest" });
-    const result = markTunnelModels(dedupeSshDuplicates([local, tunnel] as never[])) as unknown as { title?: string; origin?: string }[];
+    const result = markTunnelModels(
+      dedupeSshDuplicates([local, tunnel] as never[]),
+    ) as unknown as { title?: string; origin?: string }[];
     expect(result).toHaveLength(2);
     expect(result[0].origin).toBeUndefined();
     expect(result[1].origin).toBe("ssh");

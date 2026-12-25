@@ -133,14 +133,27 @@ describe("model entry salvage", () => {
       name: "test",
       version: "1.0.0",
       models: [
-        { name: "Local One", provider: "ollama", model: "local-one:latest", roles: ["chat"] },
+        {
+          name: "Local One",
+          provider: "ollama",
+          model: "local-one:latest",
+          roles: ["chat"],
+        },
         { name: "Broken", provider: "ollama", roles: ["chat"] },
-        { name: "Tunnel One", provider: "ollama", model: "remote-one:latest", apiBase: "http://localhost:11435", roles: ["chat"] },
+        {
+          name: "Tunnel One",
+          provider: "ollama",
+          model: "remote-one:latest",
+          apiBase: "http://localhost:11435",
+          roles: ["chat"],
+        },
       ],
     } as never;
     const errors = validateConfigYaml(config);
     expect(errors.some((e) => e.fatal)).toBe(false);
     expect(errors[0].message).toContain("Broken");
-    expect((config as { models: { name: string }[] }).models.map((m) => m.name)).toEqual(["Local One", "Tunnel One"]);
+    expect(
+      (config as { models: { name: string }[] }).models.map((m) => m.name),
+    ).toEqual(["Local One", "Tunnel One"]);
   });
 });

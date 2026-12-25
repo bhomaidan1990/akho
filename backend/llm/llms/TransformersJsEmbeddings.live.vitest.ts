@@ -13,9 +13,8 @@ const liveEnabled = process.env.EMBEDDINGS_LIVE_TEST === "1";
 describe.skipIf(!liveEnabled)("Transformers.js embeddings live", () => {
   it("embeds with the bundled model on the installed onnxruntime", async () => {
     (globalThis as any).__dirname = path.join(process.cwd());
-    const { env, pipeline } = await import(
-      "../../vendor/modules/@xenova/transformers/src/transformers.js"
-    );
+    const { env, pipeline } =
+      await import("../../vendor/modules/@xenova/transformers/src/transformers.js");
     env.allowLocalModels = true;
     env.allowRemoteModels = false;
     env.useFSCache = false;
@@ -28,7 +27,9 @@ describe.skipIf(!liveEnabled)("Transformers.js embeddings live", () => {
     const vector = output.tolist()[0] as number[];
     expect(vector).toHaveLength(384);
     expect(vector.every((value) => Number.isFinite(value))).toBe(true);
-    const norm = Math.sqrt(vector.reduce((sum, value) => sum + value * value, 0));
+    const norm = Math.sqrt(
+      vector.reduce((sum, value) => sum + value * value, 0),
+    );
     expect(norm).toBeCloseTo(1, 3);
   }, 120000);
 });
