@@ -1,4 +1,5 @@
 import { ConfigYaml, configYamlSchema } from "./schemas/index.js";
+import { modelSchema } from "./schemas/models.js";
 
 export interface ConfigValidationError {
   fatal: boolean;
@@ -26,12 +27,47 @@ export function validateConfigYaml(
   try {
     configYamlSchema.parse(config);
   } catch (e: any) {
-    return [
-      {
-        fatal: true,
-        message: e.message,
-      },
-    ];
+    // One invalid model entry must not hide every other model.
+    // Salvage the entries that parse on their own, report the
+    // dropped ones by name, and only stay fatal when the rest of
+    // the config still does not parse.
+    const models = (config as { models?: unknown[] }).models;
+    if (Array.isArray(models) && models.length > 0) {
+      const valid: unknown[] = [];
+      const dropped: ConfigValidationError[] = [];
+      for (const model of models) {
+        if (model && typeof model === "object" && "uses" in model) {
+          valid.push(model);
+          continue;
+        }
+        const parsed = modelSchema.safeParse(model);
+        if (parsed.success) {
+          valid.push(model);
+        } else {
+          const name =
+            model && typeof model === "object" && "name" in model
+              ? String((model as { name?: unknown }).name)
+              : "unnamed";
+          dropped.push({
+            fatal: false,
+            message: `Model "${name}" was skipped because its config entry is invalid: ${parsed.error.issues[0]?.message ?? "invalid entry"}. Other models still load.`,
+          });
+        }
+      }
+      if (valid.length > 0 && dropped.length > 0) {
+        const salvaged = { ...config, models: valid } as ConfigYaml;
+        if (configYamlSchema.safeParse(salvaged).success) {
+          (config as { models?: unknown[] }).models = valid;
+          errors.push(...dropped);
+        } else {
+          return [{ fatal: true, message: e.message }];
+        }
+      } else {
+        return [{ fatal: true, message: e.message }];
+      }
+    } else {
+      return [{ fatal: true, message: e.message }];
+    }
   }
 
   config.models?.forEach((model) => {
