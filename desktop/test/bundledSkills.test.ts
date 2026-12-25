@@ -18,7 +18,6 @@ test("installs every shipped skill into an empty skills folder", () => {
   const target = join(mkdtempSync(join(tmpdir(), "bundled-skills-")), "skills");
   installBundledSkills(shippedSkills, target);
   assert.deepEqual(readdirSync(target).sort(), [
-    "blender",
     "chrome-devtools",
     "hit-miss-pick",
     "lfm3",
@@ -44,7 +43,6 @@ test("never overwrites a skill the user already has", () => {
     "user edit",
   );
   assert.deepEqual(readdirSync(target).sort(), [
-    "blender",
     "chrome-devtools",
     "hit-miss-pick",
     "lfm3",
