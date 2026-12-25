@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+
 import { hashToolArguments } from "../context/mcp/mcpDuplicateGuard";
 import {
   MCP_CONSECUTIVE_FAILURE_BUDGET,
@@ -75,14 +77,60 @@ export function builtInLoopBlockedMessage(
   return undefined;
 }
 
-/** Record one executed built-in failure; returns escalation guidance. */
+const SAFE_EVENT_ID_RE = /^[^\s\u0000-\u001f\u007f]{1,256}$/;
+
+interface CachedFailureGuidance {
+  guidance: string | undefined;
+}
+
+/**
+ * Record one executed built-in failure; returns escalation guidance.
+ * Exactly-once accounting, mirroring the MCP loop guard: when the
+ * caller supplies the originating tool call id as eventId, a
+ * redelivery of that same failure event returns the cached guidance
+ * and is never counted twice, so duplicate delivery cannot
+ * prematurely escalate or block. Distinct events count independently.
+ * A success reset keeps the seen-event cache, as in the MCP guard:
+ * the event already happened and recounting it would be wrong.
+ */
 export function recordBuiltInLoopFailure(
   sessionId: string | undefined,
   toolName: string,
   args: unknown,
   code: string,
+  eventId?: string,
 ): string | undefined {
   if (!validSession(sessionId)) return undefined;
+  const eventKey =
+    eventId && SAFE_EVENT_ID_RE.test(eventId)
+      ? createHash("sha256")
+          .update(`builtin\0${sessionId}\0${eventId}`)
+          .digest("hex")
+      : undefined;
+  if (eventKey) {
+    const cached = guard.getSeenLoopEvent<CachedFailureGuidance>(eventKey);
+    if (cached) return cached.guidance;
+  }
+  const guidance = recordBuiltInLoopFailureOnce(
+    sessionId,
+    toolName,
+    args,
+    code,
+  );
+  if (eventKey) {
+    guard.setSeenLoopEvent(eventKey, {
+      guidance,
+    } satisfies CachedFailureGuidance);
+  }
+  return guidance;
+}
+
+function recordBuiltInLoopFailureOnce(
+  sessionId: string,
+  toolName: string,
+  args: unknown,
+  code: string,
+): string | undefined {
   const identical = guard.recordFailure(
     sessionId,
     BUILTIN_SERVER_ID,

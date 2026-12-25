@@ -2246,6 +2246,7 @@ export async function callTool(
         tool.function.name,
         builtInArgs ?? {},
         classification.code,
+        toolCall.id,
       );
       if (
         !(e instanceof ContinueError) &&
