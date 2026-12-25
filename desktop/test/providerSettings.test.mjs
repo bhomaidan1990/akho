@@ -1156,7 +1156,13 @@ test("deriveSshLabel precedence: alias, host alias, user@host, SSH", async () =>
     deriveSshLabel({
       ...base,
       title: "My Alias",
-      ssh: { host: "box-1", user: "u" },
+      ssh: {
+        mode: "managed",
+        host: "box-1",
+        user: "u",
+        remotePort: 11434,
+        autoConnect: true,
+      },
     }),
     "My Alias",
   );
@@ -1164,7 +1170,13 @@ test("deriveSshLabel precedence: alias, host alias, user@host, SSH", async () =>
     deriveSshLabel({
       ...base,
       title: "Box Alpha",
-      ssh: { host: "box-1", user: "u" },
+      ssh: {
+        mode: "managed",
+        host: "box-1",
+        user: "u",
+        remotePort: 11434,
+        autoConnect: true,
+      },
     }),
     "box-1",
   );
@@ -1172,7 +1184,13 @@ test("deriveSshLabel precedence: alias, host alias, user@host, SSH", async () =>
     deriveSshLabel({
       ...base,
       title: "",
-      ssh: { host: "10.0.0.1", user: "u" },
+      ssh: {
+        mode: "managed",
+        host: "10.0.0.1",
+        user: "u",
+        remotePort: 11434,
+        autoConnect: true,
+      },
     }),
     "u@10.0.0.1",
   );
