@@ -79,6 +79,86 @@ describe("terminalSessionImpl", () => {
     ).rejects.toThrow(/requires session_id/);
   });
 
+  it("lists zero sessions without creating one", async () => {
+    const before = terminalSessionManager.sessionCount;
+    const listed = await terminalSessionImpl(
+      { action: "list" },
+      extras("local", "chat-list-empty"),
+    );
+    expect(listed[0].content).toContain("sessions: 0");
+    expect(listed[0].content).toContain("No active terminal sessions");
+    expect(terminalSessionManager.sessionCount).toBe(before);
+  });
+
+  it("lists a session after run, scoped to the chat, without output", async () => {
+    const first = await terminalSessionImpl(
+      { action: "run", command: "echo list-secret-output" },
+      extras("local", "chat-list"),
+    );
+    const sessionId = /session_id: (\S+)/.exec(first[0].content)?.[1];
+    expect(sessionId).toBeTruthy();
+
+    const before = terminalSessionManager.sessionCount;
+    const listed = await terminalSessionImpl(
+      { action: "list" },
+      extras("local", "chat-list"),
+    );
+    expect(listed[0].content).toContain("sessions: 1");
+    expect(listed[0].content).toContain(`session_id: ${sessionId}`);
+    expect(listed[0].content).toContain("status: completed");
+    expect(listed[0].content).toContain(`cwd: ${dir}`);
+    expect(listed[0].content).toContain("echo list-secret-output");
+    // Discovery must not dump captured output or create a session.
+    expect(listed[0].content).not.toContain("output:");
+    expect(terminalSessionManager.sessionCount).toBe(before);
+
+    const otherChat = await terminalSessionImpl(
+      { action: "list" },
+      extras("local", "chat-list-other"),
+    );
+    expect(otherChat[0].content).toContain("sessions: 0");
+
+    await terminalSessionImpl(
+      { action: "close", session_id: sessionId },
+      extras("local", "chat-list"),
+    );
+    const afterClose = await terminalSessionImpl(
+      { action: "list" },
+      extras("local", "chat-list"),
+    );
+    expect(afterClose[0].content).toContain("sessions: 0");
+  });
+
+  it("invalid action and run without command stay recoverable and mention list", async () => {
+    await expect(
+      terminalSessionImpl({ action: "bogus" }, extras()),
+    ).rejects.toThrow(/"list"/);
+    await expect(
+      terminalSessionImpl({ action: "run" }, extras()),
+    ).rejects.toThrow(/requires a command/);
+    await expect(
+      terminalSessionImpl({ action: "run" }, extras()),
+    ).rejects.toThrow(/Nothing was executed/);
+  });
+
+  it("schema advertises list and required fields per action", () => {
+    const params = terminalSessionTool.function.parameters as any;
+    expect(params.properties.action.enum).toEqual([
+      "run",
+      "poll",
+      "interrupt",
+      "close",
+      "list",
+    ]);
+    expect(params.properties.command.description).toContain(
+      "Required for action=run",
+    );
+    expect(params.properties.session_id.description).toContain(
+      "Required for poll, interrupt, and close",
+    );
+    expect(terminalSessionTool.function.description).toContain("- list:");
+  });
+
   it("recovers case, synonyms, missing action and camelCase sessionId", async () => {
     const first = await terminalSessionImpl(
       { action: " Execute ", command: "echo recovered" },
@@ -119,6 +199,13 @@ describe("terminalSessionTool.evaluateToolCallPolicy", () => {
         command: "curl http://example.com",
       }),
     ).toBe("allowedWithPermission");
+  });
+
+  it("list is permission-free, disabled stays disabled", () => {
+    expect(evaluate("allowedWithPermission", { action: "list" })).toBe(
+      "allowedWithoutPermission",
+    );
+    expect(evaluate("disabled", { action: "list" })).toBe("disabled");
   });
 
   it("poll is permission-free, disabled stays disabled", () => {

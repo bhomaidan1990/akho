@@ -8,7 +8,7 @@ import { resolveWorkingDirectory } from "./runTerminalCommand";
 
 /**
  * Model-facing terminal_session tool (issue #430). One action-field
- * tool: run / poll / interrupt / close. run_terminal_command is
+ * tool: run / poll / interrupt / close / list. run_terminal_command is
  * unchanged. Remote workspaces are refused explicitly: a session
  * command must never execute on the local host for a remote workspace,
  * and structured capture is not available through the remote terminal
@@ -68,7 +68,7 @@ export const terminalSessionImpl: ToolImpl = async (args, extras) => {
         ? ` Received action: ${JSON.stringify(args.action)}.`
         : "";
     throw new Error(
-      `terminal_session requires action to be one of "run", "poll", "interrupt", "close".${received} Nothing was executed. Retry with a corrected call, for example {"action":"run","command":"pwd"} or {"action":"poll","session_id":"the session_id from the previous run"}.`,
+      `terminal_session requires action to be one of "run", "poll", "interrupt", "close", "list".${received} Nothing was executed. Retry with a corrected call, for example {"action":"list"} to see active sessions, {"action":"run","command":"pwd"} to run a command, or {"action":"poll","session_id":"the session_id from the previous run"} to read output.`,
     );
   }
 
@@ -149,6 +149,34 @@ export const terminalSessionImpl: ToolImpl = async (args, extras) => {
           description: "Stateful terminal session result",
           content: `session_id: ${sessionId}\nstatus: closed`,
           status: "closed",
+        } as ContextItem,
+      ];
+    }
+    case "list": {
+      const sessions = terminalSessionManager.listSessions(scope);
+      const lines = [`sessions: ${sessions.length}`];
+      if (!sessions.length) {
+        lines.push(
+          "No active terminal sessions in this chat. Start one with action run and a command.",
+        );
+      }
+      for (const entry of sessions) {
+        lines.push(
+          `session_id: ${entry.sessionId}`,
+          `status: ${entry.status}`,
+          `exit_code: ${entry.exitCode === null ? "none" : entry.exitCode}`,
+          `cwd: ${entry.cwd}`,
+          `last_command: ${entry.lastCommand ?? "none"}`,
+          `started_at: ${new Date(entry.createdAt).toISOString()}`,
+          `last_activity_at: ${new Date(entry.lastActivityAt).toISOString()}`,
+        );
+      }
+      return [
+        {
+          name: "Terminal Session",
+          description: "Stateful terminal session list",
+          content: lines.join("\n"),
+          status: "listed",
         } as ContextItem,
       ];
     }
