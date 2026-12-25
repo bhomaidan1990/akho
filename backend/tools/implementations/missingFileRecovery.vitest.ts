@@ -191,6 +191,91 @@ describe("read_file missing-path recovery", () => {
   });
 });
 
+describe("read_file absolute-path ENOENT recovery", () => {
+  test("guessed nested absolute path inside workspace gets suggestions", async () => {
+    const { extras } = makeExtras();
+    (extras.ide as any).readFile = async () => {
+      throw Object.assign(
+        new Error(
+          "ENOENT: no such file or directory, open '/workspace/shared/tools/definitions/gui/workspace/skillMd.ts'",
+        ),
+        { code: "ENOENT" },
+      );
+    };
+    const error = (await readFileImpl(
+      {
+        filepath:
+          "/workspace/shared/tools/definitions/gui/workspace/skillMd.ts",
+      },
+      extras,
+    ).catch((e: Error) => e)) as Error;
+    expect(error.message).toContain("does not exist");
+    expect(error.message).toContain("Did you mean");
+    expect(error.message).toContain("readSkill.ts");
+    expect(error.message).toContain("Do not guess another path");
+    expect(error.message).not.toContain("ENOENT");
+  });
+
+  test("typo filename lists close match from nearest existing parent", async () => {
+    const { extras } = makeExtras();
+    (extras.ide as any).getFileResults = async () => [];
+    const suggestions = await findPathSuggestions(
+      extras.ide,
+      "/workspace/shared/tools/definitions/readSkil.ts",
+    );
+    expect(suggestions).toContain("shared/tools/definitions/readSkill.ts");
+  });
+
+  test("missing parent directories fall back to nearest existing ancestor", async () => {
+    const { extras } = makeExtras();
+    const suggestions = await findPathSuggestions(
+      extras.ide,
+      "shared/tools/nope/deeper/readSkil.ts",
+    );
+    expect(suggestions).toContain("shared/tools/definitions/readSkill.ts");
+  });
+
+  test("external absolute ENOENT gets guidance without external listing", async () => {
+    const { extras } = makeExtras();
+    const listed: string[] = [];
+    (extras.ide as any).listDir = async (uri: string) => {
+      listed.push(uri);
+      return [["secret-sibling.log", 1]];
+    };
+    (extras.ide as any).getFileResults = async () => [];
+    (extras.ide as any).readFile = async () => {
+      throw Object.assign(
+        new Error(
+          "ENOENT: no such file or directory, open '/home/belal/evidence/gui/workspace/gui-build-engine.log'",
+        ),
+        { code: "ENOENT" },
+      );
+    };
+    const error = (await readFileImpl(
+      { filepath: "/home/belal/evidence/gui/workspace/gui-build-engine.log" },
+      extras,
+    ).catch((e: Error) => e)) as Error;
+    expect(error.message).toContain("does not exist");
+    expect(error.message).toContain("Do not guess another path");
+    expect(error.message).not.toContain("ENOENT");
+    expect(error.message).not.toContain("secret-sibling");
+    expect(listed.some((uri) => uri.includes("/home/belal"))).toBe(false);
+  });
+
+  test("non-ENOENT read errors are not converted", async () => {
+    const { extras } = makeExtras();
+    (extras.ide as any).readFile = async () => {
+      throw new Error("permission denied by approval policy");
+    };
+    await expect(
+      readFileImpl(
+        { filepath: "/home/belal/evidence/gui-build-engine.log" },
+        extras,
+      ),
+    ).rejects.toThrow("permission denied by approval policy");
+  });
+});
+
 describe("tool prompt grounding", () => {
   test("read_file description forbids invented paths, requires search first", () => {
     const description = readFileTool.function.description ?? "";

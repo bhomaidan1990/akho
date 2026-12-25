@@ -303,6 +303,31 @@ async function withTimeout<T>(promise: Promise<T>, fallback: T): Promise<T> {
 }
 
 /**
+ * Workspace-relative form of a requested path, or undefined when the
+ * path is absolute and outside every workspace root (never listed).
+ * Relative paths pass through unless they escape with "..".
+ */
+function workspaceRelativePath(
+  requested: string,
+  workspaceDirs: string[],
+): string | undefined {
+  const isAbsolute =
+    requested.startsWith("/") || /^[a-zA-Z]:\//.test(requested);
+  if (!isAbsolute) {
+    return requested.split("/").includes("..") ? undefined : requested;
+  }
+  for (const dir of workspaceDirs.slice(0, 3)) {
+    let root = normalizeRequestedPath(dir).replace(/\/+$/, "");
+    if (!root.startsWith("/") && !/^[a-zA-Z]:\//.test(root)) continue;
+    if (requested === root) return "";
+    if (requested.startsWith(`${root}/`)) {
+      return requested.slice(root.length + 1);
+    }
+  }
+  return undefined;
+}
+
+/**
  * Collect a bounded set of real candidate paths near the requested one:
  * one glob search on the longest filename token, plus the entries of
  * the nearest existing ancestor directory. Never throws.
@@ -326,22 +351,24 @@ export async function findPathSuggestions(
     candidates.push(...globResults);
   }
 
-  // Entries of the nearest existing ancestor directory (relative paths
-  // only; absolute paths outside the workspace keep their own errors).
-  const isAbsolute =
-    requested.startsWith("/") || /^[a-zA-Z]:\//.test(requested);
-  const dirParts = requested.split("/").filter(Boolean).slice(0, -1);
-  if (!isAbsolute && dirParts.length > 0) {
-    try {
-      const workspaceDirs = await ide.getWorkspaceDirs();
+  // Entries of the nearest existing ancestor directory, workspace
+  // confined: relative paths, and absolute paths that fall inside a
+  // workspace root (converted to workspace-relative first). Absolute
+  // paths outside every workspace root are never listed, so a guessed
+  // external path cannot leak sibling names.
+  try {
+    const workspaceDirs = await ide.getWorkspaceDirs();
+    const relative = workspaceRelativePath(requested, workspaceDirs);
+    if (relative !== undefined) {
+      const dirParts = relative.split("/").filter(Boolean).slice(0, -1);
       outer: for (const workspaceDir of workspaceDirs.slice(0, 3)) {
-        for (let depth = dirParts.length; depth >= 1; depth--) {
+        for (let depth = dirParts.length; depth >= 0; depth--) {
           const ancestorParts = dirParts.slice(0, depth);
-          const ancestorUri = joinPathsToUri(
-            workspaceDir,
-            ancestorParts.join("/"),
-          );
-          if (!(await ide.fileExists(ancestorUri))) {
+          const ancestorUri =
+            depth === 0
+              ? workspaceDir
+              : joinPathsToUri(workspaceDir, ancestorParts.join("/"));
+          if (depth > 0 && !(await ide.fileExists(ancestorUri))) {
             continue;
           }
           const entries = await withTimeout(
@@ -353,16 +380,20 @@ export async function findPathSuggestions(
             MAX_PARENT_DIR_ENTRIES,
           )) {
             // FileType.Directory === 2; suggest files, not folders.
-            if (fileType !== 2) {
-              candidates.push(`${ancestorParts.join("/")}/${name}`);
+            if (fileType !== 2 && !isSecurityConcern(name)) {
+              candidates.push(
+                ancestorParts.length
+                  ? `${ancestorParts.join("/")}/${name}`
+                  : name,
+              );
             }
           }
           break outer;
         }
       }
-    } catch {
-      // Suggestions are best-effort; never mask the original error.
     }
+  } catch {
+    // Suggestions are best-effort; never mask the original error.
   }
 
   return rankPathSuggestions(requested, candidates);

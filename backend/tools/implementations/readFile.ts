@@ -12,6 +12,14 @@ import {
 import { throwIfFileExceedsHalfOfContext } from "./readFileLimit";
 import { hasPdfExtension, readPdfPages } from "./readPdf";
 
+function isFileNotFoundError(error: unknown): boolean {
+  if (!error || typeof error !== "object") return false;
+  const code = (error as { code?: unknown }).code;
+  if (code === "ENOENT") return true;
+  const message = error instanceof Error ? error.message : "";
+  return /\bENOENT\b|no such file or directory/i.test(message);
+}
+
 export const readFileImpl: ToolImpl = async (args, extras) => {
   const filepath = getStringArg(args, "filepath");
 
@@ -42,13 +50,31 @@ export const readFileImpl: ToolImpl = async (args, extras) => {
   ) {
     throw await buildMissingFileError(extras.ide, filepath, extras.sessionId);
   }
-  clearMissingPathRecord(extras.sessionId, filepath);
-
-  if (hasPdfExtension(resolvedPath.uri)) {
-    return readPdfPages(extras.ide, resolvedPath, extras.config, 1);
+  let content: string;
+  try {
+    if (hasPdfExtension(resolvedPath.uri)) {
+      const pages = await readPdfPages(
+        extras.ide,
+        resolvedPath,
+        extras.config,
+        1,
+      );
+      clearMissingPathRecord(extras.sessionId, filepath);
+      return pages;
+    }
+    content = await extras.ide.readFile(resolvedPath.uri);
+  } catch (error) {
+    // Absolute paths resolve without an existence check, and a file
+    // can vanish after the preflight. A raw ENOENT dead-ends the
+    // model with no recovery, so route it through the same bounded,
+    // workspace-confined did-you-mean error as a missing relative
+    // path. Other errors (approval, permission) pass through as-is.
+    if (isFileNotFoundError(error)) {
+      throw await buildMissingFileError(extras.ide, filepath, extras.sessionId);
+    }
+    throw error;
   }
-
-  const content = await extras.ide.readFile(resolvedPath.uri);
+  clearMissingPathRecord(extras.sessionId, filepath);
 
   await throwIfFileExceedsHalfOfContext(
     resolvedPath.displayPath,
