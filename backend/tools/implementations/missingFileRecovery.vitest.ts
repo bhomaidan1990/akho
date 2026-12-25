@@ -235,6 +235,52 @@ describe("read_file absolute-path ENOENT recovery", () => {
     expect(suggestions).toContain("shared/tools/definitions/readSkill.ts");
   });
 
+  test("absolute path in second workspace only suggests from that root", async () => {
+    const { extras } = makeExtras();
+    const listed: string[] = [];
+    (extras.ide as any).getWorkspaceDirs = async () => [
+      "file:///ws-one",
+      "file:///ws-two",
+    ];
+    // Glob search spans every root and returns root-relative paths, so
+    // both roots contribute a candidate with the same relative folder.
+    (extras.ide as any).getFileResults = async () => [
+      "docs/readSkill.ts",
+      "docs/skillGuide.ts",
+    ];
+    (extras.ide as any).fileExists = async (uri: string) =>
+      uri === "file:///ws-one/docs" ||
+      uri === "file:///ws-one/docs/readSkill.ts" ||
+      uri === "file:///ws-two/docs" ||
+      uri === "file:///ws-two/docs/skillGuide.ts";
+    (extras.ide as any).listDir = async (uri: string) => {
+      listed.push(uri);
+      if (uri === "file:///ws-one/docs") return [["readSkill.ts", 1]];
+      if (uri === "file:///ws-two/docs") return [["skillGuide.ts", 1]];
+      if (uri === "file:///ws-one") return [["one-only.txt", 1]];
+      if (uri === "file:///ws-two") return [["two-only.txt", 1]];
+      return [];
+    };
+
+    const suggestions = await findPathSuggestions(
+      extras.ide,
+      "/ws-two/docs/skillMd.ts",
+    );
+    expect(suggestions).toContain("docs/skillGuide.ts");
+    expect(suggestions).not.toContain("docs/readSkill.ts");
+    expect(listed.some((uri) => uri.startsWith("file:///ws-one"))).toBe(false);
+
+    const error = await buildMissingFileError(
+      extras.ide,
+      "/ws-two/docs/skillMd.ts",
+      "session-multi-root",
+    );
+    expect(error.message).toContain("docs/skillGuide.ts");
+    expect(error.message).not.toContain("readSkill.ts");
+    expect(error.message).toContain("two-only.txt");
+    expect(error.message).not.toContain("one-only.txt");
+  });
+
   test("external absolute ENOENT gets guidance without external listing", async () => {
     const { extras } = makeExtras();
     const listed: string[] = [];
