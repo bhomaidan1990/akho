@@ -7,7 +7,7 @@ import { searchMcpToolsTool } from "@continuedev/shared/tools/definitions/search
 import { readImageTool } from "@continuedev/shared/tools/definitions/readImage";
 import { takeScreenshotTool } from "@continuedev/shared/tools/definitions/takeScreenshot";
 
-import { selectActiveTools } from "./selectActiveTools";
+import { directMcpToolsBudget, selectActiveTools } from "./selectActiveTools";
 
 const terminalTool = {
   type: "function" as const,
@@ -68,11 +68,14 @@ function select(
   mcp = true,
   experimental: Record<string, unknown> = {},
   configOverrides: Record<string, unknown> = {},
+  contextLength?: number,
+  toolGroupSettings: Record<string, string> = {},
 ) {
   const chat = {
     title: "Local model",
     provider: "ollama",
     model: "qwen3",
+    contextLength,
     capabilities: { uploadImage: images },
   };
   return selectActiveTools({
@@ -108,7 +111,7 @@ function select(
         ...configOverrides,
       },
     },
-    ui: { toolSettings, toolGroupSettings: {} },
+    ui: { toolSettings, toolGroupSettings },
   } as any);
 }
 
@@ -130,6 +133,104 @@ describe("selectActiveTools with MCP discovery", () => {
     expect(names).not.toContain("github_create_pull_request");
     expect(names).toContain(BuiltInToolNames.SearchMcpTools);
     expect(names).toContain(BuiltInToolNames.CallMcpTool);
+  });
+
+  it("direct budget scales with context, explicit config wins", () => {
+    expect(directMcpToolsBudget(undefined, 32768)).toBe(8192);
+    expect(directMcpToolsBudget(undefined, undefined)).toBe(3000);
+    expect(directMcpToolsBudget(0, 32768)).toBe(0);
+    expect(directMcpToolsBudget(1234, 32768)).toBe(1234);
+    expect(directMcpToolsBudget(undefined, 8192)).toBe(2048);
+  });
+
+  it("offers a 26-tool catalogue of about 5150 tokens directly at 32768 context", () => {
+    const catalogue = Array.from({ length: 26 }, (_, i) => ({
+      type: "function" as const,
+      function: {
+        name: `scene_tool_${i}`,
+        description: "Scene operation with structured result. ".repeat(18),
+        parameters: { type: "object", properties: {} },
+      },
+      displayTitle: `Scene tool ${i}`,
+      readonly: false,
+      uri: `mcp://scene/scene_tool_${i}`,
+      group: "Scene",
+    }));
+    const tokens =
+      JSON.stringify(catalogue.map((tool) => tool.function)).length / 4;
+    expect(tokens).toBeGreaterThan(4500);
+    expect(tokens).toBeLessThan(6000);
+    const names = select(
+      "agent",
+      true,
+      true,
+      catalogue,
+      {},
+      true,
+      {},
+      {},
+      32768,
+    ).map((tool) => tool.function.name);
+    for (let i = 0; i < 26; i++) {
+      expect(names).toContain(`scene_tool_${i}`);
+    }
+    expect(names).not.toContain(BuiltInToolNames.SearchMcpTools);
+    expect(names).not.toContain(BuiltInToolNames.CallMcpTool);
+    // Explicit 0 still forces wrapper discovery.
+    const wrapped = select(
+      "agent",
+      true,
+      true,
+      catalogue,
+      {},
+      true,
+      { directMcpToolsMaxTokens: 0 },
+      {},
+      32768,
+    ).map((tool) => tool.function.name);
+    expect(wrapped).not.toContain("scene_tool_0");
+    expect(wrapped).toContain(BuiltInToolNames.SearchMcpTools);
+    // Tiny context falls back to wrappers.
+    const tiny = select(
+      "agent",
+      true,
+      true,
+      catalogue,
+      {},
+      true,
+      {},
+      {},
+      8192,
+    ).map((tool) => tool.function.name);
+    expect(tiny).not.toContain("scene_tool_0");
+    expect(tiny).toContain(BuiltInToolNames.SearchMcpTools);
+    // Group exclude and disabled policy still win over direct offering.
+    const excluded = select(
+      "agent",
+      true,
+      true,
+      catalogue,
+      {},
+      true,
+      {},
+      {},
+      32768,
+      { Scene: "exclude" },
+    ).map((tool) => tool.function.name);
+    expect(excluded).not.toContain("scene_tool_0");
+    const disabled = select(
+      "agent",
+      true,
+      true,
+      catalogue,
+      { scene_tool_0: "disabled" },
+      true,
+      {},
+      {},
+      32768,
+    ).map((tool) => tool.function.name);
+    expect(disabled).not.toContain("scene_tool_0");
+    expect(disabled).toContain("scene_tool_1");
   });
 
   it("never sends an MCP tool that is turned off", () => {

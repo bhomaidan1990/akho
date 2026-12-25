@@ -52,17 +52,12 @@ describe("MCP presets", () => {
     expect(findMcpPreset("rea")).toBeUndefined();
   });
 
-  it("Blender preset pins the server and turns telemetry and the update check off", () => {
-    const blender = findMcpPreset("blender");
-    expect(blender?.server).toEqual({
-      name: "blender",
-      type: "stdio",
-      command: "uvx",
-      args: ["mcp-for-blender@2.6.7"],
-      env: { DISABLE_TELEMETRY: "true", BLENDERMCP_NO_UPDATE_CHECK: "1" },
-    });
-    expect(blender?.setupNote).toMatch(/mcp-for-blender@2\.6\.7 install-addon/);
-    expect(blender?.setupNote).toMatch(/BLENDER_MCP_SAFE_MODE/);
+  it("offers only the official Blender Lab preset for Blender", () => {
+    expect(findMcpPreset("blender")).toBeUndefined();
+    const blenderPresets = MCP_PRESETS.filter((preset) =>
+      preset.title.toLowerCase().includes("blender"),
+    );
+    expect(blenderPresets.map((preset) => preset.id)).toEqual(["blender-lab"]);
   });
 
   it("Blender Lab preset pins the official server to a commit", () => {
@@ -73,7 +68,7 @@ describe("MCP presets", () => {
       /^git\+https:\/\/projects\.blender\.org\/lab\/blender_mcp\.git@[0-9a-f]{40}#subdirectory=mcp$/,
     );
     expect(lab?.setupNote).toMatch(/Blender 5\.1/);
-    expect(isMcpPresetAdded(lab!, [{ name: "blender" }])).toBe(false);
+    expect(isMcpPresetAdded(lab!, [{ name: "other" }])).toBe(false);
   });
 
   it("Next AI Draw.io preset pins the server and names the npx requirement", () => {
@@ -95,7 +90,7 @@ describe("MCP presets", () => {
     expect(drawio?.setupNote).toMatch(/127\.0\.0\.1:6002/);
     expect(drawio?.setupNote).toMatch(/BROWSER=none/);
     expect(drawio?.description).toMatch(/not the official draw\.io MCP/);
-    expect(isMcpPresetAdded(drawio!, [{ name: "blender" }])).toBe(false);
+    expect(isMcpPresetAdded(drawio!, [{ name: "other" }])).toBe(false);
     expect(
       isMcpPresetAdded(drawio!, [
         { name: "mine", command: "npx", args: drawio!.server.args },
@@ -164,9 +159,9 @@ describe("MCP presets", () => {
   });
 
   it("isMcpPresetAdded matches by name or by command+args", () => {
-    const blender = findMcpPreset("blender")!;
+    const blender = findMcpPreset("blender-lab")!;
     expect(isMcpPresetAdded(blender, [])).toBe(false);
-    expect(isMcpPresetAdded(blender, [{ name: "blender" }])).toBe(true);
+    expect(isMcpPresetAdded(blender, [{ name: "blender-lab" }])).toBe(true);
     expect(
       isMcpPresetAdded(blender, [
         { name: "scene", command: "uvx", args: blender.server.args },
@@ -200,7 +195,7 @@ describe("adding a preset disabled", () => {
   });
 
   it("writes the workspace definition and persists it disabled", async () => {
-    const blender = findMcpPreset("blender")!;
+    const blender = findMcpPreset("blender-lab")!;
     const disabledStorePath = path.join(workspaceDir, "disabled.json");
     await addMcpServers(ide, [blender.server], blender.scope, {
       disabled: blender.startDisabled,
@@ -208,21 +203,20 @@ describe("adding a preset disabled", () => {
     });
     const content = JSON.parse(
       fs.readFileSync(
-        path.join(workspaceDir, ".continue", "mcpServers", "blender.json"),
+        path.join(workspaceDir, ".continue", "mcpServers", "blender-lab.json"),
         "utf8",
       ),
     );
     expect(content).toEqual({
       type: "stdio",
       command: "uvx",
-      args: ["mcp-for-blender@2.6.7"],
-      env: { DISABLE_TELEMETRY: "true", BLENDERMCP_NO_UPDATE_CHECK: "1" },
+      args: blender.server.args,
     });
-    expect(isMcpServerDisabled("blender", disabledStorePath)).toBe(true);
+    expect(isMcpServerDisabled("blender-lab", disabledStorePath)).toBe(true);
   });
 
   it("disabled state is read back from disk (survives reload/restart)", async () => {
-    const blender = findMcpPreset("blender")!;
+    const blender = findMcpPreset("blender-lab")!;
     const disabledStorePath = path.join(workspaceDir, "disabled.json");
     await addMcpServers(ide, [blender.server], blender.scope, {
       disabled: blender.startDisabled,
@@ -230,12 +224,12 @@ describe("adding a preset disabled", () => {
     });
     // A fresh read of the persisted store, as config load does after a
     // restart, still reports the preset disabled.
-    expect(readDisabledMcpServers(disabledStorePath)).toContain("blender");
-    expect(isMcpServerDisabled("blender", disabledStorePath)).toBe(true);
+    expect(readDisabledMcpServers(disabledStorePath)).toContain("blender-lab");
+    expect(isMcpServerDisabled("blender-lab", disabledStorePath)).toBe(true);
   });
 
   it("adding a preset never starts the server", async () => {
-    const blender = findMcpPreset("blender")!;
+    const blender = findMcpPreset("blender-lab")!;
     const disabledStorePath = path.join(workspaceDir, "disabled.json");
     await addMcpServers(ide, [blender.server], blender.scope, {
       disabled: blender.startDisabled,
@@ -245,12 +239,12 @@ describe("adding a preset disabled", () => {
     // connection is created, so nothing can start or inject tools
     // until the user enables it through trust on a later load.
     expect(
-      MCPManagerSingleton.getInstance().getConnection("blender"),
+      MCPManagerSingleton.getInstance().getConnection("blender-lab"),
     ).toBeUndefined();
   });
 
   it("rolls back the written definition if persisting disabled fails", async () => {
-    const blender = findMcpPreset("blender")!;
+    const blender = findMcpPreset("blender-lab")!;
     // A directory as the store path makes the disabled-state write fail
     // after the server JSON has already been written.
     await expect(
@@ -261,7 +255,7 @@ describe("adding a preset disabled", () => {
     ).rejects.toThrow();
     expect(
       fs.existsSync(
-        path.join(workspaceDir, ".continue", "mcpServers", "blender.json"),
+        path.join(workspaceDir, ".continue", "mcpServers", "blender-lab.json"),
       ),
     ).toBe(false);
   });
@@ -551,7 +545,10 @@ describe("code-review-graph preset", () => {
     // definition, not a widened preset.
     expect(mcpPresetToolPolicy({ command: "uvx" })).toBeUndefined();
     expect(
-      mcpPresetToolPolicy({ command: "uvx", args: ["mcp-for-blender@2.6.7"] }),
+      mcpPresetToolPolicy({
+        command: "uvx",
+        args: ["some-other-server@1.0.0"],
+      }),
     ).toBeUndefined();
     expect(
       mcpPresetToolPolicy({
@@ -568,7 +565,7 @@ describe("code-review-graph preset", () => {
     expect(
       mcpPresetToolPolicy({ command: "code-review-graph-fork" }),
     ).toBeUndefined();
-    expect(isMcpPresetAdded(preset, [{ name: "blender" }])).toBe(false);
+    expect(isMcpPresetAdded(preset, [{ name: "other" }])).toBe(false);
     expect(
       isMcpPresetAdded(preset, [
         {

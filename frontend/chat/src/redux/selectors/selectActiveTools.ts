@@ -9,6 +9,29 @@ import {
   resolveFrontendMcpToolModalities,
 } from "../util/mcpModelCapability";
 
+/**
+ * Direct MCP schema budget in approximate tokens. An explicit
+ * experimental.directMcpToolsMaxTokens always wins, including 0
+ * forcing wrapper discovery. Otherwise the budget scales with the
+ * selected model context: one quarter of the window, so a catalogue
+ * of about 5150 tokens fits a 32768 context model directly while
+ * huge catalogues and tiny contexts still fall back to
+ * search_mcp_tools plus call_mcp_tool. Unknown context keeps the
+ * previous safe default.
+ */
+export function directMcpToolsBudget(
+  explicit: number | undefined,
+  contextLength: number | undefined,
+): number {
+  if (explicit !== undefined) {
+    return explicit;
+  }
+  if (!contextLength || contextLength <= 0) {
+    return 3000;
+  }
+  return Math.floor(contextLength / 4);
+}
+
 export const selectActiveTools = createSelector(
   [
     (store: RootState) => store.session.mode,
@@ -143,8 +166,16 @@ export const selectActiveTools = createSelector(
     );
     const mcpToolTokens =
       JSON.stringify(mcpTools.map((tool) => tool.function)).length / 4;
+    const contextLength =
+      (chatModel as { contextLength?: number } | undefined)?.contextLength ??
+      (
+        chatModel as
+          { defaultCompletionOptions?: { contextLength?: number } } | undefined
+      )?.defaultCompletionOptions?.contextLength;
     const sendMcpToolsDirectly =
-      mcpTools.length > 0 && mcpToolTokens <= (directMcpToolsMaxTokens ?? 3000);
+      mcpTools.length > 0 &&
+      mcpToolTokens <=
+        directMcpToolsBudget(directMcpToolsMaxTokens, contextLength);
     const sentTools = enabledTools.filter((tool) =>
       sendMcpToolsDirectly
         ? tool.function.name !== BuiltInToolNames.SearchMcpTools &&

@@ -510,30 +510,12 @@ export function mcpSessionRecoveryForServer(server: {
 
 export const MCP_PRESETS: McpPreset[] = [
   {
-    id: "blender",
-    title: "MCP for Blender",
-    description:
-      "Build and edit Blender scenes from chat: inspect the scene, create objects, materials and textures by running Python in Blender, capture the viewport and import Poly Haven assets. Its tools are sent to the model directly while they fit a small token budget (turn off tools you do not need, such as the cloud generators, to stay within it). Every Blender call asks before it runs.",
-    setupNote:
-      "Requires Blender and uv (uvx fetches the pinned mcp-for-blender@2.6.7 package on first start; nothing is installed by adding this preset). Install the Blender addon yourself with `uvx mcp-for-blender@2.6.7 install-addon`, then open Blender: the addon serves on localhost:9876 (press N in the 3D viewport, MCP for Blender tab, to check). If the app cannot find uvx, use its full path as the command. The model can run any Python in Blender; set BLENDER_MCP_SAFE_MODE=1 in the server env to block file, network and process access. Telemetry and the update check are turned off with DISABLE_TELEMETRY and BLENDERMCP_NO_UPDATE_CHECK. Third-party server, licensed GPL-3.0.",
-    homepage: "https://github.com/ahujasid/mcp-for-blender",
-    scope: "workspace",
-    startDisabled: true,
-    server: {
-      name: "blender",
-      type: "stdio",
-      command: "uvx",
-      args: ["mcp-for-blender@2.6.7"],
-      env: { DISABLE_TELEMETRY: "true", BLENDERMCP_NO_UPDATE_CHECK: "1" },
-    },
-  },
-  {
     id: "blender-lab",
     title: "Blender Lab MCP",
     description:
       "The official Blender Lab MCP server: run Python in Blender, summarize the open .blend file and its objects, take screenshots of Blender areas, render the viewport, and search the Blender Python API reference and user manual, which helps smaller models write correct bpy code. No cloud services.",
     setupNote:
-      "Requires Blender 5.1 or newer and uv (uvx fetches the server from projects.blender.org at a pinned commit on first start; nothing is installed by adding this preset). Build and install the Blender add-on yourself from the same repository: `blender -c extension build --source-dir ./addon/blender_mcp_addon`, then `blender -c extension install-file <built zip> --repo=user_default`, and start it from the add-on preferences. It listens on localhost:9876, the same port as the MCP for Blender add-on, so run only one of the two. The model can run any Python in Blender. Licensed GPL-3.0-or-later.",
+      "Requires Blender 5.1 or newer and uv (uvx fetches the server from projects.blender.org at a pinned commit on first start; nothing is installed by adding this preset). Build and install the Blender add-on yourself from the same repository: `blender -c extension build --source-dir ./addon/blender_mcp_addon`, then `blender -c extension install-file <built zip> --repo=user_default`, and start it from the add-on preferences. It listens on localhost:9876. If the app cannot find uvx, use its full path as the command. The model can run any Python in Blender, so every call asks before it runs. Licensed GPL-3.0-or-later.",
     homepage: "https://www.blender.org/lab/mcp-server/",
     scope: "workspace",
     startDisabled: true,
