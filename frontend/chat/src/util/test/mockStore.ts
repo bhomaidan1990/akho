@@ -4,7 +4,6 @@ import { vi } from "vitest";
 import { MockIdeMessenger } from "../../context/MockIdeMessenger";
 import { INITIAL_CONFIG_SLICE } from "../../redux/slices/configSlice";
 import { INITIAL_EDIT_STATE } from "../../redux/slices/editState";
-import { INITIAL_INDEXING_STATE } from "../../redux/slices/indexingSlice";
 import { INITIAL_PROFILES_STATE } from "../../redux/slices/profilesSlice";
 import { INITIAL_SESSION_STATE } from "../../redux/slices/sessionSlice";
 import { INITIAL_TABS_STATE } from "../../redux/slices/tabsSlice";
@@ -19,7 +18,6 @@ export const getEmptyRootState: () => RootState = () => {
     config: INITIAL_CONFIG_SLICE,
     ui: DEFAULT_UI_SLICE,
     editModeState: INITIAL_EDIT_STATE,
-    indexing: INITIAL_INDEXING_STATE,
     profiles: INITIAL_PROFILES_STATE,
     tabs: INITIAL_TABS_STATE,
   };

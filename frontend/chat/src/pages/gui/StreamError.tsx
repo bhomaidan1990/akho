@@ -101,10 +101,7 @@ const StreamErrorDialog = ({ error }: StreamErrorProps) => {
         void dispatch(
           streamResponseThunk({
             editorState,
-            modifiers: {
-              noContext: true,
-              useCodebase: false,
-            },
+            modifiers: {},
             index: index === -1 ? 0 : index,
           }),
         );

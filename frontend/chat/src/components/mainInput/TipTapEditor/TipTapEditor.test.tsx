@@ -32,7 +32,6 @@ it("recovers when the editor is destroyed before its effects run", async () => {
   await renderWithProviders(
     <>
       <TipTapEditor
-        availableContextProviders={[]}
         availableSlashCommands={[]}
         isMainInput
         onEnter={() => {}}

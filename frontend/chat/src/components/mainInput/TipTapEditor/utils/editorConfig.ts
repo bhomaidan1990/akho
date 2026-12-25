@@ -10,21 +10,16 @@ import { useEditor } from "@tiptap/react";
 import { InputModifiers } from "@continuedev/shared";
 import { useRef } from "react";
 import { IIdeMessenger } from "../../../../context/IdeMessenger";
-import { useSubmenuContextProviders } from "../../../../context/SubmenuContextProviders";
 import { useInputHistory } from "../../../../hooks/useInputHistory";
 import useUpdatingRef from "../../../../hooks/useUpdatingRef";
 import { useAppSelector } from "../../../../redux/hooks";
-import { selectUseActiveFile } from "../../../../redux/selectors";
 import { selectSelectedChatModel } from "../../../../redux/slices/configSlice";
 import { AppDispatch } from "../../../../redux/store";
 import { exitEdit } from "../../../../redux/thunks/edit";
 import { getFontSize } from "../../../../util";
-import { CodeBlock, Mention, PromptBlock, SlashCommand } from "../extensions";
+import { CodeBlock, PromptBlock, SlashCommand } from "../extensions";
 import { TipTapEditorProps } from "../TipTapEditor";
-import {
-  getContextProviderDropdownOptions,
-  getSlashCommandDropdownOptions,
-} from "./getSuggestion";
+import { getSlashCommandDropdownOptions } from "./getSuggestion";
 import { insertImageFiles } from "./insertImageFiles";
 import {
   canAttachImages,
@@ -41,7 +36,7 @@ export function getPlaceholderText(
   }
 
   return historyLength === 0
-    ? "Ask anything, '@' to add context"
+    ? "Ask anything, '/' for commands"
     : "Ask a follow-up";
 }
 
@@ -87,7 +82,6 @@ export function createEditorConfig(options: {
 }) {
   const { props, ideMessenger, dispatch, onImageRejected } = options;
 
-  const { getSubmenuContextItems } = useSubmenuContextProviders();
   const defaultModel = useAppSelector(selectSelectedChatModel);
   const chatModels = useAppSelector(
     (state) => state.config.config.modelsByRole.chat,
@@ -96,13 +90,11 @@ export function createEditorConfig(options: {
     (state) => state.config.config.experimental?.modelRoles?.imageDescription,
   );
   const isStreaming = useAppSelector((state) => state.session.isStreaming);
-  const useActiveFile = useAppSelector(selectUseActiveFile);
   const historyLength = useAppSelector((store) => store.session.history.length);
   const codeToEdit = useAppSelector((store) => store.editModeState.codeToEdit);
   const isInEdit = useAppSelector((store) => store.session.isInEdit);
   const isInEditRef = useUpdatingRef(isInEdit);
 
-  const inSubmenuRef = useRef<string | undefined>(undefined);
   const inDropdownRef = useRef(false);
   const defaultModelRef = useUpdatingRef(defaultModel);
   const canAttachRef = useUpdatingRef(
@@ -112,50 +104,13 @@ export function createEditorConfig(options: {
     ),
   );
   const isStreamingRef = useUpdatingRef(isStreaming);
-  const getSubmenuContextItemsRef = useUpdatingRef(getSubmenuContextItems);
-  const availableContextProvidersRef = useUpdatingRef(
-    props.availableContextProviders,
-  );
   const historyLengthRef = useUpdatingRef(historyLength);
   const availableSlashCommandsRef = useUpdatingRef(
     props.availableSlashCommands,
   );
   const { prevRef, nextRef, addRef } = useInputHistory(props.historyKey);
 
-  const enterSubmenu = async (editor: Editor, providerId: string) => {
-    const contents = editor.getText();
-    const indexOfAt = contents.lastIndexOf("@");
-    if (indexOfAt === -1) {
-      return;
-    }
-
-    // Find the position of the last @ character
-    // We do this because editor.getText() isn't a correct representation including node views
-    let startPos = editor.state.selection.anchor;
-    while (
-      startPos > 0 &&
-      editor.state.doc.textBetween(startPos, startPos + 1) !== "@"
-    ) {
-      startPos--;
-    }
-    startPos++;
-
-    editor.commands.deleteRange({
-      from: startPos,
-      to: editor.state.selection.anchor,
-    });
-    inSubmenuRef.current = providerId;
-
-    // to trigger refresh of suggestions
-    editor.commands.insertContent(":");
-    editor.commands.deleteRange({
-      from: editor.state.selection.anchor - 1,
-      to: editor.state.selection.anchor,
-    });
-  };
-
   const onClose = () => {
-    inSubmenuRef.current = undefined;
     inDropdownRef.current = false;
   };
 
@@ -244,26 +199,17 @@ export function createEditorConfig(options: {
                 return false;
               }
 
-              onEnter({
-                useCodebase: false,
-                noContext: !useActiveFile,
-              });
+              onEnter({});
               return true;
             },
 
             "Mod-Enter": () => {
-              onEnter({
-                useCodebase: false,
-                noContext: !!useActiveFile,
-              });
+              onEnter({});
 
               return true;
             },
             "Alt-Enter": () => {
-              onEnter({
-                useCodebase: false,
-                noContext: !!useActiveFile,
-              });
+              onEnter({});
 
               return true;
             },
@@ -350,17 +296,6 @@ export function createEditorConfig(options: {
         },
       }),
       Text,
-      Mention.configure({
-        suggestion: getContextProviderDropdownOptions(
-          availableContextProvidersRef,
-          getSubmenuContextItemsRef,
-          enterSubmenu,
-          onClose,
-          onOpen,
-          inSubmenuRef,
-          ideMessenger,
-        ),
-      }),
       SlashCommand.configure({
         suggestion: getSlashCommandDropdownOptions(
           availableSlashCommandsRef,

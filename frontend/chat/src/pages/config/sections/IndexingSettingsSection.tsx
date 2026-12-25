@@ -7,7 +7,6 @@ import { updateConfig } from "../../../redux/slices/configSlice";
 import { ConfigHeader } from "../components/ConfigHeader";
 import { UserSetting } from "../components/UserSetting";
 import IndexingProgress from "../features/indexing";
-import { DocsSection } from "./DocsSection";
 
 export function IndexingSettingsSection() {
   const dispatch = useAppDispatch();
@@ -34,8 +33,8 @@ export function IndexingSettingsSection() {
               description={
                 <div className="mt-1 text-sm leading-relaxed text-foreground">
                   {config.disableIndexing
-                    ? "@codebase and @folder search files directly by keyword. No index or embedding model is needed."
-                    : "Build a local full-text index for @codebase and @folder. Large workspaces may take time and disk space."}
+                    ? "The codebase Agent tool searches files directly by keyword. No index or embedding model is needed."
+                    : "Build a local full-text index for the codebase Agent tool. Large workspaces may take time and disk space."}
                 </div>
               }
               value={!config.disableIndexing}
@@ -59,7 +58,6 @@ export function IndexingSettingsSection() {
             )}
           </div>
         </Card>
-        <DocsSection />
       </div>
     </>
   );

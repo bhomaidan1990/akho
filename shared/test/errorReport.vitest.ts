@@ -15,7 +15,6 @@ describe("error taxonomy", () => {
     ["llm/compileChat", new Error("boom"), "context", false],
     ["llm/streamChat", new Error("Not enough context"), "context", false],
     ["conversation/compact", new Error("boom"), "context", true],
-    ["context/getContextItems", new Error("boom"), "context", true],
     ["context/getSymbolsForFiles", new Error("boom"), "context", false],
     ["tools/ls", new Error("boom"), "tool", false],
     [

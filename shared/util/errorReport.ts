@@ -43,7 +43,7 @@ export interface ErrorReport {
 }
 
 const SHOWN_BY_CALLER_OR_BACKGROUND =
-  /^(llm|chatDescriber|tools|mcp|memory|scheduler|docs|models|stats|audit|process|autocomplete|nextEdit|files|devdata|index|indexing|edit)\/|^config\/\w*CustomProvider|^context\/(getSymbolsForFiles|loadSubmenuItems)$|^(streamDiffLines|didChangeSelectedProfile|cancelApply|ping|abort)$/;
+  /^(llm|chatDescriber|tools|mcp|memory|scheduler|models|stats|audit|process|autocomplete|nextEdit|files|devdata|index|indexing|edit)\/|^config\/\w*CustomProvider|^context\/getSymbolsForFiles$|^(streamDiffLines|didChangeSelectedProfile|cancelApply|ping|abort)$/;
 
 const FILE_REASONS: ReadonlySet<string> = new Set<`${ContinueErrorReason}`>([
   "file_already_exists",

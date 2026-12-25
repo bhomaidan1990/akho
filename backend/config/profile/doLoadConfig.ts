@@ -19,7 +19,6 @@ import {
 import { stringifyMcpPrompt } from "../../commands/slash/mcpSlashCommand";
 import { convertRuleBlockToSlashCommand } from "../../commands/slash/ruleBlockSlashCommand";
 import { MCPManagerSingleton } from "../../context/mcp/MCPManagerSingleton";
-import MCPContextProvider from "../../context/providers/MCPContextProvider";
 import { initSlashCommand } from "../../promptFiles/initPrompt";
 import { getConfigDependentToolDefinitions } from "../../tools";
 import { encodeMCPToolUri } from "../../tools/callTool";
@@ -158,7 +157,7 @@ export default async function doLoadConfig(options: {
   // Remove ability have undefined errors, just have an array
   errors = [...(errors ?? [])];
 
-  // Load rules and always include the RulesContextProvider
+  // Load rules; they are applied as system rules, not mentioned
   const { rules, errors: rulesErrors } = await loadRules(ide);
   errors.push(...rulesErrors);
   newConfig.rules.unshift(...rules);
@@ -180,22 +179,6 @@ export default async function doLoadConfig(options: {
 
   newConfig.slashCommands.push(initSlashCommand);
 
-  // Show deprecation warnings for providers
-  const globalContext = new GlobalContext();
-  newConfig.contextProviders.forEach((provider) => {
-    if (provider.deprecationMessage) {
-      const providerTitle = provider.description.title;
-      const shownWarnings =
-        globalContext.get("shownDeprecatedProviderWarnings") ?? {};
-      if (!shownWarnings[providerTitle]) {
-        void ide.showToast("warning", provider.deprecationMessage);
-        globalContext.update("shownDeprecatedProviderWarnings", {
-          ...shownWarnings,
-          [providerTitle]: true,
-        });
-      }
-    }
-  });
 
   // Rectify model selections for each role
   newConfig = rectifySelectedModelsFromGlobalContext(newConfig, profileId);
@@ -294,29 +277,6 @@ export default async function doLoadConfig(options: {
         );
       newConfig.slashCommands.push(...serverSlashCommands);
 
-      const submenuItems = server.resources
-        .map((resource) => ({
-          title: resource.name,
-          description: resource.description ?? resource.name,
-          id: resource.uri,
-          icon: server.faviconUrl,
-        }))
-        .concat(
-          server.resourceTemplates.map((template) => ({
-            title: template.name,
-            description: template.description ?? template.name,
-            id: template.uriTemplate,
-            icon: server.faviconUrl,
-          })),
-        );
-      if (submenuItems.length > 0) {
-        const serverContextProvider = new MCPContextProvider({
-          submenuItems,
-          mcpId: server.id,
-          serverName: server.name,
-        });
-        newConfig.contextProviders.push(serverContextProvider);
-      }
     }
   }
 

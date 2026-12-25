@@ -38,18 +38,6 @@ interface ContinueInputBoxProps {
   bubble?: boolean;
 }
 
-const EDIT_DISALLOWED_CONTEXT_PROVIDERS = [
-  "codebase",
-  "tree",
-  "open",
-  "web",
-  "diff",
-  "folder",
-  "search",
-  "debugger",
-  "repo-map",
-];
-
 const EDIT_ALLOWED_SLASH_COMMAND_SOURCES: SlashCommandSource[] = [
   "yaml-prompt-block",
   "mcp-prompt",
@@ -63,9 +51,6 @@ function ContinueInputBox(props: ContinueInputBoxProps) {
   const isStreaming = useAppSelector((state) => state.session.isStreaming);
   const availableSlashCommands = useAppSelector(
     selectSlashCommandComboBoxInputs,
-  );
-  const availableContextProviders = useAppSelector(
-    (state) => state.config.config.contextProviders,
   );
   const isInEdit = useAppSelector((store) => store.session.isInEdit);
   const editModeState = useAppSelector((state) => state.editModeState);
@@ -81,33 +66,18 @@ function ContinueInputBox(props: ContinueInputBoxProps) {
     return availableSlashCommands;
   }, [isInEdit, availableSlashCommands]);
 
-  const filteredContextProviders = useMemo(() => {
-    if (isInEdit) {
-      return (
-        availableContextProviders?.filter(
-          (provider) =>
-            !EDIT_DISALLOWED_CONTEXT_PROVIDERS.includes(provider.title),
-        ) ?? []
-      );
-    }
-
-    return availableContextProviders ?? [];
-  }, [availableContextProviders, isInEdit]);
-
   const historyKey = isInEdit ? "edit" : "chat";
   const desktopMainInput = isDesktopShell() && props.isMainInput && !isInEdit;
   const placeholder = isInEdit
     ? "Edit selected code"
     : desktopMainInput
-      ? "Ask anything about this folder. @ to point at a file, / for commands"
+      ? "Ask anything about this folder. / for commands"
       : undefined;
 
   const toolbarOptions: ToolbarOptions = useMemo(() => {
     if (isInEdit) {
       return {
-        hideAddContext: false,
         hideImageUpload: false,
-        hideUseCodebase: true,
         hideSelectModel: false,
         enterText:
           editModeState.applyState.status === "done" ? "Retry" : "Edit",
@@ -150,7 +120,6 @@ function ContinueInputBox(props: ContinueInputBoxProps) {
               }
               placeholder={placeholder}
               isMainInput={props.isMainInput ?? false}
-              availableContextProviders={filteredContextProviders}
               availableSlashCommands={filteredSlashCommands}
               historyKey={historyKey}
               toolbarOptions={toolbarOptions}

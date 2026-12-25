@@ -23,6 +23,11 @@ export const codebaseTool: Tool = {
           description:
             "Natural language description of what you're looking for in the codebase (e.g., 'authentication logic', 'database connection setup', 'error handling')",
         },
+        directory: {
+          type: "string",
+          description:
+            "Optional workspace-relative directory to scope the search to, for example 'src'. Omit to search the whole workspace.",
+        },
       },
     },
   },

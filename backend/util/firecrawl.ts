@@ -1,5 +1,4 @@
 import { FetchFunction } from "../index.js";
-import { PageData } from "../indexing/docs/crawlers/DocsCrawler";
 
 export type FirecrawlConfig = {
   apiUrl: string;
@@ -97,41 +96,3 @@ export async function firecrawlScrape(
   return { title: doc?.metadata?.title, markdown: doc?.markdown ?? "" };
 }
 
-export async function* firecrawlCrawl(
-  startUrl: URL,
-  limit: number,
-  maxDepth: number,
-  config: FirecrawlConfig,
-  fetchFn: FetchFunction = fetch,
-): AsyncGenerator<PageData> {
-  const { id } = await firecrawlRequest(config, "/v2/crawl", fetchFn, {
-    url: startUrl.toString(),
-    limit,
-    maxDiscoveryDepth: maxDepth,
-    scrapeOptions: { formats: ["markdown"] },
-  });
-  const statusPath = `/v2/crawl/${encodeURIComponent(id ?? "")}`;
-  let page = await firecrawlRequest(config, statusPath, fetchFn);
-  while (page.status === "scraping") {
-    await new Promise((resolve) => setTimeout(resolve, 2000));
-    page = await firecrawlRequest(config, statusPath, fetchFn);
-  }
-  if (page.status !== "completed") {
-    throw new Error(`Firecrawl crawl of ${startUrl} ended as ${page.status}`);
-  }
-  let pageUrl: string | null = null;
-  for (;;) {
-    for (const doc of (page.data ?? []) as FirecrawlDocument[]) {
-      const url = doc.metadata?.url ?? doc.metadata?.sourceURL;
-      if (!doc.markdown || !url || (doc.metadata?.statusCode ?? 200) >= 400) {
-        continue;
-      }
-      yield { url, path: new URL(url).pathname, content: doc.markdown };
-    }
-    if (!page.next || page.next === pageUrl) {
-      return;
-    }
-    pageUrl = page.next;
-    page = await firecrawlRequest(config, pageUrl, fetchFn);
-  }
-}

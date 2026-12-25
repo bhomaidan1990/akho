@@ -23,7 +23,6 @@ vi.mock("@tiptap/react", async (importOriginal) => {
 it("warns when an attached image will not reach the model", async () => {
   await renderWithProviders(
     <TipTapEditor
-      availableContextProviders={[]}
       availableSlashCommands={[]}
       isMainInput
       onEnter={() => {}}

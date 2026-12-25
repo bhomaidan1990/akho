@@ -37,7 +37,6 @@ it("inserts every dropped image at the cursor in order", async () => {
   document.elementFromPoint = () => null;
   await renderWithProviders(
     <TipTapEditor
-      availableContextProviders={[]}
       availableSlashCommands={[]}
       isMainInput
       onEnter={() => {}}

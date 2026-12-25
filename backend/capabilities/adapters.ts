@@ -8,7 +8,6 @@
 import { createHash } from "crypto";
 
 import type {
-  ContextProviderDescription,
   ManagedMcpServer,
   RuleWithSource,
   Skill,
@@ -255,20 +254,3 @@ export function toolCapability(
   };
 }
 
-export function contextProviderCapability(
-  provider: ContextProviderDescription,
-  options: { source?: CapabilitySource } = {},
-): CapabilityDescriptor {
-  const source = options.source ?? "builtin";
-  return {
-    id: makeCapabilityId("context-provider", source, provider.title),
-    kind: "context-provider",
-    name: provider.title,
-    description: provider.description,
-    provenance: { source, origin: provider.type },
-    scope: { type: "global" },
-    status: "enabled",
-    validation: VALID,
-    metadata: { displayTitle: provider.displayTitle },
-  };
-}

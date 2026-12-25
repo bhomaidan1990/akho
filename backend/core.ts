@@ -17,7 +17,6 @@ import { addModel, assertNoPlaintextApiKey, deleteModel } from "./config/util";
 import { DevDataSqliteDb } from "./data/devdataSqlite";
 import { DataLogger } from "./data/log";
 import { CodebaseIndexer } from "./indexing/CodebaseIndexer";
-import DocsService from "./indexing/docs/DocsService";
 import { countTokens } from "./llm/countTokens";
 import Lemonade from "./llm/llms/Lemonade";
 import { fetchModels } from "./llm/fetchModels";
@@ -190,7 +189,6 @@ export class Core {
   codeBaseIndexer: CodebaseIndexer;
   completionProvider: CompletionProvider;
   nextEditProvider: NextEditProvider;
-  private docsService: DocsService;
   // Scheduler (PR-G): off by default; only fires while this core/engine
   // process is running. See shared/scheduler/types.ts for safety defaults.
   readonly schedulerStore = new SchedulerStore();
@@ -250,11 +248,6 @@ export class Core {
       // (the default); it also applies the missed-run policy.
       void this.scheduler.start().catch((err) => Logger.error(err));
 
-      this.docsService = DocsService.createSingleton(
-        this.configHandler,
-        this.ide,
-        this.messenger,
-      );
 
       MCPManagerSingleton.getInstance().onConnectionsRefreshed = () => {
         void this.configHandler.reloadConfig("MCP Connections refreshed");
@@ -284,22 +277,6 @@ export class Core {
             );
           }
 
-          // update additional submenu context providers registered via VSCode API
-          const additionalProviders =
-            this.configHandler.getAdditionalSubmenuContextProviders();
-          const providers = [
-            ...additionalProviders,
-            ...(result.config?.contextProviders
-              .map((provider) => provider.description.title)
-              .filter(
-                (title) => title === "capabilities" || title.startsWith("mcp-"),
-              ) ?? []),
-          ];
-          if (providers.length > 0) {
-            this.messenger.send("refreshSubmenuItems", {
-              providers,
-            });
-          }
         })();
       });
 
@@ -1077,38 +1054,6 @@ export class Core {
       }
     });
 
-    // Context providers
-    on("context/addDocs", async (msg) => {
-      void this.docsService.indexAndAdd(msg.data);
-    });
-
-    on("context/removeDocs", async (msg) => {
-      await this.docsService.delete(msg.data.startUrl);
-    });
-
-    on("context/loadSubmenuItems", async (msg) => {
-      const { config } = await this.configHandler.loadConfig();
-      if (!config) {
-        return [];
-      }
-
-      try {
-        const items = await config.contextProviders
-          ?.find((provider) => provider.description.title === msg.data.title)
-          ?.loadSubmenuItems({
-            config,
-            ide: this.ide,
-            fetch: (url, init) =>
-              fetchwithRequestOptions(url, init, config.requestOptions),
-          });
-        return items || [];
-      } catch (e) {
-        Logger.error(e);
-        return [];
-      }
-    });
-
-    on("context/getContextItems", this.getContextItems.bind(this));
 
     on("context/getSymbolsForFiles", async (msg) => {
       const { uris } = msg.data;
@@ -1479,9 +1424,6 @@ export class Core {
         }
       }
       if (toRefresh.length > 0) {
-        this.messenger.send("refreshSubmenuItems", {
-          providers: ["file"],
-        });
         const { config } = await this.configHandler.loadConfig();
         if (config && !config.disableIndexing) {
           await this.codeBaseIndexer.refreshCodebaseIndexFiles(toRefresh);
@@ -1648,27 +1590,6 @@ export class Core {
       });
     });
 
-    // Docs, etc. indexing
-    on("indexing/reindex", async (msg) => {
-      if (msg.data.type === "docs") {
-        void this.docsService.reindexDoc(msg.data.id);
-      }
-    });
-    on("indexing/abort", async (msg) => {
-      if (msg.data.type === "docs") {
-        this.docsService.abort(msg.data.id);
-      }
-    });
-    on("docs/initStatuses", async (msg) => {
-      void this.docsService.initStatuses();
-    });
-    on("docs/getDetails", async (msg) => {
-      return await this.docsService.getDetails(msg.data.startUrl);
-    });
-    on("docs/getIndexedPages", async (msg) => {
-      const pages = await this.docsService.getIndexedPages(msg.data.startUrl);
-      return Array.from(pages);
-    });
 
     on("didChangeSelectedProfile", async (msg) => {
       if (msg.data.id) {
@@ -2113,94 +2034,4 @@ export class Core {
     void this.configHandler.reloadConfig("Onboarding completed");
   }
 
-  private getContextItems = async (
-    msg: Message<{
-      name: string;
-      query: string;
-      fullInput: string;
-      selectedCode: RangeInFile[];
-      isInAgentMode: boolean;
-    }>,
-  ) => {
-    const { config } = await this.configHandler.loadConfig();
-    if (!config) {
-      return [];
-    }
-
-    const { name, query, fullInput, selectedCode } = msg.data;
-
-    const llm = (await this.configHandler.loadConfig()).config
-      ?.selectedModelByRole.chat;
-
-    if (!llm) {
-      throw new Error("No chat model selected");
-    }
-
-    const provider = config.contextProviders?.find(
-      (provider) => provider.description.title === name,
-    );
-    if (!provider) {
-      return [];
-    }
-
-    try {
-      const items = await provider.getContextItems(query, {
-        config,
-        llm,
-        embeddingsProvider: config.selectedModelByRole.embed,
-        fullInput,
-        ide: this.ide,
-        selectedCode,
-        reranker: config.selectedModelByRole.rerank,
-        fetch: (url, init) =>
-          // Important note: context providers fetch uses global request options not LLM request options
-          // Because LLM calls are handled separately
-          fetchwithRequestOptions(url, init, config.requestOptions),
-        isInAgentMode: msg.data.isInAgentMode,
-      });
-
-      return items.map((item) => {
-        const id: ContextItemId = {
-          providerTitle: provider.description.title,
-          itemId: uuidv4(),
-        };
-
-        return { ...item, id };
-      });
-    } catch (e) {
-      let knownError = false;
-
-      if (e instanceof Error) {
-        // After removing transformers JS embeddings provider from jetbrains
-        // Should no longer see this error
-        // if (e.message.toLowerCase().includes("embeddings provider")) {
-        //   knownError = true;
-        //   const toastOption = "See Docs";
-        //   void this.ide
-        //     .showToast(
-        //       "error",
-        //       `Set up an embeddings model to use @${name}`,
-        //       toastOption,
-        //     )
-        //     .then((userSelection) => {
-        //       if (userSelection === toastOption) {
-        //         void this.ide.openUrl(
-        //           "https://docs.continue.dev/customize/model-roles/embeddings",
-        //         );
-        //       }
-        //     });
-        // }
-      }
-      if (!knownError) {
-        const report = describeError("context/getContextItems", e);
-        console.warn(errorLogLine(report));
-        recordFailure({ report, recovery: "recovered" });
-        void this.ide.showToast(
-          "error",
-          `Error getting context items from ${name}: ${e}`,
-        );
-      }
-      return [];
-    }
-  };
 }

@@ -1,12 +1,24 @@
-import {
-  ContextProviderName,
-  RangeInFile,
-  SlashCommandDescWithSource,
-} from "@continuedev/shared";
-import { SUPPORTED_PROMPT_CONTEXT_PROVIDERS } from "@continuedev/shared/promptFiles";
+import { RangeInFile, SlashCommandDescWithSource } from "@continuedev/shared";
 import { renderTemplatedString } from "@continuedev/shared/util/handlebars/renderTemplatedString";
 import { resolveRelativePathInDir } from "@continuedev/shared/util/ideUtils";
 import { IIdeMessenger } from "../../../../context/IdeMessenger";
+
+// Legacy prompt placeholders that used to resolve through context
+// providers. They now render as a migration note for the Agent.
+const LEGACY_PLACEHOLDERS = [
+  "file",
+  "clipboard",
+  "repo-map",
+  "currentFile",
+  "os",
+  "problems",
+  "codebase",
+  "tree",
+  "open",
+  "debugger",
+  "terminal",
+  "diff",
+];
 
 export async function getRenderedV1Prompt(
   ideMessenger: IIdeMessenger,
@@ -17,31 +29,16 @@ export async function getRenderedV1Prompt(
   if (!command.prompt) {
     return "";
   }
-  const handleBarHelpers = SUPPORTED_PROMPT_CONTEXT_PROVIDERS.map(
-    (name: ContextProviderName): [string, Handlebars.HelperDelegate] => [
+  const handleBarHelpers = LEGACY_PLACEHOLDERS.map(
+    (name): [string, Handlebars.HelperDelegate] => [
       name,
-      async (helperContext: any) => {
-        const response = await ideMessenger.request("context/getContextItems", {
-          fullInput: userInput,
-          name,
-          query: "",
-          selectedCode,
-          isInAgentMode: false,
-        });
-        if (response.status === "success") {
-          return response.content.map((item) => item.content).join("\n\n");
-        } else {
-          throw new Error(
-            `Failed to get context items from provider "${name}": ${response.error}`,
-          );
-        }
-      },
+      async () =>
+        `[Legacy context placeholder "${name}" was removed. Use Agent tools to gather this instead.]`,
     ],
   );
   const workspaceDirs = await ideMessenger.ide.getWorkspaceDirs();
-  const getUriFromPath = (path: string) => {
-    return resolveRelativePathInDir(path, ideMessenger.ide, workspaceDirs);
-  };
+  const getUriFromPath = (path: string) =>
+    resolveRelativePathInDir(path, ideMessenger.ide, workspaceDirs);
   const handlebars = (await import("handlebars")).default;
   let rendered = await renderTemplatedString(
     handlebars,
@@ -51,7 +48,6 @@ export async function getRenderedV1Prompt(
     ideMessenger.ide.readFile.bind(ideMessenger.ide),
     getUriFromPath,
   );
-  // For prompt file append the input if it isn't rendered
   if (!rendered.includes(userInput)) {
     rendered = rendered + `\n\n${userInput}`;
   }

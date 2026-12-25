@@ -179,11 +179,11 @@ export const customCommandSchema = z.object({
 });
 export type CustomCommand = z.infer<typeof customCommandSchema>;
 
-export const contextProviderSchema = z.object({
+export const legacyContextEntrySchema = z.object({
   name: z.string(),
   params: z.record(z.string(), z.any()),
 });
-export type ContextProvider = z.infer<typeof contextProviderSchema>;
+export type LegacyContextEntry = z.infer<typeof legacyContextEntrySchema>;
 
 export const rerankerSchema = z.object({
   name: z.enum(["cohere", "voyage", "watsonx", "llm"]),
@@ -210,7 +210,7 @@ export const devDataSchema = z.object({
 });
 export type DevData = z.infer<typeof devDataSchema>;
 
-export const siteIndexingConfigSchema = z.object({
+export const legacyDocsEntrySchema = z.object({
   startUrl: z.string(),
   rootUrl: z.string().optional(),
   title: z.string(),
@@ -233,10 +233,10 @@ export const configJsonSchema = z.object({
   requestOptions: requestOptionsSchema.optional(),
   slashCommands: z.array(slashCommandSchema).optional(),
   customCommands: z.array(customCommandSchema).optional(),
-  contextProviders: z.array(contextProviderSchema).optional(),
+  contextProviders: z.array(legacyContextEntrySchema).optional(),
   disableIndexing: z.boolean().optional(),
   tabAutocompleteOptions: tabAutocompleteOptionsSchema.optional(),
   ui: uiOptionsSchema.optional(),
-  docs: z.array(siteIndexingConfigSchema).optional(),
+  docs: z.array(legacyDocsEntrySchema).optional(),
 });
 export type ConfigJson = z.infer<typeof configJsonSchema>;

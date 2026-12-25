@@ -1,16 +1,6 @@
-import {
-  ContextProviderDescription,
-  SlashCommandSource,
-} from "@continuedev/shared";
+import { SlashCommandSource } from "@continuedev/shared";
 
-export type ComboBoxItemType =
-  "contextProvider" | "slashCommand" | "file" | "query" | "folder" | "action";
-
-export interface ComboBoxSubAction {
-  label: string;
-  icon: string;
-  action: (item: ComboBoxItem) => void;
-}
+export type ComboBoxItemType = "slashCommand" | "action";
 
 export interface ComboBoxItem {
   title: string;
@@ -18,11 +8,8 @@ export interface ComboBoxItem {
   id?: string;
   content?: string;
   type: ComboBoxItemType;
-  contextProvider?: ContextProviderDescription;
-  query?: string;
   label?: string;
   icon?: string;
   action?: () => void;
-  subActions?: ComboBoxSubAction[];
   slashCommandSource?: SlashCommandSource;
 }

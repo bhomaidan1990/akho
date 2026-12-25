@@ -34,7 +34,10 @@ import { loadJsonMcpConfigs } from "../../context/mcp/json/loadJsonMcpConfigs";
 import { filterUntrustedWorkspaceServers } from "../../context/mcp/workspaceTrust";
 import { getBaseToolDefinitions } from "../../tools";
 import { getCleanUriPath } from "@continuedev/shared/util/uri";
-import { loadConfigContextProviders } from "../loadContextProviders";
+import {
+  legacyContextEntryErrors,
+  legacyDocsEntryErrors,
+} from "../legacyContextEntries";
 import { getAllDotContinueDefinitionFiles } from "../loadLocalAssistants";
 import { unrollLocalYamlBlocks } from "./loadLocalYamlBlocks";
 import { LocalPlatformClient } from "./LocalPlatformClient";
@@ -180,7 +183,6 @@ export async function configYamlToContinueConfig(options: {
     slashCommands: [],
     tools: getBaseToolDefinitions(),
     mcpServerStatuses: [],
-    contextProviders: [],
     modelsByRole: {
       chat: [],
       edit: [],
@@ -220,74 +222,6 @@ export async function configYamlToContinueConfig(options: {
       continueConfig.requestOptions,
     ),
   }));
-  continueConfig.docs = config.docs?.map((doc) => ({
-    title: doc.name,
-    startUrl: doc.startUrl,
-    rootUrl: doc.rootUrl,
-    faviconUrl: doc.faviconUrl,
-    useLocalCrawling: doc.useLocalCrawling,
-    sourceFile: doc.sourceFile,
-  }));
-
-  // Prompt files -
-  try {
-    const promptFiles = await getAllPromptFiles(ide, undefined, true);
-
-    promptFiles.forEach((file) => {
-      try {
-        const slashCommand = slashCommandFromPromptFile(
-          file.path,
-          file.content,
-        );
-        if (slashCommand) {
-          continueConfig.slashCommands?.push(slashCommand);
-        }
-      } catch (e) {
-        // If the file is in a rules directory, we can provide a more helpful error message
-        // because we know it's likely a rule definition
-        const isRuleFile =
-          file.path.toLowerCase().includes("/rules/") ||
-          file.path.toLowerCase().includes("\\rules\\");
-
-        let message = `Failed to convert prompt file ${file.path} to slash command: ${e instanceof Error ? e.message : e}`;
-
-        if (isRuleFile) {
-          const isYamlError =
-            e instanceof Error &&
-            (e.name?.includes("YAML") || e.message.includes("flow sequence"));
-
-          const prefix = isYamlError
-            ? "Failed to parse rule definition"
-            : "Failed to process rule definition";
-
-          const errorDetails = e instanceof Error ? e.message : String(e);
-          message = `${prefix} ${file.path}: ${errorDetails}`;
-        }
-
-        localErrors.push({
-          fatal: false,
-          message,
-        });
-      }
-    });
-  } catch (e) {
-    localErrors.push({
-      fatal: false,
-      message: `Error loading local prompt files: ${e instanceof Error ? e.message : e}`,
-    });
-  }
-
-  config.prompts?.forEach((prompt) => {
-    try {
-      const slashCommand = convertPromptBlockToSlashCommand(prompt);
-      continueConfig.slashCommands?.push(slashCommand);
-    } catch (e) {
-      localErrors.push({
-        message: `Error loading prompt ${prompt.name}: ${e instanceof Error ? e.message : e}`,
-        fatal: false,
-      });
-    }
-  });
 
   // Models
   const defaultModelRoles: ModelRole[] = ["chat", "summarize", "apply", "edit"];
@@ -386,13 +320,13 @@ export async function configYamlToContinueConfig(options: {
     );
   }
 
-  const { providers, errors: contextErrors } = loadConfigContextProviders(
-    config.context,
-    !!config.docs?.length,
+  // Legacy context/docs entries are ignored, never rewritten.
+  localErrors.push(
+    ...legacyContextEntryErrors(
+      (config.context ?? []).map((entry) => entry.provider),
+    ),
+    ...legacyDocsEntryErrors(config.docs),
   );
-
-  continueConfig.contextProviders = providers;
-  localErrors.push(...contextErrors);
 
   // Trigger MCP server refreshes (Config is reloaded again once connected!)
   const mcpManager = MCPManagerSingleton.getInstance();

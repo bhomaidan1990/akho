@@ -1,8 +1,7 @@
 import { createCanvas, loadImage } from "@napi-rs/canvas";
 import { describe, expect, it, vi } from "vitest";
 
-import { ContextProviderExtras, FileType, IDE, ToolExtras } from "../..";
-import FileContextProvider from "../../context/providers/FileContextProvider";
+import { ToolExtras } from "../..";
 import { grepSearchImpl } from "./grepSearch";
 import { readFileImpl } from "./readFile";
 import { readFileRangeImpl } from "./readFileRange";
@@ -565,58 +564,6 @@ describe("PDF pages in read_image", () => {
     );
     expect(item.content).toContain("cannot see images");
     expect(item.imageUrl).toBeUndefined();
-  });
-});
-
-describe("PDF attached with @", () => {
-  const attach = (model: object, pages: PageKind[], fullInput = "doc.pdf") =>
-    new FileContextProvider({}).getContextItems("file:///ws/doc.pdf", {
-      ...extras(model, buildPdf(pages)).extras,
-      fullInput,
-    } as unknown as ContextProviderExtras);
-
-  it("adds the text of the pages, the file name and how to cite", async () => {
-    const [item, ...rest] = await attach(textModel, ["text", "text"]);
-    expect(rest).toEqual([]);
-    expect(item.content).toMatch(/^PDF file doc\.pdf:\n\n--- Page 1 ---/);
-    expect(item.content).toContain("--- Page 2 ---\nHello page 2");
-    expect(item.content).toContain("like (doc.pdf, page N)");
-  });
-
-  it.each([
-    ["doc.pdf pages 2-3 summarize", [2, 3]],
-    ["compare doc.pdf, pages 2 to 3", [2, 3]],
-    ["doc.pdf page 4", [4]],
-    ["what is on pages 1-2 of the plan? doc.pdf", [1, 2, 3, 4]],
-  ])("adds only the pages named after the file: %s", async (input, pages) => {
-    const [item] = await attach(
-      textModel,
-      ["text", "text", "text", "text"],
-      input,
-    );
-    expect(
-      [...item.content.matchAll(/--- Page (\d) ---/g)].map((m) => Number(m[1])),
-    ).toEqual(pages);
-  });
-
-  it("points a vision model to read_image for scanned pages", async () => {
-    const items = await attach(visionModel, ["text", "scan"]);
-    expect(items).toHaveLength(1);
-    expect(items[0].content).toContain(
-      'call read_image with this filepath and "page": 2.',
-    );
-  });
-
-  it("offers PDFs in the file menu but no other ignored binaries", async () => {
-    const ide = {
-      getWorkspaceDirs: async () => ["file:///menu"],
-      listDir: async () =>
-        ["a.ts", "doc.pdf", "b.zip"].map((name) => [name, 1 as FileType]),
-    } as unknown as IDE;
-    const items = await new FileContextProvider({}).loadSubmenuItems({
-      ide,
-    } as any);
-    expect(items.map((item) => item.title).sort()).toEqual(["a.ts", "doc.pdf"]);
   });
 });
 

@@ -42,9 +42,7 @@ import type {
   CompleteOnboardingPayload,
   ContextItem,
   ContextItemWithId,
-  ContextSubmenuItem,
   DiffLine,
-  DocsIndexingDetails,
   ExperimentalModelRoles,
   FileSymbolMap,
   LLMFullCompletionOptions,
@@ -56,7 +54,6 @@ import type {
   RangeInFile,
   SerializedContinueConfig,
   Session,
-  SiteIndexingConfig,
   StreamDiffLinesPayload,
   ToolCall,
 } from "../index";
@@ -245,16 +242,6 @@ export type ToCoreFromIdeOrWebviewProtocol = {
     },
     GlobalContextModelSelections,
   ];
-  "context/getContextItems": [
-    {
-      name: string;
-      query: string;
-      fullInput: string;
-      selectedCode: RangeInFile[];
-      isInAgentMode: boolean;
-    },
-    ContextItemWithId[],
-  ];
 
   "mcp/reloadServer": [
     {
@@ -305,10 +292,7 @@ export type ToCoreFromIdeOrWebviewProtocol = {
     void,
   ];
   "context/getSymbolsForFiles": [{ uris: string[] }, FileSymbolMap];
-  "context/loadSubmenuItems": [{ title: string }, ContextSubmenuItem[]];
   "autocomplete/complete": [AutocompleteInput, CompletionSuggestion[]];
-  "context/addDocs": [SiteIndexingConfig, void];
-  "context/removeDocs": [Pick<SiteIndexingConfig, "startUrl">, void];
   "autocomplete/cancel": [undefined, void];
   "autocomplete/accept": [{ completionId: string }, void];
   "nextEdit/predict": [
@@ -424,12 +408,6 @@ export type ToCoreFromIdeOrWebviewProtocol = {
   "files/deleted": [{ uris?: string[] }, void];
   "files/closed": [{ uris?: string[] }, void];
 
-  // Docs etc. Indexing. TODO move codebase to this
-  "indexing/reindex": [{ type: string; id: string }, void];
-  "indexing/abort": [{ type: string; id: string }, void];
-  "docs/initStatuses": [undefined, void];
-  "docs/getDetails": [{ startUrl: string }, DocsIndexingDetails];
-  "docs/getIndexedPages": [{ startUrl: string }, string[]];
   addAutocompleteModel: [{ model: ModelDescription }, void];
 
   "tools/call": [

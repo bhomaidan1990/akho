@@ -7,7 +7,6 @@ export interface DashboardStatusSource {
 export interface DashboardMetricsInput {
   modelsByRole: Partial<BrowserSerializedContinueConfig["modelsByRole"]>;
   mcpServers: DashboardStatusSource[];
-  indexingStatuses: DashboardStatusSource[];
 }
 
 export interface DashboardMetrics {
@@ -17,10 +16,6 @@ export interface DashboardMetrics {
   connectedMcpServers: number;
   pendingMcpServers: number;
   failedMcpServers: number;
-  indexingSources: number;
-  activeIndexing: number;
-  completedIndexing: number;
-  failedIndexing: number;
 }
 
 /**
@@ -50,9 +45,6 @@ export function buildDashboardMetrics(
   const mcpStatuses = input.mcpServers.map((server) =>
     server.status.toLowerCase(),
   );
-  const indexingStatuses = input.indexingStatuses.map((item) =>
-    item.status.toLowerCase(),
-  );
 
   return {
     configuredModels: modelKeys.size,
@@ -64,13 +56,5 @@ export function buildDashboardMetrics(
       (status) => status === "connecting" || status === "authenticating",
     ).length,
     failedMcpServers: mcpStatuses.filter((status) => status === "error").length,
-    indexingSources: indexingStatuses.length,
-    activeIndexing: indexingStatuses.filter((status) => status === "indexing")
-      .length,
-    completedIndexing: indexingStatuses.filter(
-      (status) => status === "complete",
-    ).length,
-    failedIndexing: indexingStatuses.filter((status) => status === "failed")
-      .length,
   };
 }

@@ -2,36 +2,12 @@ import { Readability } from "@mozilla/readability";
 import { JSDOM } from "jsdom";
 import { NodeHtmlMarkdown } from "node-html-markdown";
 
-import { BaseContextProvider } from "../";
-import {
-  ContextItem,
-  ContextProviderDescription,
-  ContextProviderExtras,
-  FetchFunction,
-} from "../../index.js";
-import { readPdfText } from "../../tools/implementations/readPdf";
-import { crawl4aiScrape, getWebReaderStatus } from "../../util/crawl4ai";
-import { fetchFavicon } from "../../util/fetchFavicon";
-import { firecrawlScrape, getFirecrawlConfig } from "../../util/firecrawl";
-import { isPrivateHost, safeFetch } from "../../util/safeFetch";
-
-class URLContextProvider extends BaseContextProvider {
-  static description: ContextProviderDescription = {
-    title: "url",
-    displayTitle: "URL",
-    description: "Reference a webpage at a given URL",
-    type: "query",
-  };
-
-  async getContextItems(
-    query: string,
-    extras: ContextProviderExtras,
-  ): Promise<ContextItem[]> {
-    return await getUrlContextItems(query, extras.fetch, true);
-  }
-}
-
-export default URLContextProvider;
+import { ContextItem, FetchFunction } from "../index.js";
+import { crawl4aiScrape, getWebReaderStatus } from "../util/crawl4ai";
+import { fetchFavicon } from "../util/fetchFavicon";
+import { firecrawlScrape, getFirecrawlConfig } from "../util/firecrawl";
+import { isPrivateHost, safeFetch } from "../util/safeFetch";
+import { readPdfText } from "./implementations/readPdf";
 
 async function readPage(
   url: URL,

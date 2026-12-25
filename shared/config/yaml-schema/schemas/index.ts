@@ -8,6 +8,7 @@ import {
   requestOptionsSchema,
 } from "./models.js";
 
+/** Legacy context entries: parsed only so old configs warn and load. */
 export const contextSchema = z.object({
   name: z.string().optional(),
   provider: z.string(),
@@ -25,6 +26,7 @@ const promptSchema = z.object({
 
 export type Prompt = z.infer<typeof promptSchema>;
 
+/** Legacy docs entries: parsed only so old configs warn and load. */
 const docSchema = z.object({
   name: z.string(),
   startUrl: z.string(),

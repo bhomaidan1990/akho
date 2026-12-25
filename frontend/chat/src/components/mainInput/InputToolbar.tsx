@@ -1,18 +1,13 @@
-import { AtSymbolIcon, FolderOpenIcon } from "@heroicons/react/24/outline";
+import { FolderOpenIcon } from "@heroicons/react/24/outline";
 import { ArrowUpIcon, StopIcon } from "@heroicons/react/24/solid";
 import { InputModifiers } from "@continuedev/shared";
 import { memo } from "react";
 import { useAppDispatch, useAppSelector } from "../../redux/hooks";
-import { selectUseActiveFile } from "../../redux/selectors";
 import { selectToolCallsByStatus } from "../../redux/selectors/selectToolCalls";
 import { selectSelectedChatModel } from "../../redux/slices/configSlice";
 import { requestStop } from "../../util/followUpQueue";
 import { exitEdit } from "../../redux/thunks/edit";
-import {
-  getMetaKeyLabel,
-  isDesktopShell,
-  isMetaEquivalentKeyPressed,
-} from "../../util";
+import { isDesktopShell } from "../../util";
 import { ToolTip } from "../gui/Tooltip";
 import ModelSelect from "../modelSelection/ModelSelect";
 import { ModeSelect } from "../ModeSelect";
@@ -30,16 +25,13 @@ import HoverItem from "./InputToolbar/HoverItem";
 import { inputToolbarPropsEqual } from "./inputToolbarPropsEqual";
 
 export interface ToolbarOptions {
-  hideUseCodebase?: boolean;
   hideImageUpload?: boolean;
-  hideAddContext?: boolean;
   enterText?: string;
   hideSelectModel?: boolean;
 }
 
 interface InputToolbarProps {
   onEnter?: (modifiers: InputModifiers) => void;
-  onAddContextItem?: () => void;
   onClick?: () => void;
   onImageFilesSelected?: (files: File[]) => void;
   hidden?: boolean;
@@ -52,10 +44,6 @@ interface InputToolbarProps {
 function InputToolbar(props: InputToolbarProps) {
   const dispatch = useAppDispatch();
   const defaultModel = useAppSelector(selectSelectedChatModel);
-  const useActiveFile = useAppSelector(selectUseActiveFile);
-  const useCurrentFileAsContext = useAppSelector(
-    (state) => state.config.config.experimental?.useCurrentFileAsContext,
-  );
   const isInEdit = useAppSelector((store) => store.session.isInEdit);
   const isStreaming = useAppSelector((store) => store.session.isStreaming);
   const hasCallingTools = useAppSelector(
@@ -111,13 +99,6 @@ function InputToolbar(props: InputToolbarProps) {
                 onImageFilesSelected={props.onImageFilesSelected}
               />
             )}
-            {props.toolbarOptions?.hideAddContext || (
-              <ToolTip place="top" content="Attach Context">
-                <HoverItem onClick={props.onAddContextItem}>
-                  <AtSymbolIcon className="h-3 w-3 hover:brightness-125" />
-                </HoverItem>
-              </ToolTip>
-            )}
           </div>
         </div>
 
@@ -128,42 +109,6 @@ function InputToolbar(props: InputToolbarProps) {
           }}
         >
           {!isInEdit && !desktopMainInput && <ContextStatus />}
-          {!desktopMainInput &&
-            useCurrentFileAsContext &&
-            !props.toolbarOptions?.hideUseCodebase &&
-            !isInEdit && (
-              <div className="hidden transition-colors duration-200 hover:underline md:flex">
-                <HoverItem
-                  className={
-                    props.activeKey === "Meta" ||
-                    props.activeKey === "Control" ||
-                    props.activeKey === "Alt"
-                      ? "underline"
-                      : ""
-                  }
-                  onClick={(e) =>
-                    props.onEnter?.({
-                      useCodebase: false,
-                      noContext: !useActiveFile,
-                    })
-                  }
-                >
-                  <ToolTip
-                    place="top-end"
-                    content={`${
-                      useActiveFile
-                        ? "Send Without Active File"
-                        : "Send With Active File"
-                    } (${getMetaKeyLabel()}⏎)`}
-                  >
-                    <span>
-                      {getMetaKeyLabel()}⏎{" "}
-                      {useActiveFile ? "No active file" : "Active file"}
-                    </span>
-                  </ToolTip>
-                </HoverItem>
-              </div>
-            )}
           {isInEdit && (
             <HoverItem
               className="hidden hover:underline sm:flex"
@@ -183,9 +128,7 @@ function InputToolbar(props: InputToolbarProps) {
                   type="button"
                   aria-label="Queue follow-up"
                   data-testid="queue-input-button"
-                  onClick={() =>
-                    props.onEnter?.({ useCodebase: false, noContext: true })
-                  }
+                  onClick={() => props.onEnter?.({})}
                   className="flex h-8 cursor-pointer items-center justify-center rounded-full border border-solid border-vsc-input-border px-3 text-xs hover:brightness-125"
                 >
                   Queue
@@ -210,14 +153,7 @@ function InputToolbar(props: InputToolbarProps) {
                 aria-label="Send"
                 data-testid="submit-input-button"
                 disabled={isEnterDisabled}
-                onClick={(e) =>
-                  props.onEnter?.({
-                    useCodebase: false,
-                    noContext: useActiveFile
-                      ? isMetaEquivalentKeyPressed(e as any) || e.altKey
-                      : !(isMetaEquivalentKeyPressed(e as any) || e.altKey),
-                  })
-                }
+                onClick={(e) => props.onEnter?.({})}
                 className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-full border-0 bg-primary text-primary-foreground hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-50"
               >
                 <ArrowUpIcon className="h-3.5 w-3.5" />
@@ -232,12 +168,7 @@ function InputToolbar(props: InputToolbarProps) {
                 data-testid="submit-input-button"
                 onClick={async (e) => {
                   if (props.onEnter) {
-                    props.onEnter({
-                      useCodebase: false,
-                      noContext: useActiveFile
-                        ? isMetaEquivalentKeyPressed(e as any) || e.altKey
-                        : !(isMetaEquivalentKeyPressed(e as any) || e.altKey),
-                    });
+                    props.onEnter({});
                   }
                 }}
                 disabled={isEnterDisabled}

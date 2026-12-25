@@ -1,7 +1,6 @@
 import { lazy, Suspense } from "react";
 import { Navigate, RouterProvider, createMemoryRouter } from "react-router-dom";
 import Layout from "./components/Layout";
-import { SubmenuContextProvidersProvider } from "./context/SubmenuContextProviders";
 import { VscThemeProvider } from "./context/VscTheme";
 import ParallelListeners from "./hooks/ParallelListeners";
 import ErrorPage from "./pages/error";
@@ -66,9 +65,7 @@ function App() {
     <VscThemeProvider>
       <Suspense fallback={null}>
         <MainEditorProvider>
-          <SubmenuContextProvidersProvider>
-            <RouterProvider router={router} />
-          </SubmenuContextProvidersProvider>
+          <RouterProvider router={router} />
         </MainEditorProvider>
       </Suspense>
       <ParallelListeners />

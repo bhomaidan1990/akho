@@ -8,7 +8,6 @@ const stubConfig = {
   rules: [],
   tools: [],
   slashCommands: [],
-  contextProviders: [],
   modelsByRole: { chat: [], edit: [], apply: [], summarize: [], rerank: [] },
   selectedModelByRole: {},
   mcpServerStatuses: [],

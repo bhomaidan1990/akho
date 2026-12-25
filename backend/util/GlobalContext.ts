@@ -6,7 +6,6 @@ import {
   OAuthTokens,
 } from "@modelcontextprotocol/sdk/shared/auth.js";
 
-import { SiteIndexingConfig } from "..";
 import {
   salvageSharedConfig,
   sharedConfigSchema,
@@ -37,8 +36,6 @@ export type GlobalContextType = {
   isSupportedLanceDbCpuTargetForLinux: boolean;
   hasShownLanceDbMuslWarning: boolean;
   sharedConfig: SharedConfigSchema;
-  failedDocs: SiteIndexingConfig[];
-  shownDeprecatedProviderWarnings: { [providerTitle: string]: boolean };
   autoUpdateCli: boolean;
   mcpOauthStorage: {
     [serverUrl: string]: {

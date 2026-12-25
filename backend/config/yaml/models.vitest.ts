@@ -98,7 +98,6 @@ describe("llmsFromModelConfig requestOptions merging", () => {
         },
         proxy: "global-proxy",
       },
-      contextProviders: [],
       mcpServerStatuses: [],
       rules: [],
       selectedModelByRole: {
