@@ -40,9 +40,9 @@ describe("rankSkills", () => {
         new URL("../../../desktop/skills/lfm3/SKILL.md", import.meta.url),
         "utf8",
       ),
-      "file:///ws/.continue/skills/plan-eng-review/SKILL.md": readFileSync(
+      "file:///ws/.continue/skills/chrome-devtools/SKILL.md": readFileSync(
         new URL(
-          "../../../.continue/skills/plan-eng-review/SKILL.md",
+          "../../../desktop/skills/chrome-devtools/SKILL.md",
           import.meta.url,
         ),
         "utf8",
