@@ -2,7 +2,7 @@ import fs from "node:fs";
 import { createRequire } from "node:module";
 import path from "path";
 
-import Parser, { Language } from "web-tree-sitter";
+import { Language, Parser, Query, type Node, type Tree } from "web-tree-sitter";
 import { FileSymbolMap, IDE, SymbolWithRange } from "..";
 import { getUriFileExtension } from "@continuedev/shared/util/uri";
 
@@ -175,7 +175,7 @@ export const getFullLanguageName = (filepath: string) => {
 export async function getQueryForFile(
   filepath: string,
   queryPath: string,
-): Promise<Parser.Query | undefined> {
+): Promise<Query | undefined> {
   const language = await getLanguageForFile(filepath);
   if (!language) {
     return undefined;
@@ -196,7 +196,7 @@ export async function getQueryForFile(
   }
   const querySource = fs.readFileSync(sourcePath).toString();
 
-  const query = language.query(querySource);
+  const query = new Query(language, querySource);
   return query;
 }
 
@@ -210,11 +210,11 @@ async function loadLanguageForFileExt(
           `tree-sitter-wasms/out/${wasmFile}`,
         )
       : path.join(__dirname, "tree-sitter-wasms", wasmFile);
-  return await Parser.Language.load(wasmPath);
+  return await Language.load(wasmPath);
 }
 
 // See https://tree-sitter.github.io/tree-sitter/using-parsers
-const GET_SYMBOLS_FOR_NODE_TYPES: Parser.SyntaxNode["type"][] = [
+const GET_SYMBOLS_FOR_NODE_TYPES: Node["type"][] = [
   "class_declaration",
   "class_definition",
   "function_item", // function name = first "identifier" child
@@ -236,18 +236,21 @@ export async function getSymbolsForFile(
     return;
   }
 
-  let tree: Parser.Tree;
+  let tree: Tree | null;
   try {
     tree = parser.parse(contents);
   } catch (e) {
     console.log(`Error parsing file: ${filepath}`);
     return;
   }
+  if (!tree) {
+    return;
+  }
   // console.log(`file: ${filepath}`);
 
   // Function to recursively find all named nodes (classes and functions)
   const symbols: SymbolWithRange[] = [];
-  function findNamedNodesRecursive(node: Parser.SyntaxNode) {
+  function findNamedNodesRecursive(node: Node) {
     // console.log(`node: ${node.type}, ${node.text}`);
     if (GET_SYMBOLS_FOR_NODE_TYPES.includes(node.type)) {
       // console.log(`parent: ${node.type}, ${node.text.substring(0, 200)}`);
@@ -258,13 +261,14 @@ export async function getSymbolsForFile(
       // Empirically, the actual name is the last identifier in the node
       // Especially with languages where return type is declared before the name
       // TODO use findLast in newer version of node target
-      let identifier: Parser.SyntaxNode | undefined = undefined;
+      let identifier: Node | undefined = undefined;
       for (let i = node.children.length - 1; i >= 0; i--) {
+        const child = node.children[i];
         if (
-          node.children[i].type === "identifier" ||
-          node.children[i].type === "property_identifier"
+          child &&
+          (child.type === "identifier" || child.type === "property_identifier")
         ) {
-          identifier = node.children[i];
+          identifier = child;
           break;
         }
       }
@@ -288,7 +292,9 @@ export async function getSymbolsForFile(
         });
       }
     }
-    node.children.forEach(findNamedNodesRecursive);
+    node.children
+      .filter((child): child is Node => child !== null)
+      .forEach(findNamedNodesRecursive);
   }
   findNamedNodesRecursive(tree.rootNode);
   return symbols;

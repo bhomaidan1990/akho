@@ -1,7 +1,7 @@
 import { createHash } from "crypto";
 
 import { LRUCache } from "lru-cache";
-import Parser from "web-tree-sitter";
+import type { Node, Point, Query } from "web-tree-sitter";
 
 import { IDE } from "../../..";
 import {
@@ -19,7 +19,7 @@ import { AstPath } from "../../util/ast";
 import { ImportDefinitionsService } from "../ImportDefinitionsService";
 
 // function getSyntaxTreeString(
-//   node: Parser.SyntaxNode,
+//   node: Node,
 //   indent: string = "",
 // ): string {
 //   let result = "";
@@ -43,7 +43,7 @@ export class RootPathContextService {
     private readonly ide: IDE,
   ) {}
 
-  private static getNodeId(node: Parser.SyntaxNode): string {
+  private static getNodeId(node: Node): string {
     return `${node.startIndex}`;
   }
 
@@ -62,10 +62,7 @@ export class RootPathContextService {
   /**
    * Key comes from hash of parent key and node type and node id.
    */
-  private static keyFromNode(
-    parentKey: string,
-    astNode: Parser.SyntaxNode,
-  ): string {
+  private static keyFromNode(parentKey: string, astNode: Node): string {
     return createHash("sha256")
       .update(parentKey)
       .update(astNode.type)
@@ -75,12 +72,12 @@ export class RootPathContextService {
 
   private async getSnippetsForNode(
     filepath: string,
-    node: Parser.SyntaxNode,
+    node: Node,
   ): Promise<AutocompleteSnippetDeprecated[]> {
     const snippets: AutocompleteSnippetDeprecated[] = [];
     const language = getFullLanguageName(filepath);
 
-    let query: Parser.Query | undefined;
+    let query: Query | undefined;
     switch (node.type) {
       case "program":
         this.importDefinitionsService.get(filepath);
@@ -123,7 +120,7 @@ export class RootPathContextService {
 
   private async getSnippets(
     filepath: string,
-    endPosition: Parser.Point,
+    endPosition: Point,
     language: LanguageName,
   ): Promise<AutocompleteSnippetDeprecated[]> {
     const definitions = await this.ide.gotoDefinition({

@@ -1,14 +1,14 @@
-import Parser from "web-tree-sitter";
+import type { Node, Tree } from "web-tree-sitter";
 
 import { RangeInFileWithContents } from "../../";
 import { getParserForFile } from "../../util/treeSitter";
 
-export type AstPath = Parser.SyntaxNode[];
+export type AstPath = Node[];
 
 export async function getAst(
   filepath: string,
   fileContents: string,
-): Promise<Parser.Tree | undefined> {
+): Promise<Tree | undefined> {
   const parser = await getParserForFile(filepath);
 
   if (!parser) {
@@ -17,20 +17,21 @@ export async function getAst(
 
   try {
     const ast = parser.parse(fileContents);
-    return ast;
+    return ast ?? undefined;
   } catch (e) {
     return undefined;
   }
 }
 
 export async function getTreePathAtCursor(
-  ast: Parser.Tree,
+  ast: Tree,
   cursorIndex: number,
 ): Promise<AstPath> {
   const path = [ast.rootNode];
   while (path[path.length - 1].childCount > 0) {
     let foundChild = false;
     for (const child of path[path.length - 1].children) {
+      if (!child) continue;
       if (child.startIndex <= cursorIndex && child.endIndex >= cursorIndex) {
         path.push(child);
         foundChild = true;
@@ -67,6 +68,7 @@ export async function getScopeAroundRange(
   while (node.childCount > 0) {
     let foundChild = false;
     for (const child of node.children) {
+      if (!child) continue;
       if (child.startIndex < startIndex && child.endIndex > endIndex) {
         node = child;
         foundChild = true;

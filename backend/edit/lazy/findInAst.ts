@@ -1,10 +1,10 @@
-import Parser from "web-tree-sitter";
+import type { Node } from "web-tree-sitter";
 
 export function findInAst(
-  node: Parser.SyntaxNode,
-  criterion: (node: Parser.SyntaxNode) => boolean,
-  shouldRecurse: (node: Parser.SyntaxNode) => boolean = () => true,
-): Parser.SyntaxNode | null {
+  node: Node,
+  criterion: (node: Node) => boolean,
+  shouldRecurse: (node: Node) => boolean = () => true,
+): Node | null {
   const stack = [node];
   while (stack.length > 0) {
     let node = stack.pop()!;
@@ -13,7 +13,9 @@ export function findInAst(
     }
 
     if (shouldRecurse(node)) {
-      stack.push(...node.children);
+      stack.push(
+        ...node.children.filter((child): child is Node => child !== null),
+      );
     }
   }
   return null;

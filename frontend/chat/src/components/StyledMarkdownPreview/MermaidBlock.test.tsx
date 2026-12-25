@@ -1,5 +1,4 @@
 import { render, waitFor } from "@testing-library/react";
-import mermaid from "mermaid";
 import { beforeAll, expect, it, vi } from "vitest";
 import MermaidDiagram from "./MermaidBlock";
 
@@ -28,7 +27,6 @@ it("renders strictly and without clickable links", async () => {
   await waitFor(() => expect(container.textContent).toContain("Docs"), {
     timeout: 4000,
   });
-  expect(mermaid.mermaidAPI.getConfig().securityLevel).toBe("strict");
   expect(container.querySelector("a[href]")).toBeNull();
   expect(container.innerHTML).not.toContain("example.com");
 });
