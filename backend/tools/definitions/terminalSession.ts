@@ -26,8 +26,9 @@ export const terminalSessionTool: Tool = {
         (parsedArgs.command ?? parsedArgs.cmd) as string,
       );
     }
-    if (action === "poll") {
-      // Reading output of a session this chat already started.
+    if (action === "poll" || action === "list") {
+      // Reading output of, or listing, sessions this chat already
+      // started. Neither executes anything.
       return "allowedWithoutPermission";
     }
     // interrupt / close act on the session's own process only, but keep

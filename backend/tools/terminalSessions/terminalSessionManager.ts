@@ -61,6 +61,17 @@ export interface TerminalSessionRunResult {
   pid: number | null;
 }
 
+export interface TerminalSessionListEntry {
+  sessionId: string;
+  status: "running" | "completed" | "failed" | "idle";
+  exitCode: number | null;
+  cwd: string;
+  /** Last command run in the session, truncated. No output is included. */
+  lastCommand: string | null;
+  createdAt: number;
+  lastActivityAt: number;
+}
+
 export interface TerminalSessionPollResult {
   sessionId: string;
   status: "running" | "completed" | "failed" | "idle";
@@ -121,6 +132,7 @@ interface TerminalSession {
   /** Absolute offset of buffer[0]; grows when old output is truncated. */
   bufferStartOffset: number;
   running: RunningCommand | null;
+  lastCommand: string | null;
   lastExitCode: number | null;
   createdAt: number;
   lastActivityAt: number;
@@ -308,6 +320,7 @@ export class TerminalSessionManager {
       buffer: "",
       bufferStartOffset: 0,
       running: null,
+      lastCommand: null,
       lastExitCode: null,
       createdAt: now,
       lastActivityAt: now,
@@ -428,6 +441,7 @@ export class TerminalSessionManager {
       );
     }
     session.lastActivityAt = this.now();
+    session.lastCommand = params.command;
     const startOffset = session.bufferStartOffset + session.buffer.length;
 
     const isWindows = this.platform === "win32";
@@ -629,6 +643,40 @@ export class TerminalSessionManager {
       await session.running.done;
     }
     return this.poll({ scope: params.scope, sessionId: params.sessionId });
+  }
+
+  /**
+   * Read-only discovery for one workspace and chat scope. Bounded by
+   * maxSessions, never creates a session, and returns no captured
+   * output or environment values.
+   */
+  listSessions(scope: TerminalSessionScope): TerminalSessionListEntry[] {
+    this.sweepExpired();
+    return [...this.sessions.values()]
+      .filter(
+        (session) =>
+          session.scope.workspaceKey === scope.workspaceKey &&
+          session.scope.chatScope === scope.chatScope,
+      )
+      .sort((a, b) => a.createdAt - b.createdAt)
+      .slice(0, this.maxSessions)
+      .map((session) => ({
+        sessionId: session.id,
+        status: session.running
+          ? "running"
+          : session.lastExitCode === null
+            ? "idle"
+            : session.lastExitCode === 0
+              ? "completed"
+              : "failed",
+        exitCode: session.running ? null : session.lastExitCode,
+        cwd: session.cwd,
+        lastCommand: session.lastCommand
+          ? session.lastCommand.slice(0, 120)
+          : null,
+        createdAt: session.createdAt,
+        lastActivityAt: session.lastActivityAt,
+      }));
   }
 
   close(params: { scope: TerminalSessionScope; sessionId: string }): void {

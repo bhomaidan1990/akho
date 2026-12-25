@@ -302,6 +302,44 @@ async function withTimeout<T>(promise: Promise<T>, fallback: T): Promise<T> {
   }
 }
 
+interface WorkspaceMatch {
+  /** Workspace root URI the absolute path fell inside, when matched. */
+  root?: string;
+  /** Path relative to that root (or as requested, when relative). */
+  relative: string;
+}
+
+/**
+ * Workspace-relative form of a requested path plus the identity of
+ * the workspace root it matched, or undefined when the path is
+ * absolute and outside every workspace root (never listed).
+ * Relative paths pass through (no matched root) unless they escape
+ * with "..". Recovery for an absolute path must stay inside the
+ * matched root: searching other roots would suggest files from a
+ * workspace the requested path never pointed into.
+ */
+function workspaceRelativePath(
+  requested: string,
+  workspaceDirs: string[],
+): WorkspaceMatch | undefined {
+  const isAbsolute =
+    requested.startsWith("/") || /^[a-zA-Z]:\//.test(requested);
+  if (!isAbsolute) {
+    return requested.split("/").includes("..")
+      ? undefined
+      : { relative: requested };
+  }
+  for (const dir of workspaceDirs.slice(0, 3)) {
+    let root = normalizeRequestedPath(dir).replace(/\/+$/, "");
+    if (!root.startsWith("/") && !/^[a-zA-Z]:\//.test(root)) continue;
+    if (requested === root) return { root: dir, relative: "" };
+    if (requested.startsWith(`${root}/`)) {
+      return { root: dir, relative: requested.slice(root.length + 1) };
+    }
+  }
+  return undefined;
+}
+
 /**
  * Collect a bounded set of real candidate paths near the requested one:
  * one glob search on the longest filename token, plus the entries of
@@ -314,6 +352,16 @@ export async function findPathSuggestions(
   const requested = normalizeRequestedPath(filepath);
   const candidates: string[] = [];
 
+  // Resolve the matched workspace root first: an absolute path inside
+  // one root must only ever suggest files from that root.
+  let workspaceDirs: string[] = [];
+  try {
+    workspaceDirs = await ide.getWorkspaceDirs();
+  } catch {
+    workspaceDirs = [];
+  }
+  const match = workspaceRelativePath(requested, workspaceDirs);
+
   const { stem } = stemAndExtension(basenameOf(requested));
   const tokens = splitTokens(stem)
     .filter((token) => token.length >= 3)
@@ -323,25 +371,45 @@ export async function findPathSuggestions(
       ide.getFileResults(`**/*${tokens[0]}*`, MAX_GLOB_CANDIDATES),
       [] as string[],
     );
-    candidates.push(...globResults);
+    if (match?.root) {
+      // Glob results are root-relative and span every root, so a
+      // candidate only counts when it actually exists under the
+      // matched root.
+      for (const candidate of globResults) {
+        const normalized = normalizeRequestedPath(candidate);
+        if (!normalized || normalized.split("/").includes("..")) continue;
+        try {
+          if (await ide.fileExists(joinPathsToUri(match.root, normalized))) {
+            candidates.push(candidate);
+          }
+        } catch {
+          // Existence check is best-effort; drop unverifiable names.
+        }
+      }
+    } else {
+      candidates.push(...globResults);
+    }
   }
 
-  // Entries of the nearest existing ancestor directory (relative paths
-  // only; absolute paths outside the workspace keep their own errors).
-  const isAbsolute =
-    requested.startsWith("/") || /^[a-zA-Z]:\//.test(requested);
-  const dirParts = requested.split("/").filter(Boolean).slice(0, -1);
-  if (!isAbsolute && dirParts.length > 0) {
-    try {
-      const workspaceDirs = await ide.getWorkspaceDirs();
-      outer: for (const workspaceDir of workspaceDirs.slice(0, 3)) {
-        for (let depth = dirParts.length; depth >= 1; depth--) {
+  // Entries of the nearest existing ancestor directory, workspace
+  // confined: relative paths, and absolute paths that fall inside a
+  // workspace root (converted to workspace-relative first, and
+  // listed only under that matched root).
+  try {
+    const relative = match?.relative;
+    if (relative !== undefined) {
+      const dirParts = relative.split("/").filter(Boolean).slice(0, -1);
+      const rootsToSearch = match?.root
+        ? [match.root]
+        : workspaceDirs.slice(0, 3);
+      outer: for (const workspaceDir of rootsToSearch) {
+        for (let depth = dirParts.length; depth >= 0; depth--) {
           const ancestorParts = dirParts.slice(0, depth);
-          const ancestorUri = joinPathsToUri(
-            workspaceDir,
-            ancestorParts.join("/"),
-          );
-          if (!(await ide.fileExists(ancestorUri))) {
+          const ancestorUri =
+            depth === 0
+              ? workspaceDir
+              : joinPathsToUri(workspaceDir, ancestorParts.join("/"));
+          if (depth > 0 && !(await ide.fileExists(ancestorUri))) {
             continue;
           }
           const entries = await withTimeout(
@@ -353,16 +421,20 @@ export async function findPathSuggestions(
             MAX_PARENT_DIR_ENTRIES,
           )) {
             // FileType.Directory === 2; suggest files, not folders.
-            if (fileType !== 2) {
-              candidates.push(`${ancestorParts.join("/")}/${name}`);
+            if (fileType !== 2 && !isSecurityConcern(name)) {
+              candidates.push(
+                ancestorParts.length
+                  ? `${ancestorParts.join("/")}/${name}`
+                  : name,
+              );
             }
           }
           break outer;
         }
       }
-    } catch {
-      // Suggestions are best-effort; never mask the original error.
     }
+  } catch {
+    // Suggestions are best-effort; never mask the original error.
   }
 
   return rankPathSuggestions(requested, candidates);
@@ -457,8 +529,9 @@ function isOutsideWorkspaceRequest(normalized: string): boolean {
  * root listing for a missing relative directory. Only directories
  * inside ide.getWorkspaceDirs() are ever listed or named, so a
  * confined workspace cannot learn sibling names outside its
- * worktree. Absolute, tilde, and parent-escaping requests get no
- * suggestions and no root entries. Never throws.
+ * worktree. An absolute request inside one root is served from that
+ * root only; absolute outside every root, tilde, and parent-escaping
+ * requests get no suggestions and no root entries. Never throws.
  */
 export async function findMissingDirectoryInfo(
   ide: IDE,
@@ -470,22 +543,9 @@ export async function findMissingDirectoryInfo(
     rootEntriesTruncated: false,
   };
   const normalized = normalizeRequestedPath(dirPath).replace(/\/+$/, "");
-  if (
-    !normalized ||
-    normalized === "." ||
-    isOutsideWorkspaceRequest(normalized)
-  ) {
+  if (!normalized || normalized === "." || normalized.startsWith("~")) {
     return empty;
   }
-
-  const parts = normalized.split("/").filter((part) => part && part !== ".");
-  if (parts.length === 0) {
-    return empty;
-  }
-
-  const candidates: string[] = [];
-  let rootEntries: string[] = [];
-  let rootEntriesTruncated = false;
 
   let workspaceDirs: string[] = [];
   try {
@@ -494,10 +554,29 @@ export async function findMissingDirectoryInfo(
     return empty;
   }
 
-  // Bounded root listing from the first workspace root only.
-  if (workspaceDirs.length > 0) {
+  // An absolute path inside one workspace root resolves against that
+  // root only; an absolute path outside every root, or a relative
+  // path escaping with "..", gets no suggestions and no listing.
+  const match = workspaceRelativePath(normalized, workspaceDirs);
+  if (match === undefined) {
+    return empty;
+  }
+  const relative = match.relative.replace(/\/+$/, "");
+  const parts = relative.split("/").filter((part) => part && part !== ".");
+  if (parts.length === 0) {
+    return empty;
+  }
+  const rootsToSearch = match.root ? [match.root] : workspaceDirs.slice(0, 3);
+
+  const candidates: string[] = [];
+  let rootEntries: string[] = [];
+  let rootEntriesTruncated = false;
+
+  // Bounded root listing from the matched root (first root for a
+  // relative request) only.
+  if (rootsToSearch.length > 0) {
     const rootList = await withTimeout(
-      ide.listDir(workspaceDirs[0]),
+      ide.listDir(rootsToSearch[0]),
       [] as [string, unknown][],
     );
     const visible = rootList.filter(([name]) => !isSecurityConcern(name));
@@ -512,7 +591,7 @@ export async function findMissingDirectoryInfo(
     }
   }
 
-  for (const workspaceDir of workspaceDirs.slice(0, 3)) {
+  for (const workspaceDir of rootsToSearch) {
     // Nearest existing ancestor, from the requested parent up to the
     // workspace root itself. The root is the shallowest we ever list.
     for (let depth = parts.length - 1; depth >= 0; depth--) {
@@ -552,7 +631,7 @@ export async function findMissingDirectoryInfo(
   }
 
   return {
-    suggestions: rankPathSuggestions(normalized, candidates),
+    suggestions: rankPathSuggestions(relative, candidates),
     rootEntries,
     rootEntriesTruncated,
   };

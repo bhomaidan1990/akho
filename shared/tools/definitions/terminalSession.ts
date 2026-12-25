@@ -1,6 +1,7 @@
 import type { Tool } from "../..";
 
-export type TerminalSessionAction = "run" | "poll" | "interrupt" | "close";
+export type TerminalSessionAction =
+  "run" | "poll" | "interrupt" | "close" | "list";
 
 const ACTION_ALIASES: Record<string, TerminalSessionAction> = {
   run: "run",
@@ -18,6 +19,8 @@ const ACTION_ALIASES: Record<string, TerminalSessionAction> = {
   cancel: "interrupt",
   kill: "interrupt",
   close: "close",
+  list: "list",
+  sessions: "list",
   end: "close",
   exit: "close",
   dispose: "close",
@@ -25,7 +28,7 @@ const ACTION_ALIASES: Record<string, TerminalSessionAction> = {
 
 /**
  * Generic recovery for small-model argument drift: case, whitespace,
- * punctuation and common synonyms normalize to the four real actions.
+ * punctuation and common synonyms normalize to the five real actions.
  * A missing action is inferred only from unambiguous fields (a command
  * means run, a session_id alone means poll). Anything else returns
  * undefined so the caller can ask for a corrected call without
@@ -85,6 +88,7 @@ Actions:
 - poll: return output since "offset" (use next_offset from the previous result) plus status and exit code.
 - interrupt: terminate the running command's process tree.
 - close: terminate any running command and discard the session.
+- list: list active sessions in this chat (session_id, status, cwd, last command). Read-only, takes no session_id or command; use it to rediscover a session_id instead of guessing.
 Aliases and shell functions do not persist between commands. Every run command needs the same permission as run_terminal_command; a session grants no standing approval.`,
     parameters: {
       type: "object",
@@ -92,7 +96,7 @@ Aliases and shell functions do not persist between commands. Every run command n
       properties: {
         action: {
           type: "string",
-          enum: ["run", "poll", "interrupt", "close"],
+          enum: ["run", "poll", "interrupt", "close", "list"],
           description: "What to do with the session.",
         },
         session_id: {
@@ -119,7 +123,7 @@ Aliases and shell functions do not persist between commands. Every run command n
   },
   defaultToolPolicy: "allowedWithPermission",
   systemMessageDescription: {
-    prefix: `To run commands with persistent working directory and environment, use the ${BuiltInToolNames.TerminalSession} tool with action "run", then reuse the returned session_id. Poll background commands with action "poll". For example:`,
+    prefix: `To run commands with persistent working directory and environment, use the ${BuiltInToolNames.TerminalSession} tool with action "run" and a command, then reuse the returned session_id for poll, interrupt, and close. Use action "list" to rediscover active sessions. For example:`,
     exampleArgs: [
       ["action", "run"],
       ["command", "cd src && export MODE=dev"],

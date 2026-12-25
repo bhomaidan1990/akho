@@ -137,6 +137,55 @@ describe("classifyMcpToolFailure", () => {
     expect(text.guidance).toContain("Correct the arguments");
   });
 
+  it("classifies server enum validation as validation with listed values", () => {
+    const mode = classify({
+      toolName: "look",
+      message:
+        "Unknown mode 'vi'. Use one of: viewport, camera, angles, frames",
+    });
+    expect(mode.code).toBe("VALIDATION_FAILED");
+    expect(mode.stateImpact).toBe("none");
+    expect(mode.sideEffectUnknown).toBe(false);
+    expect(mode.guidance).toContain('"mode"');
+    expect(mode.guidance).toContain("viewport, camera, angles, frames");
+    expect(mode.guidance).toContain("corrected retry");
+    expect(mode.guidance).not.toContain("verify with a read-only tool");
+    expect(mode.guidance).not.toContain(
+      "Stop after one failed recovery attempt",
+    );
+    expect(mode.guidance).not.toContain("UNKNOWN_FAILURE");
+
+    const shading = classify({
+      toolName: "look",
+      message:
+        "Unknown shading 'none'. Use one of: solid, material, rendered, wireframe, xray",
+      schemaContext: {
+        fields: [{ name: "shading", required: false, type: "string|null" }],
+        failingFields: [{ name: "shading", kind: "invalid" }],
+      },
+    });
+    expect(shading.code).toBe("VALIDATION_FAILED");
+    expect(shading.stateImpact).toBe("none");
+    expect(shading.guidance).toContain(
+      "solid, material, rendered, wireframe, xray",
+    );
+    expect(shading.guidance).toContain('omit "shading"');
+  });
+
+  it("classifies invalid-value enum variants but not loose unknown text", () => {
+    expect(
+      classify({
+        message: "Invalid format 'yaml': must be one of json, xml, csv.",
+      }).code,
+    ).toBe("VALIDATION_FAILED");
+    expect(
+      classify({
+        effect: "read-only",
+        message: "unknown mode of transport, use one of the doors",
+      }).code,
+    ).toBe("UNKNOWN_FAILURE");
+  });
+
   it("classifies not found and conflict", () => {
     expect(classify({ httpStatus: 404, message: "item not found" }).code).toBe(
       "RESOURCE_NOT_FOUND",

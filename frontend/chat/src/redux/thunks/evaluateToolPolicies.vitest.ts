@@ -443,6 +443,98 @@ describe("MCP invocation tool policies", () => {
     );
   });
 
+  it("terminal_session Plan policy is action-aware with named reasons", async () => {
+    const request = vi.fn(async (method: string, params: any) => ({
+      status: "success",
+      content:
+        method === "audit/append" ? params : { policy: params.basePolicy },
+    }));
+    const terminalTool = {
+      type: "function" as const,
+      function: { name: BuiltInToolNames.TerminalSession },
+      readonly: false,
+      group: "Built-in",
+      defaultToolPolicy: "allowedWithPermission",
+    };
+    const evaluate = (action: string, mode: string) =>
+      evaluateToolPolicy(
+        { request } as any,
+        [terminalTool as any],
+        {
+          toolCallId: `ts-${action}-${mode}`,
+          toolCall: {
+            function: {
+              name: BuiltInToolNames.TerminalSession,
+              arguments: JSON.stringify({ action, command: "pwd" }),
+            },
+          },
+          parsedArgs: { action, command: "pwd", session_id: "s1" },
+        } as any,
+        {},
+        [terminalTool as any],
+        {},
+        mode,
+      );
+    for (const action of ["list", "poll"]) {
+      const result = await evaluate(action, "plan");
+      expect(result.policy).not.toBe("disabled");
+    }
+    for (const action of ["run", "interrupt", "close"]) {
+      const result = await evaluate(action, "plan");
+      expect(result.policy).toBe("disabled");
+      expect(result.auditEntry?.reason).toBe("plan-mode-deny");
+      expect(result.displayValue).toContain(`action "${action}"`);
+      expect(result.displayValue).toContain("Plan mode");
+      expect(result.displayValue).not.toContain("security risk");
+    }
+    const agent = await evaluate("run", "agent");
+    expect(agent.policy).not.toBe("disabled");
+  });
+
+  it("Plan denial output names the reason, never bare generic risk text", async () => {
+    const request = vi.fn(async (method: string, params: any) => ({
+      status: "success",
+      content:
+        method === "audit/append" ? params : { policy: params.basePolicy },
+    }));
+    const terminalTool = {
+      type: "function" as const,
+      function: { name: BuiltInToolNames.TerminalSession },
+      readonly: false,
+      group: "Built-in",
+      defaultToolPolicy: "allowedWithPermission",
+    };
+    const actions: any[] = [];
+    const results = await evaluateToolPolicies(
+      ((action: any) => actions.push(action)) as any,
+      { request } as any,
+      [terminalTool as any],
+      [
+        {
+          toolCallId: "ts-plan-run",
+          tool: terminalTool,
+          toolCall: {
+            function: {
+              name: BuiltInToolNames.TerminalSession,
+              arguments: JSON.stringify({ action: "run", command: "pwd" }),
+            },
+          },
+          parsedArgs: { action: "run", command: "pwd" },
+        } as any,
+      ],
+      {},
+      [terminalTool as any],
+      {},
+      "plan",
+    );
+    expect(results[0].policy).toBe("disabled");
+    const output = actions.find((action) => action.payload?.contextItems)
+      ?.payload.contextItems[0];
+    expect(output.content).toContain('action "run"');
+    expect(output.content).toContain("Plan mode");
+    expect(output.content).not.toContain("may pose a security risk");
+  });
+
   it("denies write-capable MCP tools in Plan mode: Plan is read-only", async () => {
     const request = vi.fn(async (method: string, params: any) => ({
       status: "success",

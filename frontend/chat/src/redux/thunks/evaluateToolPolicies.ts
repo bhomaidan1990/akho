@@ -5,6 +5,7 @@ import {
 } from "../../util/toolOutputBudget";
 import { MCPServerStatus, Tool, ToolCallState } from "@continuedev/shared";
 import { BuiltInToolNames } from "@continuedev/shared/tools/builtIn";
+import { normalizeTerminalSessionAction } from "@continuedev/shared/tools/definitions/terminalSession";
 import {
   closestMcpToolName,
   formatMcpToolNameList,
@@ -671,8 +672,19 @@ export async function evaluateToolPolicy(
     mode === "plan" &&
     requestedName === BuiltInToolNames.CallMcpTool &&
     (gateTargetTool === undefined || gateTargetTool.readonly !== true);
+  // terminal_session is action-aware like the wrapper target check:
+  // list and poll only read session state, so Plan may use them;
+  // run, interrupt, and close mutate and stay denied in Plan.
+  const terminalSessionAction =
+    requestedName === BuiltInToolNames.TerminalSession
+      ? normalizeTerminalSessionAction(toolCallState.parsedArgs ?? {})
+      : undefined;
+  const planTerminalSessionReadOnly =
+    mode === "plan" &&
+    (terminalSessionAction === "list" || terminalSessionAction === "poll");
   if (
     (mode === "chat" || mode === "plan") &&
+    !planTerminalSessionReadOnly &&
     (requestedName === BuiltInToolNames.RunTerminalCommand ||
       planMcpWriteTarget ||
       (mode === "chat" &&
@@ -694,13 +706,15 @@ export async function evaluateToolPolicy(
           activeTool?.uri?.startsWith("mcp://"),
       ),
       withLoopGuidance(
-        requestedName === BuiltInToolNames.RunTerminalCommand
-          ? `Terminal commands are disabled in ${mode === "plan" ? "Plan" : "Chat"} mode`
-          : planMcpWriteTarget
-            ? `MCP tool ${gateServerId}/${gateToolName} is not proven read-only, so it cannot run in Plan mode. Use a read-only MCP tool to investigate, then approve the plan to act in a fresh Agent session.`
-            : mode === "plan"
-              ? "Write-capable tools are disabled in Plan mode. Investigate with read-only tools, record the plan with create_plan, then approve it to act in a fresh Agent session."
-              : "Write-capable and MCP tools are disabled in Chat mode.",
+        requestedName === BuiltInToolNames.TerminalSession
+          ? `terminal_session action "${terminalSessionAction ?? "unknown"}" is write-capable and disabled in ${mode === "plan" ? "Plan" : "Chat"} mode. Read-only actions "list" and "poll" are allowed in Plan mode; approve the plan to act in a fresh Agent session for run, interrupt, or close.`
+          : requestedName === BuiltInToolNames.RunTerminalCommand
+            ? `Terminal commands are disabled in ${mode === "plan" ? "Plan" : "Chat"} mode`
+            : planMcpWriteTarget
+              ? `MCP tool ${gateServerId}/${gateToolName} is not proven read-only, so it cannot run in Plan mode. Use a read-only MCP tool to investigate, then approve the plan to act in a fresh Agent session.`
+              : mode === "plan"
+                ? "Write-capable tools are disabled in Plan mode. Investigate with read-only tools, record the plan with create_plan, then approve it to act in a fresh Agent session."
+                : "Write-capable and MCP tools are disabled in Chat mode.",
         loop,
       ),
       !!loop.stopSummary,
@@ -1488,6 +1502,10 @@ export async function evaluateToolPolicies(
       command.startsWith("Unknown MCP tool") ||
       command.startsWith("Ambiguous MCP tool") ||
       command.startsWith("Invalid tool arguments");
+    const namesPolicyReason =
+      /disabled in (Plan|Chat) mode|not proven read-only|Write-capable tools are disabled|Write-capable and MCP tools are disabled/.test(
+        command,
+      );
     dispatch(
       updateToolCallOutput({
         toolCallId: toolCallState.toolCallId,
@@ -1517,6 +1535,7 @@ export async function evaluateToolPolicies(
                 content:
                   mcpLoopStop ||
                   isToolCallError ||
+                  namesPolicyReason ||
                   command.startsWith("Invalid MCP tool arguments") ||
                   command.startsWith("MCP tool unavailable")
                     ? command
