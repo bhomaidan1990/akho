@@ -4,6 +4,8 @@ import * as path from "node:path";
 import { afterAll, describe, expect, it, vi } from "vitest";
 import { terminalSessionTool } from "../definitions/terminalSession";
 import { terminalSessionImpl, terminalSessionManager } from "./terminalSession";
+import { callTool } from "../callTool";
+import { terminalSessionTool as sharedTerminalSessionTool } from "@continuedev/shared/tools/definitions/terminalSession";
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), "terminal-session-impl-"));
 fs.mkdirSync(path.join(dir, "sub"));
@@ -180,6 +182,93 @@ describe("terminalSessionImpl", () => {
       { action: "close", session_id: sessionId },
       extras("local", "chat-recover"),
     );
+  });
+});
+
+describe("terminal_session not-found recovery and loop breaker", () => {
+  it("not-found error lists active ids or none, with list/run recovery", async () => {
+    const empty = (await terminalSessionImpl(
+      { action: "poll", session_id: "session_1" },
+      extras("local", "chat-notfound-empty"),
+    ).catch((e: Error) => e)) as Error;
+    expect(empty.message).toContain("not found");
+    expect(empty.message).toContain("No active terminal sessions");
+    expect(empty.message).toContain('action "list"');
+    expect(empty.message).toContain("without a session_id");
+    expect(empty.message).toContain("Do not invent");
+
+    const first = await terminalSessionImpl(
+      { action: "run", command: "echo alive" },
+      extras("local", "chat-notfound-active"),
+    );
+    const realId = /session_id: (\S+)/.exec(first[0].content)?.[1];
+    const wrong = (await terminalSessionImpl(
+      { action: "poll", session_id: "session_1" },
+      extras("local", "chat-notfound-active"),
+    ).catch((e: Error) => e)) as Error;
+    expect(wrong.message).toContain(realId);
+    await terminalSessionImpl(
+      { action: "close", session_id: realId },
+      extras("local", "chat-notfound-active"),
+    );
+  });
+
+  it("empty session_id is validation with recovery guidance", async () => {
+    const error = (await terminalSessionImpl(
+      { action: "poll", session_id: "" },
+      extras("local", "chat-empty-id"),
+    ).catch((e: Error) => e)) as Error;
+    expect(error.message).toContain("requires session_id");
+    expect(error.message).toContain('{"action":"list"}');
+    expect(error.message).toContain("Do not invent");
+  });
+
+  it("blocks third identical built-in failure before execution, corrected call and success reset", async () => {
+    const pollSpy = vi.spyOn(terminalSessionManager, "poll");
+    const sessionId = `chat-loop-${Date.now()}`;
+    const toolExtras = {
+      ...extras("local", sessionId),
+      tool: sharedTerminalSessionTool,
+      config: { tools: [sharedTerminalSessionTool] },
+    } as any;
+    const call = (args: any, id: string) =>
+      callTool(
+        sharedTerminalSessionTool as any,
+        {
+          id,
+          type: "function",
+          function: {
+            name: "terminal_session",
+            arguments: JSON.stringify(args),
+          },
+        } as any,
+        toolExtras,
+      );
+    try {
+      const bad = { action: "poll", session_id: "session_1" };
+      const first = await call(bad, "loop-1");
+      expect(first.errorMessage).toContain("not found");
+      const second = await call(bad, "loop-2");
+      expect(second.errorMessage).toContain("second identical");
+      expect(pollSpy).toHaveBeenCalledTimes(2);
+      const third = await call(bad, "loop-3");
+      expect(third.errorMessage).toContain("Blocked repeated");
+      expect(third.errorMessage).toContain("terminal_session");
+      // Blocked before execution: manager not reached a third time.
+      expect(pollSpy).toHaveBeenCalledTimes(2);
+      const fourth = await call(bad, "loop-4");
+      expect(fourth.errorMessage).toContain("Blocked repeated");
+      expect(pollSpy).toHaveBeenCalledTimes(2);
+      // Corrected call is allowed and its success resets the guard.
+      const listed = await call({ action: "list" }, "loop-5");
+      expect(listed.errorMessage).toBeUndefined();
+      const again = await call(bad, "loop-6");
+      expect(again.errorMessage).toContain("not found");
+      expect(again.errorMessage).not.toContain("Blocked repeated");
+      expect(pollSpy).toHaveBeenCalledTimes(3);
+    } finally {
+      pollSpy.mockRestore();
+    }
   });
 });
 

@@ -60,6 +60,37 @@ function formatResult(fields: {
   ];
 }
 
+/**
+ * A guessed or stale session_id must not dead-end: name the actual
+ * active session ids in this chat (bounded, ids only) or state none
+ * exist, with list/run recovery. Other errors pass through.
+ */
+function enrichSessionNotFound(
+  error: unknown,
+  scope: { workspaceKey: string; chatScope: string },
+): unknown {
+  const message = error instanceof Error ? error.message : "";
+  if (
+    !/Terminal session \S+ not found/.test(message) &&
+    !/belongs to a different workspace or chat scope/.test(message)
+  ) {
+    return error;
+  }
+  let active: string[] = [];
+  try {
+    active = terminalSessionManager
+      .listSessions(scope)
+      .slice(0, 10)
+      .map((entry) => entry.sessionId);
+  } catch {
+    active = [];
+  }
+  const listing = active.length
+    ? `Active session_ids in this chat: ${active.join(", ")}. Copy one exactly, or use action "list" to rediscover sessions.`
+    : `No active terminal sessions exist in this chat. Use action "list" to confirm, or action "run" with a command and no session_id to start a new session.`;
+  return new Error(`${message} ${listing} Do not invent a session_id.`);
+}
+
 export const terminalSessionImpl: ToolImpl = async (args, extras) => {
   const action = normalizeTerminalSessionAction(args);
   if (!action) {
@@ -68,7 +99,7 @@ export const terminalSessionImpl: ToolImpl = async (args, extras) => {
         ? ` Received action: ${JSON.stringify(args.action)}.`
         : "";
     throw new Error(
-      `terminal_session requires action to be one of "run", "poll", "interrupt", "close", "list".${received} Nothing was executed. Retry with a corrected call, for example {"action":"list"} to see active sessions, {"action":"run","command":"pwd"} to run a command, or {"action":"poll","session_id":"the session_id from the previous run"} to read output.`,
+      `terminal_session requires action to be one of "run", "poll", "interrupt", "close", "list".${received} Nothing was executed. Retry with a corrected call, for example {"action":"list"} to see active sessions, {"action":"run","command":"pwd"} to run a command, or {"action":"poll","session_id":"the session_id returned by run"} to read output. Do not invent a session_id.`,
     );
   }
 
@@ -92,10 +123,38 @@ export const terminalSessionImpl: ToolImpl = async (args, extras) => {
     workspaceKey: workspaceDirs.join("\n") || "no-workspace",
     chatScope: extras.sessionId || "default",
   };
-  const sessionId =
-    getOptionalStringArg(args, "session_id") ??
-    getOptionalStringArg(args, "sessionId");
+  // Blank session_id is a missing session_id, with recovery guidance
+  // from the action handlers, not a generic argument error.
+  const rawSessionId =
+    typeof args?.session_id === "string"
+      ? args.session_id
+      : typeof args?.sessionId === "string"
+        ? args.sessionId
+        : undefined;
+  const sessionId = rawSessionId?.trim() ? rawSessionId : undefined;
 
+  try {
+    return await dispatchTerminalSessionAction(
+      action,
+      args,
+      extras,
+      scope,
+      sessionId,
+      workspaceDirs,
+    );
+  } catch (error) {
+    throw enrichSessionNotFound(error, scope);
+  }
+};
+
+async function dispatchTerminalSessionAction(
+  action: string,
+  args: any,
+  extras: any,
+  scope: { workspaceKey: string; chatScope: string },
+  sessionId: string | undefined,
+  workspaceDirs: string[],
+): Promise<ContextItem[]> {
   switch (action) {
     case "run": {
       const command =
@@ -118,7 +177,7 @@ export const terminalSessionImpl: ToolImpl = async (args, extras) => {
     case "poll": {
       if (!sessionId) {
         throw new Error(
-          'terminal_session action "poll" requires session_id. Nothing was executed. Retry with {"action":"poll","session_id":"the session_id from the previous run"}.',
+          'terminal_session action "poll" requires session_id. Nothing was executed. Use {"action":"list"} to see active session_ids, or {"action":"run","command":"pwd"} without a session_id to start a new session. Do not invent a session_id.',
         );
       }
       const offset = typeof args?.offset === "number" ? args.offset : undefined;
@@ -129,7 +188,7 @@ export const terminalSessionImpl: ToolImpl = async (args, extras) => {
     case "interrupt": {
       if (!sessionId) {
         throw new Error(
-          'terminal_session action "interrupt" requires session_id. Nothing was executed. Retry with {"action":"interrupt","session_id":"the session_id from the previous run"}.',
+          'terminal_session action "interrupt" requires session_id. Nothing was executed. Use {"action":"list"} to see active session_ids. Do not invent a session_id.',
         );
       }
       return formatResult(
@@ -139,7 +198,7 @@ export const terminalSessionImpl: ToolImpl = async (args, extras) => {
     case "close": {
       if (!sessionId) {
         throw new Error(
-          'terminal_session action "close" requires session_id. Nothing was executed. Retry with {"action":"close","session_id":"the session_id from the previous run"}.',
+          'terminal_session action "close" requires session_id. Nothing was executed. Use {"action":"list"} to see active session_ids. Do not invent a session_id.',
         );
       }
       terminalSessionManager.close({ scope, sessionId });
@@ -183,4 +242,4 @@ export const terminalSessionImpl: ToolImpl = async (args, extras) => {
     default:
       throw new Error(`Unknown terminal_session action: ${action}`);
   }
-};
+}
