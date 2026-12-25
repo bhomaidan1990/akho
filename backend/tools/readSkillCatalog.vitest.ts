@@ -101,16 +101,16 @@ describe("skill catalog context budget (issue #84)", () => {
     expect(formatAvailableSkillNames([])).toBe("none");
   });
 
-  it("loads the shipped plan-eng-review SKILL.md via the real loader", async () => {
+  it("loads the shipped multi-step-plan SKILL.md via the real loader", async () => {
     const shipped = readFileSync(
       new URL(
-        "../../.continue/skills/plan-eng-review/SKILL.md",
+        "../../desktop/skills/multi-step-plan/SKILL.md",
         import.meta.url,
       ),
       "utf8",
     );
     const files: Record<string, string> = {
-      "file:///ws/.continue/skills/plan-eng-review/SKILL.md": shipped,
+      "file:///ws/.continue/skills/multi-step-plan/SKILL.md": shipped,
     };
     const ide = {
       getWorkspaceDirs: async () => ["file:///ws"],
@@ -132,10 +132,10 @@ describe("skill catalog context budget (issue #84)", () => {
       continueGlobalSkillsDirUri: "file:///home/u/.continue/skills",
     });
     expect(errors).toEqual([]);
-    const skill = skills.find((s) => s.name === "plan-eng-review");
+    const skill = skills.find((s) => s.name === "multi-step-plan");
     expect(skill).toBeDefined();
     expect(skill!.description.length).toBeLessThanOrEqual(200);
-    expect(skill!.content).toContain("Approval gate");
+    expect(skill!.content).toContain("Plan, execute, verify");
     expect(skill!.content.length).toBeLessThan(MAX_SKILL_CONTENT_CHARS);
   });
 
