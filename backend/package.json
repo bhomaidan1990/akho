@@ -41,7 +41,7 @@
     "onnxruntime-web": "^1.31.1",
     "shiki": "^4.8.2",
     "ts-jest": "^29.4.15",
-    "typescript": "^7.1.2",
+    "typescript": "^6.0.3",
     "vite": "^8.4.5",
     "vitest": "^5.1.2"
   },
@@ -98,7 +98,7 @@
     "untildify": "^6.0.0",
     "uri-js": "4.4.1",
     "uuid": "^14.0.3",
-    "web-tree-sitter": "^0.27.3",
+    "web-tree-sitter": "^0.25.10",
     "win-ca": "^3.5.1",
     "wink-nlp-utils": "^2.1.0",
     "winston": "^3.19.0",
