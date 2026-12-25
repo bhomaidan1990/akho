@@ -85,12 +85,18 @@ describe("buildPlanDocument", () => {
         tasks: [{ title: "T", description: "D", check }],
       }).tasks[0].check;
     expect(build(undefined)).toBeUndefined();
+    expect(build(null)).toBeUndefined();
+    expect(build({})).toBeUndefined();
+    expect(build({ command: "" })).toBeUndefined();
+    expect(build({ command: "   " })).toBeUndefined();
+    expect(build({ exit_code: 1 })).toBeUndefined();
     expect(build({ command: " npm test " })).toEqual({
       command: "npm test",
       exitCode: 0,
     });
     expect(build({ command: "grep old src", exit_code: 1 })?.exitCode).toBe(1);
-    expect(() => build("npm test")).toThrow("tasks[0].check.command");
+    expect(() => build("npm test")).toThrow("tasks[0].check");
+    expect(() => build({ command: 42 })).toThrow("tasks[0].check.command");
     expect(() => build({ command: "npm test", exit_code: "0" })).toThrow(
       "tasks[0].check.exit_code",
     );

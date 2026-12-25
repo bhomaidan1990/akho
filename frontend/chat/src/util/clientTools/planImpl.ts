@@ -66,11 +66,30 @@ function taskList(value: unknown): any[] {
 
 function taskCheck(value: any, field: string): PlanTaskCheck | undefined {
   if (value === undefined || value === null) return undefined;
+  if (typeof value !== "object" || Array.isArray(value)) {
+    throw new Error(
+      `The plan field "${field}" must be an object with a command, or omitted entirely when no command can prove the task.`,
+    );
+  }
+  // Models often send an empty check placeholder. An absent, empty,
+  // or whitespace command means no check, not a broken plan.
+  if (
+    value.command === undefined ||
+    value.command === null ||
+    (typeof value.command === "string" && value.command.trim().length === 0)
+  ) {
+    return undefined;
+  }
+  if (typeof value.command !== "string") {
+    throw new Error(
+      `The plan field "${field}.command" must be a non-empty string, or omit "${field}" entirely when no command can prove the task.`,
+    );
+  }
   const exitCode = value.exit_code ?? 0;
   if (!Number.isInteger(exitCode)) {
     throw new Error(`The plan field "${field}.exit_code" must be an integer.`);
   }
-  return { command: stringValue(value.command, `${field}.command`), exitCode };
+  return { command: value.command.trim(), exitCode };
 }
 
 export function buildPlanDocument(args: any, now = Date.now()): PlanDocument {
