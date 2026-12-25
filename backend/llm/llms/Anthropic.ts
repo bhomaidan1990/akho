@@ -62,9 +62,6 @@ class Anthropic extends BaseLLM {
     options: CompletionOptions,
   ): Omit<MessageCreateParams, "messages"> {
     const finalOptions = {
-      top_k: options.topK,
-      top_p: options.topP,
-      temperature: options.temperature,
       max_tokens: options.maxTokens ?? 2048,
       model: options.model === "claude-2" ? "claude-2.1" : options.model,
       stop_sequences: options.stop?.filter((x) => x.trim() !== ""),

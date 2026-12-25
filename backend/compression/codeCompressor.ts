@@ -1,4 +1,4 @@
-import type Parser from "web-tree-sitter";
+import type { Node } from "web-tree-sitter";
 
 import { getParserForFile } from "../util/treeSitter";
 
@@ -19,7 +19,7 @@ export interface CodeElision {
   to: number;
 }
 
-function docstringEnd(body: Parser.SyntaxNode): number | undefined {
+function docstringEnd(body: Node): number | undefined {
   const first = body.namedChildren[0];
   if (
     first?.type === "expression_statement" &&
@@ -31,7 +31,7 @@ function docstringEnd(body: Parser.SyntaxNode): number | undefined {
 }
 
 function collectElisions(
-  node: Parser.SyntaxNode,
+  node: Node,
   minBodyLines: number,
   out: CodeElision[],
 ): void {
@@ -49,8 +49,9 @@ function collectElisions(
       return;
     }
   }
-  for (const child of node.namedChildren)
-    collectElisions(child, minBodyLines, out);
+  for (const child of node.namedChildren) {
+    if (child) collectElisions(child, minBodyLines, out);
+  }
 }
 
 export function elisionMarker(
@@ -69,8 +70,12 @@ export async function findCodeElisions(
   const parser = await getParserForFile(filepath);
   if (!parser) return undefined;
   const tree = parser.parse(content);
+  if (!tree) {
+    parser.delete();
+    return undefined;
+  }
   try {
-    if (tree.rootNode.hasError()) return undefined;
+    if (tree.rootNode.hasError) return undefined;
     const elisions: CodeElision[] = [];
     collectElisions(tree.rootNode, minBodyLines, elisions);
     return elisions.sort((a, b) => a.from - b.from);

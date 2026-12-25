@@ -103,10 +103,7 @@ describe("skill catalog context budget (issue #84)", () => {
 
   it("loads the shipped multi-step-plan SKILL.md via the real loader", async () => {
     const shipped = readFileSync(
-      new URL(
-        "../../desktop/skills/multi-step-plan/SKILL.md",
-        import.meta.url,
-      ),
+      new URL("../../desktop/skills/multi-step-plan/SKILL.md", import.meta.url),
       "utf8",
     );
     const files: Record<string, string> = {

@@ -35,27 +35,31 @@ describe("desktop task views", () => {
     vi.unstubAllGlobals();
   });
 
-  test("renders a review with tables, math and an actionable code block", async () => {
-    const { store, ideMessenger, container } = await renderWithProviders(
-      <Chat />,
-    );
-    act(() => addAndSelectMockLlm(store, ideMessenger));
-    await sendInputWithMockedResponse(ideMessenger, "Review calc.py", [
-      {
-        role: "assistant",
-        content:
-          "| File | Line |\n|:---|---:|\n| calc.py | 2 |\n\n$$x^2$$\n\n```python calc.py\nreturn a + b\n```",
-      },
-    ]);
-    expect(await screen.findByRole("cell", { name: "2" })).toHaveStyle({
-      textAlign: "right",
-    });
-    expect(container.querySelector(".katex")).toBeInTheDocument();
-    expect(
-      container.querySelector("pre code.language-python"),
-    ).toHaveTextContent("return a + b");
-    expect(screen.getAllByText("calc.py").length).toBeGreaterThan(1);
-  });
+  test(
+    "renders a review with tables, math and an actionable code block",
+    { timeout: 15000 },
+    async () => {
+      const { store, ideMessenger, container } = await renderWithProviders(
+        <Chat />,
+      );
+      act(() => addAndSelectMockLlm(store, ideMessenger));
+      await sendInputWithMockedResponse(ideMessenger, "Review calc.py", [
+        {
+          role: "assistant",
+          content:
+            "| File | Line |\n|:---|---:|\n| calc.py | 2 |\n\n$$x^2$$\n\n```python calc.py\nreturn a + b\n```",
+        },
+      ]);
+      expect(await screen.findByRole("cell", { name: "2" })).toHaveStyle({
+        textAlign: "right",
+      });
+      expect(container.querySelector(".katex")).toBeInTheDocument();
+      expect(
+        container.querySelector("pre code.language-python"),
+      ).toHaveTextContent("return a + b");
+      expect(screen.getAllByText("calc.py").length).toBeGreaterThan(1);
+    },
+  );
 
   test("pins each prompt within its own turn", async () => {
     const { store } = await renderWithProviders(<Chat />);

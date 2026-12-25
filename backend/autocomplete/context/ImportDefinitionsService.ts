@@ -86,6 +86,11 @@ export class ImportDefinitionsService {
       };
     }
 
+    if (!ast) {
+      return {
+        imports: {},
+      };
+    }
     const matches = query?.matches(ast.rootNode);
 
     const fileInfo: FileInfo = {

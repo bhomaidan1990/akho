@@ -1,7 +1,7 @@
 import path from "path";
 
 import { distance } from "fastest-levenshtein";
-import Parser from "web-tree-sitter";
+import type { Node, Parser, Tree } from "web-tree-sitter";
 
 import { DiffLine } from "../..";
 import { LANGUAGES } from "../../autocomplete/constants/AutocompleteLanguageInfo";
@@ -11,8 +11,8 @@ import { getParserForFile } from "../../util/treeSitter";
 import { findInAst } from "./findInAst";
 
 type AstReplacements = Array<{
-  nodeToReplace: Parser.SyntaxNode;
-  replacementNodes: Parser.SyntaxNode[];
+  nodeToReplace: Node;
+  replacementNodes: Node[];
 }>;
 
 const LAZY_COMMENT_REGEX = /\.{3}\s*(.+?)\s*\.{3}/;
@@ -112,12 +112,15 @@ function nodeSurroundedInLazyBlocks(
 
   file: string,
   filename: string,
-): { newTree: Parser.Tree; newFile: string } | undefined {
+): { newTree: Tree; newFile: string } | undefined {
   const ext = path.extname(filename).slice(1);
   const language = LANGUAGES[ext];
   if (language) {
     const newFile = `${language.singleLineComment} ... existing code ...\n\n${file}\n\n${language.singleLineComment} ... existing code...`;
     const newTree = parser.parse(newFile);
+    if (!newTree) {
+      return undefined;
+    }
 
     return { newTree, newFile };
   }
@@ -149,7 +152,11 @@ export async function deterministicApplyLazyEdit({
   }
 
   const oldTree = parser.parse(oldFile);
-  let newTree = parser.parse(newLazyFile);
+  const parsedNewTree = parser.parse(newLazyFile);
+  if (!oldTree || !parsedNewTree) {
+    return undefined;
+  }
+  let newTree: Tree = parsedNewTree;
   let reconstructedNewFile: string | undefined = undefined;
 
   if (onlyFullFileRewrite) {
@@ -179,7 +186,7 @@ export async function deterministicApplyLazyEdit({
       .slice(firstNode.endIndex, lastNode.startIndex)
       .trim();
     const innerTree = parser.parse(innerCode);
-    if (!findInAst(innerTree.rootNode, isLazyBlock)) {
+    if (innerTree && !findInAst(innerTree.rootNode, isLazyBlock)) {
       newLazyFile = innerCode;
       newTree = innerTree;
     }
@@ -189,10 +196,15 @@ export async function deterministicApplyLazyEdit({
   // so that large chunks of the file don't get removed
   if (!findInAst(newTree.rootNode, isLazyBlock)) {
     // First, we need to check whether there are matching (similar) nodes at the root level
+    const rootChildren = newTree.rootNode.children.filter(
+      (node): node is Node => node !== null,
+    );
     const firstCodeNode =
-      newTree.rootNode.children.find(
-        (node) => !node.type.includes("comment"),
-      ) ?? newTree.rootNode.children[0];
+      rootChildren.find((node) => !node.type.includes("comment")) ??
+      rootChildren[0];
+    if (!firstCodeNode) {
+      return undefined;
+    }
     const firstSimilarNode = findInAst(oldTree.rootNode, (node) =>
       nodesAreSimilar(node, firstCodeNode),
     );
@@ -252,12 +264,14 @@ export async function deterministicApplyLazyEdit({
   return diff;
 }
 
-function isLazyBlock(node: Parser.SyntaxNode): boolean {
+function isLazyBlock(node: Node): boolean {
   // Special case for "{/* ... existing code ... */}"
+  const onlyNamedChild = node.namedChildren[0];
   if (
     node.type === "jsx_expression" &&
     node.namedChildCount === 1 &&
-    isLazyBlock(node.namedChildren[0])
+    onlyNamedChild &&
+    isLazyBlock(onlyNamedChild)
   ) {
     return true;
   }
@@ -278,10 +292,7 @@ function stringsWithinLevDistThreshold(
   return dist / Math.min(a.length, b.length) <= threshold;
 }
 
-function programNodeIsSimilar(
-  programNode: Parser.SyntaxNode,
-  otherNode: Parser.SyntaxNode,
-): boolean {
+function programNodeIsSimilar(programNode: Node, otherNode: Node): boolean {
   // Check purely based on whether they are similar strings
   const newLines = programNode.text.split("\n");
   const oldLines = otherNode.text.split("\n");
@@ -328,7 +339,7 @@ function programNodeIsSimilar(
  * @param b
  * @returns
  */
-function nodesAreSimilar(a: Parser.SyntaxNode, b: Parser.SyntaxNode): boolean {
+function nodesAreSimilar(a: Node, b: Node): boolean {
   if (a.type !== b.type) {
     return false;
   }
@@ -367,7 +378,7 @@ function nodesAreSimilar(a: Parser.SyntaxNode, b: Parser.SyntaxNode): boolean {
   return stringsWithinLevDistThreshold(lineOneA, lineOneB, 0.2);
 }
 
-function nodesAreExact(a: Parser.SyntaxNode, b: Parser.SyntaxNode): boolean {
+function nodesAreExact(a: Node, b: Node): boolean {
   return a.text === b.text;
 }
 
@@ -378,8 +389,8 @@ function nodesAreExact(a: Parser.SyntaxNode, b: Parser.SyntaxNode): boolean {
  * @returns
  */
 function findLazyBlockReplacements(
-  oldNode: Parser.SyntaxNode,
-  newNode: Parser.SyntaxNode,
+  oldNode: Node,
+  newNode: Node,
   replacements: AstReplacements,
 ): void {
   // Base case
@@ -392,10 +403,14 @@ function findLazyBlockReplacements(
     return;
   }
 
-  const leftChildren = oldNode.namedChildren;
-  const rightChildren = newNode.namedChildren;
+  const leftChildren = oldNode.namedChildren.filter(
+    (node): node is Node => node !== null,
+  );
+  const rightChildren = newNode.namedChildren.filter(
+    (node): node is Node => node !== null,
+  );
   let isLazy = false;
-  let currentLazyBlockNode: Parser.SyntaxNode | undefined = undefined;
+  let currentLazyBlockNode: Node | undefined = undefined;
   const currentLazyBlockReplacementNodes = [];
 
   while (leftChildren.length > 0 && rightChildren.length > 0) {

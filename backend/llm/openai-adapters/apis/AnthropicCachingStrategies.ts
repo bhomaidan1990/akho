@@ -1,4 +1,4 @@
-import { MessageCreateParams } from "@anthropic-ai/sdk/resources";
+import { MessageCreateParams, MessageParam } from "@anthropic-ai/sdk/resources";
 
 import { addCacheControlToLastTwoUserMessages } from "./AnthropicUtils.js";
 
@@ -72,12 +72,7 @@ const systemAndToolsStrategy: CachingStrategy = (body) => {
   // Cache last two user messages for turn-level caching.
   // Uses the remaining 2 breakpoints (system=1, last tool=1, 2 user messages=2, total=4).
   // Clone messages to avoid mutating the original input.
-  result.messages = result.messages.map((msg) => ({
-    ...msg,
-    content: Array.isArray(msg.content)
-      ? msg.content.map((block) => ({ ...block }))
-      : msg.content,
-  }));
+  result.messages = structuredClone(result.messages);
   addCacheControlToLastTwoUserMessages(result.messages);
 
   return result;
@@ -118,7 +113,7 @@ const optimizedStrategy: CachingStrategy = (body) => {
 
   // Cache large messages (>500 tokens)
   if (result.messages && Array.isArray(result.messages)) {
-    result.messages = result.messages.map((message) => {
+    result.messages = result.messages.map((message): MessageParam => {
       if (message.content && typeof message.content === "string") {
         const tokens = estimateTokenCount(message.content);
         if (tokens > 500 && availableCacheMessages > 0) {
@@ -132,7 +127,7 @@ const optimizedStrategy: CachingStrategy = (body) => {
                 cache_control: { type: "ephemeral" as const },
               },
             ],
-          };
+          } as MessageParam;
         }
       } else if (message.content && Array.isArray(message.content)) {
         // Only add one cache control per message with array content
@@ -159,7 +154,7 @@ const optimizedStrategy: CachingStrategy = (body) => {
         return {
           ...message,
           content: updatedContent,
-        };
+        } as MessageParam;
       }
       return message;
     });
