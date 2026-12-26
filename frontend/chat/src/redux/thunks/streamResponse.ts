@@ -7,11 +7,23 @@ import { v4 as uuidv4 } from "uuid";
 import { resolveEditorContent } from "../../components/mainInput/TipTapEditor/utils/resolveEditorContent";
 import { selectSelectedChatModel } from "../slices/configSlice";
 import {
+  beginPlanAssessment,
+  clearPlanAssessment,
+  offerPlanAssessment,
   resetNextCodeBlockToApplyIndex,
+  routePlanAssessment,
+  setMode,
   setRunModelKey,
   submitEditorAndInitAtIndex,
   updateHistoryItemAtIndex,
 } from "../slices/sessionSlice";
+import {
+  assessmentPrompt,
+  parseComplexityAssessment,
+  planDecisionGate,
+  planOffered,
+} from "../../util/planAssessment";
+import { resolvePlanSwitchPreference } from "../../util/planSuggestion";
 import { pinnedThunk } from "../sessionScope";
 import { ThunkApiType } from "../store";
 import {
@@ -120,6 +132,72 @@ export const streamResponseThunk = pinnedThunk(
               },
             }),
           );
+
+          // After-send Plan assessment: prompt is in chat, execution
+          // held before streamNormalInput, so zero tools run before
+          // the decision. Explicit Plan/Edit mode is respected.
+          const assessState = getState();
+          const preference = resolvePlanSwitchPreference(
+            assessState.config.config.ui,
+          );
+          if (
+            index === undefined &&
+            assessState.session.mode === "agent" &&
+            preference !== "never" &&
+            (!assessState.session.plan ||
+              assessState.session.plan.status === "completed")
+          ) {
+            const turnId = uuidv4();
+            dispatch(beginPlanAssessment({ turnId }));
+            try {
+              const promptText =
+                typeof content === "string" ? content : JSON.stringify(content);
+              let assessment;
+              for (let attempt = 0; attempt < 2 && !assessment; attempt++) {
+                const result = await extra.ideMessenger.request(
+                  "llm/complete",
+                  {
+                    prompt:
+                      assessmentPrompt(promptText) +
+                      (attempt
+                        ? "\nPrevious reply was not valid schema JSON. Reply with the JSON object only."
+                        : ""),
+                    completionOptions: { maxTokens: 400, temperature: 0 },
+                    title: selectedChatModel.title,
+                  },
+                );
+                if (result.status === "success") {
+                  assessment = parseComplexityAssessment(result.content);
+                }
+              }
+              if (assessment && planOffered(assessment)) {
+                if (preference === "always") {
+                  dispatch(routePlanAssessment({ turnId, decision: "plan" }));
+                  dispatch(setMode("plan"));
+                } else {
+                  dispatch(
+                    offerPlanAssessment({
+                      turnId,
+                      rationale: assessment.rationale,
+                      estimatedSteps: assessment.estimatedSteps,
+                      subtaskOutline: assessment.subtaskOutline,
+                    }),
+                  );
+                  const decision = await planDecisionGate.wait(turnId, 10_000);
+                  dispatch(routePlanAssessment({ turnId, decision }));
+                  if (decision === "plan") dispatch(setMode("plan"));
+                }
+              } else {
+                dispatch(routePlanAssessment({ turnId, decision: "agent" }));
+              }
+            } catch {
+              // Assessment failure never blocks chat.
+              dispatch(routePlanAssessment({ turnId, decision: "agent" }));
+            } finally {
+              dispatch(clearPlanAssessment({ turnId }));
+            }
+            if (getState().session.id !== state.session.id) return;
+          }
 
           const paragraph = editorState.content?.[0];
           const input = paragraph?.content?.[0];

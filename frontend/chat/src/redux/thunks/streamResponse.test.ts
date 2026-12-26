@@ -85,6 +85,10 @@ export function getRootStateWithClaude(): RootState {
       ...state.config,
       config: {
         ...state.config.config,
+        ui: {
+          ...state.config.config.ui,
+          planSwitchPreference: "never" as const,
+        },
         selectedModelByRole: {
           ...state.config.config.selectedModelByRole,
           chat: mockClaudeModel,
