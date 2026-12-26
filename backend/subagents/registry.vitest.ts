@@ -298,6 +298,7 @@ describe("AsyncRunRegistry review fixes", () => {
         unresolvedOperations: [],
         planVersions: [],
         checkProvenanceRefs: [],
+        checkRecords: [],
         pendingApproval: false,
         unresolvedDiffIds: [],
       },

@@ -2,6 +2,10 @@ import { createHash, randomUUID } from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
 
+import {
+  CheckRecord,
+  normalizeCheckRecord,
+} from "@continuedev/shared/subagents/verification";
 import { redactSecrets } from "@continuedev/shared/util/errorReport";
 
 import { getContinueGlobalPath } from "../util/paths";
@@ -30,6 +34,8 @@ import { getContinueGlobalPath } from "../util/paths";
 
 export const WORKER_JOURNAL_SCHEMA_VERSION = 1;
 const MAX_PAYLOAD_CHARS = 2000;
+/** Full bounded check records (issue #19) need a larger cap. */
+const MAX_CHECK_PAYLOAD_CHARS = 8192;
 
 export type WorkerEventType =
   | "run_created"
@@ -114,18 +120,21 @@ export interface OperationRecord {
   recovery: "none" | "manual-review";
 }
 
-function capPayload(payload: Record<string, unknown>): Record<string, unknown> {
+function capPayload(
+  payload: Record<string, unknown>,
+  maxChars: number = MAX_PAYLOAD_CHARS,
+): Record<string, unknown> {
   const text = redactSecrets(JSON.stringify(payload ?? {}));
-  if (text.length <= MAX_PAYLOAD_CHARS) {
+  if (text.length <= maxChars) {
     try {
       return JSON.parse(text) as Record<string, unknown>;
     } catch {
-      return { note: text.slice(0, MAX_PAYLOAD_CHARS) };
+      return { note: text.slice(0, maxChars) };
     }
   }
   return {
     truncated: true,
-    note: text.slice(0, MAX_PAYLOAD_CHARS),
+    note: text.slice(0, maxChars),
   };
 }
 
@@ -447,7 +456,12 @@ export class WorkerJournal {
         workerId: input.workerId,
         attempt: input.attempt ?? 1,
         type: input.type,
-        payload: capPayload(input.payload ?? {}),
+        payload: capPayload(
+          input.payload ?? {},
+          input.type === "check_provenance"
+            ? MAX_CHECK_PAYLOAD_CHARS
+            : MAX_PAYLOAD_CHARS,
+        ),
       };
       const line = Buffer.from(
         `${this.pendingNewline ? "\n" : ""}${JSON.stringify(event)}\n`,
@@ -687,7 +701,12 @@ export class WorkerJournal {
     });
   }
 
-  /** Persist a check provenance reference (full record stays with the checker). */
+  /**
+   * Persist a check provenance reference and, when supplied, the
+   * full bounded check record (issue #19) so replay and restart
+   * reconciliation preserve the exact outcome and provenance.
+   * The record is normalized first: inconsistent PASS downgrades.
+   */
   recordCheckProvenance(input: {
     runId: string;
     attempt?: number;
@@ -695,7 +714,11 @@ export class WorkerJournal {
     checkId: string;
     provenanceRef: string;
     status: string;
+    record?: CheckRecord;
   }): WorkerEvent {
+    const record = input.record
+      ? normalizeCheckRecord(input.record)
+      : undefined;
     return this.append({
       runId: input.runId,
       workerId: input.workerId,
@@ -704,7 +727,8 @@ export class WorkerJournal {
       payload: {
         checkId: input.checkId,
         provenanceRef: input.provenanceRef,
-        status: input.status,
+        status: record?.outcome ?? input.status,
+        ...(record ? { record } : {}),
       },
     });
   }
@@ -1025,6 +1049,8 @@ export interface ReconciledRun {
   unresolvedOperations: OperationRecord[];
   planVersions: ReconciledPlanVersion[];
   checkProvenanceRefs: ReconciledCheckProvenance[];
+  /** Full check records replayed from the journal (issue #19). */
+  checkRecords: CheckRecord[];
   pendingApproval: boolean;
   unresolvedDiffIds: string[];
   workspaceState?: ReconciledWorkspaceState;
@@ -1071,6 +1097,7 @@ export function reconcileJournal(journal: WorkerJournal): ReconciledRun[] {
         unresolvedOperations: [],
         planVersions: [],
         checkProvenanceRefs: [],
+        checkRecords: [],
         pendingApproval: false,
         unresolvedDiffIds: [],
       };
@@ -1169,6 +1196,10 @@ export function reconcileJournal(journal: WorkerJournal): ReconciledRun[] {
           provenanceRef,
           status: typeof status === "string" ? status : "NOT RUN",
         });
+        const record = normalizeCheckRecord(event.payload.record);
+        if (record && record.id === checkId) {
+          run.checkRecords.push(record);
+        }
       }
     } else if (event.type === "workspace_state") {
       const diffIds = event.payload.unresolvedDiffIds;

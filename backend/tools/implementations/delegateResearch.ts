@@ -2,6 +2,10 @@ import { ContextItem } from "../..";
 import { validateDecompositionPlan } from "@continuedev/shared/subagents/decompositionPlan";
 import type { SubtaskExecutionRecord } from "@continuedev/shared/subagents/sequentialExecution";
 import {
+  VerificationReport,
+  verifyDeterministically,
+} from "@continuedev/shared/subagents/verification";
+import {
   capTotalResults,
   clampMaxWorkers,
   emptyWorkerResult,
@@ -255,6 +259,7 @@ async function delegatePlanImpl(
     }
   }
   const liveWorkers = new Map<string, WorkerSnapshot>();
+  let verification: VerificationReport | undefined;
   let records: SubtaskExecutionRecord[] = validation.plan.subtasks.map(
     (task) => ({
       id: task.id,
@@ -319,6 +324,8 @@ async function delegatePlanImpl(
           ? { durable: false, degraded: true, error: journalError }
           : { durable: true, degraded: false }
         : undefined,
+      checks: verification?.checks,
+      verificationOutcome: verification?.outcome,
     };
   };
   const emit = () => {
@@ -394,6 +401,72 @@ async function delegatePlanImpl(
     },
   });
   records = result.records;
+  // Deterministic verification (issue #19): evidence locations and
+  // the completion claim are checked against the exact run,
+  // attempt, and plan revision. No validation command is configured
+  // for a read-only plan, so that check is NOT RUN, and repository
+  // commands stay gated by the M5 isolation policy.
+  {
+    const requiredLocations: string[] = [];
+    const presentLocations: string[] = [];
+    for (const record of records) {
+      for (const finding of record.result?.findings ?? []) {
+        for (const evidence of finding.evidence) {
+          const location = evidence.line
+            ? `${evidence.path}:${evidence.line}`
+            : evidence.path;
+          requiredLocations.push(location);
+          if (evidence.verified === true) {
+            presentLocations.push(location);
+          }
+        }
+      }
+    }
+    let cwd = ".";
+    try {
+      const dirs = await extras.ide.getWorkspaceDirs();
+      cwd = dirs[0] ?? ".";
+    } catch {
+      cwd = ".";
+    }
+    verification = await verifyDeterministically({
+      runId,
+      attempt: Math.max(1, ...records.map((record) => record.attempt)),
+      revision: validation.planHash,
+      cwd,
+      claim: {
+        completed: result.synthesis?.status === "completed",
+        summary: result.synthesis?.text.slice(0, 512),
+      },
+      diff: { expected: false, changedFiles: [], allowedScope: [] },
+      evidence: { requiredLocations, presentLocations },
+      commands: [
+        {
+          id: "validation-commands",
+          command: "configured test, typecheck, and lint commands",
+          required: false,
+          configured: false,
+        },
+      ],
+    });
+    if (journal && !journalError) {
+      try {
+        for (const check of verification.checks) {
+          journal.recordCheckProvenance({
+            runId,
+            attempt: check.attempt,
+            checkId: check.id,
+            provenanceRef: `check:${check.id}:${check.revision}`,
+            status: check.outcome,
+            record: check,
+          });
+        }
+      } catch (error) {
+        journalError = error instanceof Error ? error.message : String(error);
+      }
+    }
+    emit();
+  }
   const snapshot = buildSnapshot();
   return [
     {
@@ -413,6 +486,17 @@ async function delegatePlanImpl(
                 attempt: subtask.attempt,
                 waitingReason: subtask.waitingReason,
                 blockers: subtask.blockers,
+              })),
+            }
+          : undefined,
+        verification: verification
+          ? {
+              outcome: verification.outcome,
+              checks: verification.checks.map((check) => ({
+                id: check.id,
+                outcome: check.outcome,
+                evidenceKind: check.evidenceKind,
+                reason: check.reason,
               })),
             }
           : undefined,

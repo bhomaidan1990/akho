@@ -493,6 +493,34 @@ export function WorkerRows({
 
   return (
     <div className="flex flex-col gap-2" data-testid="worker-rows">
+      {snapshot.checks && snapshot.checks.length > 0 && (
+        <div
+          className="rounded-md border border-border px-3 py-2 text-[12px]"
+          data-testid="worker-checks"
+        >
+          <div className="font-medium text-foreground">
+            Verification: {snapshot.verificationOutcome ?? "NOT RUN"}
+          </div>
+          {snapshot.checks.map((check) => (
+            <div
+              key={check.id}
+              className="text-description"
+              data-testid={`worker-check-${check.id}`}
+              data-outcome={check.outcome}
+            >
+              {check.id}: {check.outcome} ({check.evidenceKind})
+              {check.exitStatus !== null ? `, exit ${check.exitStatus}` : ""}
+              {check.critic
+                ? `, critic ${check.critic.modelId}` +
+                  (check.critic.costUsd !== undefined
+                    ? `, cost ${check.critic.costUsd}`
+                    : ", cost unknown")
+                : ""}
+              {check.reason ? `. ${check.reason}` : ""}
+            </div>
+          ))}
+        </div>
+      )}
       {snapshot.workers.map((worker) => (
         <WorkerRow
           key={worker.workerId}

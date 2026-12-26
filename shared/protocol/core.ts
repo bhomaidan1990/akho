@@ -537,6 +537,7 @@ export type ToCoreFromIdeOrWebviewProtocol = {
             provenanceRef: string;
             status: string;
           }[];
+          checkRecords: import("../subagents/verification").CheckRecord[];
         }[];
       };
       journalHealth?: {
