@@ -1787,15 +1787,36 @@ export class Core {
       const replay = journal.replay(data.afterSeq);
       return {
         events: replay.events.map((event) => ({
+          eventId: event.eventId,
           seq: event.seq,
           runId: event.runId,
           workerId: event.workerId,
           attempt: event.attempt,
           type: event.type,
           ts: event.ts,
+          payload: event.payload,
         })),
         headSeq: replay.headSeq,
         snapshotNeeded: replay.snapshotNeeded,
+        snapshot: replay.snapshot
+          ? {
+              headSeq: replay.snapshot.headSeq,
+              runs: replay.snapshot.runs.map((run) => ({
+                runId: run.runId,
+                runRef: run.runRef,
+                attempt: run.attempt,
+                createdAt: run.createdAt,
+                workers: run.workers,
+                settled: run.settled,
+                classification: run.classification,
+                reason: run.reason,
+                pendingApproval: run.pendingApproval,
+                unresolvedDiffIds: run.unresolvedDiffIds,
+                planVersions: run.planVersions,
+                checkProvenanceRefs: run.checkProvenanceRefs,
+              })),
+            }
+          : undefined,
         journalHealth: journal.health(),
       };
     });

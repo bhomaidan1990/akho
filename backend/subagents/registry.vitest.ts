@@ -296,6 +296,10 @@ describe("AsyncRunRegistry review fixes", () => {
         classification: "unrecoverable",
         reason: "No valid checkpoint.",
         unresolvedOperations: [],
+        planVersions: [],
+        checkProvenanceRefs: [],
+        pendingApproval: false,
+        unresolvedDiffIds: [],
       },
     ]);
     const found = registry.inspect("ref-restored");

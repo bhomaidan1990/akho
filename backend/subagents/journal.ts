@@ -40,6 +40,9 @@ export type WorkerEventType =
   | "apply_outcome"
   | "operation_started"
   | "operation_finished"
+  | "plan_version"
+  | "check_provenance"
+  | "workspace_state"
   | "checkpoint";
 
 export interface WorkerEvent {
@@ -72,13 +75,29 @@ const SIDE_EFFECTING_TOOLS = new Set([
   "run_tests",
 ]);
 
-/** Unknown tools fail closed for automatic retry. */
-export function classifyOperation(toolName: string): OperationClass {
+/**
+ * Unknown tools fail closed for automatic retry. A caller may
+ * declare a tool idempotent (for example a safe network read), but
+ * a declaration can never downgrade a known side-effecting tool,
+ * and a more restrictive declaration always wins. Terminal, MCP
+ * and other undeclared tools stay unknown: manual review, never
+ * auto-retried, never claimed exactly-once.
+ */
+export function classifyOperation(
+  toolName: string,
+  declared?: OperationClass,
+): OperationClass {
+  if (SIDE_EFFECTING_TOOLS.has(toolName)) {
+    return declared === "unknown" ? "unknown" : "side-effecting";
+  }
+  if (declared === "unknown" || declared === "side-effecting") {
+    return declared;
+  }
   if (READ_ONLY_TOOLS.has(toolName)) {
     return "read-only";
   }
-  if (SIDE_EFFECTING_TOOLS.has(toolName)) {
-    return "side-effecting";
+  if (declared === "idempotent" || declared === "read-only") {
+    return declared;
   }
   return "unknown";
 }
@@ -139,6 +158,7 @@ interface SharedJournalState {
   corrupt: boolean;
   lastError?: string;
   lastSuccessAt?: number;
+  listeners: Set<(event: WorkerEvent) => void>;
 }
 
 /**
@@ -174,7 +194,13 @@ export class WorkerJournal {
     this.hooks = hooks;
     let shared = sharedJournalStates.get(this.file);
     if (!shared) {
-      shared = { seq: undefined, size: undefined, failures: 0, corrupt: false };
+      shared = {
+        seq: undefined,
+        size: undefined,
+        failures: 0,
+        corrupt: false,
+        listeners: new Set(),
+      };
       sharedJournalStates.set(this.file, shared);
     }
     this.shared = shared;
@@ -318,15 +344,36 @@ export class WorkerJournal {
 
   private parseEvents(content: string): WorkerEvent[] {
     const events: WorkerEvent[] = [];
+    const seenEventIds = new Set<string>();
+    const seenSeqs = new Set<number>();
     for (const line of content.split("\n")) {
       if (!line.trim()) {
         continue;
       }
       try {
         const parsed = JSON.parse(line) as WorkerEvent;
-        if (parsed.v === WORKER_JOURNAL_SCHEMA_VERSION && parsed.seq > 0) {
-          events.push(parsed);
+        if (
+          parsed.v !== WORKER_JOURNAL_SCHEMA_VERSION ||
+          !Number.isInteger(parsed.seq) ||
+          parsed.seq <= 0 ||
+          typeof parsed.eventId !== "string" ||
+          !parsed.eventId ||
+          typeof parsed.runId !== "string" ||
+          !parsed.runId ||
+          typeof parsed.type !== "string" ||
+          !parsed.payload ||
+          typeof parsed.payload !== "object"
+        ) {
+          continue;
         }
+        // Duplicate delivery is idempotent: first record wins by
+        // event id and by sequence, later copies are dropped.
+        if (seenEventIds.has(parsed.eventId) || seenSeqs.has(parsed.seq)) {
+          continue;
+        }
+        seenEventIds.add(parsed.eventId);
+        seenSeqs.add(parsed.seq);
+        events.push(parsed);
       } catch {
         // Torn or malformed lines are skipped, never invented.
       }
@@ -432,6 +479,15 @@ export class WorkerJournal {
       this.shared.corrupt = false;
       this.shared.lastError = undefined;
       this.shared.lastSuccessAt = Date.now();
+      // Notify only after append and fsync: persist before notify.
+      // A broken listener must not fail the durable append.
+      for (const listener of [...this.shared.listeners]) {
+        try {
+          listener(event);
+        } catch {
+          // Listener isolation.
+        }
+      }
       return event;
     } catch (error) {
       this.shared.failures++;
@@ -460,10 +516,19 @@ export class WorkerJournal {
     events: WorkerEvent[];
     headSeq: number;
     snapshotNeeded: boolean;
+    snapshot?: { headSeq: number; runs: ReconciledRun[] };
   } {
     const head = this.headSeq();
     if (!Number.isFinite(afterSeq) || afterSeq < 0 || afterSeq > head) {
-      return { events: [], headSeq: head, snapshotNeeded: true };
+      // Stale or ahead cursor: explicit snapshot recovery, never a
+      // silent gap. The snapshot reconstructs run state from the
+      // journal alone, without process-local memory.
+      return {
+        events: [],
+        headSeq: head,
+        snapshotNeeded: true,
+        snapshot: this.snapshot(),
+      };
     }
     return {
       events: this.readAll().filter((event) => event.seq > afterSeq),
@@ -472,14 +537,73 @@ export class WorkerJournal {
     };
   }
 
+  /** Reconciled state snapshot for UI reconnect and stale cursors. */
+  snapshot(): { headSeq: number; runs: ReconciledRun[] } {
+    return { headSeq: this.headSeq(), runs: reconcileJournal(this) };
+  }
+
+  /**
+   * Live subscription within this process. Listeners run after the
+   * event is appended and fsynced. Cross-process appends are seen
+   * through replay, not pushed, so reconnect always replays first.
+   */
+  subscribe(listener: (event: WorkerEvent) => void): () => void {
+    this.shared.listeners.add(listener);
+    return () => {
+      this.shared.listeners.delete(listener);
+    };
+  }
+
+  /**
+   * Replay then live with no gap and no duplicate: the live
+   * listener is registered first and buffers, replay reads up to
+   * its head, then buffered events past that head are delivered in
+   * sequence order before direct live delivery continues.
+   */
+  replayAndSubscribe(
+    afterSeq: number,
+    listener: (event: WorkerEvent) => void,
+  ): {
+    replay: ReturnType<WorkerJournal["replay"]>;
+    unsubscribe: () => void;
+  } {
+    const buffered: WorkerEvent[] = [];
+    let live = false;
+    let deliveredUpTo = afterSeq;
+    const unsubscribe = this.subscribe((event) => {
+      if (!live) {
+        buffered.push(event);
+        return;
+      }
+      if (event.seq > deliveredUpTo) {
+        deliveredUpTo = event.seq;
+        listener(event);
+      }
+    });
+    const replay = this.replay(afterSeq);
+    deliveredUpTo = Math.max(deliveredUpTo, replay.headSeq);
+    live = true;
+    for (const event of buffered.sort((a, b) => a.seq - b.seq)) {
+      if (event.seq > deliveredUpTo) {
+        deliveredUpTo = event.seq;
+        listener(event);
+      }
+    }
+    return { replay, unsubscribe };
+  }
+
   recordOperation(input: {
     runId: string;
     workerId?: string;
     attempt?: number;
     tool: string;
     args: Record<string, unknown>;
+    declaredClassification?: OperationClass;
   }): OperationRecord {
-    const classification = classifyOperation(input.tool);
+    const classification = classifyOperation(
+      input.tool,
+      input.declaredClassification,
+    );
     const record: OperationRecord = {
       operationId: randomUUID(),
       runId: input.runId,
@@ -543,12 +667,126 @@ export class WorkerJournal {
       }));
   }
 
+  /** Persist a plan version before workers run under it. */
+  recordPlanVersion(input: {
+    runId: string;
+    attempt?: number;
+    planVersion: number;
+    planHash: string;
+    subtaskIds: string[];
+  }): WorkerEvent {
+    return this.append({
+      runId: input.runId,
+      attempt: input.attempt,
+      type: "plan_version",
+      payload: {
+        planVersion: input.planVersion,
+        planHash: input.planHash,
+        subtaskIds: input.subtaskIds.slice(0, 64),
+      },
+    });
+  }
+
+  /** Persist a check provenance reference (full record stays with the checker). */
+  recordCheckProvenance(input: {
+    runId: string;
+    attempt?: number;
+    workerId?: string;
+    checkId: string;
+    provenanceRef: string;
+    status: string;
+  }): WorkerEvent {
+    return this.append({
+      runId: input.runId,
+      workerId: input.workerId,
+      attempt: input.attempt,
+      type: "check_provenance",
+      payload: {
+        checkId: input.checkId,
+        provenanceRef: input.provenanceRef,
+        status: input.status,
+      },
+    });
+  }
+
+  /** Persist pending approval and workspace state required for safe recovery. */
+  recordWorkspaceState(input: {
+    runId: string;
+    attempt?: number;
+    pendingApproval: boolean;
+    unresolvedDiffIds: string[];
+    baseCommit?: string;
+  }): WorkerEvent {
+    return this.append({
+      runId: input.runId,
+      attempt: input.attempt,
+      type: "workspace_state",
+      payload: {
+        pendingApproval: input.pendingApproval,
+        unresolvedDiffIds: input.unresolvedDiffIds.slice(0, 64),
+        baseCommit: input.baseCommit,
+      },
+    });
+  }
+
   /**
-   * Retention guard: never prune while unresolved operations exist,
-   * because the journal is the only evidence of their outcome.
+   * Retention guard: never prune while unresolved operations,
+   * pending approvals, or unresolved diffs exist, because the
+   * journal is the only evidence needed for safe recovery.
    */
   canPrune(): boolean {
-    return this.unresolvedOperations().length === 0;
+    if (this.unresolvedOperations().length > 0) {
+      return false;
+    }
+    const unresolvedDiffs = new Set<string>();
+    let workspaceDiffs = new Set<string>();
+    let pendingApproval = false;
+    for (const event of this.readAll()) {
+      if (event.type === "diff_registered") {
+        const diffId = event.payload.diffId;
+        unresolvedDiffs.add(
+          typeof diffId === "string" && diffId ? diffId : event.runId,
+        );
+      } else if (event.type === "apply_outcome") {
+        const diffId = event.payload.diffId;
+        unresolvedDiffs.delete(
+          typeof diffId === "string" && diffId ? diffId : event.runId,
+        );
+      } else if (event.type === "workspace_state") {
+        pendingApproval = event.payload.pendingApproval === true;
+        const diffIds = event.payload.unresolvedDiffIds;
+        workspaceDiffs = new Set(
+          Array.isArray(diffIds)
+            ? diffIds.filter(
+                (diffId): diffId is string =>
+                  typeof diffId === "string" && diffId.length > 0,
+              )
+            : [],
+        );
+      } else if (event.type === "checkpoint") {
+        const checkpoint = event.payload.checkpoint as
+          { pendingApproval?: unknown } | undefined;
+        if (checkpoint?.pendingApproval === true) {
+          pendingApproval = true;
+        }
+      } else if (event.type === "worker_state") {
+        const workers = event.payload.workers;
+        if (
+          Array.isArray(workers) &&
+          workers.some(
+            (worker) =>
+              (worker as Record<string, unknown>)?.applyState === "pending",
+          )
+        ) {
+          pendingApproval = true;
+        }
+      }
+    }
+    return (
+      !pendingApproval &&
+      unresolvedDiffs.size === 0 &&
+      workspaceDiffs.size === 0
+    );
   }
 }
 
@@ -756,6 +994,24 @@ export interface ReconciledWorker {
   applyState?: string;
 }
 
+export interface ReconciledPlanVersion {
+  planVersion: number;
+  planHash: string;
+  subtaskIds: string[];
+}
+
+export interface ReconciledCheckProvenance {
+  checkId: string;
+  provenanceRef: string;
+  status: string;
+}
+
+export interface ReconciledWorkspaceState {
+  pendingApproval: boolean;
+  unresolvedDiffIds: string[];
+  baseCommit?: string;
+}
+
 export interface ReconciledRun {
   runId: string;
   runRef?: string;
@@ -767,6 +1023,11 @@ export interface ReconciledRun {
   classification: RecoveryClass;
   reason: string;
   unresolvedOperations: OperationRecord[];
+  planVersions: ReconciledPlanVersion[];
+  checkProvenanceRefs: ReconciledCheckProvenance[];
+  pendingApproval: boolean;
+  unresolvedDiffIds: string[];
+  workspaceState?: ReconciledWorkspaceState;
 }
 
 const TERMINAL_STATUSES = new Set([
@@ -808,6 +1069,10 @@ export function reconcileJournal(journal: WorkerJournal): ReconciledRun[] {
         classification: "unrecoverable",
         reason: "",
         unresolvedOperations: [],
+        planVersions: [],
+        checkProvenanceRefs: [],
+        pendingApproval: false,
+        unresolvedDiffIds: [],
       };
       runs.set(key, run);
     }
@@ -871,6 +1136,70 @@ export function reconcileJournal(journal: WorkerJournal): ReconciledRun[] {
     } else if (event.type === "checkpoint") {
       run.checkpoint = event.payload.checkpoint;
       run.checkpointEventSeq = event.seq;
+      const checkpoint = event.payload.checkpoint as
+        { pendingApproval?: unknown } | undefined;
+      if (checkpoint?.pendingApproval === true) {
+        run.pendingApproval = true;
+      }
+    } else if (event.type === "plan_version") {
+      const { planVersion, planHash, subtaskIds } = event.payload;
+      if (
+        typeof planVersion === "number" &&
+        typeof planHash === "string" &&
+        planHash
+      ) {
+        run.planVersions.push({
+          planVersion,
+          planHash,
+          subtaskIds: Array.isArray(subtaskIds)
+            ? subtaskIds.filter((id): id is string => typeof id === "string")
+            : [],
+        });
+      }
+    } else if (event.type === "check_provenance") {
+      const { checkId, provenanceRef, status } = event.payload;
+      if (
+        typeof checkId === "string" &&
+        checkId &&
+        typeof provenanceRef === "string" &&
+        provenanceRef
+      ) {
+        run.checkProvenanceRefs.push({
+          checkId,
+          provenanceRef,
+          status: typeof status === "string" ? status : "NOT RUN",
+        });
+      }
+    } else if (event.type === "workspace_state") {
+      const diffIds = event.payload.unresolvedDiffIds;
+      run.workspaceState = {
+        pendingApproval: event.payload.pendingApproval === true,
+        unresolvedDiffIds: Array.isArray(diffIds)
+          ? diffIds.filter((id): id is string => typeof id === "string")
+          : [],
+        baseCommit:
+          typeof event.payload.baseCommit === "string"
+            ? event.payload.baseCommit
+            : undefined,
+      };
+      run.pendingApproval = run.workspaceState.pendingApproval;
+      run.unresolvedDiffIds = [...run.workspaceState.unresolvedDiffIds];
+    } else if (event.type === "diff_registered") {
+      const diffId = event.payload.diffId;
+      const id = typeof diffId === "string" && diffId ? diffId : event.runId;
+      if (!run.unresolvedDiffIds.includes(id)) {
+        run.unresolvedDiffIds.push(id);
+      }
+      run.pendingApproval = true;
+    } else if (event.type === "apply_outcome") {
+      const diffId = event.payload.diffId;
+      const id = typeof diffId === "string" && diffId ? diffId : event.runId;
+      run.unresolvedDiffIds = run.unresolvedDiffIds.filter(
+        (existing) => existing !== id,
+      );
+      if (run.unresolvedDiffIds.length === 0 && !run.workspaceState) {
+        run.pendingApproval = false;
+      }
     }
   }
   return [...runs.values()].map((run) => {
@@ -898,9 +1227,10 @@ export function reconcileJournal(journal: WorkerJournal): ReconciledRun[] {
     const { classification, reason } = classifyRecovery({
       status: worst,
       hasJournalEvidence: true,
-      pendingApproval: run.workers.some(
-        (worker) => worker.applyState === "pending",
-      ),
+      pendingApproval:
+        run.pendingApproval ||
+        run.unresolvedDiffIds.length > 0 ||
+        run.workers.some((worker) => worker.applyState === "pending"),
       unresolvedOperations: runUnresolved,
       checkpoint: validateCheckpoint(checkpoint, headSeq, {
         runId: run.runId,
