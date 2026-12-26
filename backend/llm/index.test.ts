@@ -68,7 +68,7 @@ describe("BaseLLM", () => {
       expect(instance.contextLength).toBe(1024);
       expect(instance.completionOptions.maxTokens).toBe(150);
       expect(instance.requestOptions).toEqual({});
-      expect(instance.promptTemplates.edit).toBeDefined();
+      expect(instance.promptTemplates?.edit).toBeDefined();
       expect(instance.templateMessages).toEqual(templatMessagesFunction);
       expect(instance.logger).toBe(llmLogger);
       expect(instance.apiKey).toBe("testApiKey");
