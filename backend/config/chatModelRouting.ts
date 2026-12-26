@@ -1,14 +1,16 @@
 import {
   CloudApprovalRequest,
+  explainRoutingDecision,
   routeModel,
   RoutableModel,
   RoutingDecision,
   RoutingRequirements,
+  RoutingTrace,
 } from "@continuedev/shared/llm/modelRouter";
 import { modelSelectionKey } from "@continuedev/shared/llm/modelSelection";
 import { LLMConfigurationStatuses } from "@continuedev/shared/llm/constants";
 
-import { ChatMessage, ContinueConfig, ILLM } from "..";
+import { ChatMessage, ContinueConfig, IDE, ILLM } from "..";
 import { withChatModel } from "./selectedModels";
 
 const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "::1", "[::1]"]);
@@ -131,6 +133,17 @@ export function routingRequirementsForChat(input: {
 export interface RoutedChatSelection {
   config: ContinueConfig;
   decision?: RoutingDecision;
+  /** Bounded decision trace, present only when routing and trace are on. */
+  trace?: RoutingTrace;
+  /** Concise why-selected or why-excluded explanation for the run surface. */
+  explanation?: string;
+  /**
+   * True when automatic routing changed the model away from the
+   * configured default, or a denied cloud approval fell back. The
+   * explanation is shown to the user only then, so normal explicit
+   * or pinned selection stays quiet.
+   */
+  showExplanation?: boolean;
 }
 
 function mergedRequirementsFor(
@@ -192,7 +205,11 @@ export function selectRoutedChatConfig(
   });
 
   if (decision.status !== "selected" || !decision.modelId) {
-    throw new Error(`Model routing: ${decision.reason}`);
+    throw new Error(
+      config.experimental?.enableModelRoutingTrace === false
+        ? `Model routing: ${decision.reason}`
+        : explainRoutingDecision(decision),
+    );
   }
 
   const chat = models.find(
@@ -203,13 +220,45 @@ export function selectRoutedChatConfig(
       `Model routing: selected model "${decision.modelId}" is no longer configured.`,
     );
   }
+  const traceEnabled = config.experimental?.enableModelRoutingTrace !== false;
+  const defaultKey = config.selectedModelByRole.chat
+    ? modelSelectionKey(config.selectedModelByRole.chat)
+    : undefined;
   return {
     config: {
       ...config,
       selectedModelByRole: { ...config.selectedModelByRole, chat },
     },
     decision,
+    trace: traceEnabled ? decision.trace : undefined,
+    explanation: traceEnabled ? explainRoutingDecision(decision) : undefined,
+    showExplanation:
+      traceEnabled &&
+      decision.source === "automatic" &&
+      (decision.modelId !== defaultKey ||
+        decision.trace.approvalState === "denied"),
   };
+}
+
+/**
+ * Emit the bounded routing trace to the backend log (Logs surface)
+ * and, only when automatic routing changed the model or fell back
+ * after a denied approval, show the concise explanation as an info
+ * toast at the run surface. No new dashboard, no prompt content, no
+ * credentials in the trace. Flag off or trace off: silent no-op, so
+ * neighboring chat behavior is unchanged.
+ */
+export function reportRoutingSelection(
+  selection: RoutedChatSelection,
+  ide: IDE,
+): void {
+  if (!selection.trace) {
+    return;
+  }
+  console.info(`[model-routing] ${JSON.stringify(selection.trace)}`);
+  if (selection.showExplanation && selection.explanation) {
+    void ide.showToast("info", selection.explanation);
+  }
 }
 
 export type CloudApprovalHandler = (

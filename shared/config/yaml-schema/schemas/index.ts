@@ -121,6 +121,8 @@ export const experimentalConfigYamlSchema = z.object({
   directMcpToolsMaxTokens: z.number().int().min(0).optional(),
   /** Capability-based model routing for chat selection, off by default. */
   enableModelRouting: z.boolean().optional(),
+  /** Routing trace and explanation, independent of routing. False suppresses both. */
+  enableModelRoutingTrace: z.boolean().optional(),
   modelRouting: z
     .object({
       preferredTier: z.enum(["fast", "balanced", "strong"]).optional(),
