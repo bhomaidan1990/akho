@@ -222,6 +222,38 @@ async function delegatePlanImpl(
 
   const runId = `plan-${extras.toolCallId ?? Date.now()}`;
   const createdAt = Date.now();
+  // Durable plan state (issue #18): with Phase C on, the plan
+  // version and every worker state are journaled before the UI is
+  // notified, so a disconnect or restart can reconstruct the plan
+  // run from the journal alone. Journal failure is reported on the
+  // snapshot persistence field, never silent.
+  const journal =
+    extras.config.experimental?.enableSubagentsPhaseC === true
+      ? new WorkerJournal()
+      : undefined;
+  let journalError: string | undefined;
+  if (journal) {
+    try {
+      journal.append({
+        runId,
+        type: "run_created",
+        payload: {
+          titles: validation.plan.subtasks.map((task) =>
+            task.objective.slice(0, 80),
+          ),
+          workerIds: validation.plan.subtasks.map((task) => task.id),
+        },
+      });
+      journal.recordPlanVersion({
+        runId,
+        planVersion: validation.plan.schemaVersion,
+        planHash: validation.planHash,
+        subtaskIds: validation.plan.subtasks.map((task) => task.id),
+      });
+    } catch (error) {
+      journalError = error instanceof Error ? error.message : String(error);
+    }
+  }
   const liveWorkers = new Map<string, WorkerSnapshot>();
   let records: SubtaskExecutionRecord[] = validation.plan.subtasks.map(
     (task) => ({
@@ -282,13 +314,42 @@ async function delegatePlanImpl(
       toolCallId: extras.toolCallId,
       createdAt,
       workers,
+      persistence: journal
+        ? journalError
+          ? { durable: false, degraded: true, error: journalError }
+          : { durable: true, degraded: false }
+        : undefined,
     };
   };
   const emit = () => {
+    const snapshot = buildSnapshot();
+    if (journal && !journalError) {
+      try {
+        journal.append({
+          runId,
+          type: "worker_state",
+          payload: {
+            workers: snapshot.workers.map((worker) => ({
+              workerId: worker.workerId,
+              title: worker.title,
+              status: worker.status,
+              waitingReason: worker.waitingReason,
+            })),
+          },
+        });
+      } catch (error) {
+        journalError = error instanceof Error ? error.message : String(error);
+        snapshot.persistence = {
+          durable: false,
+          degraded: true,
+          error: journalError,
+        };
+      }
+    }
     if (extras.toolCallId && extras.onPartialOutput) {
       extras.onPartialOutput({
         toolCallId: extras.toolCallId,
-        contextItems: [snapshotItem(buildSnapshot())],
+        contextItems: [snapshotItem(snapshot)],
       });
     }
   };

@@ -476,15 +476,47 @@ export type ToCoreFromIdeOrWebviewProtocol = {
     { afterSeq: number },
     {
       events: {
+        eventId: string;
         seq: number;
         runId: string;
         workerId?: string;
         attempt: number;
         type: string;
         ts: number;
+        payload: Record<string, unknown>;
       }[];
       headSeq: number;
       snapshotNeeded: boolean;
+      snapshot?: {
+        headSeq: number;
+        runs: {
+          runId: string;
+          runRef?: string;
+          attempt: number;
+          createdAt: number;
+          workers: {
+            workerId: string;
+            title: string;
+            status: string;
+            applyState?: string;
+          }[];
+          settled: boolean;
+          classification: string;
+          reason: string;
+          pendingApproval: boolean;
+          unresolvedDiffIds: string[];
+          planVersions: {
+            planVersion: number;
+            planHash: string;
+            subtaskIds: string[];
+          }[];
+          checkProvenanceRefs: {
+            checkId: string;
+            provenanceRef: string;
+            status: string;
+          }[];
+        }[];
+      };
       journalHealth?: {
         durable: boolean;
         degraded: boolean;
