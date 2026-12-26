@@ -52,7 +52,10 @@ export function validateSsh(input: SshConnection): SshConnection {
     remotePort: port(input.remotePort),
     localPort:
       input.localPort === undefined ? undefined : port(input.localPort),
-    autoConnect: input.autoConnect === true,
+    // SSH stays down by default: a machine connects only when the
+    // user activates it (Connect toggle or Save & connect), never
+    // on app startup. Legacy autoConnect:true is ignored.
+    autoConnect: false,
     startOllama: input.startOllama === true,
   };
 }

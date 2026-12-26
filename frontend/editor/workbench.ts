@@ -1809,7 +1809,6 @@ function startEditProvider(provider: ProviderInfo) {
       byId<HTMLSelectElement>("ssh-port-mode").value = ssh.localPort
         ? "manual"
         : "auto";
-      byId<HTMLInputElement>("ssh-startup").checked = ssh.autoConnect;
     }
   }
   kind.value = ssh
@@ -1961,7 +1960,7 @@ async function renderProviders() {
         text,
       );
       if (!ssh) row.append(status);
-      if (ssh?.mode === "managed") {
+      if (ssh) {
         const running = sshStatus && sshStatus.state !== "failed";
         const toggle = element(
           "button",
@@ -2243,7 +2242,7 @@ function wireSettings() {
       sshPort: sshPort.value ? sshPort.valueAsNumber : undefined,
       remotePort: remote.valueAsNumber,
       localPort: local.disabled ? undefined : local.valueAsNumber,
-      autoConnect: byId<HTMLInputElement>("ssh-startup").checked,
+      autoConnect: false,
       startOllama: mode.value === "start",
     };
   };

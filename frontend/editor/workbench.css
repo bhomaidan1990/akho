@@ -1493,15 +1493,6 @@ details:not(.model-group)[open] > summary {
 #ssh-auth {
   font-size: 12px;
 }
-#ssh-auth label {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-#ssh-startup {
-  margin: 0;
-  accent-color: var(--accent);
-}
 
 .provider-form label {
   display: block;
