@@ -60,6 +60,36 @@ agrees or the operation is not exposed by the server.
   model). If the server says it is missing, report that; do not
   invent captions.
 
+### Exact call shapes, copy these
+
+Small models: do not invent wish names. `edit` takes only
+`inputs`, `output` and `wishes`. A 3 second vertical cut starting
+at 1.5 seconds, 720x1280, audio kept, text at the bottom is one
+call (absolute paths in real use):
+
+```json
+{
+  "inputs": ["/abs/input.mp4"],
+  "output": "/abs/output-vertical.mp4",
+  "wishes": {
+    "only": "0:01.5-0:04.5",
+    "frame": "9:16",
+    "width": 720,
+    "text": ["Akho FFmpeg test"],
+    "text_at": "bottom"
+  }
+}
+```
+
+`only` is start-end, `frame` plus `width` sets the exact size,
+`text` burns words into the picture (`captions` is a subtitle
+file or speech, not burned text). Audio stays unless
+`wishes.mute` is true. Extract audio by naming an `.mp3` output
+with empty wishes. Inspect with `tool`:
+`{"name": "probe", "args": ["/abs/output-vertical.mp4"]}` or
+`{"name": "check", "args": ["/abs/output-vertical.mp4"]}`.
+Never answer with a text copy of a tool call: call the tool.
+
 ## 3. Verify before claiming success
 
 - After a writing call, confirm the output file exists.
