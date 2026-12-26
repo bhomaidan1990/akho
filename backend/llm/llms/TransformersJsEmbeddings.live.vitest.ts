@@ -20,7 +20,9 @@ describe.skipIf(!liveEnabled)("Transformers.js embeddings live", () => {
     env.useFSCache = false;
     env.localModelPath = path.join(process.cwd(), "models");
     const manifest = JSON.parse(
-      await (await import("fs/promises")).readFile(
+      await (
+        await import("fs/promises")
+      ).readFile(
         path.join(process.cwd(), "models", "bundled-embedder.json"),
         "utf8",
       ),

@@ -134,7 +134,13 @@ export const Cohere: ModelProvider = {
       description:
         "A model that allows for text and images to be classified or turned into embeddings.",
       recommendedFor: ["embed"],
-      capabilities: { tools: false, uploadImage: false, reasoning: false, multiEdit: false, lazyApply: false },
+      capabilities: {
+        tools: false,
+        uploadImage: false,
+        reasoning: false,
+        multiEdit: false,
+        lazyApply: false,
+      },
       contextLength: 128000,
     },
     {
@@ -143,7 +149,13 @@ export const Cohere: ModelProvider = {
       description:
         "A model that allows for text to be classified or turned into embeddings. English only.",
       recommendedFor: ["embed"],
-      capabilities: { tools: false, uploadImage: false, reasoning: false, multiEdit: false, lazyApply: false },
+      capabilities: {
+        tools: false,
+        uploadImage: false,
+        reasoning: false,
+        multiEdit: false,
+        lazyApply: false,
+      },
       contextLength: 512,
     },
     {
@@ -152,7 +164,13 @@ export const Cohere: ModelProvider = {
       description:
         "A smaller, faster version of embed-english-v3.0. Almost as capable, but a lot faster. English only.",
       recommendedFor: ["embed"],
-      capabilities: { tools: false, uploadImage: false, reasoning: false, multiEdit: false, lazyApply: false },
+      capabilities: {
+        tools: false,
+        uploadImage: false,
+        reasoning: false,
+        multiEdit: false,
+        lazyApply: false,
+      },
       contextLength: 512,
     },
     {
@@ -161,7 +179,13 @@ export const Cohere: ModelProvider = {
       description:
         "Provides multilingual classification and embedding support.",
       recommendedFor: ["embed"],
-      capabilities: { tools: false, uploadImage: false, reasoning: false, multiEdit: false, lazyApply: false },
+      capabilities: {
+        tools: false,
+        uploadImage: false,
+        reasoning: false,
+        multiEdit: false,
+        lazyApply: false,
+      },
       contextLength: 512,
     },
     {
@@ -170,7 +194,13 @@ export const Cohere: ModelProvider = {
       description:
         "A smaller, faster version of embed-multilingual-v3.0. Almost as capable, but a lot faster.",
       recommendedFor: ["embed"],
-      capabilities: { tools: false, uploadImage: false, reasoning: false, multiEdit: false, lazyApply: false },
+      capabilities: {
+        tools: false,
+        uploadImage: false,
+        reasoning: false,
+        multiEdit: false,
+        lazyApply: false,
+      },
       contextLength: 512,
     },
     {
@@ -179,7 +209,13 @@ export const Cohere: ModelProvider = {
       description:
         "A model for documents and semi-structured data (JSON). State-of-the-art performance in English and non-English languages.",
       recommendedFor: ["rerank"],
-      capabilities: { tools: false, uploadImage: false, reasoning: false, multiEdit: false, lazyApply: false },
+      capabilities: {
+        tools: false,
+        uploadImage: false,
+        reasoning: false,
+        multiEdit: false,
+        lazyApply: false,
+      },
       contextLength: 4096,
     },
     {
@@ -188,7 +224,13 @@ export const Cohere: ModelProvider = {
       description:
         "A model that allows for re-ranking English Language documents and semi-structured data (JSON).",
       recommendedFor: ["rerank"],
-      capabilities: { tools: false, uploadImage: false, reasoning: false, multiEdit: false, lazyApply: false },
+      capabilities: {
+        tools: false,
+        uploadImage: false,
+        reasoning: false,
+        multiEdit: false,
+        lazyApply: false,
+      },
       contextLength: 4096,
     },
     {
@@ -197,7 +239,13 @@ export const Cohere: ModelProvider = {
       description:
         "A model for documents and semi-structure data (JSON) that are not in English.",
       recommendedFor: ["rerank"],
-      capabilities: { tools: false, uploadImage: false, reasoning: false, multiEdit: false, lazyApply: false },
+      capabilities: {
+        tools: false,
+        uploadImage: false,
+        reasoning: false,
+        multiEdit: false,
+        lazyApply: false,
+      },
       contextLength: 4096,
     },
   ],

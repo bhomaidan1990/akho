@@ -4,7 +4,10 @@ import {
 } from "@continuedev/shared/llm/toolSupport";
 import type { ModelDescription } from "@continuedev/shared";
 
-const desc = (model: string, capabilities?: ModelDescription["capabilities"]): ModelDescription => ({
+const desc = (
+  model: string,
+  capabilities?: ModelDescription["capabilities"],
+): ModelDescription => ({
   title: model,
   provider: "ollama",
   underlyingProviderName: "ollama",
@@ -26,6 +29,8 @@ describe("capability metadata only", () => {
     expect(modelSupportsMultiEdit(undefined)).toBe(false);
   });
   it("explicit false wins", () => {
-    expect(modelSupportsNativeTools(desc("renamed", { tools: false }))).toBe(false);
+    expect(modelSupportsNativeTools(desc("renamed", { tools: false }))).toBe(
+      false,
+    );
   });
 });

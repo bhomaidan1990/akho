@@ -30,8 +30,8 @@ export function installBundledSkills(sourceDir: string, targetDir: string) {
   for (const skill of readdirSync(sourceDir, { withFileTypes: true })) {
     if (!skill.isDirectory()) continue;
     const source = join(sourceDir, skill.name);
-    const files = readdirSync(source, { withFileTypes: true }).filter(
-      (file) => file.isFile(),
+    const files = readdirSync(source, { withFileTypes: true }).filter((file) =>
+      file.isFile(),
     );
     const contents = files.map((file) => ({
       name: file.name,

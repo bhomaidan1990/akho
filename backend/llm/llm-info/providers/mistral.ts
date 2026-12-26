@@ -59,7 +59,13 @@ export const Mistral: ModelProvider = {
         "Model that converts text into numerical vectors of embeddings in 1024 dimensions. Enables retrieval and retrieval-augmented generation applications with a retrieval score of 55.26 on MTEB.",
       regex: /mistral-embed/i,
       recommendedFor: ["embed"],
-      capabilities: { tools: false, uploadImage: false, reasoning: false, multiEdit: false, lazyApply: false },
+      capabilities: {
+        tools: false,
+        uploadImage: false,
+        reasoning: false,
+        multiEdit: false,
+        lazyApply: false,
+      },
     },
     // devstral family
     {

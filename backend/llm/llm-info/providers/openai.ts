@@ -224,7 +224,13 @@ export const OpenAi: ModelProvider = {
       model: "text-embedding-3-large",
       displayName: "Text Embedding 3-Large",
       recommendedFor: ["embed"],
-      capabilities: { tools: false, uploadImage: false, reasoning: false, multiEdit: false, lazyApply: false },
+      capabilities: {
+        tools: false,
+        uploadImage: false,
+        reasoning: false,
+        multiEdit: false,
+        lazyApply: false,
+      },
     },
     {
       model: "text-embedding-3-small",
@@ -239,5 +245,10 @@ export const OpenAi: ModelProvider = {
   displayName: "OpenAI",
   provenance:
     "Bundled catalog maintained in this repository from OpenAI model documentation; verify against OpenAI docs before updating.",
-  defaultCapabilities: { tools: true, uploadImage: true, reasoning: true, multiEdit: true },
+  defaultCapabilities: {
+    tools: true,
+    uploadImage: true,
+    reasoning: true,
+    multiEdit: true,
+  },
 };

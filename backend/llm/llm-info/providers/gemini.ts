@@ -132,12 +132,23 @@ export const Gemini: ModelProvider = {
       displayName: "Gemini Text Embedding",
       description: "Text embedding model for vectorizing content",
       recommendedFor: ["embed"],
-      capabilities: { tools: false, uploadImage: false, reasoning: false, multiEdit: false, lazyApply: false },
+      capabilities: {
+        tools: false,
+        uploadImage: false,
+        reasoning: false,
+        multiEdit: false,
+        lazyApply: false,
+      },
     },
   ],
   id: "gemini",
   displayName: "Gemini",
   provenance:
     "Bundled catalog maintained in this repository from Google Gemini model documentation; verify against Gemini docs before updating.",
-  defaultCapabilities: { tools: true, uploadImage: true, reasoning: true, multiEdit: true },
+  defaultCapabilities: {
+    tools: true,
+    uploadImage: true,
+    reasoning: true,
+    multiEdit: true,
+  },
 };

@@ -376,9 +376,7 @@ export class Core {
   private async autocompleteUsesNextEdit(): Promise<boolean> {
     const { config } = await this.configHandler.loadConfig();
     const llm = config?.selectedModelByRole.autocomplete;
-    return (
-      !!llm && modelSupportsNextEdit(llm.capabilities)
-    );
+    return !!llm && modelSupportsNextEdit(llm.capabilities);
   }
 
   /* eslint-disable max-lines-per-function */

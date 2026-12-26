@@ -131,9 +131,9 @@ export function OnboardingLocalTab({ isDialog }: OnboardingLocalTabProps) {
 
           {discoveredModels.length === 0 ? (
             <p className="text-sm text-description-muted">
-              No local models discovered yet. Pull any model in Ollama,
-              then this list will show the discovered names for you to
-              assign to each role.
+              No local models discovered yet. Pull any model in Ollama, then
+              this list will show the discovered names for you to assign to each
+              role.
             </p>
           ) : (
             <>

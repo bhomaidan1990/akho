@@ -15,8 +15,12 @@ test("template resolves from user override, then catalog metadata", () => {
 
 test("template function uses explicit metadata or provider templating", () => {
   expect(autodetectTemplateFunction("ollama", undefined)).toBeNull();
-  expect(autodetectTemplateFunction("unknown-provider", "chatml")).not.toBeNull();
-  expect(autodetectTemplateFunction("unknown-provider", undefined)).not.toBeNull();
+  expect(
+    autodetectTemplateFunction("unknown-provider", "chatml"),
+  ).not.toBeNull();
+  expect(
+    autodetectTemplateFunction("unknown-provider", undefined),
+  ).not.toBeNull();
   expect(autodetectTemplateFunction("unknown-provider", "none")).toBeNull();
 });
 

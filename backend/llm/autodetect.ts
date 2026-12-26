@@ -149,29 +149,27 @@ function resolveTemplateType(
 }
 
 function templateFunctionForType(templateType: TemplateType) {
-  const mapping: Record<
-    TemplateType,
-    null | ((msg: ChatMessage[]) => string)
-  > = {
-    llama2: llama2TemplateMessages,
-    alpaca: templateAlpacaMessages,
-    phi2: phi2TemplateMessages,
-    phind: phindTemplateMessages,
-    zephyr: zephyrTemplateMessages,
-    anthropic: anthropicTemplateMessages,
-    chatml: chatmlTemplateMessages,
-    deepseek: deepseekTemplateMessages,
-    openchat: openchatTemplateMessages,
-    "xwin-coder": xWinCoderTemplateMessages,
-    "neural-chat": neuralChatTemplateMessages,
-    llava: llavaTemplateMessages,
-    "codellama-70b": codeLlama70bTemplateMessages,
-    gemma: gemmaTemplateMessage,
-    granite: graniteTemplateMessages,
-    llama3: llama3TemplateMessages,
-    codestral: codestralTemplateMessages,
-    none: null,
-  };
+  const mapping: Record<TemplateType, null | ((msg: ChatMessage[]) => string)> =
+    {
+      llama2: llama2TemplateMessages,
+      alpaca: templateAlpacaMessages,
+      phi2: phi2TemplateMessages,
+      phind: phindTemplateMessages,
+      zephyr: zephyrTemplateMessages,
+      anthropic: anthropicTemplateMessages,
+      chatml: chatmlTemplateMessages,
+      deepseek: deepseekTemplateMessages,
+      openchat: openchatTemplateMessages,
+      "xwin-coder": xWinCoderTemplateMessages,
+      "neural-chat": neuralChatTemplateMessages,
+      llava: llavaTemplateMessages,
+      "codellama-70b": codeLlama70bTemplateMessages,
+      gemma: gemmaTemplateMessage,
+      granite: graniteTemplateMessages,
+      llama3: llama3TemplateMessages,
+      codestral: codestralTemplateMessages,
+      none: null,
+    };
   return mapping[templateType];
 }
 
@@ -212,7 +210,10 @@ function autodetectPromptTemplates(
   const templates: Record<string, any> = {};
   let editTemplate = null;
 
-  if (explicitTemplate && USES_OS_MODELS_EDIT_PROMPT.includes(explicitTemplate)) {
+  if (
+    explicitTemplate &&
+    USES_OS_MODELS_EDIT_PROMPT.includes(explicitTemplate)
+  ) {
     editTemplate = osModelsEditPrompt;
   } else if (explicitTemplate === "phi2") {
     editTemplate = simplifiedEditPrompt;

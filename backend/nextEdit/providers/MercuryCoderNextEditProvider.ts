@@ -20,7 +20,8 @@ export class MercuryCoderProvider extends BaseNextEditModelProvider {
   constructor() {
     super(NEXT_EDIT_TEMPLATES.MERCURY_CODER);
 
-    const template = NEXT_EDIT_TEMPLATES_BY_ID[NEXT_EDIT_TEMPLATES.MERCURY_CODER];
+    const template =
+      NEXT_EDIT_TEMPLATES_BY_ID[NEXT_EDIT_TEMPLATES.MERCURY_CODER];
     this.templateRenderer = new PromptTemplateRenderer(template.template);
   }
 

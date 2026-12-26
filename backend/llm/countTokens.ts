@@ -89,10 +89,7 @@ async function countTokensAsync(
   return (await encoding.encode(content ?? "")).length;
 }
 
-function countTokens(
-  content: MessageContent,
-  modelName = "",
-): number {
+function countTokens(content: MessageContent, modelName = ""): number {
   const encoding = encodingForModel(modelName);
   let baseTokens = 0;
   if (Array.isArray(content)) {

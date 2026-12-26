@@ -139,7 +139,9 @@ export function setupLocalConfig(
       !(
         "provider" in model &&
         model.provider === "ollama" &&
-        selected.some((entry) => "model" in entry && entry.model === model.model)
+        selected.some(
+          (entry) => "model" in entry && entry.model === model.model,
+        )
       ),
   );
   return { ...config, models: [...selected, ...existing] };

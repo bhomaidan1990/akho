@@ -541,7 +541,6 @@ export function getAutocompleteTemplate(
   templateId: string | undefined,
 ): AutocompleteTemplate {
   return (
-    (templateId && AUTOCOMPLETE_TEMPLATES[templateId]) ||
-    stableCodeFimTemplate
+    (templateId && AUTOCOMPLETE_TEMPLATES[templateId]) || stableCodeFimTemplate
   );
 }

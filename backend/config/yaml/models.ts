@@ -53,12 +53,10 @@ function getModelClass(
 function parseUserCapabilities(
   declared: string[] | undefined,
 ): LLMOptions["capabilities"] {
-  const has = (name: string) =>
-    declared?.includes(name) ? true : undefined;
+  const has = (name: string) => (declared?.includes(name) ? true : undefined);
   const templateId = (prefix: string) =>
-    declared
-      ?.find((entry) => entry.startsWith(prefix))
-      ?.slice(prefix.length) || undefined;
+    declared?.find((entry) => entry.startsWith(prefix))?.slice(prefix.length) ||
+    undefined;
   return {
     tools: has("tool_use"),
     uploadImage: has("image_input"),
@@ -180,8 +178,7 @@ async function modelConfigToBaseLLM({
           uploadImage: user?.uploadImage ?? reported.includes("vision"),
           tools: user?.tools ?? reported.includes("tools"),
           reasoning: user?.reasoning ?? reported.includes("thinking"),
-          autocomplete:
-            user?.autocomplete ?? reported.includes("insert"),
+          autocomplete: user?.autocomplete ?? reported.includes("insert"),
           fim: user?.fim ?? reported.includes("insert"),
         };
       }
@@ -290,8 +287,7 @@ async function autodetectModels({
             autocomplete:
               user?.autocomplete ??
               (reported ? reported.includes("insert") : false),
-            fim:
-              user?.fim ?? (reported ? reported.includes("insert") : false),
+            fim: user?.fim ?? (reported ? reported.includes("insert") : false),
           };
         }
         return detected;

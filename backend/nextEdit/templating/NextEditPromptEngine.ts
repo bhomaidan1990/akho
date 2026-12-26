@@ -39,8 +39,7 @@ export class PromptTemplateRenderer {
 
 // Keep for backward compatibility or remove if not needed
 export function getNextEditTemplate(templateId: string): string {
-  const template =
-    NEXT_EDIT_TEMPLATES_BY_ID[templateId as NEXT_EDIT_TEMPLATES];
+  const template = NEXT_EDIT_TEMPLATES_BY_ID[templateId as NEXT_EDIT_TEMPLATES];
   if (!template) {
     throw new Error(
       `Unknown next-edit template "${templateId}". Set capabilities next_edit_template:<id> in app settings, or choose a model whose catalog metadata declares a next-edit template.`,

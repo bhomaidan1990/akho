@@ -99,7 +99,9 @@ export const getConfigDependentToolDefinitions = async (
     tools.push(toolDefinitions.delegateStatusTool);
   }
 
-  if (modelSupportsMultiEdit({ capabilities: params.modelCapabilities } as any)) {
+  if (
+    modelSupportsMultiEdit({ capabilities: params.modelCapabilities } as any)
+  ) {
     tools.push(toolDefinitions.multiEditTool);
   } else {
     tools.push(toolDefinitions.editFileTool);

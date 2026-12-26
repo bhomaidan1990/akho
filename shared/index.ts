@@ -674,7 +674,7 @@ export interface LLMOptions {
   autocompleteOptions?: Partial<TabAutocompleteOptions>;
   contextLength?: number;
   maxStopWords?: number;
-  completionOptions?: CompletionOptions;
+  completionOptions?: Partial<CompletionOptions>;
   requestOptions?: RequestOptions;
   template?: TemplateType;
   promptTemplates?: Partial<Record<keyof PromptTemplates, PromptTemplate>>;

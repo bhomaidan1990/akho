@@ -37,5 +37,11 @@ export const Inception: ModelProvider = {
   displayName: "Inception Labs",
   provenance:
     "Bundled catalog maintained in this repository from Inception Labs model documentation; verify against Inception docs before updating.",
-  defaultCapabilities: { tools: true, reasoning: true, nextEdit: true, nextEditTemplate: "mercury-coder", applyToken: true },
+  defaultCapabilities: {
+    tools: true,
+    reasoning: true,
+    nextEdit: true,
+    nextEditTemplate: "mercury-coder",
+    applyToken: true,
+  },
 };
