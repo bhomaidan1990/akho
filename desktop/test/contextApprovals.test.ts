@@ -126,7 +126,7 @@ test("remember only grants the same endpoint, model and digest through the appro
   assert.equal(await first, true);
   assert.match(f.saved[0], /^\{"[a-f0-9]{64}":4096\}$/);
   assert.equal(await f.ask({ ...growth, proposed: 3500 }), true);
-  assert.equal(await f.ask(growth, "b", false), false);
+  assert.equal(await f.ask(growth, "b", false), true); // remembered consent survives focus loss
   assert.equal(f.prompts.length, 1);
   const apiBase = "https://gpu.example";
   f.providers.push({

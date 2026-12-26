@@ -41,7 +41,10 @@ class NonWorkerAsyncEncoder implements AsyncEncoder {
   async close(): Promise<void> {}
 
   async encode(text: string): Promise<number[]> {
-    return this.encoding.encode(text);
+    // User and file text may contain literal special-token markers.
+    // Allow all of them for counting, matching the sync and worker
+    // encoders, instead of letting tiktoken reject the whole input.
+    return this.encoding.encode(text, "all", []);
   }
 
   async decode(tokens: number[]): Promise<string> {
@@ -415,7 +418,9 @@ function prepareChatRequest({
     },
     tools,
     responseSchema,
-    contextLength,
+    // Breakdown/display keeps unknown unknown; DEFAULT_PRUNING_LENGTH
+    // above is only an internal pruning bound.
+    contextLength: knownContextLength,
     availableTokens,
   };
   const original = computeContextTokenBreakdown({
@@ -448,8 +453,15 @@ function prepareChatRequest({
     original,
     accounting,
     countGroup,
+    counts,
     safetyTokens,
-    demand: { demandTokens, requiredTokens, outputReserve: maxTokens },
+    demand: {
+        demandTokens,
+        requiredTokens,
+        outputReserve: maxTokens,
+        systemTokens: original.categories.system,
+        toolTokens: original.categories.toolDefinitions,
+      },
   };
 }
 
@@ -504,6 +516,7 @@ function compileChatMessages(request: ChatRequest): CompiledMessagesResult {
     original,
     accounting,
     countGroup,
+    counts,
     safetyTokens,
     demand,
   } = prepareChatRequest(request);
@@ -530,6 +543,49 @@ function compileChatMessages(request: ChatRequest): CompiledMessagesResult {
     inputTokensAvailable += countGroup(group.messages);
     group.messages = [];
     group.summarized = 0;
+  }
+
+  // Adaptive fit: workspace rules can make the system prompt larger
+  // than a small loaded window (Chat mode included). Trim the tail
+  // of the largest system message, preserving its head (mode and
+  // safety rules come first), only when that makes the request fit
+  // and a meaningful core remains. Required evidence and the user
+  // request are never trimmed here; if trimming cannot fit, the
+  // clear context error below still fires.
+  if (inputTokensAvailable < 0 && knownContextLength !== undefined) {
+    const bySize = [...system].sort(
+      (a, b) =>
+        accounting.counters.countMessageTokens(b) -
+        accounting.counters.countMessageTokens(a),
+    );
+    for (const message of bySize) {
+      if (inputTokensAvailable >= 0) break;
+      if (typeof message.content !== "string") continue;
+      const currentTokens = accounting.counters.countMessageTokens(message);
+      const note =
+        "\n\n[System instructions trimmed to fit the model context " +
+        "window; later workspace rules were omitted for this request.]";
+      const noteTokens = countChatMessageTokens(modelName, {
+        ...message,
+        content: note,
+      });
+      const keepTokens =
+        currentTokens + inputTokensAvailable - noteTokens - 128;
+      if (keepTokens < 256) continue;
+      const multiplier =
+        getAdjustedTokenCountFromModel(keepTokens, modelName) / keepTokens;
+      const limit = Math.floor(keepTokens / multiplier);
+      const trimmed = {
+        ...message,
+        content: pruneStringFromBottom(modelName, limit, message.content) + note,
+      };
+      const saved =
+        currentTokens - accounting.counters.countMessageTokens(trimmed);
+      if (saved <= 0) continue;
+      message.content = trimmed.content;
+      counts.delete(message);
+      inputTokensAvailable += saved;
+    }
   }
 
   if (reviewDiff && last && inputTokensAvailable < 0) {
@@ -563,13 +619,14 @@ function compileChatMessages(request: ChatRequest): CompiledMessagesResult {
   if (knownContextLength !== undefined && inputTokensAvailable < 0) {
     throw new Error(
       `Not enough context available to include the system message, user request, required evidence, and tools.
+        Model: ${modelName}
         There must be at least ${demand.outputReserve} tokens remaining for output.
         Request had the following token counts:
         - contextLength: ${knownContextLength}
-        - counting safety buffer: ${safetyTokens}
+        - counting safety buffer: ${Math.ceil(safetyTokens)}
         - tools: ~${original.categories.toolDefinitions}
         - system message: ~${original.categories.system}
-        - required input: ~${accounting.availableTokens - inputTokensAvailable}
+        - required input: ~${Math.ceil(accounting.availableTokens - inputTokensAvailable)}
         - max output tokens: ${maxTokens}`,
     );
   }

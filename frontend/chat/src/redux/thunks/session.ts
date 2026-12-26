@@ -284,7 +284,9 @@ export const loadSession = createAsyncThunk<
         (model) => modelSelectionKey(model) === parked.runModelKey,
       );
       if (model) {
-        await dispatch(selectChatModelForProfile(model.title)).unwrap();
+        await dispatch(
+          selectChatModelForProfile(modelSelectionKey(model)),
+        ).unwrap();
       }
       return;
     }
@@ -354,9 +356,12 @@ export const selectChatModelForProfile = createAsyncThunk<
   "session/selectModelForCurrentProfile",
   async (modelTitle, { extra, dispatch, getState }) => {
     const state = getState();
-    const modelMatch = state.config.config?.modelsByRole?.chat?.find(
-      (m) => m.title === modelTitle,
-    );
+    const models = state.config.config?.modelsByRole?.chat ?? [];
+    const titleMatches = models.filter((m) => m.title === modelTitle);
+    const modelMatch =
+      models.find((m) => modelSelectionKey(m) === modelTitle) ??
+      titleMatches.find((m) => !m.unavailable) ??
+      titleMatches[0];
     const selectedProfile = selectSelectedProfile(state);
     if (selectedProfile && modelMatch) {
       await dispatch(
@@ -454,7 +459,9 @@ export const autosaveCurrentSession = createAsyncThunk<
       currentSession.workspaceDirectory || currentWorkspaceDirectory(),
     history: currentSession.history,
     mode: currentSession.mode,
-    chatModelTitle: selectedChatModel?.title ?? null,
+    chatModelTitle: selectedChatModel
+      ? modelSelectionKey(selectedChatModel)
+      : null,
     plan: currentSession.plan,
     composerState: currentSession.composerDraft,
     running: isUnfinished(currentSession),
@@ -592,7 +599,9 @@ export const saveCurrentSession = createAsyncThunk<
         session.workspaceDirectory || currentWorkspaceDirectory(),
       history: latest.history,
       mode: latest.mode,
-      chatModelTitle: selectedChatModel?.title ?? null,
+      chatModelTitle: selectedChatModel
+        ? modelSelectionKey(selectedChatModel)
+        : null,
       plan: latest.plan,
       composerState: latest.composerDraft,
       running: isUnfinished(latest),

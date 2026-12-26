@@ -26,6 +26,15 @@ describe("countTokens", () => {
     const tokenCount = countTokens(content, "gpt-4");
     expect(tokenCount).toBeGreaterThan(0);
   });
+
+  it("should count literal special-token text without throwing", () => {
+    const content =
+      "before <|endoftext|> <|fim_prefix|> <|fim_middle|> <|fim_suffix|> <|endofprompt|> after";
+    expect(countTokens(content, "gpt-4")).toBeGreaterThan(0);
+    expect(
+      countTokens([{ type: "text", text: content }], "gpt-4"),
+    ).toBeGreaterThan(0);
+  });
 });
 
 describe("countTokensAsync", () => {
@@ -44,6 +53,17 @@ describe("countTokensAsync", () => {
     const content: MessagePart[] = [{ type: "text", text: "Hello world!" }];
     const tokenCount = await countTokensAsync(content, "gpt-4");
     expect(tokenCount).toBeGreaterThan(0);
+  });
+
+  it("should count literal special-token text without throwing", async () => {
+    const content =
+      "before <|endoftext|> <|fim_prefix|> <|fim_middle|> <|fim_suffix|> <|endofprompt|> after";
+    await expect(countTokensAsync(content, "gpt-4")).resolves.toBeGreaterThan(
+      0,
+    );
+    await expect(
+      countTokensAsync([{ type: "text", text: content }], "gpt-4"),
+    ).resolves.toBeGreaterThan(0);
   });
 });
 

@@ -6,6 +6,7 @@ import {
 } from "@continuedev/shared/config/sharedConfig";
 import { ModelRole } from "@continuedev/shared/config/yaml-schema/browser";
 import { resolveAutoCompactSettings } from "@continuedev/shared/util/compactionPolicy";
+import { modelSelectionKey } from "@continuedev/shared/llm/modelSelection";
 import { useCallback, useContext, useEffect, useRef, useState } from "react";
 import { useStore } from "react-redux";
 import { IdeMessengerContext } from "../context/IdeMessenger";
@@ -90,16 +91,20 @@ const selectDesktopModelState = createSelector(
         desktopRoles.map((role) => [
           role,
           {
-            models: (modelsByRole[role] ?? []).map(
-              ({ title, provider, apiBase, origin, originName }) => ({
+            models: (modelsByRole[role] ?? []).map((model) => {
+              const { title, provider, apiBase, origin, originName } = model;
+              return {
+                key: modelSelectionKey(model),
                 title,
                 provider,
                 apiBase,
                 origin,
                 originName,
-              }),
-            ),
-            selected: selectedModelByRole[role]?.title ?? null,
+              };
+            }),
+            selected: selectedModelByRole[role]
+              ? modelSelectionKey(selectedModelByRole[role])
+              : null,
           },
         ]),
       ),
@@ -113,13 +118,17 @@ const selectDesktopModelState = createSelector(
               model.capabilities,
             ),
           )
-          .map(({ title, provider, apiBase, origin, originName }) => ({
-            title,
-            provider,
-            apiBase,
-            origin,
-            originName,
-          })),
+          .map((model) => {
+            const { title, provider, apiBase, origin, originName } = model;
+            return {
+              key: modelSelectionKey(model),
+              title,
+              provider,
+              apiBase,
+              origin,
+              originName,
+            };
+          }),
         selected: experimental?.modelRoles?.imageDescription ?? null,
       },
     },

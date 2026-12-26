@@ -18,6 +18,7 @@ import "./workbench.css";
 import { completionEndColumn } from "./autocomplete";
 import { fileIcon, folderIcon } from "./icons";
 import { sidebarModelLocation } from "./modelLocation";
+import { sshStatusDetail, sshToggleLabel } from "./sshStatus";
 import {
   collectModelOverrides,
   mergeOverrideRowValues,
@@ -1115,7 +1116,8 @@ function renderSettingsState() {
     );
     const qualify = (m: ChatModel) => {
       // SSH models: clean name only, yellow grouping/icon elsewhere.
-      if (m.origin === "ssh") return m.title.replace(/ \(SSH: .+\)$/, "");
+      if (m.origin === "ssh")
+        return `${m.title.replace(/ \(SSH: .+\)$/, "")} · ${m.originName ?? "SSH"}`;
       const { kind } = modelLocation(
         m.provider,
         m.apiBase,
@@ -1151,8 +1153,14 @@ function renderSettingsState() {
       ...(role?.models.length
         ? role.models.map((m) =>
             Object.assign(element("option", "", qualify(m)), {
-              value: m.title,
-              selected: m.title === role.selected,
+              value:
+                select.dataset.role === "imageDescription"
+                  ? m.title
+                  : (m.key ?? m.title),
+              selected:
+                (select.dataset.role === "imageDescription"
+                  ? m.title
+                  : (m.key ?? m.title)) === role.selected,
             }),
           )
         : canOff
@@ -1818,7 +1826,9 @@ function startEditProvider(provider: ProviderInfo) {
       ? "openai-compatible"
       : provider.provider;
   kind.dispatchEvent(new Event("change"));
-  byId<HTMLInputElement>("provider-models").value = provider.models.join(", ");
+  byId<HTMLInputElement>("provider-models").value = ssh
+    ? ""
+    : provider.models.join(", ");
   renderModelOverrideRows(provider.modelOverrides);
   byId<HTMLInputElement>("provider-base").value = provider.apiBase ?? "";
   const key = byId<HTMLInputElement>("provider-key");
@@ -1924,7 +1934,7 @@ async function renderProviders() {
           ssh.mode === "existing"
             ? `Existing tunnel · 127.0.0.1:${port}`
             : `${ssh.startOllama ? "Start Ollama" : "Tunnel only"} · ${port ? `127.0.0.1:${port}` : "Automatic"} → ${ssh.host}:${ssh.remotePort}`;
-        key.textContent = sshStatus?.detail ?? "Disconnected";
+        key.textContent = sshStatusDetail(sshStatus);
         status.setAttribute("role", "status");
         dot.style.background =
           sshStatus?.state === "connected"
@@ -1962,11 +1972,11 @@ async function renderProviders() {
       );
       if (!ssh) row.append(status);
       if (ssh) {
-        const running = sshStatus && sshStatus.state !== "failed";
+        const running = sshToggleLabel(sshStatus) === "Disconnect";
         const toggle = element(
           "button",
           "button secondary small",
-          running ? "Disconnect" : "Connect",
+          sshToggleLabel(sshStatus),
         );
         toggle.onclick = async () => {
           toggle.disabled = true;
@@ -2259,6 +2269,10 @@ function wireSettings() {
     byId("provider-kind-label").hidden = ollama;
     byId("provider-key-label").hidden = byId("provider-base-label").hidden =
       ssh;
+    // SSH names are discovered only after connect, never typed or
+    // stored in Settings. Override rows still allow explicit limits.
+    byId("provider-models-label").hidden = ssh;
+    if (ssh) models.value = "";
     fields.disabled = fields.hidden = !ssh;
     syncSsh();
     if (!ssh)
@@ -2331,7 +2345,7 @@ function wireSettings() {
           : (editingProvider?.title ?? providerLabels[kind.value]),
         ssh,
         connect: event.submitter !== null,
-        models: models.value.split(","),
+        models: ssh ? [] : models.value.split(","),
         modelOverrides: readModelOverrides() ?? {},
         apiKey: ssh ? undefined : byId<HTMLInputElement>("provider-key").value,
         apiBase: ssh ? undefined : base.value,

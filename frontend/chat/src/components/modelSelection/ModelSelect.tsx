@@ -10,6 +10,7 @@ import { useAuth } from "../../context/Auth";
 import { AddModelForm } from "../../forms/AddModelForm";
 import { useAppDispatch, useAppSelector } from "../../redux/hooks";
 import { setDialogMessage, setShowDialog } from "../../redux/slices/uiSlice";
+import { modelSelectionKey } from "@continuedev/shared/llm/modelSelection";
 import { updateSelectedModelByRole } from "../../redux/thunks/updateSelectedModelByRole";
 import { getMetaKeyLabel, isMetaEquivalentKeyPressed } from "../../util";
 import { CONFIG_ROUTES } from "../../util/navigation";
@@ -171,7 +172,7 @@ function ModelSelect() {
     setOptions(
       allModels.map((model) => {
         return {
-          value: model.title,
+          value: modelSelectionKey(model),
           title: modelSelectTitle(model),
           provider: model.provider ?? model.underlyingProviderName,
           apiBase: model.apiBase,
@@ -197,7 +198,9 @@ function ModelSelect() {
 
         const direction = event.shiftKey ? -1 : 1;
         const currentIndex = options.findIndex(
-          (option) => option.value === selectedModel?.title,
+          (option) =>
+            option.value ===
+            (selectedModel ? modelSelectionKey(selectedModel) : undefined),
         );
         let nextIndex = (currentIndex + 1 * direction) % options.length;
         if (nextIndex < 0) nextIndex = options.length - 1;
@@ -252,7 +255,7 @@ function ModelSelect() {
   return (
     <Listbox
       onChange={async (val: string) => {
-        if (val === selectedModel?.title) return;
+        if (selectedModel && val === modelSelectionKey(selectedModel)) return;
         void dispatch(
           updateSelectedModelByRole({
             selectedProfile,
@@ -323,7 +326,10 @@ function ModelSelect() {
                   idx={idx}
                   key={idx}
                   showMissingApiKeyMsg={option.hasKey === false}
-                  isSelected={option.value === selectedModel?.title}
+                  isSelected={
+                    !!selectedModel &&
+                    option.value === modelSelectionKey(selectedModel)
+                  }
                 />
               ))
             )}

@@ -27,6 +27,7 @@ import {
   SlashCommandWithSource,
 } from "..";
 import { dedupeSshDuplicates } from "./sshModelDedupe";
+import { warnModelListingFailure } from "./yaml/models";
 import { convertCustomCommandToSlashCommand } from "../commands/slash/customSlashCommand";
 import { slashCommandFromPromptFile } from "../commands/slash/promptFileSlashCommand";
 import { MCPManagerSingleton } from "../context/mcp/MCPManagerSingleton";
@@ -265,7 +266,7 @@ async function intermediateToFinalConfig({
             ) as BaseLLM[]),
           );
         } catch (e) {
-          console.warn("Error listing models: ", e);
+          warnModelListingFailure(desc.originName ?? desc.title, e);
         }
       } else {
         models.push(llm);
@@ -537,7 +538,7 @@ function llmToSerializedModelDescription(llm: ILLM): ModelDescription {
     origin: llm.origin,
     originName: llm.originName,
     unavailable: llm.unavailable,
-    contextLength: llm.contextLength,
+    contextLength: llm.knownContextLength,
     template: llm.template,
     completionOptions: llm.completionOptions,
     baseAgentSystemMessage: llm.baseAgentSystemMessage,

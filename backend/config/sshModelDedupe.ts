@@ -44,17 +44,20 @@ export function dedupeSshDuplicates(models: BaseLLM[]): BaseLLM[] {
     if (!ssh) return true;
     ssh.roles = [...new Set([...(ssh.roles ?? []), ...(m.roles ?? [])])];
     ssh.capabilities = { ...m.capabilities, ...ssh.capabilities };
-    // The SSH model's contextLength getter already returns the small
-    // Modelfile default (e.g. 4096), so ??= never applied the manual
-    // entry's 32768 and workers starved. Fold the larger window into
-    // the fields Ollama actually reads.
-    if (m.contextLength && !(ssh.contextLength >= m.contextLength)) {
+    // Fold only an explicit/known manual-entry context when live SSH
+    // discovery reported none. Never fold a generic fallback, and
+    // never override live SSH metadata with a larger stored value.
+    const manualKnown = (m as { knownContextLength?: number })
+      .knownContextLength;
+    const sshKnown = (ssh as { knownContextLength?: number })
+      .knownContextLength;
+    if (manualKnown && sshKnown === undefined) {
       const target = ssh as unknown as {
         _contextLength?: number;
         configuredLimit?: number;
       };
-      target._contextLength = m.contextLength;
-      target.configuredLimit = m.contextLength;
+      target._contextLength = manualKnown;
+      target.configuredLimit = manualKnown;
     }
     if (m.completionOptions?.maxTokens && !ssh.completionOptions?.maxTokens) {
       ssh.completionOptions = {
