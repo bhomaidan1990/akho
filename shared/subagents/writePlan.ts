@@ -152,12 +152,21 @@ export function writePlanApprovalsSatisfied(
   request: WritePlanApprovalRequest,
   decisions: WritePlanApprovalDecision[],
 ): boolean {
-  return request.requiredApprovals.every((kind) =>
-    decisions.some(
-      (decision) =>
-        decision.kind === kind &&
-        decision.planHash === request.planHash &&
-        decision.approved,
-    ),
+  return request.requiredApprovals.every(
+    (kind) =>
+      decisions.some(
+        (decision) =>
+          decision.kind === kind &&
+          decision.planHash === request.planHash &&
+          decision.approved,
+      ) &&
+      // A denial for the exact plan and kind wins over any
+      // approval: contradictory decisions fail closed (issue #11).
+      !decisions.some(
+        (decision) =>
+          decision.kind === kind &&
+          decision.planHash === request.planHash &&
+          !decision.approved,
+      ),
   );
 }
