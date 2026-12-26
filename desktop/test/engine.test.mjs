@@ -383,6 +383,7 @@ before(async () => {
     "  - name: next-edit",
     "    provider: mock",
     "    model: instinct",
+    '    capabilities: [next_edit, "next_edit_template:instinct"]',
     "    roles: [autocomplete]",
     "    requestOptions:",
     "      extraBodyProperties:",
@@ -398,7 +399,7 @@ before(async () => {
       ]
     : [];
   writeFileSync(
-    join(globalDir, "config.yaml"),
+    join(globalDir, "app-config.yaml"),
     [
       "name: engine-test",
       "version: 0.0.1",
@@ -613,7 +614,7 @@ Run the tests.`,
 );
 
 test(
-  "engine loads config.yaml with both models",
+  "engine loads app-config.yaml with both models",
   { skip, timeout: 120_000 },
   async () => {
     const update = await client.waitForEvent(
@@ -862,8 +863,8 @@ test(
     mkdirSync(workspace, { recursive: true });
     mkdirSync(crashGlobal);
     copyFileSync(
-      join(globalDir, "config.yaml"),
-      join(crashGlobal, "config.yaml"),
+      join(globalDir, "app-config.yaml"),
+      join(crashGlobal, "app-config.yaml"),
     );
     let client = new EngineClient(workspace, crashGlobal);
     t.after(() => client.close());
@@ -1067,7 +1068,7 @@ test(
     const session = join(globalDir, "sessions", "private.json");
     writeFileSync(session, secret);
     for (const [name, args] of [
-      ["read_file", { filepath: join(globalDir, "config.yaml") }],
+      ["read_file", { filepath: join(globalDir, "app-config.yaml") }],
       ["read_file", { filepath: session }],
       ["read_file_range", { filepath: session, startLine: 1, endLine: 1 }],
       ["ls", { dirPath: join(globalDir, "sessions") }],

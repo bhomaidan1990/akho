@@ -109,11 +109,15 @@ for (const assets of ["cmaps", "standard_fonts", "wasm"]) {
     recursive: true,
   });
 }
-cpSync(
-  join(backendDir, "models", "all-MiniLM-L6-v2"),
-  join(appDir, "models", "all-MiniLM-L6-v2"),
-  { recursive: true },
-);
+// Copy the complete bundled models directory, manifest included.
+// Copying only a named model folder left bundled-embedder.json behind,
+// so the packaged and dev engines could not resolve the embedder and
+// crashed during startup. Cleaning first also drops stale model files
+// from an earlier bundle.
+rmSync(join(appDir, "models"), { recursive: true, force: true });
+cpSync(join(backendDir, "models"), join(appDir, "models"), {
+  recursive: true,
+});
 
 // The packaged app has no node_modules for these: a bare import in a
 // bundled worker is exactly the startup failure this bundling fixes.

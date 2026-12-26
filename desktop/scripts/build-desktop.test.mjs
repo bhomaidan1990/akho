@@ -2,7 +2,7 @@
 // Run: node --test desktop/scripts/build-desktop.test.mjs
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -173,6 +173,19 @@ test("asar is on and native/binary/worker/model paths are unpacked", () => {
   ]) {
     assert.ok(unpack.includes(pattern), pattern);
   }
+});
+
+test("engine build copies the complete bundled models directory", () => {
+  const engineBuild = readFileSync(
+    join(import.meta.dirname, "build-engine.mjs"),
+    "utf8",
+  );
+  assert.ok(engineBuild.includes('join(backendDir, "models")'));
+  assert.ok(engineBuild.includes('join(appDir, "models")'));
+  assert.ok(
+    existsSync(join(repoRoot, "backend/models/bundled-embedder.json")),
+    "bundled embedder manifest ships with the model files",
+  );
 });
 
 test("node-pty is pinned, rebuilt for Electron and unpacked from ASAR", () => {
