@@ -89,17 +89,188 @@ export interface RoutingDecision {
   estimatedCost?: number;
   approvalRequest?: CloudApprovalRequest;
   excluded: ExcludedModel[];
-  trace: {
-    candidateIds: string[];
-    requirements: RoutingRequirements;
-    chosenTier?: ModelTier;
-    excluded: ExcludedModel[];
-    chosenOrigin?: ModelOrigin;
-    pricingSource?: string;
-    pricingAsOf?: string;
-    approvalState: "approved" | "required" | "denied" | "not-required";
-    policyVersion: 1;
+  trace: RoutingTrace;
+}
+
+/**
+ * Compact candidate summary recorded in the trace. Only routing
+ * metadata is copied, never credentials, API bases, or headers, so
+ * the trace can reproduce the decision without exposing secrets.
+ */
+export interface RoutingTraceCandidate {
+  id: string;
+  tier?: string;
+  origin: ModelOrigin;
+  contextLength?: number;
+  toolUse?: boolean;
+  imageInput?: boolean;
+  healthy?: boolean;
+  pricing?: {
+    inputPerMillion?: number;
+    outputPerMillion?: number;
+    source?: string;
+    asOf?: string;
   };
+  estimatedCost?: number;
+  costClass: RoutingDecision["costClass"];
+}
+
+/**
+ * Bounded decision trace (issue #14). Candidate and exclusion lists
+ * are capped, strings are truncated, and no prompt content or
+ * credential material is included. When truncatedCandidates is 0,
+ * replayRoutingTrace reproduces the same decision from the trace
+ * alone.
+ */
+export interface RoutingTrace {
+  traceVersion: 1;
+  policyVersion: 1;
+  enabled: boolean;
+  /** Deterministic hash of the sorted candidate capability metadata. */
+  modelSetVersion: string;
+  overrides: {
+    explicitModelId?: string;
+    pinnedModelId?: string;
+    defaultModelId?: string;
+  };
+  candidateIds: string[];
+  candidates: RoutingTraceCandidate[];
+  truncatedCandidates: number;
+  requirements: RoutingRequirements;
+  chosenTier?: ModelTier;
+  excluded: ExcludedModel[];
+  chosenOrigin?: ModelOrigin;
+  pricingSource?: string;
+  pricingAsOf?: string;
+  approvalState: "approved" | "required" | "denied" | "not-required";
+  final: {
+    status: RoutingDecision["status"];
+    source: RoutingDecision["source"];
+    modelId?: string;
+    reason: string;
+    costClass: RoutingDecision["costClass"];
+    estimatedCost?: number;
+  };
+}
+
+export const MAX_TRACE_CANDIDATES = 32;
+const MAX_TRACE_TEXT = 200;
+
+function boundedText(value: string | undefined): string | undefined {
+  return value === undefined ? undefined : value.slice(0, MAX_TRACE_TEXT);
+}
+
+function boundedExcluded(excluded: ExcludedModel[]): ExcludedModel[] {
+  return excluded.slice(0, MAX_TRACE_CANDIDATES).map((entry) => ({
+    id: entry.id.slice(0, MAX_TRACE_TEXT),
+    reasons: entry.reasons
+      .slice(0, 8)
+      .map((reason) => reason.slice(0, MAX_TRACE_TEXT)),
+  }));
+}
+
+/** FNV-1a hash, deterministic across runs and input order. */
+function modelSetVersion(models: RoutableModel[]): string {
+  const stable = [...models]
+    .sort((a, b) => a.id.localeCompare(b.id))
+    .map((m) =>
+      [
+        m.id,
+        m.tier ?? "",
+        normalizedOrigin(m),
+        m.contextLength ?? "",
+        m.capabilities?.toolUse ?? "",
+        m.capabilities?.imageInput ?? "",
+        m.healthy ?? "",
+        m.pricing?.inputPerMillion ?? "",
+        m.pricing?.outputPerMillion ?? "",
+        m.pricing?.source ?? "",
+        m.pricing?.asOf ?? "",
+      ].join("|"),
+    )
+    .join(";");
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < stable.length; i++) {
+    hash ^= stable.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193) >>> 0;
+  }
+  return `v1-${hash.toString(16).padStart(8, "0")}`;
+}
+
+/**
+ * Reproduce a routing decision from its trace alone. Throws when
+ * the trace was truncated, since a partial candidate set cannot
+ * honestly reproduce the original decision.
+ */
+export function replayRoutingTrace(trace: RoutingTrace): RoutingDecision {
+  if (trace.truncatedCandidates > 0) {
+    throw new Error(
+      "routing trace was truncated and cannot reproduce the decision",
+    );
+  }
+  return routeModel({
+    enabled: trace.enabled,
+    models: trace.candidates.map((candidate) => ({
+      id: candidate.id,
+      tier: candidate.tier as ModelTier | undefined,
+      origin: candidate.origin,
+      contextLength: candidate.contextLength,
+      capabilities: {
+        toolUse: candidate.toolUse,
+        imageInput: candidate.imageInput,
+      },
+      pricing: candidate.pricing,
+      healthy: candidate.healthy,
+    })),
+    explicitModelId: trace.overrides.explicitModelId,
+    pinnedModelId: trace.overrides.pinnedModelId,
+    defaultModelId: trace.overrides.defaultModelId,
+    requirements: trace.requirements,
+  });
+}
+
+/**
+ * Concise human explanation for the model or run surface: why the
+ * model was selected, or why each candidate was excluded. Bounded
+ * length, no dashboard, no prompt or credential content.
+ */
+export function explainRoutingDecision(decision: RoutingDecision): string {
+  const excluded = decision.trace.excluded;
+  const shown = excluded
+    .slice(0, 4)
+    .map((entry) => `${entry.id} (${entry.reasons.join(", ")})`)
+    .join("; ");
+  const more =
+    excluded.length > 4 ? `; and ${excluded.length - 4} more excluded` : "";
+  const excludedText = shown ? ` Excluded: ${shown}${more}.` : "";
+  let head: string;
+  if (decision.status === "selected" && decision.modelId) {
+    const verb =
+      decision.source === "automatic"
+        ? "selected"
+        : decision.source === "default"
+          ? "kept default"
+          : `kept ${decision.source}`;
+    const tier = decision.trace.chosenTier
+      ? `, tier ${decision.trace.chosenTier}`
+      : "";
+    const origin = decision.trace.chosenOrigin
+      ? `, origin ${decision.trace.chosenOrigin}`
+      : "";
+    const cost =
+      decision.estimatedCost !== undefined
+        ? `, estimated cost ${decision.estimatedCost.toFixed(4)}` +
+          (decision.trace.pricingSource
+            ? ` from ${decision.trace.pricingSource}`
+            : "")
+        : `, cost class ${decision.costClass}`;
+    head = `Model routing ${verb} ${decision.modelId}${tier}${origin}${cost}.`;
+  } else if (decision.status === "approval-required") {
+    head = `Model routing needs approval for ${decision.modelId ?? "the selected model"}: ${decision.reason}.`;
+  } else {
+    head = `Model routing found no eligible model: ${decision.reason}.`;
+  }
+  return (head + excludedText).slice(0, 600);
 }
 
 const tierRank: Record<ModelTier, number> = { fast: 0, balanced: 1, strong: 2 };
@@ -254,18 +425,75 @@ export function routeModel(input: RoutingInput): RoutingDecision {
   const r = input.requirements;
   const makeTrace = (
     excluded: ExcludedModel[],
+    chosen: RoutableModel | undefined,
+    approvalState: RoutingTrace["approvalState"],
+    final: RoutingTrace["final"],
+  ): RoutingTrace => {
+    const sorted = [...input.models].sort((a, b) => a.id.localeCompare(b.id));
+    return {
+      traceVersion: 1,
+      policyVersion: 1,
+      enabled: input.enabled,
+      modelSetVersion: modelSetVersion(input.models),
+      overrides: {
+        explicitModelId: boundedText(input.explicitModelId),
+        pinnedModelId: boundedText(input.pinnedModelId),
+        defaultModelId: boundedText(input.defaultModelId),
+      },
+      candidateIds: sorted
+        .slice(0, MAX_TRACE_CANDIDATES)
+        .map((m) => m.id.slice(0, MAX_TRACE_TEXT)),
+      candidates: sorted.slice(0, MAX_TRACE_CANDIDATES).map((m) => ({
+        id: m.id.slice(0, MAX_TRACE_TEXT),
+        tier: boundedText(m.tier),
+        origin: normalizedOrigin(m),
+        contextLength: m.contextLength,
+        toolUse: m.capabilities?.toolUse,
+        imageInput: m.capabilities?.imageInput,
+        healthy: m.healthy,
+        pricing: m.pricing
+          ? {
+              inputPerMillion: m.pricing.inputPerMillion,
+              outputPerMillion: m.pricing.outputPerMillion,
+              source: boundedText(m.pricing.source),
+              asOf: boundedText(m.pricing.asOf),
+            }
+          : undefined,
+        estimatedCost: estimatedCost(m, r),
+        costClass: costClass(m),
+      })),
+      truncatedCandidates: Math.max(0, sorted.length - MAX_TRACE_CANDIDATES),
+      requirements: {
+        ...r,
+        allowedOrigins: r.allowedOrigins?.slice(0, 8),
+      },
+      chosenTier: chosen ? normalizedTier(chosen) : undefined,
+      excluded: boundedExcluded(excluded),
+      chosenOrigin: chosen ? normalizedOrigin(chosen) : undefined,
+      pricingSource: boundedText(chosen?.pricing?.source),
+      pricingAsOf: boundedText(chosen?.pricing?.asOf),
+      approvalState,
+      final: {
+        ...final,
+        modelId: boundedText(final.modelId),
+        reason: final.reason.slice(0, MAX_TRACE_TEXT * 2),
+      },
+    };
+  };
+  const finish = (
+    decision: Omit<RoutingDecision, "trace">,
     chosen?: RoutableModel,
-    approvalState: RoutingDecision["trace"]["approvalState"] = "not-required",
-  ): RoutingDecision["trace"] => ({
-    candidateIds: input.models.map((m) => m.id).sort(),
-    requirements: r,
-    chosenTier: chosen ? normalizedTier(chosen) : undefined,
-    excluded,
-    chosenOrigin: chosen ? normalizedOrigin(chosen) : undefined,
-    pricingSource: chosen?.pricing?.source,
-    pricingAsOf: chosen?.pricing?.asOf,
-    approvalState,
-    policyVersion: 1,
+    approvalState: RoutingTrace["approvalState"] = "not-required",
+  ): RoutingDecision => ({
+    ...decision,
+    trace: makeTrace(decision.excluded, chosen, approvalState, {
+      status: decision.status,
+      source: decision.source,
+      modelId: decision.modelId,
+      reason: decision.reason,
+      costClass: decision.costClass,
+      estimatedCost: decision.estimatedCost,
+    }),
   });
   const byId = (id?: string) => input.models.find((m) => m.id === id);
   const approvalRequestFor = (
@@ -294,14 +522,13 @@ export function routeModel(input: RoutingInput): RoutingDecision {
       // Flag-off keeps legacy default behavior, documented below.
       if (!input.enabled) continue;
       const excluded = [{ id, reasons: ["configured model is unavailable"] }];
-      return {
+      return finish({
         status: "no-eligible-model",
         source,
         reason: `${source} model ${id} is unavailable. Choose another model; no substitute was selected.`,
         costClass: "unknown",
         excluded,
-        trace: makeTrace(excluded),
-      };
+      });
     }
     const reasons = exclusionReasons(model, r);
     // Explicit selection is precedence, not consent to cloud processing.
@@ -324,32 +551,33 @@ export function routeModel(input: RoutingInput): RoutingDecision {
         : needsApproval
           ? `${source} model ${model.id} (origin ${normalizedOrigin(model)}, cost class ${costClass(model)}) requires approval before use`
           : `${source} model selection takes precedence over automatic routing`;
-    return {
-      status: blocked
-        ? "no-eligible-model"
-        : needsApproval
-          ? "approval-required"
-          : "selected",
-      modelId: blocked ? undefined : model.id,
-      source,
-      reason,
-      costClass: costClass(model),
-      estimatedCost: estimatedCost(model, r),
-      approvalRequest:
-        needsApproval || denied ? approvalRequestFor(model, reason) : undefined,
-      excluded,
-      trace: makeTrace(
+    return finish(
+      {
+        status: blocked
+          ? "no-eligible-model"
+          : needsApproval
+            ? "approval-required"
+            : "selected",
+        modelId: blocked ? undefined : model.id,
+        source,
+        reason,
+        costClass: costClass(model),
+        estimatedCost: estimatedCost(model, r),
+        approvalRequest:
+          needsApproval || denied
+            ? approvalRequestFor(model, reason)
+            : undefined,
         excluded,
-        model,
-        needsApproval
-          ? "required"
-          : denied
-            ? "denied"
-            : paid && approval === "approved"
-              ? "approved"
-              : "not-required",
-      ),
-    };
+      },
+      model,
+      needsApproval
+        ? "required"
+        : denied
+          ? "denied"
+          : paid && approval === "approved"
+            ? "approved"
+            : "not-required",
+    );
   }
 
   if (!input.enabled) {
@@ -359,24 +587,25 @@ export function routeModel(input: RoutingInput): RoutingDecision {
     // only when routing is enabled.
     const model = byId(input.defaultModelId) ?? input.models[0];
     return model
-      ? {
-          status: "selected",
-          modelId: model.id,
-          source: "default",
-          reason: "model routing disabled, existing default behavior",
-          costClass: costClass(model),
-          estimatedCost: estimatedCost(model, r),
-          excluded: [],
-          trace: makeTrace([], model),
-        }
-      : {
+      ? finish(
+          {
+            status: "selected",
+            modelId: model.id,
+            source: "default",
+            reason: "model routing disabled, existing default behavior",
+            costClass: costClass(model),
+            estimatedCost: estimatedCost(model, r),
+            excluded: [],
+          },
+          model,
+        )
+      : finish({
           status: "no-eligible-model",
           source: "none",
           reason: "no models configured",
           costClass: "unknown",
           excluded: [],
-          trace: makeTrace([]),
-        };
+        });
   }
 
   const excluded: ExcludedModel[] = [];
@@ -391,14 +620,13 @@ export function routeModel(input: RoutingInput): RoutingDecision {
   });
   excluded.sort((a, b) => a.id.localeCompare(b.id));
   if (!eligible.length) {
-    return {
+    return finish({
       status: "no-eligible-model",
       source: "none",
       reason: `no eligible model: ${excluded.map((e) => `${e.id} (${e.reasons.join(", ")})`).join("; ") || "no models configured"}`,
       costClass: "unknown",
       excluded,
-      trace: makeTrace(excluded),
-    };
+    });
   }
   const preferredTier = preferredTierForRequirements(r);
   const preferred = tierRank[preferredTier];
@@ -423,25 +651,26 @@ export function routeModel(input: RoutingInput): RoutingDecision {
   const reason = needsApproval
     ? `model ${chosen.id} (origin ${normalizedOrigin(chosen)}, cost class ${costClass(chosen)}) selected by tier and capability routing, approval required before use`
     : `selected ${chosen.id} by capability filter, tier fit, origin, cost, deterministic tie-break`;
-  return {
-    status: needsApproval ? "approval-required" : "selected",
-    modelId: chosen.id,
-    source: "automatic",
-    reason,
-    costClass: costClass(chosen),
-    estimatedCost: estimatedCost(chosen, r),
-    approvalRequest: needsApproval
-      ? approvalRequestFor(chosen, reason)
-      : undefined,
-    excluded,
-    trace: makeTrace(
+  return finish(
+    {
+      status: needsApproval ? "approval-required" : "selected",
+      modelId: chosen.id,
+      source: "automatic",
+      reason,
+      costClass: costClass(chosen),
+      estimatedCost: estimatedCost(chosen, r),
+      approvalRequest: needsApproval
+        ? approvalRequestFor(chosen, reason)
+        : undefined,
       excluded,
-      chosen,
-      needsApproval
-        ? "required"
+    },
+    chosen,
+    needsApproval
+      ? "required"
+      : approval === "denied"
+        ? "denied"
         : needsCloudApproval(chosen) && approval === "approved"
           ? "approved"
           : "not-required",
-    ),
-  };
+  );
 }

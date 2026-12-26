@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
+  explainRoutingDecision,
+  MAX_TRACE_CANDIDATES,
   preferredTierForRequirements,
+  replayRoutingTrace,
   routeModel,
   RoutableModel,
 } from "../llm/modelRouter";
@@ -378,5 +381,127 @@ describe("routeModel", () => {
       requirements: req,
     });
     expect(two).toEqual(one);
+  });
+});
+
+describe("routing trace and explanation (issue #14)", () => {
+  it("trace records model set version, overrides, candidates, cost and final", () => {
+    const d = routeModel({
+      enabled: true,
+      models: [cloud, local],
+      pinnedModelId: "local-fast",
+      defaultModelId: "cloud-strong",
+      requirements: req,
+    });
+    expect(d.trace.traceVersion).toBe(1);
+    expect(d.trace.policyVersion).toBe(1);
+    expect(d.trace.modelSetVersion).toMatch(/^v1-[0-9a-f]{8}$/);
+    expect(d.trace.overrides).toEqual({
+      pinnedModelId: "local-fast",
+      defaultModelId: "cloud-strong",
+    });
+    expect(d.trace.candidateIds).toEqual(["cloud-strong", "local-fast"]);
+    expect(d.trace.candidates[0]).toMatchObject({
+      id: "cloud-strong",
+      tier: "strong",
+      origin: "cloud",
+      toolUse: true,
+      imageInput: true,
+      costClass: "paid-cloud",
+      pricing: { source: "provider" },
+    });
+    expect(d.trace.candidates[0].estimatedCost).toBeCloseTo(0.027);
+    expect(d.trace.final).toMatchObject({
+      status: "selected",
+      source: "pinned",
+      modelId: "local-fast",
+      costClass: "free-local",
+    });
+    expect(d.trace.requirements).toEqual(req);
+    expect(d.trace.truncatedCandidates).toBe(0);
+  });
+
+  it("model set version changes when capability metadata changes", () => {
+    const a = routeModel({ enabled: true, models: [local], requirements: req });
+    const b = routeModel({
+      enabled: true,
+      models: [{ ...local, contextLength: 65536 }],
+      requirements: req,
+    });
+    expect(b.trace.modelSetVersion).not.toBe(a.trace.modelSetVersion);
+  });
+
+  it("trace reproduces the decision without credentials", () => {
+    const withSecret = {
+      ...cloud,
+      apiKey: "secret-value",
+      apiBase: "https://api.example.com",
+    } as RoutableModel;
+    const d = routeModel({
+      enabled: true,
+      models: [local, withSecret],
+      requirements: { ...req, preferredTier: "strong", cloudApproved: true },
+    });
+    const serialized = JSON.stringify(d.trace);
+    expect(serialized).not.toContain("secret-value");
+    expect(serialized).not.toContain("api.example.com");
+    const replayed = replayRoutingTrace(d.trace);
+    expect(replayed.status).toBe(d.status);
+    expect(replayed.modelId).toBe(d.modelId);
+    expect(replayed.source).toBe(d.source);
+    expect(replayed.excluded).toEqual(d.excluded);
+    expect(replayed.trace.modelSetVersion).toBe(d.trace.modelSetVersion);
+  });
+
+  it("explanation names selected model and exclusion reasons", () => {
+    const textOnly: RoutableModel = {
+      id: "text-only",
+      origin: "local",
+      contextLength: 32768,
+      capabilities: { toolUse: false },
+    };
+    const d = routeModel({
+      enabled: true,
+      models: [textOnly, local],
+      requirements: req,
+    });
+    const explanation = explainRoutingDecision(d);
+    expect(explanation).toContain("selected local-fast");
+    expect(explanation).toContain("text-only");
+    expect(explanation).toContain("tool-use capability missing or unknown");
+    expect(explanation.length).toBeLessThanOrEqual(600);
+    const none = routeModel({
+      enabled: true,
+      models: [textOnly],
+      requirements: req,
+    });
+    expect(explainRoutingDecision(none)).toContain("no eligible model");
+    expect(explainRoutingDecision(none)).toContain("text-only");
+  });
+
+  it("trace is bounded for large model sets and replay refuses truncation", () => {
+    const many: RoutableModel[] = Array.from(
+      { length: MAX_TRACE_CANDIDATES + 5 },
+      (_, i) => ({ ...local, id: `model-${String(i).padStart(2, "0")}` }),
+    );
+    const d = routeModel({ enabled: true, models: many, requirements: req });
+    expect(d.trace.candidates).toHaveLength(MAX_TRACE_CANDIDATES);
+    expect(d.trace.truncatedCandidates).toBe(5);
+    expect(() => replayRoutingTrace(d.trace)).toThrow(/truncated/);
+  });
+
+  it("denied cloud approval is recorded in the trace", () => {
+    const d = routeModel({
+      enabled: true,
+      models: [local, cloud],
+      requirements: {
+        ...req,
+        preferredTier: "strong",
+        cloudApproval: "denied",
+      },
+    });
+    expect(d.modelId).toBe("local-fast");
+    expect(d.trace.approvalState).toBe("denied");
+    expect(d.trace.excluded[0].reasons).toContain("cloud approval denied");
   });
 });

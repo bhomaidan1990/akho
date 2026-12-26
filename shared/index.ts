@@ -1803,6 +1803,14 @@ export interface ExperimentalConfig {
   enableSkillCatalog?: boolean;
   /** Capability-based model routing for chat selection (issue #12), off by default. Off preserves existing selection exactly. */
   enableModelRouting?: boolean;
+  /**
+   * Routing decision trace and explanation (issue #14), independent
+   * of enableModelRouting. Undefined or true emits the bounded trace
+   * and explanation while routing is on. False suppresses trace and
+   * explanation without changing routed selection. No effect while
+   * routing is off.
+   */
+  enableModelRoutingTrace?: boolean;
   /** Deterministic routing policy and budget, used only when routing is enabled. */
   modelRouting?: {
     preferredTier?: "fast" | "balanced" | "strong";

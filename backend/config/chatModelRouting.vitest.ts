@@ -1,10 +1,11 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { LLMConfigurationStatuses } from "@continuedev/shared/llm/constants";
 import { RoutingRequirements } from "@continuedev/shared/llm/modelRouter";
 
 import { ContinueConfig, ILLM } from "..";
 import {
   cloudApprovalPrompt,
+  reportRoutingSelection,
   routingRequirementsForChat,
   selectRoutedChatConfig,
   selectRoutedChatConfigWithApproval,
@@ -27,6 +28,7 @@ function fakeConfig(
   models: ILLM[],
   options: {
     routing?: boolean;
+    trace?: boolean;
     selected?: ILLM | null;
     policy?: Record<string, unknown>;
   } = {},
@@ -37,7 +39,11 @@ function fakeConfig(
       chat: options.selected === undefined ? models[0] : options.selected,
     },
     experimental: options.routing
-      ? { enableModelRouting: true, modelRouting: options.policy }
+      ? {
+          enableModelRouting: true,
+          enableModelRoutingTrace: options.trace,
+          modelRouting: options.policy,
+        }
       : {},
   } as unknown as ContinueConfig;
 }
@@ -337,5 +343,143 @@ describe("routing policy, budgets and cloud approval", () => {
     expect(() =>
       selectRoutedChatConfig(config, undefined, requirements),
     ).toThrow(/token estimate invalid/);
+  });
+});
+
+describe("routing trace and explanation (issue #14)", () => {
+  it("flag off: no trace, no explanation, selection unchanged", () => {
+    const a = fakeModel();
+    const result = selectRoutedChatConfig(
+      fakeConfig([a]),
+      undefined,
+      plainRequirements,
+    );
+    expect(result.trace).toBeUndefined();
+    expect(result.explanation).toBeUndefined();
+    expect(result.showExplanation).toBeUndefined();
+  });
+
+  it("routing on: trace and explanation present, shown when model changes", () => {
+    const textOnly = fakeModel({
+      title: "Text Only",
+      model: "text-only",
+      capabilities: { tools: false },
+    });
+    const toolModel = fakeModel({ title: "Tool Model", model: "tool" });
+    const result = selectRoutedChatConfig(
+      fakeConfig([textOnly, toolModel], { routing: true }),
+      undefined,
+      toolRequirements,
+    );
+    expect(result.config.selectedModelByRole.chat).toBe(toolModel);
+    expect(result.trace?.final).toMatchObject({
+      status: "selected",
+      source: "automatic",
+      modelId: "Tool Model",
+    });
+    expect(result.trace?.modelSetVersion).toMatch(/^v1-/);
+    expect(result.explanation).toContain("selected Tool Model");
+    expect(result.explanation).toContain("Text Only");
+    expect(result.showExplanation).toBe(true);
+  });
+
+  it("pinned selection keeps explanation quiet", () => {
+    const a = fakeModel();
+    const b = fakeModel({ title: "Local B", model: "model-b" });
+    const result = selectRoutedChatConfig(
+      fakeConfig([a, b], { routing: true }),
+      "Local B",
+      plainRequirements,
+    );
+    expect(result.explanation).toContain("kept pinned Local B");
+    expect(result.showExplanation).toBe(false);
+  });
+
+  it("trace flag off suppresses trace and explanation, selection same", () => {
+    const textOnly = fakeModel({
+      title: "Text Only",
+      model: "text-only",
+      capabilities: { tools: false },
+    });
+    const toolModel = fakeModel({ title: "Tool Model", model: "tool" });
+    const withTrace = selectRoutedChatConfig(
+      fakeConfig([textOnly, toolModel], { routing: true }),
+      undefined,
+      toolRequirements,
+    );
+    const withoutTrace = selectRoutedChatConfig(
+      fakeConfig([textOnly, toolModel], { routing: true, trace: false }),
+      undefined,
+      toolRequirements,
+    );
+    expect(withoutTrace.config.selectedModelByRole.chat).toBe(
+      withTrace.config.selectedModelByRole.chat,
+    );
+    expect(withoutTrace.trace).toBeUndefined();
+    expect(withoutTrace.explanation).toBeUndefined();
+    expect(withoutTrace.showExplanation).toBe(false);
+  });
+
+  it("no eligible model error explains exclusions", () => {
+    const textOnly = fakeModel({
+      title: "Text Only",
+      capabilities: { tools: false },
+    });
+    expect(() =>
+      selectRoutedChatConfig(
+        fakeConfig([textOnly], { routing: true }),
+        undefined,
+        toolRequirements,
+      ),
+    ).toThrow(/Text Only.*tool-use capability/);
+  });
+
+  it("report logs bounded trace and toasts only when explanation shown", () => {
+    const textOnly = fakeModel({
+      title: "Text Only",
+      model: "text-only",
+      capabilities: { tools: false },
+    });
+    const toolModel = fakeModel({ title: "Tool Model", model: "tool" });
+    const selection = selectRoutedChatConfig(
+      fakeConfig([textOnly, toolModel], { routing: true }),
+      undefined,
+      toolRequirements,
+    );
+    const showToast = vi.fn(async () => undefined);
+    const info = vi.spyOn(console, "info").mockImplementation(() => {});
+    try {
+      reportRoutingSelection(selection, { showToast } as never);
+      expect(info).toHaveBeenCalledOnce();
+      expect(String(info.mock.calls[0][0])).toContain("[model-routing]");
+      expect(String(info.mock.calls[0][0])).not.toContain("apiKey");
+      expect(showToast).toHaveBeenCalledWith(
+        "info",
+        expect.stringContaining("selected Tool Model"),
+      );
+      showToast.mockClear();
+      info.mockClear();
+      const quiet = selectRoutedChatConfig(
+        fakeConfig([toolModel], { routing: true }),
+        "Tool Model",
+        plainRequirements,
+      );
+      reportRoutingSelection(quiet, { showToast } as never);
+      expect(info).toHaveBeenCalledOnce();
+      expect(showToast).not.toHaveBeenCalled();
+      info.mockClear();
+      reportRoutingSelection(
+        selectRoutedChatConfig(
+          fakeConfig([toolModel]),
+          undefined,
+          plainRequirements,
+        ),
+        { showToast } as never,
+      );
+      expect(info).not.toHaveBeenCalled();
+      expect(showToast).not.toHaveBeenCalled();
+    } finally {
+      info.mockRestore();
+    }
   });
 });

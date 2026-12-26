@@ -160,6 +160,7 @@ import { LLMLogger } from "./llm/logger";
 import { withChatModel } from "./config/selectedModels";
 import {
   cloudApprovalPrompt,
+  reportRoutingSelection,
   routingRequirementsForChat,
   selectRoutedChatConfigWithApproval,
 } from "./config/chatModelRouting";
@@ -1101,26 +1102,28 @@ export class Core {
     on("llm/compileChat", async (msg) => {
       const { messages, options, modelKey } = msg.data;
       const { config } = await this.configHandler.loadConfig();
-      const routedConfig =
+      const routedSelection =
         config &&
-        (
-          await selectRoutedChatConfigWithApproval(
-            config,
-            modelKey,
-            routingRequirementsForChat({
-              messages,
-              tools: options.tools,
-              maxTokens: options.maxTokens,
-            }),
-            async (request) =>
-              (await this.ide.showToast(
-                "warning",
-                cloudApprovalPrompt(request),
-                "Allow",
-                "Deny",
-              )) === "Allow",
-          )
-        ).config;
+        (await selectRoutedChatConfigWithApproval(
+          config,
+          modelKey,
+          routingRequirementsForChat({
+            messages,
+            tools: options.tools,
+            maxTokens: options.maxTokens,
+          }),
+          async (request) =>
+            (await this.ide.showToast(
+              "warning",
+              cloudApprovalPrompt(request),
+              "Allow",
+              "Deny",
+            )) === "Allow",
+        ));
+      if (routedSelection) {
+        reportRoutingSelection(routedSelection, this.ide);
+      }
+      const routedConfig = routedSelection && routedSelection.config;
       const model = routedConfig?.selectedModelByRole.chat;
 
       if (!model) {

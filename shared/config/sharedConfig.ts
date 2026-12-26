@@ -23,6 +23,7 @@ export const sharedConfigSchema = z
     enableToolOutputCompression: z.boolean(),
     enableSkillCatalog: z.boolean(),
     enableModelRouting: z.boolean(),
+    enableModelRoutingTrace: z.boolean(),
     enableSubagentsPhaseA: z.boolean(),
     enableSubagentsPhaseB: z.boolean(),
     enableSubagentsPhaseBTestExecution: z.boolean(),
@@ -223,6 +224,11 @@ export function modifyAnyConfigWithSharedConfig<
   if (sharedConfig.enableModelRouting !== undefined) {
     configCopy.experimental.enableModelRouting =
       sharedConfig.enableModelRouting;
+  }
+
+  if (sharedConfig.enableModelRoutingTrace !== undefined) {
+    configCopy.experimental.enableModelRoutingTrace =
+      sharedConfig.enableModelRoutingTrace;
   }
 
   if (sharedConfig.enableSubagentsPhaseA !== undefined) {
