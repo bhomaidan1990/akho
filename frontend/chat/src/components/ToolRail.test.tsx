@@ -270,9 +270,7 @@ describe("ToolRail", () => {
     );
     // Narrow width: credit hides first, engine name truncates.
     expect(button("tool-rail-web-credit").className).toContain("hidden");
-    expect(button("tool-rail-web-credit").className).toContain(
-      "md:inline",
-    );
+    expect(button("tool-rail-web-credit").className).toContain("md:inline");
     expect(button("tool-rail-web-engine-name").className).toContain("truncate");
   });
 

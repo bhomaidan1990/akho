@@ -456,12 +456,12 @@ function prepareChatRequest({
     counts,
     safetyTokens,
     demand: {
-        demandTokens,
-        requiredTokens,
-        outputReserve: maxTokens,
-        systemTokens: original.categories.system,
-        toolTokens: original.categories.toolDefinitions,
-      },
+      demandTokens,
+      requiredTokens,
+      outputReserve: maxTokens,
+      systemTokens: original.categories.system,
+      toolTokens: original.categories.toolDefinitions,
+    },
   };
 }
 
@@ -577,7 +577,8 @@ function compileChatMessages(request: ChatRequest): CompiledMessagesResult {
       const limit = Math.floor(keepTokens / multiplier);
       const trimmed = {
         ...message,
-        content: pruneStringFromBottom(modelName, limit, message.content) + note,
+        content:
+          pruneStringFromBottom(modelName, limit, message.content) + note,
       };
       const saved =
         currentTokens - accounting.counters.countMessageTokens(trimmed);

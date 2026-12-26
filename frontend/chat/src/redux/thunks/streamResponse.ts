@@ -114,7 +114,9 @@ export const streamResponseThunk = pinnedThunk(
                   id: uuidv4(),
                 },
                 contextItems: selectedContextItems,
-                hiddenFromDisplay,
+                ...(hiddenFromDisplay !== undefined
+                  ? { hiddenFromDisplay }
+                  : {}),
               },
             }),
           );

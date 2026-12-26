@@ -14,7 +14,7 @@ export const fetchUrlContentImpl: ToolImpl = async (args, extras) => {
     url,
     extras.fetch,
     false,
-    extras.config.experimental?.webReaderMode,
+    extras.config?.experimental?.webReaderMode,
   );
 
   // Track truncated content

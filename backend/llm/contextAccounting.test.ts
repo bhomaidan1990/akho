@@ -356,7 +356,10 @@ describe("adaptive system trim and small loaded window", () => {
       tools: [],
       msgs: [
         { role: "system", content: system },
-        { role: "user", content: "who won basketball matches in Germany last week" },
+        {
+          role: "user",
+          content: "who won basketball matches in Germany last week",
+        },
       ],
     });
     const compiledSystem = String(result.compiledChatMessages[0].content);
@@ -377,9 +380,14 @@ describe("adaptive system trim and small loaded window", () => {
         tools: Array.from({ length: 60 }, () => lsTool),
         msgs: [
           { role: "system", content: system },
-          { role: "user", content: "who won basketball matches in Germany last week" },
+          {
+            role: "user",
+            content: "who won basketball matches in Germany last week",
+          },
         ],
       }),
-    ).toThrow(/Model: fixture:latest[\s\S]*contextLength: 4096[\s\S]*required input: ~\d+\n/);
+    ).toThrow(
+      /Model: fixture:latest[\s\S]*contextLength: 4096[\s\S]*required input: ~\d+\n/,
+    );
   });
 });
