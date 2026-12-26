@@ -66,6 +66,7 @@ export const delegateResearchImpl: ToolImpl = async (args, extras) => {
       workerIds: attemptTasks.map((task) => task.workerId),
       attempt,
       parentRunRef,
+      parentSessionId: extras.sessionId,
       start: (reservedRef) => {
         launchedRef = reservedRef;
         const journal = phaseC ? new WorkerJournal() : undefined;

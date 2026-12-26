@@ -31,7 +31,11 @@ import { SchedulerStore } from "./scheduler/store";
 import { callTool } from "./tools/callTool";
 import { toolAbortRegistry } from "./tools/toolAbortRegistry";
 import { reconcileJournal, WorkerJournal } from "./subagents/journal";
-import { cancelWorkerById } from "./subagents/orchestrator";
+import {
+  cancelAllSubagents,
+  cancelSubagentsForSession,
+  cancelWorkerById,
+} from "./subagents/orchestrator";
 import { asyncRunRegistry } from "./subagents/registry";
 import {
   abandonPendingDiff,
@@ -432,6 +436,10 @@ export class Core {
     });
 
     on("history/delete", (msg) => {
+      // Session disposal: async workers of a deleted session are
+      // cancelled and release resources; siblings in other
+      // sessions are untouched.
+      cancelSubagentsForSession(msg.data.id);
       historyManager.delete(msg.data.id);
       mcpDuplicateGuard.clearSession(msg.data.id);
       deleteToolJournal(msg.data.id);
@@ -453,6 +461,7 @@ export class Core {
     });
 
     on("history/clear", (msg) => {
+      cancelAllSubagents();
       historyManager.clearAll();
       mcpDuplicateGuard.clearAll();
       deleteToolJournal();

@@ -431,3 +431,106 @@ describe("AsyncRunRegistry review round 2", () => {
     expect(relaunches).toBe(1);
   });
 });
+
+describe("AsyncRunRegistry issue 15 lifecycle gaps", () => {
+  test("parent session identity is on the stable ref before completion", async () => {
+    const registry = new AsyncRunRegistry();
+    let resolveRun: (s: WorkerRunSnapshot) => void = () => undefined;
+    const ref = registry.launch({
+      workerIds: ["w1"],
+      parentSessionId: "session-1",
+      start: () =>
+        new Promise<WorkerRunSnapshot>((resolve) => {
+          resolveRun = resolve;
+        }),
+      cancelWorker: () => true,
+    });
+    expect(ref.parentSessionId).toBe("session-1");
+    expect(registry.inspect(ref.runRef)?.settled).toBe(false);
+    expect(registry.inspect(ref.runRef)?.ref.parentSessionId).toBe("session-1");
+    resolveRun({ ...snapshot("completed"), sessionId: "session-1" });
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(registry.inspect(ref.runRef)?.snapshot?.sessionId).toBe("session-1");
+  });
+
+  test("settled run snapshot is immutable against late updates", async () => {
+    const registry = new AsyncRunRegistry();
+    const ref = registry.launch({
+      workerIds: ["w1"],
+      start: () => Promise.resolve(snapshot("cancelled")),
+      cancelWorker: () => false,
+    });
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(registry.inspect(ref.runRef)?.settled).toBe(true);
+    registry.update(ref.runRef, snapshot("completed"));
+    expect(registry.inspect(ref.runRef)?.snapshot?.workers[0].status).toBe(
+      "cancelled",
+    );
+  });
+
+  test("late update after rejection cannot invent a snapshot", async () => {
+    const registry = new AsyncRunRegistry();
+    const ref = registry.launch({
+      workerIds: ["w1"],
+      start: () => Promise.reject(new Error("boom")),
+      cancelWorker: () => false,
+    });
+    await Promise.resolve();
+    await Promise.resolve();
+    registry.update(ref.runRef, snapshot("completed"));
+    expect(registry.inspect(ref.runRef)?.snapshot).toBeUndefined();
+    expect(registry.inspect(ref.runRef)?.error).toBe("boom");
+  });
+
+  test("update with a different run identity is ignored", () => {
+    const registry = new AsyncRunRegistry();
+    const ref = registry.launch({
+      workerIds: ["w1"],
+      start: () => new Promise<WorkerRunSnapshot>(() => undefined),
+      cancelWorker: () => true,
+    });
+    registry.update(ref.runRef, snapshot("running"));
+    registry.update(ref.runRef, {
+      ...snapshot("completed"),
+      runId: "run-2",
+    });
+    const found = registry.inspect(ref.runRef);
+    expect(found?.ref.runId).toBe("run-1");
+    expect(found?.snapshot?.workers[0].status).toBe("running");
+    expect(registry.inspect("run-2")).toBeUndefined();
+  });
+
+  test("update cannot add unknown workers or drop known ones", () => {
+    const registry = new AsyncRunRegistry();
+    const ref = registry.launch({
+      workerIds: ["w1", "w2"],
+      start: () => new Promise<WorkerRunSnapshot>(() => undefined),
+      cancelWorker: () => true,
+    });
+    const first = snapshot("running");
+    first.workers.push({ ...first.workers[0], workerId: "w2" });
+    registry.update(ref.runRef, first);
+    const second = snapshot("completed");
+    second.workers.push({ ...second.workers[0], workerId: "w9" });
+    registry.update(ref.runRef, second);
+    const workers = registry.inspect(ref.runRef)?.snapshot?.workers ?? [];
+    expect(workers.map((w) => w.workerId)).toEqual(["w1", "w2"]);
+    expect(workers[0].status).toBe("completed");
+    expect(workers[1].status).toBe("running");
+  });
+
+  test("returned refs are copies, caller mutation cannot corrupt identity", () => {
+    const registry = new AsyncRunRegistry();
+    const ref = registry.launch({
+      workerIds: ["w1"],
+      start: () => new Promise<WorkerRunSnapshot>(() => undefined),
+      cancelWorker: () => true,
+    });
+    ref.workerIds.push("evil");
+    const listed = registry.list();
+    listed[0].workerIds.push("evil2");
+    expect(registry.inspect(ref.runRef)?.ref.workerIds).toEqual(["w1"]);
+  });
+});

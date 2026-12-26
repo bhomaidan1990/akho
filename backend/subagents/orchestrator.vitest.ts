@@ -6,7 +6,10 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import { WorkerJournal } from "./journal";
 import {
+  cancelAllSubagents,
+  cancelSubagentsForSession,
   providerConcurrency,
+  registerOrchestrator,
   SubagentOrchestrator,
   WorkerToolExecutor,
 } from "./orchestrator";
@@ -1010,5 +1013,42 @@ describe("journal write-ahead (review round 2)", () => {
     expect(executions).toBe(1);
     expect(snapshot.workers[0].status).toBe("completed");
     expect(journal.unresolvedOperations()).toEqual([]);
+  });
+});
+
+describe("shared orchestrator registry issue 15", () => {
+  it("session disposal cancels only that session, cancel-all releases the rest", async () => {
+    const hanging = () =>
+      llmWith(async function* (_call, signal) {
+        await new Promise<void>((resolve) =>
+          signal.addEventListener("abort", () => resolve(), { once: true }),
+        );
+        yield { role: "assistant", content: "" };
+      });
+    const a = orch(hanging());
+    const b = orch(hanging());
+    const unregisterA = registerOrchestrator(a);
+    const unregisterB = registerOrchestrator(b);
+    try {
+      const runA = a.startRun([{ title: "A", prompt: "a" }], {
+        sessionId: "session-a",
+      });
+      const runB = b.startRun([{ title: "B", prompt: "b" }], {
+        sessionId: "session-b",
+      });
+      await sleep(20);
+      expect(cancelSubagentsForSession("session-a")).toBe(1);
+      const snapshotA = await runA;
+      expect(snapshotA.workers[0].status).toBe("cancelled");
+      expect(b.activeWorkerCount).toBe(1);
+      expect(cancelAllSubagents()).toBe(1);
+      const snapshotB = await runB;
+      expect(snapshotB.workers[0].status).toBe("cancelled");
+      expect(a.activeWorkerCount).toBe(0);
+      expect(b.activeWorkerCount).toBe(0);
+    } finally {
+      unregisterA();
+      unregisterB();
+    }
   });
 });

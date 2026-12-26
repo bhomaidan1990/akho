@@ -32,6 +32,8 @@ export interface AsyncRunRef {
   runId?: string;
   attempt: number;
   parentRunRef?: string;
+  /** Parent chat session that launched the run, when known. */
+  parentSessionId?: string;
   workerIds: string[];
   duplicate: boolean;
   /** True when this entry was restored from the journal, not launched here. */
@@ -53,6 +55,10 @@ interface RegistryEntry {
   idempotencyKey?: string;
   /** Reserved synchronously by the first retry; concurrent retries reuse it. */
   retryRef?: AsyncRunRef;
+}
+
+function cloneRef(ref: AsyncRunRef): AsyncRunRef {
+  return { ...ref, workerIds: [...ref.workerIds] };
 }
 
 const RETRYABLE_STATUSES = new Set([
@@ -82,7 +88,10 @@ export class AsyncRunRegistry {
   ): { ref: AsyncRunRef; promise: Promise<WorkerRunSnapshot> } | undefined {
     const entry = this.byKey.get(idempotencyKey);
     return entry
-      ? { ref: { ...entry.ref, duplicate: true }, promise: entry.promise }
+      ? {
+          ref: { ...cloneRef(entry.ref), duplicate: true },
+          promise: entry.promise,
+        }
       : undefined;
   }
 
@@ -91,6 +100,7 @@ export class AsyncRunRegistry {
     workerIds: string[];
     attempt?: number;
     parentRunRef?: string;
+    parentSessionId?: string;
     start: (ref: AsyncRunRef) => Promise<WorkerRunSnapshot>;
     cancelWorker: (workerId: string) => boolean;
     relaunch?: (retryWorkerIds: string[]) => AsyncRunRef;
@@ -98,13 +108,14 @@ export class AsyncRunRegistry {
     if (input.idempotencyKey) {
       const existing = this.byKey.get(input.idempotencyKey);
       if (existing) {
-        return { ...existing.ref, duplicate: true };
+        return { ...cloneRef(existing.ref), duplicate: true };
       }
     }
     const ref: AsyncRunRef = {
       runRef: randomUUID(),
       attempt: input.attempt ?? 1,
       parentRunRef: input.parentRunRef,
+      parentSessionId: input.parentSessionId,
       workerIds: [...input.workerIds],
       duplicate: false,
     };
@@ -134,7 +145,7 @@ export class AsyncRunRegistry {
     }
     let started: Promise<WorkerRunSnapshot>;
     try {
-      started = input.start({ ...ref });
+      started = input.start(cloneRef(ref));
     } catch (error) {
       // Startup failed before execution began: remove the
       // reservation so no stale or invalid entry remains, and a
@@ -144,9 +155,9 @@ export class AsyncRunRegistry {
     }
     started.then(
       (snapshot) => {
+        this.update(ref.runRef, snapshot);
         entry.settled = true;
         entry.settledAt = Date.now();
-        this.update(ref.runRef, snapshot);
         resolvePromise(snapshot);
         this.pruneTerminal();
       },
@@ -158,7 +169,7 @@ export class AsyncRunRegistry {
         this.pruneTerminal();
       },
     );
-    return { ...ref };
+    return cloneRef(ref);
   }
 
   private removeEntry(entry: RegistryEntry): void {
@@ -219,35 +230,54 @@ export class AsyncRunRegistry {
     }
   }
 
-  /** Record a live snapshot. Terminal workers never change again. */
+  /**
+   * Record a live snapshot. Terminal workers never change again,
+   * a settled run is immutable as a whole, and a snapshot whose
+   * run or session identity does not match the reserved ref is
+   * ignored: late model or tool results can never overwrite a
+   * terminal result or rebind the run identity. Unknown workers
+   * are dropped and known workers missing from an update keep
+   * their previous state.
+   */
   update(runRef: string, snapshot: WorkerRunSnapshot): void {
     const entry = this.byRef.get(runRef);
-    if (!entry) {
+    if (!entry || entry.settled) {
       return;
     }
-    if (entry.snapshot) {
-      const previous = new Map(
-        entry.snapshot.workers.map((w) => [w.workerId, w]),
-      );
-      snapshot = {
-        ...snapshot,
-        workers: snapshot.workers.map((worker) => {
-          const before = previous.get(worker.workerId);
-          return before && TERMINAL_WORKER_STATUSES.has(before.status)
-            ? before
-            : { ...worker, attempt: entry.ref.attempt };
-        }),
-      };
-    } else {
-      snapshot = {
-        ...snapshot,
-        workers: snapshot.workers.map((worker) => ({
-          ...worker,
-          attempt: entry.ref.attempt,
-        })),
-      };
+    if (entry.ref.runId && snapshot.runId !== entry.ref.runId) {
+      return;
     }
-    entry.snapshot = structuredClone(snapshot);
+    if (
+      entry.ref.parentSessionId &&
+      snapshot.sessionId &&
+      snapshot.sessionId !== entry.ref.parentSessionId
+    ) {
+      return;
+    }
+    const known = new Set(entry.ref.workerIds);
+    const previous = new Map(
+      (entry.snapshot?.workers ?? []).map((w) => [w.workerId, w]),
+    );
+    const workers = snapshot.workers
+      .filter((worker) => known.size === 0 || known.has(worker.workerId))
+      .map((worker) => {
+        const before = previous.get(worker.workerId);
+        return before && TERMINAL_WORKER_STATUSES.has(before.status)
+          ? before
+          : { ...worker, attempt: entry.ref.attempt };
+      });
+    for (const workerId of entry.ref.workerIds) {
+      const before = previous.get(workerId);
+      if (before && !workers.some((w) => w.workerId === workerId)) {
+        workers.push(before);
+      }
+    }
+    workers.sort(
+      (a, b) =>
+        entry.ref.workerIds.indexOf(a.workerId) -
+        entry.ref.workerIds.indexOf(b.workerId),
+    );
+    entry.snapshot = structuredClone({ ...snapshot, workers });
     entry.ref.runId = snapshot.runId;
     this.byRunId.set(snapshot.runId, entry);
   }
@@ -269,7 +299,7 @@ export class AsyncRunRegistry {
       return undefined;
     }
     return {
-      ref: { ...entry.ref },
+      ref: cloneRef(entry.ref),
       settled: entry.settled,
       snapshot: entry.snapshot ? structuredClone(entry.snapshot) : undefined,
       error: entry.error,
@@ -282,7 +312,7 @@ export class AsyncRunRegistry {
   }
 
   list(): AsyncRunRef[] {
-    return [...this.byRef.values()].map((entry) => ({ ...entry.ref }));
+    return [...this.byRef.values()].map((entry) => cloneRef(entry.ref));
   }
 
   /** Cancel one worker; siblings are untouched by construction. */
@@ -379,7 +409,7 @@ export class AsyncRunRegistry {
       return undefined;
     }
     if (entry.retryRef) {
-      return { ...entry.retryRef, duplicate: true };
+      return { ...cloneRef(entry.retryRef), duplicate: true };
     }
     if (entry.retryReserved) {
       // A retry launch is already in flight (reentrant call from
@@ -394,8 +424,8 @@ export class AsyncRunRegistry {
     const refsBefore = new Set(this.byRef.keys());
     try {
       const ref = entry.relaunch([...eligibility.retryWorkerIds]);
-      entry.retryRef = ref;
-      return { ...ref };
+      entry.retryRef = cloneRef(ref);
+      return cloneRef(ref);
     } catch (error) {
       // Roll back: drop any entry the failed launch registered
       // and clear the reservation. The previous attempt and its
@@ -428,7 +458,7 @@ export class AsyncRunRegistry {
       (input.runRef ? this.byRef.get(input.runRef) : undefined) ??
       this.byRunId.get(input.runId);
     if (existing) {
-      return { ...existing.ref, duplicate: true };
+      return { ...cloneRef(existing.ref), duplicate: true };
     }
     const ref: AsyncRunRef = {
       runRef: input.runRef ?? randomUUID(),
@@ -449,7 +479,7 @@ export class AsyncRunRegistry {
     this.byRef.set(ref.runRef, entry);
     this.byRunId.set(input.runId, entry);
     this.pruneTerminal();
-    return { ...ref };
+    return cloneRef(ref);
   }
 
   /**
