@@ -7,12 +7,7 @@
  */
 import { createHash } from "crypto";
 
-import type {
-  ManagedMcpServer,
-  RuleWithSource,
-  Skill,
-  Tool,
-} from "..";
+import type { ManagedMcpServer, RuleWithSource, Skill, Tool } from "..";
 import { BUILT_IN_GROUP_NAME } from "@continuedev/shared/tools/builtIn";
 import {
   CapabilityDescriptor,
@@ -253,4 +248,3 @@ export function toolCapability(
     },
   };
 }
-

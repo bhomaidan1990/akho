@@ -49,6 +49,3 @@ export const selectSlashCommands = createSelector(
     return slashCommands || [];
   },
 );
-
-
-

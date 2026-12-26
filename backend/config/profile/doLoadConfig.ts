@@ -179,7 +179,6 @@ export default async function doLoadConfig(options: {
 
   newConfig.slashCommands.push(initSlashCommand);
 
-
   // Rectify model selections for each role
   newConfig = rectifySelectedModelsFromGlobalContext(newConfig, profileId);
 
@@ -276,7 +275,6 @@ export default async function doLoadConfig(options: {
           }),
         );
       newConfig.slashCommands.push(...serverSlashCommands);
-
     }
   }
 

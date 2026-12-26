@@ -257,7 +257,7 @@ export interface Session {
   chatModelTitle?: string | null;
   /** Optional structured plan for Plan → Review → Implement workflows. */
   plan?: PlanDocument;
-  /** Optional: unsent composer content, including attached context mentions and images. */
+  /** Optional: unsent composer content, including plain attachments and images. */
   composerState?: any;
   /** Optional: cumulative usage and cost for all LLM API calls in this session */
   usage?: SessionUsage;
@@ -1959,7 +1959,7 @@ export interface Config {
   systemMessage?: string;
   /** The default completion options for all models */
   completionOptions?: BaseCompletionOptions;
-  /** Request options that will be applied to all models and context providers */
+  /** Request options that will be applied to all models */
   requestOptions?: RequestOptions;
   /** The list of slash commands that will be available in the sidebar */
   slashCommands?: SlashCommandWithSource[];

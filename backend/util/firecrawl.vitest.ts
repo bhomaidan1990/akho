@@ -1,9 +1,6 @@
 import { afterEach, describe, expect, test, vi } from "vitest";
 
-import {
-  firecrawlScrape,
-  getFirecrawlConfig,
-} from "./firecrawl";
+import { firecrawlScrape, getFirecrawlConfig } from "./firecrawl";
 
 function reply(body: object, status = 200) {
   return { ok: status < 400, status, statusText: "", json: async () => body };
@@ -92,4 +89,3 @@ describe("firecrawlScrape", () => {
     ).rejects.toThrow(/HTTP 402.*Payment required/);
   });
 });
-

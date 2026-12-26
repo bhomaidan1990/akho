@@ -45,7 +45,6 @@ function convertReranker(m: NonNullable<ConfigJson["reranker"]>): ModelYaml {
   };
 }
 
-
 function convertCustomCommand(
   cmd: NonNullable<ConfigJson["customCommands"]>[number],
 ): PromptYaml {
@@ -67,7 +66,6 @@ function convertMcp(mcp: any): NonNullable<ConfigYaml["mcpServers"]>[number] {
     name: server_name || "MCP Server",
   };
 }
-
 
 export function convertJsonToYamlConfig(configJson: ConfigJson): ConfigYaml {
   // models

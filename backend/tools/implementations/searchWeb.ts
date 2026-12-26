@@ -1,8 +1,5 @@
 import { ToolImpl } from ".";
-import {
-  fetchSearchResults,
-  webSearchOptions,
-} from "../webSearchOptions";
+import { fetchSearchResults, webSearchOptions } from "../webSearchOptions";
 import { getStringArg } from "../parseArgs";
 
 const DEFAULT_WEB_SEARCH_CHAR_LIMIT = 8000;

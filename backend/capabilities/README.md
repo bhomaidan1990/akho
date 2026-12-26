@@ -9,12 +9,12 @@ registry.
 Existing subsystems remain the source of truth and keep their loaders,
 executors, and security paths:
 
-| Kind               | Source of truth today                                             |
-| ------------------ | ----------------------------------------------------------------- |
-| `skill`            | `backend/config/markdown/loadMarkdownSkills.ts` (`Skill`)         |
-| `rule`             | `backend/config/markdown/loadMarkdownRules.ts` (`RuleWithSource`) |
-| `mcp-server`       | `backend/context/mcp/` (`ManagedMcpServer`, trust/fingerprint)    |
-| `tool`             | `backend/tools/` (`Tool`, `callTool`, permissions)                |
+| Kind         | Source of truth today                                             |
+| ------------ | ----------------------------------------------------------------- |
+| `skill`      | `backend/config/markdown/loadMarkdownSkills.ts` (`Skill`)         |
+| `rule`       | `backend/config/markdown/loadMarkdownRules.ts` (`RuleWithSource`) |
+| `mcp-server` | `backend/context/mcp/` (`ManagedMcpServer`, trust/fingerprint)    |
+| `tool`       | `backend/tools/` (`Tool`, `callTool`, permissions)                |
 
 This module only stores projected `CapabilityDescriptor`s. Registering,
 listing, or winning a collision grants nothing: no trust, no permission,

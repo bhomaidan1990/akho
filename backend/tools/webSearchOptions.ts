@@ -1,8 +1,5 @@
 import { ContextItem, ContinueConfig, FetchFunction } from "..";
-import {
-  fetchWebSearchResults,
-  WebSearchOptions,
-} from "./webSearch";
+import { fetchWebSearchResults, WebSearchOptions } from "./webSearch";
 
 /**
  * Options for the search_web Agent tool. Provider selection: Exa by

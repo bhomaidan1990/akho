@@ -5,4 +5,3 @@ export const DEFAULT_RULES_FOLDER = ".continue/rules";
 // Subdirectory names (without .continue/ prefix)
 export const RULES_DIR_NAME = "rules";
 export const PROMPTS_DIR_NAME = "prompts";
-

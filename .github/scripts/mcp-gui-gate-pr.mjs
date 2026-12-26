@@ -14,7 +14,6 @@ import { pathToFileURL } from "node:url";
 // is deliberately not applicable.
 const APPLICABLE_PATTERNS = [
   /^backend\/context\/mcp\//,
-  /^backend\/context\/providers\/MCPContextProvider(\.|$)/,
   /^backend\/commands\/slash\/mcpSlashCommand(\.|$)/,
   /^backend\/config\/yaml-schema\/schemas\/mcp\//,
   /^backend\/tools\/callTool(\.|$)/,

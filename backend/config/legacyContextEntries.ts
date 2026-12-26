@@ -19,7 +19,8 @@ const AGENT_TOOL_FOR_LEGACY_ENTRY: Record<string, string> = {
   rules: "system rules, which are always applied",
   tree: "ls or view_subdirectory",
   open: "read_currently_open_file",
-  debugger: "no Agent tool replacement; debugger locals are no longer available",
+  debugger:
+    "no Agent tool replacement; debugger locals are no longer available",
   http: "fetch_url_content",
   search: "grep_search",
   os: "run_terminal_command",

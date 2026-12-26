@@ -318,7 +318,7 @@ export class ConfigHandler {
         configLoadInterrupted: true,
       };
     }
-return await this.currentProfile.getSerializedConfig();
+    return await this.currentProfile.getSerializedConfig();
   }
 
   async loadConfig(): Promise<ConfigResult<ContinueConfig>> {
@@ -330,7 +330,7 @@ return await this.currentProfile.getSerializedConfig();
         configLoadInterrupted: true,
       };
     }
-const config = await this.currentProfile.loadConfig();
+    const config = await this.currentProfile.loadConfig();
     return config;
   }
 
@@ -354,5 +354,4 @@ const config = await this.currentProfile.loadConfig();
     const configFile = element?.sourceFile ?? profile.profileDescription.uri;
     await this.ide.openFile(configFile);
   }
-
 }

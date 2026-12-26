@@ -71,7 +71,7 @@ export function WebSearchSection() {
     <div className="mb-4 flex flex-col gap-5 text-sm">
       <ConfigHeader
         title="Web search"
-        subtext="The engine behind the Search Web tool and @web."
+        subtext="The engine behind the Search Web tool."
         className="mb-0"
       />
 
@@ -138,11 +138,11 @@ export function WebSearchSection() {
           id="web-search-help"
           className="m-0 break-words text-xs text-description"
         >
-          Queries leave this device. Explicit @web parameters and environment
-          variables override this choice. If an engine is unavailable, DDGS may
-          send your query to other engines before the app can detect the switch
-          and discard the results. For DDGS, install ddgs on PATH or set
-          CONTINUE_DDGS_COMMAND to its absolute path before starting the app.
+          Queries leave this device. Environment variables override this choice.
+          If an engine is unavailable, DDGS may send your query to other engines
+          before the app can detect the switch and discard the results. For
+          DDGS, install ddgs on PATH or set CONTINUE_DDGS_COMMAND to its
+          absolute path before starting the app.
         </p>
       </div>
 

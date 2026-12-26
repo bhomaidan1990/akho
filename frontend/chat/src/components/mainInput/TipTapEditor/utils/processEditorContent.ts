@@ -12,7 +12,6 @@ import { ctxItemToRifWithContents } from "../../../../util/contextItemRange";
 import { getUriDescription } from "@continuedev/shared/util/uri";
 import { CodeBlock, PromptBlock } from "../extensions";
 
-
 function resolvePromptBlock(p: JSONContent): string | undefined {
   return p.attrs?.item.name;
 }

@@ -4,7 +4,7 @@ import { joinPathsToUri } from "@continuedev/shared/util/uri";
 
 const FIRST_TIME_DEFAULT_PROMPT_FILE = `# This is an example ".prompt" file
 # It is used to define and reuse prompts within Continue
-# Each .prompt file can be accessed by typing "@prompts" in the Chat input
+# Each .prompt file can be accessed as a slash command in the Chat input
 
 # A prompt file consists of two parts:
 # 1. Everything above the "---" is YAML. Here you can set "temperature", "description", and other options
@@ -17,12 +17,11 @@ const FIRST_TIME_DEFAULT_PROMPT_FILE = `# This is an example ".prompt" file
   # @README.md
   # @src/test/test.py
   # @/Users/me/Desktop/my-project/src/test/test.py
-# 2. URLs, for example
-  # @https://example.com
-# 3. Context providers, for example
-  # @currentFile
-  # @os
-  # @repo-map
+# 2. URLs stay plain text, for example https://example.com
+#    In Agent mode the model fetches them itself with its tools.
+# There is no context provider menu: the Agent gathers context
+# itself with tools such as read_file, grep_search, view_diff,
+# and codebase.
 
 # To learn more, see the full .prompt file reference: https://docs.continue.dev/features/prompt-files
 name: Example

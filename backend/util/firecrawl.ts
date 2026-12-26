@@ -95,4 +95,3 @@ export async function firecrawlScrape(
   }
   return { title: doc?.metadata?.title, markdown: doc?.markdown ?? "" };
 }
-

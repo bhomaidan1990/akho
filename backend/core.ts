@@ -248,7 +248,6 @@ export class Core {
       // (the default); it also applies the missed-run policy.
       void this.scheduler.start().catch((err) => Logger.error(err));
 
-
       MCPManagerSingleton.getInstance().onConnectionsRefreshed = () => {
         void this.configHandler.reloadConfig("MCP Connections refreshed");
       };
@@ -276,7 +275,6 @@ export class Core {
               await this.ide.getWorkspaceDirs(),
             );
           }
-
         })();
       });
 
@@ -1054,7 +1052,6 @@ export class Core {
       }
     });
 
-
     on("context/getSymbolsForFiles", async (msg) => {
       const { uris } = msg.data;
       return await getSymbolsForManyFiles(uris, this.ide);
@@ -1590,7 +1587,6 @@ export class Core {
       });
     });
 
-
     on("didChangeSelectedProfile", async (msg) => {
       if (msg.data.id) {
         await this.configHandler.setSelectedProfileId(msg.data.id);
@@ -2033,5 +2029,4 @@ export class Core {
 
     void this.configHandler.reloadConfig("Onboarding completed");
   }
-
 }
