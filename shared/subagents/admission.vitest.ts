@@ -81,6 +81,24 @@ describe("ReservationManager", () => {
     expect(manager.snapshot()[0].capacity).toBe(1);
   });
 
+  it("pool capacity recovers after release, not stuck at smallest seen (issue #10)", () => {
+    const manager = new ReservationManager();
+    const conservative = manager.tryAcquire("a", [
+      { poolKey: "p", capacity: 1 },
+    ]);
+    if (!conservative.ok) throw new Error("expected acquire");
+    expect(manager.tryAcquire("b", [{ poolKey: "p", capacity: 4 }]).ok).toBe(
+      false,
+    );
+    conservative.reservation.release();
+    const admitted = ["b", "c", "d"].map((holder) =>
+      manager.tryAcquire(holder, [{ poolKey: "p", capacity: 4 }]),
+    );
+    expect(admitted.every((result) => result.ok)).toBe(true);
+    expect(manager.activeCount("p")).toBe(3);
+    expect(manager.snapshot()[0].capacity).toBe(4);
+  });
+
   it("untrusted snapshots require capacity one, trusted keep theirs", () => {
     const unknown = resolveCapacity(undefined);
     expect(requirementFromSnapshot(unknown).capacity).toBe(1);

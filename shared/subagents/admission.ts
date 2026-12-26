@@ -91,10 +91,13 @@ export class ReservationManager {
     }
     for (const [poolKey, capacity] of wanted) {
       const pool = this.pools.get(poolKey);
-      const effectiveCapacity = pool
-        ? Math.min(pool.capacity, capacity)
-        : capacity;
       const active = pool?.holders.size ?? 0;
+      // Conservative while holders are active: inconsistent limits
+      // resolve to the smallest. Once the pool is empty its stored
+      // capacity must not stick, or one conservative run would
+      // serialize the pool for the process lifetime (issue #10).
+      const effectiveCapacity =
+        pool && active > 0 ? Math.min(pool.capacity, capacity) : capacity;
       if (active >= effectiveCapacity) {
         return {
           ok: false,
@@ -113,7 +116,8 @@ export class ReservationManager {
         capacity,
         holders: new Set<string>(),
       };
-      pool.capacity = Math.min(pool.capacity, capacity);
+      pool.capacity =
+        pool.holders.size === 0 ? capacity : Math.min(pool.capacity, capacity);
       pool.holders.add(id);
       this.pools.set(poolKey, pool);
     }
