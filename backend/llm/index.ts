@@ -585,7 +585,7 @@ export abstract class BaseLLM implements ILLM {
     // Discovery probes get one attempt. Retrying a dead SSH tunnel or
     // offline local provider only delays config load and spams logs.
     if (isProbe) {
-      return customFetch(url, init) as Promise<Response>;
+      return customFetch(url, init) as unknown as Promise<Response>;
     }
     return withExponentialBackoff<Response>(
       () => customFetch(url, init) as any,

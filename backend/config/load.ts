@@ -266,7 +266,7 @@ async function intermediateToFinalConfig({
             ) as BaseLLM[]),
           );
         } catch (e) {
-          warnModelListingFailure(desc.originName ?? desc.title, e);
+          warnModelListingFailure(llm.originName ?? desc.title, e);
         }
       } else {
         models.push(llm);
