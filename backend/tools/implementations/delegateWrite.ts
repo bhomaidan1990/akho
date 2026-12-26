@@ -1,6 +1,31 @@
 import { ContextItem } from "../..";
 
 import { clampMaxWriters } from "@continuedev/shared/subagents/workerResult";
+import { validateDecompositionPlan } from "@continuedev/shared/subagents/decompositionPlan";
+import {
+  ApprovalState,
+  decideApproval,
+} from "@continuedev/shared/subagents/repairReplan";
+import {
+  buildWritePlanApprovalRequest,
+  writePlanApprovalPrompt,
+  writePlanApprovalsSatisfied,
+  WritePlanApprovalDecision,
+  WritePlanApprovalKind,
+} from "@continuedev/shared/subagents/writePlan";
+import {
+  emptyWorkerResult,
+  WorkerRunSnapshot,
+  WorkerSnapshot,
+} from "@continuedev/shared/subagents/workerResult";
+
+import { modelOrigin } from "../../config/chatModelRouting";
+import {
+  executeWritePlanSequentially,
+  WritePlanSubtaskRecord,
+} from "../../subagents/writePlanExecutor";
+import { createPhaseASubtaskRunner } from "../../subagents/sequentialExecutor";
+import { createWorkerToolExecutor } from "../../subagents/toolExecutor";
 
 import { WorkerJournal } from "../../subagents/journal";
 import {
@@ -16,6 +41,7 @@ import {
   cleanupStaleWorktrees,
   createWriteWorktree,
   diffSummary,
+  pendingDiffCount,
   recoverPendingDiffs,
   registerPendingDiff,
   releaseWriteSlot,
@@ -53,6 +79,15 @@ const WRITE_WORKER_SYSTEM_PROMPT = [
  * Phase B exactly-one rule and error text.
  */
 export const delegateWriteImpl: ToolImpl = async (args, extras) => {
+  const planArg =
+    args !== null && typeof args === "object"
+      ? (args as Record<string, unknown>).plan
+      : undefined;
+  if (planArg !== undefined) {
+    const planInput =
+      typeof planArg === "string" ? safeParseJson(planArg) : planArg;
+    return delegateWritePlanImpl(planInput, args, extras);
+  }
   const phaseC = extras.config.experimental?.enableSubagentsPhaseC === true;
   if (!phaseC) {
     return runOneWriteWorker(args, extras);
@@ -107,7 +142,23 @@ export const delegateWriteImpl: ToolImpl = async (args, extras) => {
   return [snapshotItem(merged)];
 };
 
-const runOneWriteWorker: ToolImpl = async (args, extras) => {
+interface RunOneWriteOptions {
+  subtaskId?: string;
+  attempt?: number;
+  budget?: { toolCalls: number; timeSeconds: number };
+  readCapabilities?: string[];
+  writeCapabilities?: string[];
+  allowTestExecution?: boolean;
+  parentSignal?: AbortSignal;
+  /** Plan path: exactly one writer even when Phase C is on. */
+  forceSequential?: boolean;
+}
+
+const runOneWriteWorker = async (
+  args: unknown,
+  extras: Parameters<ToolImpl>[1],
+  options: RunOneWriteOptions = {},
+): Promise<ContextItem[]> => {
   if (extras.config.experimental?.enableSubagentsPhaseB !== true) {
     throw new Error(
       "Subagent Phase B is disabled. Enable experimental.enableSubagentsPhaseB to delegate a write task.",
@@ -134,7 +185,9 @@ const runOneWriteWorker: ToolImpl = async (args, extras) => {
   // delegate_write calls cannot both pass. The slot is keyed by the
   // worktree id for its whole life: no callback-timed transfer.
   recoverPendingDiffs();
-  const phaseC = extras.config.experimental?.enableSubagentsPhaseC === true;
+  const phaseC =
+    !options.forceSequential &&
+    extras.config.experimental?.enableSubagentsPhaseC === true;
   const writeScope = phaseC ? (extras.sessionId ?? "__phase_c__") : undefined;
   if (!phaseC) {
     setMaxWriteSlots(1);
@@ -156,8 +209,8 @@ const runOneWriteWorker: ToolImpl = async (args, extras) => {
   let record;
   try {
     record = await createWriteWorktree(workspaceDir, undefined, slotId, {
-      workerId: "w1",
-      attempt: 1,
+      workerId: options.subtaskId ?? "w1",
+      attempt: options.attempt ?? 1,
     });
     // Persist run identity (title) before the worker starts; failure
     // here is a lifecycle failure, not something to run through.
@@ -171,38 +224,53 @@ const runOneWriteWorker: ToolImpl = async (args, extras) => {
   }
   let runIdRef = "";
   let persistenceError: string | undefined;
+  const allowTestExecution =
+    options.allowTestExecution ??
+    extras.config.experimental?.enableSubagentsPhaseBTestExecution === true;
+  const allowedTools = options.writeCapabilities
+    ? [
+        ...(options.readCapabilities ?? []),
+        ...options.writeCapabilities,
+        ...(allowTestExecution ? ["run_tests"] : []),
+      ]
+    : [...WRITE_WORKER_TOOL_ALLOWLIST];
   const orchestrator = new SubagentOrchestrator({
     llm: extras.llm,
-    tools: writeWorkerToolDefinitions(),
+    tools: writeWorkerToolDefinitions().filter((tool) =>
+      allowedTools.includes(tool.function.name),
+    ),
     executeTool: createWriteWorkerToolExecutor(record.worktreeDir, {
-      allowTestExecution:
-        extras.config.experimental?.enableSubagentsPhaseBTestExecution === true,
+      allowTestExecution,
     }),
     maxWorkers: 1,
+    attempt: options.attempt ?? 1,
+    runTimeoutMs: options.budget
+      ? Math.max(1000, options.budget.timeSeconds * 1000)
+      : undefined,
     // M3 journal semantics for every write run, issue #24: pending
     // approval and workspace state reconcile after restart in
     // Phase B too, not only Phase C.
     journal: new WorkerJournal(),
-    maxStepsPerWorker: 16,
-    maxToolsPerWorker: 8,
+    maxStepsPerWorker: options.budget
+      ? Math.max(2, options.budget.toolCalls + 3)
+      : 16,
+    maxToolsPerWorker: options.budget
+      ? Math.max(1, options.budget.toolCalls)
+      : 8,
     mode: "write",
-    toolAllowlist: WRITE_WORKER_TOOL_ALLOWLIST,
+    toolAllowlist: allowedTools,
     systemPrompt: WRITE_WORKER_SYSTEM_PROMPT,
-    submitAfterToolSteps: 10,
+    submitAfterToolSteps: options.budget
+      ? Math.max(1, options.budget.toolCalls)
+      : 10,
     onWorkerCompleted: async (worker) => {
       worker.isolation = {
         workspace: "git-worktree",
         process: "host",
-        testExecution:
-          extras.config.experimental?.enableSubagentsPhaseBTestExecution ===
-          true
-            ? "host-approved"
-            : "blocked",
-        description:
-          extras.config.experimental?.enableSubagentsPhaseBTestExecution ===
-          true
-            ? "Git worktree workspace isolation only, not an OS sandbox. Repository tests run with host permissions under your explicit approval."
-            : "Git worktree workspace isolation only, not an OS sandbox. Repository test execution is blocked without separate explicit approval.",
+        testExecution: allowTestExecution ? "host-approved" : "blocked",
+        description: allowTestExecution
+          ? "Git worktree workspace isolation only, not an OS sandbox. Repository tests run with host permissions under your explicit approval."
+          : "Git worktree workspace isolation only, not an OS sandbox. Repository test execution is blocked without separate explicit approval.",
       };
       worker.diff = await diffSummary(record);
       worker.applyState = worker.diff.files.length > 0 ? "pending" : "none";
@@ -226,19 +294,16 @@ const runOneWriteWorker: ToolImpl = async (args, extras) => {
     },
     onSnapshot: (snapshot) => {
       for (const worker of snapshot.workers) {
+        // Pending diff Apply and Reject are keyed by this run id,
+        // which must survive merging into a plan snapshot.
+        worker.runId = snapshot.runId;
         worker.isolation ??= {
           workspace: "git-worktree",
           process: "host",
-          testExecution:
-            extras.config.experimental?.enableSubagentsPhaseBTestExecution ===
-            true
-              ? "host-approved"
-              : "blocked",
-          description:
-            extras.config.experimental?.enableSubagentsPhaseBTestExecution ===
-            true
-              ? "Git worktree workspace isolation only, not an OS sandbox. Repository tests run with host permissions under your explicit approval."
-              : "Git worktree workspace isolation only, not an OS sandbox. Repository test execution is blocked without separate explicit approval.",
+          testExecution: allowTestExecution ? "host-approved" : "blocked",
+          description: allowTestExecution
+            ? "Git worktree workspace isolation only, not an OS sandbox. Repository tests run with host permissions under your explicit approval."
+            : "Git worktree workspace isolation only, not an OS sandbox. Repository test execution is blocked without separate explicit approval.",
         };
       }
       if (!runIdRef) {
@@ -267,12 +332,21 @@ const runOneWriteWorker: ToolImpl = async (args, extras) => {
   });
   const unregister = registerOrchestrator(orchestrator);
   try {
-    const snapshot = await orchestrator.startRun(tasks, {
-      sessionId: extras.sessionId,
-      toolCallId: extras.toolCallId,
-      parentSignal: extras.abortSignal,
-    });
+    const snapshot = await orchestrator.startRun(
+      tasks.map((task) => ({
+        ...task,
+        workerId: options.subtaskId ?? task.workerId,
+      })),
+      {
+        sessionId: extras.sessionId,
+        toolCallId: extras.toolCallId,
+        parentSignal: options.parentSignal ?? extras.abortSignal,
+      },
+    );
     const worker = snapshot.workers[0];
+    if (worker) {
+      worker.runId = snapshot.runId;
+    }
     if (persistenceError) {
       // Worker was stopped because its run identity could not be
       // persisted. Preserve the worktree and register it for human
@@ -371,6 +445,443 @@ const runOneWriteWorker: ToolImpl = async (args, extras) => {
     unregister();
   }
 };
+
+/**
+ * Approved sequential write-plan path (issue #25, M5.S2).
+ *
+ * A plan argument containing write subtasks is validated with
+ * write tasks explicitly allowed for presentation only. The
+ * complete plan, sequence, model, origin, budgets, and cost are
+ * presented, then each required approval is prompted separately:
+ * write plan, paid or unknown origin, and host test execution.
+ * Approval state is journaled before each prompt. Denial, invalid
+ * plan, disabled flags, or a pending unresolved diff starts zero
+ * workers. Execution is strictly sequential through Phase B, one
+ * writer at a time even when Phase C is on, and stops at a pending
+ * diff. Apply remains a separate human action.
+ */
+async function delegateWritePlanImpl(
+  planInput: unknown,
+  args: unknown,
+  extras: Parameters<ToolImpl>[1],
+): Promise<ContextItem[]> {
+  const meta =
+    args !== null && typeof args === "object"
+      ? (args as Record<string, unknown>)
+      : {};
+  const attempt =
+    typeof meta.attempt === "number" &&
+    Number.isInteger(meta.attempt) &&
+    meta.attempt >= 1 &&
+    meta.attempt <= 16
+      ? meta.attempt
+      : 1;
+  const onlySubtaskIds = Array.isArray(meta.onlySubtaskIds)
+    ? meta.onlySubtaskIds.filter((id): id is string => typeof id === "string")
+    : undefined;
+  const runId =
+    typeof meta.runId === "string" && meta.runId
+      ? meta.runId.slice(0, 128)
+      : `write-plan-${extras.toolCallId ?? Date.now()}`;
+  const createdAt = Date.now();
+  const blocked = (notice: string): ContextItem[] => [
+    {
+      name: "Delegate Write",
+      description:
+        "Write plan blocked. No workers started and no files changed. Report the blocker and next action to the user, never present the plan as executed.",
+      content: JSON.stringify({
+        mode: "write-plan",
+        status: "blocked",
+        notice,
+        workersStarted: 0,
+        runId,
+        attempt,
+      }),
+    },
+  ];
+
+  if (extras.config.experimental?.enableSubagentsPhaseB !== true) {
+    return blocked(
+      "Subagent Phase B is disabled. Enable experimental.enableSubagentsPhaseB to delegate a write plan. No workers started.",
+    );
+  }
+  if (extras.config.experimental?.enableDecompositionPlanning !== true) {
+    return blocked(
+      "Decomposition planning is disabled. Enable experimental.enableDecompositionPlanning to delegate a write plan. No workers started.",
+    );
+  }
+  const validation = validateDecompositionPlan(planInput, undefined, {
+    allowWriteTasks: true,
+  });
+  if (!validation.ok) {
+    return blocked(
+      `Write plan invalid (${validation.errors.join("; ")}). No workers started and no files changed.`,
+    );
+  }
+  if (!validation.plan.subtasks.some((task) => task.kind === "write")) {
+    return blocked(
+      "Write plan contains no write subtasks. Use delegate_research for a read-only plan. No workers started.",
+    );
+  }
+  recoverPendingDiffs();
+  if (pendingDiffCount() > 0) {
+    return blocked(
+      "A pending or unresolved diff blocks a conflicting writer. Apply, reject, or abandon it first. No workers started and the pending diff is preserved.",
+    );
+  }
+
+  // Prior completed subtasks are accepted only with journal
+  // evidence for the exact run and plan hash, so a retry cannot
+  // skip work by claiming it done, and completed work is not
+  // duplicated after denial, cancellation, or restart.
+  const journal = new WorkerJournal();
+  let journalError: string | undefined;
+  let priorCompletedIds: string[] = [];
+  if (typeof meta.runId === "string" && attempt > 1) {
+    try {
+      const run = journal
+        .snapshot()
+        .runs.find((candidate) => candidate.runId === runId);
+      const planMatches = run?.planVersions?.some(
+        (version) => version.planHash === validation.planHash,
+      );
+      if (run && planMatches) {
+        priorCompletedIds = run.workers
+          .filter((worker) => worker.status === "completed")
+          .map((worker) => worker.workerId)
+          .filter((id) =>
+            validation.plan.subtasks.some((task) => task.id === id),
+          );
+      }
+    } catch (error) {
+      journalError = error instanceof Error ? error.message : String(error);
+    }
+  }
+
+  const origin = modelOrigin(extras.llm) ?? "unknown";
+  const request = buildWritePlanApprovalRequest({
+    plan: validation.plan,
+    order: validation.order,
+    planHash: validation.planHash,
+    totals: validation.totals,
+    modelTitle: extras.llm.title ?? extras.llm.model ?? "unknown model",
+    origin,
+    testExecutionEnabled:
+      extras.config.experimental?.enableSubagentsPhaseBTestExecution === true,
+  });
+
+  let records: WritePlanSubtaskRecord[] = validation.order.map((id) => {
+    const task = validation.plan.subtasks.find((t) => t.id === id) as never;
+    return {
+      id,
+      kind: (task as { kind: "read" | "write" }).kind,
+      objective: (task as { objective: string }).objective,
+      status: priorCompletedIds.includes(id) ? "completed" : "waiting",
+      attempt,
+      waitingReason: priorCompletedIds.includes(id)
+        ? undefined
+        : "Waiting for write plan approval.",
+    } as WritePlanSubtaskRecord;
+  });
+  const approvals: ApprovalState[] = [];
+  const decisions: WritePlanApprovalDecision[] = [];
+
+  const buildSnapshot = (): WorkerRunSnapshot => ({
+    runId,
+    sessionId: extras.sessionId,
+    toolCallId: extras.toolCallId,
+    createdAt,
+    workers: records.map((record) => {
+      if (record.worker) {
+        return {
+          ...record.worker,
+          workerId: record.id,
+          subtaskId: record.id,
+          attempt: record.attempt,
+          // Keep the Phase B run id: pending diff Apply and Reject
+          // are keyed by it, not by the plan run id.
+          runId: record.worker.runId ?? runId,
+          waitingReason: record.waitingReason ?? record.blocker,
+        } satisfies WorkerSnapshot;
+      }
+      const task = validation.plan.subtasks.find((t) => t.id === record.id);
+      return {
+        workerId: record.id,
+        subtaskId: record.id,
+        attempt: record.attempt,
+        runId,
+        title: record.objective.slice(0, 80),
+        status:
+          record.status === "pending-diff"
+            ? "completed"
+            : record.status === "waiting"
+              ? "queued"
+              : record.status,
+        modelTitle: request.modelTitle,
+        modelLocation: origin,
+        elapsedMs: 0,
+        tokensUsed: 0,
+        contextTokens: 0,
+        toolsAllowed: [
+          ...(task?.requiredReadCapabilities ?? []),
+          ...(task?.writeCapabilities ?? []),
+          "submit_result",
+        ],
+        toolsCalled: [],
+        validationFailures: 0,
+        waitingReason: record.waitingReason ?? record.blocker,
+        result: record.result,
+        mode: record.kind === "write" ? "write" : "read",
+        applyState: record.status === "pending-diff" ? "pending" : "none",
+      } satisfies WorkerSnapshot;
+    }),
+    persistence: journalError
+      ? { durable: false, degraded: true, error: journalError }
+      : { durable: true, degraded: false },
+    repairReplan: {
+      schemaVersion: 1,
+      repairAttempts: 0,
+      replanCount: 0,
+      planVersion: 1,
+      approval: approvals[approvals.length - 1],
+      history: [],
+    },
+  });
+  const emit = () => {
+    if (extras.toolCallId && extras.onPartialOutput) {
+      extras.onPartialOutput({
+        toolCallId: extras.toolCallId,
+        contextItems: [snapshotItem(buildSnapshot())],
+      });
+    }
+  };
+
+  try {
+    journal.append({
+      runId,
+      attempt,
+      type: "run_created",
+      payload: {
+        titles: validation.plan.subtasks.map((task) =>
+          task.objective.slice(0, 80),
+        ),
+        workerIds: validation.plan.subtasks.map((task) => task.id),
+      },
+    });
+    journal.recordPlanVersion({
+      runId,
+      attempt,
+      planVersion: 1,
+      planHash: validation.planHash,
+      subtaskIds: validation.plan.subtasks.map((task) => task.id),
+      decisionReason: `Write plan presented for approval. Origin ${origin}. Apply remains separate.`,
+      approvalReasons: ["write-plan"],
+      plan: validation.plan,
+    });
+  } catch (error) {
+    journalError = error instanceof Error ? error.message : String(error);
+  }
+  emit();
+
+  const reasonFor = (kind: WritePlanApprovalKind) =>
+    kind === "paid-cloud"
+      ? (["paid-cloud-origin"] as const)
+      : kind === "test-execution"
+        ? (["test-execution"] as const)
+        : (["write-plan", "write-access"] as const);
+
+  for (const kind of request.requiredApprovals) {
+    let approval: ApprovalState = {
+      schemaVersion: 1,
+      id: `approval-${runId}-${kind}`,
+      kind,
+      status: "pending",
+      reasons: [...reasonFor(kind)],
+      decisionReason: writePlanApprovalPrompt(request, kind).slice(0, 512),
+      originatingCheckIds: [],
+      planVersion: 1,
+      proposedPlanHash: validation.planHash,
+      requestedAt: Date.now(),
+      nextAction: "Waiting for explicit approval.",
+    };
+    approvals.push(approval);
+    if (!journalError) {
+      try {
+        // Pending approval is durable before the prompt is shown.
+        journal.recordApprovalState({ runId, attempt, approval });
+      } catch (error) {
+        journalError = error instanceof Error ? error.message : String(error);
+      }
+    }
+    emit();
+    let approved = false;
+    try {
+      approved =
+        (await extras.ide.showToast(
+          "warning",
+          writePlanApprovalPrompt(request, kind),
+          "Allow",
+          "Deny",
+        )) === "Allow";
+    } catch {
+      approved = false;
+    }
+    approval = decideApproval(approval, approved);
+    approvals[approvals.length - 1] = approval;
+    decisions.push({ kind, planHash: validation.planHash, approved });
+    if (!journalError) {
+      try {
+        journal.recordApprovalState({ runId, attempt, approval });
+      } catch (error) {
+        journalError = error instanceof Error ? error.message : String(error);
+      }
+    }
+    emit();
+    if (!approved) {
+      return blocked(
+        `Write plan ${kind} approval denied by the user. No workers started and no files changed. Execution approval would not have implied Apply approval.`,
+      );
+    }
+  }
+  if (!writePlanApprovalsSatisfied(request, decisions)) {
+    return blocked(
+      "Write plan approvals incomplete for the exact plan hash. No workers started.",
+    );
+  }
+  const allowTestExecution =
+    request.testExecution === "host-approval-required" &&
+    decisions.some((d) => d.kind === "test-execution" && d.approved);
+
+  const readRunner = createPhaseASubtaskRunner({
+    llm: extras.llm,
+    executeTool: createWorkerToolExecutor(extras),
+    sessionId: extras.sessionId,
+    runId,
+  });
+  const result = await executeWritePlanSequentially({
+    plan: validation.plan,
+    order: validation.order,
+    attempt,
+    priorCompletedIds,
+    onlySubtaskIds,
+    parentSignal: extras.abortSignal,
+    onState: (next) => {
+      records = next;
+      if (!journalError) {
+        try {
+          journal.append({
+            runId,
+            attempt,
+            type: "worker_state",
+            payload: {
+              workers: next.map((record) => ({
+                workerId: record.id,
+                title: record.objective.slice(0, 80),
+                status:
+                  record.status === "pending-diff"
+                    ? "completed"
+                    : record.status === "waiting"
+                      ? "queued"
+                      : record.status,
+                waitingReason: record.waitingReason ?? record.blocker,
+                modelTitle: request.modelTitle,
+                modelLocation: origin,
+              })),
+            },
+          });
+        } catch (error) {
+          journalError = error instanceof Error ? error.message : String(error);
+        }
+      }
+      emit();
+    },
+    runSubtask: async ({ subtask, attempt: subtaskAttempt, signal }) => {
+      const prompt = [
+        `Overall objective: ${validation.plan.objective}`,
+        `Subtask ${subtask.id} (${subtask.kind}): ${subtask.objective}`,
+        "Acceptance criteria:",
+        ...subtask.acceptanceCriteria.map((criterion) => `- ${criterion}`),
+        subtask.kind === "write"
+          ? `Write tools allowed: ${subtask.writeCapabilities.join(", ")}. Worktree-relative paths only. The main tree is untouched and a human applies or rejects your diff separately.`
+          : `Read tools allowed: ${subtask.requiredReadCapabilities.join(", ")}. Writes are unavailable.`,
+      ].join("\n");
+      if (subtask.kind === "read") {
+        const outcome = await readRunner({
+          subtask,
+          prompt,
+          attempt: subtaskAttempt,
+          signal,
+        });
+        return { result: outcome.result, worker: outcome.worker };
+      }
+      const items = await runOneWriteWorker(
+        {
+          tasks: [{ title: subtask.objective.slice(0, 80), prompt }],
+        },
+        extras,
+        {
+          subtaskId: subtask.id,
+          attempt: subtaskAttempt,
+          budget: subtask.budget,
+          readCapabilities: [...subtask.requiredReadCapabilities],
+          writeCapabilities: [...subtask.writeCapabilities],
+          allowTestExecution,
+          parentSignal: signal,
+          forceSequential: true,
+        },
+      );
+      const snapshot = JSON.parse(items[0].content) as WorkerRunSnapshot;
+      const worker = snapshot.workers[0];
+      return {
+        result:
+          worker?.result ??
+          emptyWorkerResult("failed", "Write worker returned no result."),
+        worker,
+        pendingDiff: worker?.applyState === "pending",
+      };
+    },
+  });
+  records = result.records;
+  emit();
+  const snapshot = buildSnapshot();
+  return [
+    {
+      name: "Delegate Write",
+      description:
+        "Approved sequential write plan result. A pending diff is not applied: the user must Apply or Reject it separately in the worker row. Report blockers, waiting subtasks, and non-completed statuses as partial, never as completed or applied work.",
+      content: JSON.stringify({
+        ...snapshot,
+        mode: "write-plan",
+        status: result.status,
+        notice: result.notice,
+        workersStarted: result.workersStarted,
+        planHash: validation.planHash,
+        attempt,
+        approvalRequest: request,
+        approvals,
+        records: result.records.map((record) => ({
+          id: record.id,
+          kind: record.kind,
+          status: record.status,
+          attempt: record.attempt,
+          waitingReason: record.waitingReason,
+          blocker: record.blocker,
+          diff: record.worker?.diff,
+          applyState: record.worker?.applyState,
+          diffRunId: record.worker?.runId,
+        })),
+      }),
+    },
+  ];
+}
+
+function safeParseJson(value: string): unknown {
+  try {
+    return JSON.parse(value);
+  } catch {
+    return value;
+  }
+}
 
 function journalPendingDiff(
   runId: string,

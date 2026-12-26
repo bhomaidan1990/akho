@@ -11,11 +11,25 @@ export const delegateWriteTool: Tool = {
   function: {
     name: BuiltInToolNames.DelegateWrite,
     description:
-      'Call with exactly this shape: {"tasks":[{"title":"...","prompt":"..."}]}. Launch exactly one write worker in an isolated git worktree to make a small, well-specified code change. The main tree stays untouched. The worker returns a typed result and a diff that the user reviews and explicitly applies or rejects in the worker row. Use for one bounded edit task with exact files and acceptance criteria. The worker cannot use terminal, MCP, browser, or delegate further, and cannot commit or push. Running repository tests executes code with host permissions and is blocked unless the user explicitly enables it in Settings.',
+      'Call with exactly this shape: {"tasks":[{"title":"...","prompt":"..."}]} for one write worker, or {"plan":{...}} with a validated decomposition plan containing kind write subtasks for an approved sequential write plan. A write plan is presented to the user with sequence, model, origin, budgets and cost, and needs separate approvals before any worker starts; execution approval never approves Apply. Launch exactly one write worker at a time in an isolated git worktree to make a small, well-specified code change. The main tree stays untouched. The worker returns a typed result and a diff that the user reviews and explicitly applies or rejects in the worker row. Use for one bounded edit task with exact files and acceptance criteria. The worker cannot use terminal, MCP, browser, or delegate further, and cannot commit or push. Running repository tests executes code with host permissions and is blocked unless the user explicitly enables it in Settings.',
     parameters: {
       type: "object",
-      required: ["tasks"],
       properties: {
+        plan: {
+          type: "object",
+          description:
+            "Validated decomposition plan with explicit kind write subtasks and writeCapabilities. Presented for separate human approvals, executed sequentially one writer at a time, stops at a pending diff.",
+        },
+        attempt: { type: "number", description: "Retry attempt, 1-based." },
+        runId: {
+          type: "string",
+          description: "Prior write plan run id for a verified retry.",
+        },
+        onlySubtaskIds: {
+          type: "array",
+          items: { type: "string" },
+          description: "Retry only these subtask ids.",
+        },
         tasks: {
           type: "array",
           minItems: 1,

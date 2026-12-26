@@ -725,8 +725,15 @@ export class WorkerJournal {
     approvalReasons?: ApprovalReason[];
     plan?: DecompositionPlan;
   }): WorkerEvent {
+    // Write plans journal only when they validate with write tasks
+    // explicitly allowed by the approval path (issue #25). A plan
+    // that fails either validation is dropped, never stored raw.
     const plan =
-      input.plan && validateDecompositionPlan(input.plan).ok
+      input.plan &&
+      (validateDecompositionPlan(input.plan).ok ||
+        validateDecompositionPlan(input.plan, undefined, {
+          allowWriteTasks: true,
+        }).ok)
         ? input.plan
         : undefined;
     return this.append({

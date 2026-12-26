@@ -47,6 +47,8 @@ function subtask(
     budget: { contextTokens: 8000, toolCalls: 8, timeSeconds: 300 },
     status: "pending",
     mode: "read-only",
+    kind: "read",
+    writeCapabilities: [],
   };
 }
 
