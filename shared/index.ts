@@ -1822,6 +1822,8 @@ export interface ExperimentalConfig {
   };
   /** Phase A read-only subagent workers (issue #418), off by default. */
   enableSubagentsPhaseA?: boolean;
+  /** Bounded decomposition planning (issue #16), off by default. Off restores single-agent behavior exactly. */
+  enableDecompositionPlanning?: boolean;
   /** Phase B single write worker in isolated worktree, off by default. */
   enableSubagentsPhaseB?: boolean;
   /**
