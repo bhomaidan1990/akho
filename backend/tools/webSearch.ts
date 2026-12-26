@@ -4,6 +4,15 @@ import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
 
+import {
+  classifyWebSearchFailure,
+  normalizeWebSearchOrder,
+  parseWebSearchEnvOverride,
+  webSearchEngine,
+  WebSearchEngineId,
+  WebSearchStatus,
+} from "@continuedev/shared/webSearch/engines";
+
 import { getDurableAuditLog } from "../audit/durableAuditLog";
 import { ContextItem, ExperimentalConfig, FetchFunction } from "..";
 
@@ -27,7 +36,7 @@ import { ContextItem, ExperimentalConfig, FetchFunction } from "..";
  * search is blocked (fail closed).
  */
 
-export type WebSearchProviderId = "exa" | "ddgs";
+export type WebSearchProviderId = WebSearchEngineId;
 
 /** Text engines the ddgs CLI accepts, minus `all` (hammers every engine). */
 export const DDGS_ENGINES = [
@@ -46,8 +55,12 @@ export const DDGS_ENGINES = [
 export type DdgsEngine = (typeof DDGS_ENGINES)[number];
 
 export const WEB_SEARCH_DISCLOSURE: Record<WebSearchProviderId, string> = {
-  exa: "Web search sends queries to Exa (keyless MCP, rate-limited).",
+  exa: "Web search sends queries to Exa MCP (keyless rate-limited, or with your optional API key).",
   ddgs: "Web search sends queries from this machine to the selected DDGS search engines via your installed ddgs CLI. Text search only; no book/image/news/video search.",
+  "ddgs-duckduckgo":
+    "Web search sends queries from this machine to DuckDuckGo via your installed ddgs CLI. Text search only.",
+  crawl4ai:
+    "Web search sends queries to api.crawl4ai.com and spends Crawl4AI credits.",
 };
 
 export const DEFAULT_WEB_SEARCH_TIMEOUT_MS = 10_000;
@@ -77,6 +90,10 @@ export type DdgsRunner = (
 
 export interface WebSearchOptions {
   preset?: ExperimentalConfig["webSearchPreset"];
+  order?: ExperimentalConfig["webSearchOrder"];
+  connectedEngines?: ExperimentalConfig["webSearchConnectedEngines"];
+  /** Called when fallback switches engines, for a gentle notification. */
+  onFallback?: (message: string) => void;
   /** "exa" (default) or "ddgs" (opt-in). Invalid values throw. */
   searchProvider?: string;
   /** DDGS engines: array or comma-separated string. */
@@ -97,6 +114,8 @@ export interface WebSearchOptions {
 
 export interface ResolvedWebSearchConfig {
   provider: WebSearchProviderId;
+  order: WebSearchEngineId[];
+  environmentOverride?: WebSearchEngineId;
   engines: DdgsEngine[];
   command: string;
   timeoutMs: number;
@@ -155,20 +174,14 @@ export function resolveWebSearchConfig(
   options: WebSearchOptions = {},
 ): ResolvedWebSearchConfig {
   const env = options.env ?? process.env;
-  const providerOverride =
-    options.searchProvider ?? env.CONTINUE_WEB_SEARCH_PROVIDER;
-  const rawProvider = (
-    providerOverride ??
-    (options.preset === "ddgs-duckduckgo" ? "ddgs" : options.preset) ??
-    "exa"
-  )
-    .trim()
-    .toLowerCase();
-  if (rawProvider !== "exa" && rawProvider !== "ddgs") {
-    throw new Error(
-      `Unknown web search provider "${rawProvider}". Use "exa" (default) or "ddgs" (opt-in, user-installed CLI).`,
-    );
-  }
+  const environmentOverride = parseWebSearchEnvOverride(
+    env.CONTINUE_WEB_SEARCH_PROVIDER,
+  );
+  const providerOverride = options.searchProvider
+    ? parseWebSearchEnvOverride(options.searchProvider)
+    : environmentOverride;
+  const rawProvider: WebSearchEngineId =
+    providerOverride ?? options.preset ?? "exa";
   const command = (
     options.command ??
     env.CONTINUE_DDGS_COMMAND ??
@@ -197,12 +210,16 @@ export function resolveWebSearchConfig(
   if (engines === undefined) {
     if (options.preset === "ddgs-duckduckgo") {
       engines = ["duckduckgo"];
-    } else if (options.preset === "ddgs" && providerOverride === undefined) {
+    } else if (rawProvider === "ddgs" && providerOverride === undefined) {
       engines = ["duckduckgo", "brave", "wikipedia"];
     }
   }
   return {
     provider: rawProvider,
+    order: options.searchProvider
+      ? [rawProvider]
+      : normalizeWebSearchOrder(options.order, rawProvider),
+    environmentOverride,
     engines: parseDdgsEngines(engines),
     command,
     timeoutMs: clampInt(
@@ -289,6 +306,7 @@ async function auditWebSearch(
   config: ResolvedWebSearchConfig,
   query: string,
   options: WebSearchOptions,
+  outcome = "dispatch",
 ): Promise<void> {
   const entry: WebSearchAuditEntry = {
     timestamp: Date.now(),
@@ -301,10 +319,10 @@ async function auditWebSearch(
     outcome: "auto-approved",
     argSummary:
       `provider=${config.provider}` +
-      (config.provider === "ddgs"
+      (config.provider.startsWith("ddgs")
         ? ` engines=${config.engines.join(",")}`
         : "") +
-      ` maxResults=${config.maxResults} queryChars=${query.length}`,
+      ` outcome=${outcome} maxResults=${config.maxResults} queryChars=${query.length}`,
   };
   try {
     await (
@@ -340,13 +358,17 @@ function dedupeAndCap(items: ContextItem[], max: number): ContextItem[] {
   return out;
 }
 
-export const EXA_ENDPOINT = new URL("https://mcp.exa.ai/mcp");
+export const EXA_ENDPOINT = new URL(
+  "https://mcp.exa.ai/mcp?tools=web_search_exa",
+);
 
 async function fetchExaResults(
   query: string,
   config: ResolvedWebSearchConfig,
   fetchFn: FetchFunction,
+  env: Record<string, string | undefined> = process.env,
 ): Promise<ContextItem[]> {
+  const apiKey = env.EXA_API_KEY?.trim();
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), config.timeoutMs);
   let resp: any;
@@ -357,6 +379,7 @@ async function fetchExaResults(
       headers: {
         "Content-Type": "application/json",
         Accept: "application/json, text/event-stream",
+        ...(apiKey ? { "x-api-key": apiKey } : {}),
       },
       body: JSON.stringify({
         jsonrpc: "2.0",
@@ -373,7 +396,7 @@ async function fetchExaResults(
   } catch (e) {
     if (controller.signal.aborted) {
       throw new Error(
-        `Exa web search timed out after ${config.timeoutMs}ms. Retry, raise CONTINUE_WEB_SEARCH_TIMEOUT_MS (max ${MAX_WEB_SEARCH_TIMEOUT_MS}), or opt in to DDGS.`,
+        `Exa web search timed out after ${config.timeoutMs}ms. Connect again, raise CONTINUE_WEB_SEARCH_TIMEOUT_MS (max ${MAX_WEB_SEARCH_TIMEOUT_MS}), or check Settings > Web search > Connect Exa.`,
       );
     }
     throw e;
@@ -384,13 +407,13 @@ async function fetchExaResults(
   if (!resp.ok) {
     if (resp.status === 403) {
       throw new Error(
-        "Exa keyless web search was refused (403): keyless mode needs a direct IPv4 connection. " +
-          "Use a non-proxied connection, or opt in to DDGS (searchProvider: ddgs).",
+        "Exa web search was refused (403): keyless mode needs a direct IPv4 connection. " +
+          "Add an Exa API key under Settings > Web search > Connect Exa, or use a non-proxied connection.",
       );
     }
     if (resp.status === 429) {
       throw new Error(
-        "Exa keyless web search rate limit hit (429). Retry later, or opt in to DDGS (searchProvider: ddgs).",
+        "Exa web search rate limit hit (429). Add an Exa API key under Settings > Web search > Connect Exa, or connect again later.",
       );
     }
     throw new Error(
@@ -417,7 +440,7 @@ async function fetchExaResults(
     .map((result) => ({
       name: result.match(/^Title: (.*)$/m)?.[1] ?? "Web result",
       description: result.match(/^URL: (.*)$/m)?.[1] ?? "",
-      content: `Source: Exa\n${result.trim()}`,
+      content: `Source: Exa (MCP web_search_exa)\n${result.trim()}`,
     }));
   return dedupeAndCap(items, config.maxResults);
 }
@@ -581,22 +604,9 @@ async function fetchDdgsResults(
     if (!failures.every((f) => f.empty)) {
       throw new Error(detail);
     }
-    if ((options.env ?? process.env).CONTINUE_DDGS_FALLBACK === "exa") {
-      const exa = { ...config, provider: "exa" as const };
-      await auditWebSearch(exa, query, options);
-      const items = await fetchExaResults(query, exa, fetchFn);
-      return [
-        ...items,
-        {
-          name: "Web search warning",
-          description: "",
-          content: `${detail} Used the configured Exa fallback.`,
-        },
-      ];
-    }
     throw new Error(
       `${detail} No matches or engine blocking (CAPTCHA/rate limit). ` +
-        `Try other engines (CONTINUE_DDGS_ENGINES) or use the default Exa provider.`,
+        `Try other engines (CONTINUE_DDGS_ENGINES) or reorder engines in Settings > Web search.`,
     );
   }
   // Round-robin merge so one engine cannot crowd out the others.
@@ -620,6 +630,334 @@ async function fetchDdgsResults(
   return capped;
 }
 
+export const CRAWL4AI_MCP_ENDPOINT = "https://api.crawl4ai.com/mcp";
+const CRAWL4AI_BALANCE_ENDPOINT = "https://api.crawl4ai.com/tools/balance";
+const MAX_CRAWL4AI_SEARCH_CHARS = 8_000;
+
+function mcpTextItems(
+  text: string,
+  source: string,
+  max: number,
+): ContextItem[] {
+  // Crawl4AI MCP returns a JSON envelope with rows plus balance and
+  // usage metadata. Parse rows into structured results and never pass
+  // account metadata or raw JSON to the model as if it were evidence.
+  try {
+    const parsed = JSON.parse(text);
+    const rows = Array.isArray(parsed?.rows)
+      ? parsed.rows
+      : Array.isArray(parsed?.data?.rows)
+        ? parsed.data.rows
+        : Array.isArray(parsed?.results)
+          ? parsed.results
+          : undefined;
+    if (rows) {
+      const items = rows
+        .map((row: any) => {
+          const title = String(row?.title ?? row?.name ?? "").trim();
+          const url = String(row?.url ?? row?.href ?? row?.link ?? "").trim();
+          const snippet = String(
+            row?.snippet ??
+              row?.body ??
+              row?.description ??
+              row?.content ??
+              row?.text ??
+              row?.markdown ??
+              "",
+          ).trim();
+          const date = String(
+            row?.date ?? row?.publishedDate ?? row?.published_date ?? "",
+          ).trim();
+          if (!title && !url && !snippet) return undefined;
+          return {
+            name: title || url || `${source} result`,
+            description: url,
+            content: [
+              `Source: ${source} (MCP search)`,
+              title ? `Title: ${title}` : "",
+              url ? `URL: ${url}` : "",
+              date ? `Date: ${date}` : "",
+              snippet ? `Snippet: ${snippet}` : "",
+            ]
+              .filter(Boolean)
+              .join("\n"),
+          } as ContextItem;
+        })
+        .filter(Boolean) as ContextItem[];
+      if (items.length) return dedupeAndCap(items, max);
+    }
+  } catch {
+    // Plain text MCP results fall through to block parsing.
+  }
+  const capped = text.slice(0, MAX_CRAWL4AI_SEARCH_CHARS);
+  const blocks = capped
+    .split(/\n(?=(?:Title:|#{1,3}\s|https?:\/\/))/)
+    .map((block) => block.trim())
+    .filter(Boolean);
+  const items = (blocks.length ? blocks : [capped]).map((block) => ({
+    name:
+      block.match(/^Title:\s*(.+)$/m)?.[1] ??
+      block.match(/^#{1,3}\s+(.+)$/m)?.[1] ??
+      `${source} result`,
+    description: block.match(/https?:\/\/\S+/)?.[0] ?? "",
+    content: `Source: ${source}\n${block}`,
+  }));
+  return dedupeAndCap(items, max);
+}
+
+async function crawl4aiBalance(
+  fetchFn: FetchFunction,
+  env: Record<string, string | undefined>,
+  timeoutMs: number,
+): Promise<number | undefined> {
+  const key = env.CRAWL4AI_API_KEY?.trim();
+  if (!key) {
+    throw new Error(
+      "Crawl4AI needs setup: add an API key under Settings > Web search > Connect Crawl4AI.",
+    );
+  }
+  const response: any = await fetchFn(CRAWL4AI_BALANCE_ENDPOINT, {
+    method: "GET",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${key}`,
+    },
+    signal: AbortSignal.timeout(timeoutMs),
+  });
+  const text = await response.text();
+  let json: any = {};
+  try {
+    json = JSON.parse(text);
+  } catch {
+    // Balance shape is best effort; status code still classifies.
+  }
+  if (response.status === 401 || response.status === 403) {
+    throw new Error(
+      "Crawl4AI rejected the saved API key (invalid key). Replace it under Settings > Web search > Connect Crawl4AI.",
+    );
+  }
+  if (response.status === 402) {
+    throw new Error("Crawl4AI credits are used up (quota exhausted).");
+  }
+  if (!response.ok) {
+    throw new Error(
+      `Crawl4AI balance check failed: HTTP ${response.status} ${String(json.message ?? "").slice(0, 200)}`,
+    );
+  }
+  const credits = [json.credits_left, json.monthly_allowance_left]
+    .filter((v) => v !== null && v !== undefined && v !== "")
+    .map(Number)
+    .filter(Number.isFinite);
+  const left = credits.length ? Math.min(...credits) : undefined;
+  if (left !== undefined && left <= 0) {
+    throw new Error("Crawl4AI credits are used up (quota exhausted).");
+  }
+  return left;
+}
+
+/**
+ * Managed internal MCP search for Crawl4AI. Only the search tool is
+ * ever called; catalog, account, batch, jobs, watch and scrape tools
+ * are never requested. A timeout is ambiguous for a paid call, so it
+ * is never retried automatically.
+ */
+async function fetchCrawl4aiResults(
+  query: string,
+  config: ResolvedWebSearchConfig,
+  fetchFn: FetchFunction,
+  env: Record<string, string | undefined>,
+): Promise<ContextItem[]> {
+  await crawl4aiBalance(fetchFn, env, config.timeoutMs);
+  const key = env.CRAWL4AI_API_KEY!.trim();
+  let response: any;
+  let text: string;
+  try {
+    response = await fetchFn(CRAWL4AI_MCP_ENDPOINT, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Accept: "application/json, text/event-stream",
+        Authorization: `Bearer ${key}`,
+      },
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: 1,
+        method: "tools/call",
+        params: {
+          name: "search",
+          arguments: { q: query, rich: true },
+        },
+      }),
+      signal: AbortSignal.timeout(config.timeoutMs),
+    });
+    text = await response.text();
+  } catch (e) {
+    if (
+      (e as Error)?.name === "TimeoutError" ||
+      (e as Error)?.name === "AbortError"
+    ) {
+      throw new Error(
+        "Crawl4AI search timed out. The paid call may have completed, so it was not retried automatically.",
+      );
+    }
+    throw e;
+  }
+  if (response.status === 401 || response.status === 403) {
+    throw new Error(
+      "Crawl4AI rejected the saved API key (invalid key). Replace it under Settings > Web search > Connect Crawl4AI.",
+    );
+  }
+  if (response.status === 402) {
+    throw new Error("Crawl4AI credits are used up (quota exhausted).");
+  }
+  if (response.status === 429) {
+    throw new Error("Crawl4AI rate limit hit (429).");
+  }
+  if (!response.ok) {
+    throw new Error(
+      `Crawl4AI search failed: HTTP ${response.status} ${text.slice(0, 300)}`,
+    );
+  }
+  const payload = text
+    .split("\n")
+    .filter((line: string) => line.startsWith("data:"))
+    .map((line: string) => line.slice("data:".length))
+    .pop();
+  const message = JSON.parse(payload ?? text);
+  const results: string = (message.result?.content ?? [])
+    .map((part: { text?: string }) => part.text ?? "")
+    .join("\n")
+    .trim();
+  if (message.error || message.result?.isError || !results) {
+    throw new Error(
+      `Crawl4AI search failed: ${message.error?.message ?? results.slice(0, 300) ?? "empty result"}`,
+    );
+  }
+  return mcpTextItems(results, "Crawl4AI", config.maxResults);
+}
+
+async function fetchEngineResults(
+  engine: WebSearchEngineId,
+  query: string,
+  config: ResolvedWebSearchConfig,
+  fetchFn: FetchFunction,
+  options: WebSearchOptions,
+): Promise<ContextItem[]> {
+  const env = options.env ?? process.env;
+  const engineConfig: ResolvedWebSearchConfig = {
+    ...config,
+    provider: engine,
+    engines:
+      engine === "ddgs-duckduckgo"
+        ? ["duckduckgo"]
+        : engine === "ddgs" &&
+            options.engines === undefined &&
+            !env.CONTINUE_DDGS_ENGINES
+          ? ["duckduckgo", "brave", "wikipedia"]
+          : config.engines,
+  };
+  await auditWebSearch(engineConfig, query, options);
+  try {
+    const items =
+      engine === "exa"
+        ? await fetchExaResults(query, engineConfig, fetchFn, env)
+        : engine === "crawl4ai"
+          ? await fetchCrawl4aiResults(query, engineConfig, fetchFn, env)
+          : await fetchDdgsResults(query, engineConfig, options, fetchFn);
+    await auditWebSearch(engineConfig, query, options, "success").catch(
+      () => {},
+    );
+    return items;
+  } catch (e) {
+    await auditWebSearch(
+      engineConfig,
+      query,
+      options,
+      classifyWebSearchFailure(e instanceof Error ? e.message : String(e)),
+    ).catch(() => {});
+    throw e;
+  }
+}
+
+function datesInText(text: string): Date[] {
+  const dates: Date[] = [];
+  const months: Record<string, number> = {
+    january: 0,
+    february: 1,
+    march: 2,
+    april: 3,
+    may: 4,
+    june: 5,
+    july: 6,
+    august: 7,
+    september: 8,
+    october: 9,
+    november: 10,
+    december: 11,
+    jan: 0,
+    feb: 1,
+    mar: 2,
+    apr: 3,
+    jun: 5,
+    jul: 6,
+    aug: 7,
+    sep: 8,
+    sept: 8,
+    oct: 9,
+    nov: 10,
+    dec: 11,
+  };
+  for (const m of text.matchAll(/(\d{4})-(\d{2})-(\d{2})/g)) {
+    dates.push(new Date(Date.UTC(+m[1], +m[2] - 1, +m[3])));
+  }
+  for (const m of text.matchAll(
+    /\b(\d{1,2})\s+(January|February|March|April|May|June|July|August|September|October|November|December|Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)\s+(\d{4})\b/gi,
+  )) {
+    dates.push(new Date(Date.UTC(+m[3], months[m[2].toLowerCase()], +m[1])));
+  }
+  for (const m of text.matchAll(
+    /\b(January|February|March|April|May|June|July|August|September|October|November|December|Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)\s+(\d{1,2}),?\s+(\d{4})\b/gi,
+  )) {
+    dates.push(new Date(Date.UTC(+m[3], months[m[1].toLowerCase()], +m[2])));
+  }
+  for (const m of text.matchAll(/\b(\d{1,2})\.(\d{1,2})\.(\d{4})\b/g)) {
+    dates.push(new Date(Date.UTC(+m[3], +m[2] - 1, +m[1])));
+  }
+  return dates.filter((d) => !Number.isNaN(d.getTime()));
+}
+
+/**
+ * Evidence gate: an engine that returns only generic or out-of-range
+ * results has not answered a dated current-info query. Treat that as
+ * a failed attempt and fall back to the next ordered engine instead
+ * of handing the model insufficient evidence to guess from.
+ */
+export function webSearchEvidenceProblem(
+  query: string,
+  items: ContextItem[],
+): string | undefined {
+  const evidence = items.filter((i) => i.name !== "Web search warning");
+  const withUrls = evidence.filter((i) =>
+    /^https?:\/\/\S+$/.test(i.description ?? ""),
+  );
+  if (!withUrls.length) return "returned no result URLs";
+  const range = query.match(
+    /date range (\d{4}-\d{2}-\d{2}) to (\d{4}-\d{2}-\d{2})/i,
+  );
+  if (range) {
+    const start = new Date(`${range[1]}T00:00:00Z`).getTime();
+    const end = new Date(`${range[2]}T23:59:59Z`).getTime();
+    const text = evidence.map((i) => i.content).join("\n");
+    const inRange = datesInText(text).some(
+      (d) => d.getTime() >= start && d.getTime() <= end,
+    );
+    if (!inRange) {
+      return `returned no evidence dated ${range[1]} to ${range[2]}`;
+    }
+  }
+  return undefined;
+}
+
 export async function fetchWebSearchResults(
   query: string,
   n: number,
@@ -631,8 +969,183 @@ export async function fetchWebSearchResults(
     throw new Error("Web search query is empty.");
   }
   const config = resolveWebSearchConfig(n, options);
-  await auditWebSearch(config, trimmed, options);
-  return config.provider === "ddgs"
-    ? fetchDdgsResults(trimmed, config, options, fetchFn)
-    : fetchExaResults(trimmed, config, fetchFn);
+  const attempts: string[] = [];
+  for (const engine of config.order) {
+    try {
+      const items = await fetchEngineResults(
+        engine,
+        trimmed,
+        config,
+        fetchFn,
+        options,
+      );
+      const problem = webSearchEvidenceProblem(trimmed, items);
+      if (problem) {
+        attempts.push(
+          `${webSearchEngine(engine).name} insufficient: ${problem}`,
+        );
+        continue;
+      }
+      if (attempts.length) {
+        const warning =
+          `Web search fallback: ${attempts.join(" ")} ` +
+          `Results below are from ${webSearchEngine(engine).name}.`;
+        options.onFallback?.(warning);
+        return [
+          {
+            name: "Web search warning",
+            description: "",
+            content: warning,
+          },
+          ...items,
+        ];
+      }
+      return items;
+    } catch (e) {
+      const reason = e instanceof Error ? e.message : String(e);
+      attempts.push(`${webSearchEngine(engine).name} failed: ${reason}`);
+    }
+  }
+  throw new Error(
+    `Web search failed on every engine in your order. ${attempts.join(" ")}`,
+  );
+}
+
+function commandExists(
+  command: string,
+  env: Record<string, string | undefined>,
+): boolean {
+  if (isAbsolute(command)) {
+    return existsSync(command);
+  }
+  return (env.PATH ?? "")
+    .split(":")
+    .filter(Boolean)
+    .some((dir) => existsSync(join(dir, command)));
+}
+
+/** Generic status for Settings, computed without spending credits. */
+export async function getWebSearchStatus(
+  fetchFn: FetchFunction,
+  options: WebSearchOptions = {},
+): Promise<WebSearchStatus> {
+  const env = options.env ?? process.env;
+  const config = resolveWebSearchConfig(5, options);
+  const connected = new Set(options.connectedEngines ?? []);
+  const engines = await Promise.all(
+    config.order.map(async (id) => {
+      const base = { id, connected: connected.has(id) };
+      if (config.environmentOverride && id === config.environmentOverride) {
+        return {
+          ...base,
+          state: "environment-override" as const,
+          message: `Forced by CONTINUE_WEB_SEARCH_PROVIDER=${id}. Effective order: ${config.order.join(", ")}.`,
+        };
+      }
+      if (id === "exa") {
+        return {
+          ...base,
+          state: "ready" as const,
+          hasKey: Boolean(env.EXA_API_KEY?.trim()),
+          message: env.EXA_API_KEY?.trim()
+            ? "API key saved. Managed MCP pinned to web_search_exa."
+            : "Keyless MCP, rate limited. Optional API key.",
+        };
+      }
+      if (id === "crawl4ai") {
+        if (!env.CRAWL4AI_API_KEY?.trim()) {
+          return {
+            ...base,
+            state: "needs-setup" as const,
+            hasKey: false,
+            message: "Needs setup: add a Crawl4AI API key.",
+          };
+        }
+        try {
+          const creditsLeft = await crawl4aiBalance(
+            fetchFn,
+            env,
+            config.timeoutMs,
+          );
+          return {
+            ...base,
+            state: "ready" as const,
+            hasKey: true,
+            creditsLeft,
+            message:
+              "Key saved and credits available. Managed MCP pinned to search.",
+          };
+        } catch (e) {
+          const message = e instanceof Error ? e.message : String(e);
+          return {
+            ...base,
+            state: classifyWebSearchFailure(message),
+            hasKey: true,
+            message,
+          };
+        }
+      }
+      const installed = commandExists(config.command, env);
+      return {
+        ...base,
+        state: installed ? ("ready" as const) : ("needs-setup" as const),
+        message: installed
+          ? "ddgs found. Text search only."
+          : "Needs setup: install ddgs on PATH or set CONTINUE_DDGS_COMMAND.",
+      };
+    }),
+  );
+  return {
+    engines,
+    environmentOverride: config.environmentOverride,
+    effectiveOrder: config.order,
+  };
+}
+
+/** Validate one engine connection without running a paid search. */
+export async function validateWebSearchEngine(
+  engine: WebSearchEngineId,
+  fetchFn: FetchFunction,
+  options: WebSearchOptions = {},
+): Promise<{ engine: WebSearchEngineId; message: string }> {
+  const env = options.env ?? process.env;
+  const config = resolveWebSearchConfig(5, { ...options, preset: engine });
+  if (engine === "crawl4ai") {
+    await crawl4aiBalance(fetchFn, env, config.timeoutMs);
+    return { engine, message: "Crawl4AI connected. Search tool only." };
+  }
+  if (engine === "exa") {
+    const apiKey = env.EXA_API_KEY?.trim();
+    const response: any = await fetchFn(EXA_ENDPOINT, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Accept: "application/json, text/event-stream",
+        ...(apiKey ? { "x-api-key": apiKey } : {}),
+      },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }),
+      signal: AbortSignal.timeout(config.timeoutMs),
+    });
+    const text = await response.text();
+    if (response.status === 403) {
+      throw new Error(
+        "Exa refused the connection (403). Add an Exa API key under Settings > Web search > Connect Exa.",
+      );
+    }
+    if (response.status === 429) {
+      throw new Error(
+        "Exa rate limit hit (429). Add an Exa API key under Settings > Web search > Connect Exa.",
+      );
+    }
+    if (!response.ok || !text.includes("web_search_exa")) {
+      throw new Error(`Exa MCP connection failed: HTTP ${response.status}`);
+    }
+    return { engine, message: "Exa connected. Pinned to web_search_exa." };
+  }
+  if (!commandExists(config.command, env)) {
+    throw new Error(
+      `DDGS CLI not found ("${config.command}"). Install ddgs or set CONTINUE_DDGS_COMMAND.`,
+    );
+  }
+  return { engine, message: `${webSearchEngine(engine).name} connected.` };
 }

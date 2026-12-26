@@ -106,6 +106,7 @@ import { getSymbolsForManyFiles } from "./util/treeSitter";
 import { TTS } from "./util/tts";
 import {
   refreshWebReader,
+  setWebReaderMode,
   resetWebReader,
   noteWebReaderKeySaved,
   webReaderEvents,
@@ -154,6 +155,8 @@ import {
   setMcpServerTrust,
   updateMcpServer,
 } from "./context/mcp/mcpManager";
+import { getWebSearchStatus, validateWebSearchEngine } from "./tools/webSearch";
+import { webSearchOptions } from "./tools/webSearchOptions";
 import { MCPManagerSingleton } from "./context/mcp/MCPManagerSingleton";
 import { performAuth, removeMCPAuth } from "./context/mcp/MCPOauth";
 import { ApplyAbortManager } from "./edit/applyAbortManager";
@@ -1396,10 +1399,47 @@ export class Core {
     });
     const refreshReader = async () => {
       const { config } = await this.configHandler.loadConfig();
+      setWebReaderMode(config?.experimental?.webReaderMode);
       return refreshWebReader((url, init) =>
         fetchwithRequestOptions(url, init, config?.requestOptions),
       );
     };
+    const webSearchFetch = async () => {
+      const { config } = await this.configHandler.loadConfig();
+      return {
+        config,
+        fetchFn: (url: any, init: any) =>
+          fetchwithRequestOptions(url, init, config?.requestOptions),
+      };
+    };
+    on("webSearch/getStatus", async () => {
+      const { config, fetchFn } = await webSearchFetch();
+      setWebReaderMode(config?.experimental?.webReaderMode);
+      return getWebSearchStatus(fetchFn, webSearchOptions(config!));
+    });
+    on("webSearch/connect", async (msg) => {
+      const { config, fetchFn } = await webSearchFetch();
+      return validateWebSearchEngine(
+        msg.data.engine,
+        fetchFn,
+        webSearchOptions(config!),
+      );
+    });
+    on("webSearch/setKey", async (msg) => {
+      const { config, fetchFn } = await webSearchFetch();
+      if (!msg.data.apiKey) {
+        const secretName =
+          msg.data.engine === "exa" ? "EXA_API_KEY" : "CRAWL4AI_API_KEY";
+        delete process.env[secretName];
+        await MCPManagerSingleton.getInstance()
+          .refreshConnectionsForSecret(secretName)
+          .catch(() => {});
+        if (msg.data.engine === "crawl4ai") {
+          resetWebReader();
+        }
+      }
+      return getWebSearchStatus(fetchFn, webSearchOptions(config!));
+    });
     on("webReader/getStatus", refreshReader);
     on("webReader/setKey", async (msg) => {
       // A non-empty apiKey here is a secret reference minted by main

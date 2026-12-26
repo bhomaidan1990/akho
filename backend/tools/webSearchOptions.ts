@@ -2,13 +2,18 @@ import { ContextItem, ContinueConfig, FetchFunction } from "..";
 import { fetchWebSearchResults, WebSearchOptions } from "./webSearch";
 
 /**
- * Options for the search_web Agent tool. Provider selection: Exa by
- * default; DDGS only on explicit opt-in (shared config preset or
- * CONTINUE_WEB_SEARCH_PROVIDER=ddgs). See webSearch.ts.
+ * Options for the search_web Agent tool. Engine order comes from shared config; failures fall back
+ * automatically through that order with a user notification.
  */
-export function webSearchOptions(config: ContinueConfig): WebSearchOptions {
+export function webSearchOptions(
+  config: ContinueConfig,
+  onFallback?: (message: string) => void,
+): WebSearchOptions {
   return {
     preset: config.experimental?.webSearchPreset,
+    order: config.experimental?.webSearchOrder,
+    connectedEngines: config.experimental?.webSearchConnectedEngines,
+    onFallback,
   };
 }
 
