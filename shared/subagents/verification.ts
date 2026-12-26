@@ -59,6 +59,12 @@ export interface CheckRecord {
   reason?: string;
   required: boolean;
   critic?: CriticProvenance;
+  /**
+   * Complete-diff content hash this check was executed against,
+   * issue #26. Apply requires it to match the reviewed diff, so
+   * verification of one diff can never authorize another.
+   */
+  diffContentHash?: string;
 }
 
 function bound(value: string, max: number): string {
@@ -170,6 +176,11 @@ export function normalizeCheckRecord(input: unknown): CheckRecord | undefined {
   const rawOutput = typeof input.output === "string" ? input.output : "";
   const outputTruncated =
     input.outputTruncated === true || rawOutput.length > CHECK_CAPS.outputChars;
+  const diffContentHash =
+    typeof input.diffContentHash === "string" &&
+    /^[a-f0-9]{16,128}$/i.test(input.diffContentHash.trim())
+      ? input.diffContentHash.trim().toLowerCase()
+      : undefined;
   const criticRaw = isRecord(input.critic) ? input.critic : undefined;
   const critic: CriticProvenance | undefined =
     criticRaw &&
@@ -215,6 +226,7 @@ export function normalizeCheckRecord(input: unknown): CheckRecord | undefined {
     ...(reason ? { reason } : {}),
     required,
     ...(critic ? { critic } : {}),
+    ...(diffContentHash ? { diffContentHash } : {}),
   };
 }
 
@@ -291,6 +303,8 @@ export interface VerificationInput {
   attempt: number;
   revision: string;
   cwd: string;
+  /** Binds every produced check to this exact diff, issue #26. */
+  diffContentHash?: string;
   now?: () => number;
   claim?: { completed: boolean; summary?: string };
   diff?: {
@@ -349,6 +363,9 @@ export async function verifyDeterministically(
     attempt: input.attempt,
     revision: input.revision,
     cwd: input.cwd,
+    ...(input.diffContentHash
+      ? { diffContentHash: input.diffContentHash }
+      : {}),
   } as const;
   const push = (record: Omit<CheckRecord, keyof typeof base>) => {
     const normalized = normalizeCheckRecord({ ...base, ...record });
@@ -669,4 +686,94 @@ export async function verifyDeterministically(
     outcome,
     checks: assessed,
   };
+}
+
+export interface ApplyVerificationAssessment {
+  /** True only when human Apply may be enabled for this exact diff. */
+  applicable: boolean;
+  /** Bounded human-readable blockers, empty when applicable. */
+  reasons: string[];
+  /** Normalized, provenance-assessed checks behind the decision. */
+  checks: CheckRecord[];
+}
+
+/**
+ * Verification gate for human Apply, issue #26 (M5.S3).
+ *
+ * Apply is applicable only when provenance-backed required checks
+ * passed for the exact run, attempt, base revision, and complete
+ * diff content hash being applied. Empty diffs, a missing content
+ * hash, missing evidence, any FAIL, and any required SKIPPED or
+ * NOT RUN check are non-applicable: a PASS claim based on skipped
+ * or unrun checks never authorizes Apply, and stale verification
+ * from another run, attempt, revision, or diff is rejected.
+ * A critic verdict is inferred and non-required, so it can block
+ * on FAIL but can never satisfy a required deterministic check.
+ */
+export function assessApplyVerification(
+  input: unknown,
+  expected: {
+    runId: string;
+    attempt: number;
+    revision: string;
+    diffContentHash?: string;
+    changedFiles?: string[];
+  },
+): ApplyVerificationAssessment {
+  const reasons: string[] = [];
+  const parsed = parseCheckRecords(Array.isArray(input) ? input : []);
+  const checks = assessCheckProvenance(parsed, expected);
+  if (
+    expected.changedFiles !== undefined &&
+    expected.changedFiles.length === 0
+  ) {
+    reasons.push("Diff is empty: there is nothing verified to apply.");
+  }
+  if (!expected.diffContentHash) {
+    reasons.push(
+      "Diff has no content hash, so verification cannot be bound to this exact diff.",
+    );
+  }
+  if (checks.length === 0) {
+    reasons.push(
+      "No verification evidence is recorded for this run, attempt, and base revision.",
+    );
+  }
+  for (const type of ["diff-scope", "completion-claim"] as const) {
+    const check = checks.find((entry) => entry.type === type);
+    if (!check) {
+      reasons.push(`Required ${type} check is missing.`);
+    } else if (!check.required || check.outcome !== "PASS") {
+      reasons.push(
+        `Required ${type} check is ${check.outcome}, not PASS${check.reason ? `: ${check.reason}` : "."}`,
+      );
+    } else if (check.evidenceKind !== "executed") {
+      reasons.push(
+        `Required ${type} check has ${check.evidenceKind} evidence, not executed evidence.`,
+      );
+    } else if (
+      expected.diffContentHash &&
+      check.diffContentHash !== expected.diffContentHash.toLowerCase()
+    ) {
+      reasons.push(
+        `Required ${type} check was executed against a different diff, so it cannot authorize this Apply.`,
+      );
+    }
+  }
+  for (const check of checks) {
+    if (check.outcome === "FAIL") {
+      reasons.push(
+        `Check ${check.id} FAILED${check.reason ? `: ${check.reason}` : "."}`,
+      );
+    } else if (
+      check.required &&
+      (check.outcome === "SKIPPED" || check.outcome === "NOT RUN")
+    ) {
+      reasons.push(
+        `Required check ${check.id} is ${check.outcome}${check.reason ? `: ${check.reason}` : "."}`,
+      );
+    }
+  }
+  const bounded = [...new Set(reasons)].slice(0, 8);
+  return { applicable: bounded.length === 0, reasons: bounded, checks };
 }

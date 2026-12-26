@@ -5,6 +5,12 @@ import * as os from "node:os";
 import * as path from "node:path";
 
 import type { WorkerDiffSummary } from "@continuedev/shared/subagents/workerResult";
+import {
+  assessApplyVerification,
+  CheckOutcome,
+  CheckRecord,
+  parseCheckRecords,
+} from "@continuedev/shared/subagents/verification";
 
 import { getContinueGlobalPath } from "../util/paths";
 
@@ -64,6 +70,17 @@ export interface WriteWorktree {
   /** Git common dir proving main and worktree are the same repository. */
   repoCommonDir?: string;
   diff?: WorkerDiffSummary;
+  /**
+   * Verification evidence bound to the pending diff, issue #26.
+   * Persisted in the marker so Apply gating survives restart.
+   * Absent means unverified: Apply stays unavailable, Reject and
+   * Abandon remain available.
+   */
+  verification?: {
+    outcome: CheckOutcome;
+    checks: CheckRecord[];
+    diffContentHash?: string;
+  };
   title?: string;
   applyTransaction?: { dir: string; phase: "prepared" | "applied" };
   lastError?: string;
@@ -74,6 +91,7 @@ export interface WriteWorktree {
 export interface PendingDiff {
   record: WriteWorktree;
   diff?: WorkerDiffSummary;
+  verification?: WriteWorktree["verification"];
   onStateChange?: (
     state: "applied" | "rejected" | "conflict" | "abandoned",
   ) => void;
@@ -732,6 +750,15 @@ export interface WriteJournalSink {
     diffId: string;
     baseCommit: string;
     filePaths: string[];
+  }): unknown;
+  recordCheckProvenance?(input: {
+    runId: string;
+    attempt?: number;
+    workerId?: string;
+    checkId: string;
+    provenanceRef: string;
+    status: string;
+    record?: CheckRecord;
   }): unknown;
   recordApplyOutcome?(input: {
     runId: string;
@@ -1625,6 +1652,7 @@ export function registerPendingDiff(runId: string, entry: PendingDiff): void {
   setWriteRunState(entry.record, "pending_approval", {
     runId,
     diff: entry.diff,
+    ...(entry.verification ? { verification: entry.verification } : {}),
   });
 }
 
@@ -1664,6 +1692,32 @@ function journalWriteOutcome(
   }
 }
 
+/**
+ * Verification gate for one pending diff, issue #26. Checks are
+ * read from the persisted marker record (normalized on the way
+ * in, so a hand-edited inconsistent PASS downgrades) and assessed
+ * against the exact run, attempt, base revision, and complete
+ * diff content hash. No recorded evidence means Apply is
+ * unavailable; the pending diff is retained for Reject or
+ * Abandon, never silently applied.
+ */
+export function assessPendingDiffVerification(
+  runId: string,
+  record: WriteWorktree,
+  diff: WorkerDiffSummary | undefined,
+) {
+  return assessApplyVerification(
+    parseCheckRecords(record.verification?.checks ?? []),
+    {
+      runId,
+      attempt: record.attempt ?? 1,
+      revision: record.baseCommit,
+      diffContentHash: diff?.contentHash,
+      changedFiles: diff?.files.map((file) => file.path) ?? [],
+    },
+  );
+}
+
 export async function applyPendingDiff(
   runId: string,
   root: string = worktreeRoot(),
@@ -1674,6 +1728,7 @@ export async function applyPendingDiff(
   error?: string;
   cleanupWarning?: string;
   overlapFiles?: string[];
+  verificationReasons?: string[];
 }> {
   recoverPendingDiffs(root);
   const entry = pending.get(runId);
@@ -1690,6 +1745,33 @@ export async function applyPendingDiff(
   try {
     const diff = entry.diff ?? (await diffSummary(entry.record));
     entry.diff = diff;
+    // Verification gate, issue #26: human Apply is unavailable
+    // until provenance-backed required checks pass for this exact
+    // run, attempt, base revision, and diff. Refusal happens
+    // before any mutation and retains the pending diff and
+    // worktree for Reject or Abandon.
+    const gate = assessPendingDiffVerification(runId, entry.record, diff);
+    if (!gate.applicable) {
+      const message = `Apply unavailable: verification did not pass for this exact diff. ${gate.reasons.join(" ")} The pending diff and worktree are preserved; Reject or Abandon it, or rerun the write task to produce verified evidence.`;
+      try {
+        setWriteRunState(entry.record, "pending_approval", {
+          runId,
+          diff,
+          lastError: message,
+        });
+      } catch {
+        // Marker failure must not mask the gate refusal.
+      }
+      journalWriteOutcome(hooks.journal, runId, entry.record, "conflict", {
+        error: message,
+      });
+      entry.onStateChange?.("conflict");
+      return {
+        applied: false,
+        error: message,
+        verificationReasons: gate.reasons,
+      };
+    }
     const { appliedFiles, cleanupWarning } = await applyWorktreeDiff(
       entry.record,
       diff,
@@ -1857,6 +1939,12 @@ export interface RecoveredWriteRun {
   createdAt: number;
   diff?: WorkerDiffSummary;
   lastError?: string;
+  /** Verification evidence recovered with the diff, issue #26. */
+  checks?: CheckRecord[];
+  verificationOutcome?: CheckOutcome;
+  /** True only when the verification gate allows human Apply. */
+  applyApplicable: boolean;
+  applyBlockedReason?: string;
 }
 
 /**
@@ -1885,6 +1973,7 @@ export async function listRecoveredWriteRuns(
           error instanceof Error ? error.message : String(error);
       }
     }
+    const gate = assessPendingDiffVerification(runId, entry.record, diff);
     runs.push({
       runId,
       title: entry.record.title ?? "Write worker",
@@ -1893,6 +1982,14 @@ export async function listRecoveredWriteRuns(
       createdAt: entry.record.createdAt,
       diff,
       lastError: entry.record.lastError,
+      checks: gate.checks,
+      verificationOutcome: entry.record.verification?.outcome,
+      applyApplicable: gate.applicable,
+      ...(gate.applicable
+        ? {}
+        : {
+            applyBlockedReason: `Apply unavailable: verification did not pass for this exact diff. ${gate.reasons.join(" ")}`,
+          }),
     });
   }
   return runs;

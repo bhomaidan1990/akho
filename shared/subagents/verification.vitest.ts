@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 
 import {
+  assessApplyVerification,
   assessCheckProvenance,
   normalizeCheckRecord,
   parseCheckRecords,
@@ -235,5 +236,90 @@ describe("deterministic verification (issue #19)", () => {
     );
     expect(parseCheckRecords([{ schemaVersion: 99 }])).toEqual([]);
     expect(parseCheckRecords("nope")).toEqual([]);
+  });
+});
+
+describe("Apply verification gate (issue #26)", () => {
+  const hash = "a".repeat(64);
+  const expected = {
+    runId: "run-1",
+    attempt: 2,
+    revision: "abc123",
+    diffContentHash: hash,
+    changedFiles: ["src/a.ts"],
+  };
+  async function passingChecks() {
+    const report = await verifyDeterministically({
+      ...base,
+      diffContentHash: hash,
+      claim: { completed: true },
+      diff: {
+        expected: true,
+        changedFiles: ["src/a.ts"],
+        allowedScope: ["src"],
+      },
+      evidence: {
+        requiredLocations: ["src/a.ts:10"],
+        presentLocations: ["src/a.ts:10"],
+      },
+    });
+    expect(report.outcome).toBe("PASS");
+    return report.checks;
+  }
+
+  it("allows Apply only for exact run attempt revision and diff", async () => {
+    const checks = await passingChecks();
+    expect(assessApplyVerification(checks, expected).applicable).toBe(true);
+    for (const stale of [
+      { ...expected, runId: "run-2" },
+      { ...expected, attempt: 3 },
+      { ...expected, revision: "def456" },
+      { ...expected, diffContentHash: "b".repeat(64) },
+      { ...expected, diffContentHash: undefined },
+      { ...expected, changedFiles: [] },
+    ]) {
+      const gate = assessApplyVerification(checks, stale);
+      expect(gate.applicable).toBe(false);
+      expect(gate.reasons.length).toBeGreaterThan(0);
+    }
+    expect(assessApplyVerification([], expected).applicable).toBe(false);
+    expect(assessApplyVerification(undefined, expected).applicable).toBe(false);
+  });
+
+  it("blocks on failed, skipped, not-run, and forged PASS checks", async () => {
+    const checks = await passingChecks();
+    const failed = checks.map((check) =>
+      check.id === "diff-scope"
+        ? { ...check, outcome: "FAIL" as const, reason: "out of scope" }
+        : check,
+    );
+    expect(assessApplyVerification(failed, expected).applicable).toBe(false);
+    const notRun = [
+      ...checks,
+      {
+        ...checks[0],
+        id: "validation-commands",
+        type: "command" as const,
+        procedureKind: "command" as const,
+        procedure: "npm test",
+        outcome: "NOT RUN" as const,
+        evidenceKind: "not-executed" as const,
+        exitStatus: null,
+        required: true,
+      },
+    ];
+    const gate = assessApplyVerification(notRun, expected);
+    expect(gate.applicable).toBe(false);
+    expect(gate.reasons.join(" ")).toContain("NOT RUN");
+    const forged = checks.map((check) =>
+      check.id === "completion-claim"
+        ? { ...check, evidenceKind: "inferred" as const }
+        : check,
+    );
+    expect(assessApplyVerification(forged, expected).applicable).toBe(false);
+    const criticOnly = checks.filter((check) => check.type !== "diff-scope");
+    expect(assessApplyVerification(criticOnly, expected).applicable).toBe(
+      false,
+    );
   });
 });

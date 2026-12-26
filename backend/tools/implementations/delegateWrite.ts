@@ -18,6 +18,10 @@ import {
   WorkerRunSnapshot,
   WorkerSnapshot,
 } from "@continuedev/shared/subagents/workerResult";
+import {
+  assessApplyVerification,
+  verifyDeterministically,
+} from "@continuedev/shared/subagents/verification";
 
 import { modelOrigin } from "../../config/chatModelRouting";
 import {
@@ -49,6 +53,7 @@ import {
   resolveContainedPath,
   setMaxWriteSlots,
   setWriteRunState,
+  WriteWorktree,
 } from "../../subagents/worktree";
 import {
   createWriteWorkerToolExecutor,
@@ -390,15 +395,38 @@ const runOneWriteWorker = async (
       worker.diff &&
       worker.diff.files.length > 0
     ) {
+      // Verification gate evidence, issue #26: deterministic checks
+      // bound to this run, attempt, base revision, and exact diff
+      // hash are produced before the diff becomes pending, then
+      // persisted in the marker and journal. Apply re-assesses
+      // them immediately before mutation.
+      const verification = await verifyWriteDiff(
+        snapshot.runId,
+        record,
+        worker,
+      );
+      worker.checks = verification.checks;
+      worker.verificationOutcome = verification.outcome;
+      const gate = assessApplyVerification(verification.checks, {
+        runId: snapshot.runId,
+        attempt: record.attempt ?? 1,
+        revision: record.baseCommit,
+        diffContentHash: worker.diff.contentHash,
+        changedFiles: worker.diff.files.map((file) => file.path),
+      });
+      if (!gate.applicable) {
+        worker.applyBlockedReason = `Apply unavailable: verification did not pass for this exact diff. ${gate.reasons.join(" ")}`;
+      }
       try {
         registerPendingDiff(snapshot.runId, {
           record,
           diff: worker.diff,
+          verification,
           onStateChange: (state) => {
             worker.applyState = state;
           },
         });
-        journalPendingDiff(snapshot.runId, record, worker.diff);
+        journalPendingDiff(snapshot.runId, record, worker.diff, verification);
       } catch (error) {
         // Pending state could not be persisted: keep the in-memory
         // registration and the worktree, surface the failure on the
@@ -883,12 +911,73 @@ function safeParseJson(value: string): unknown {
   }
 }
 
+/**
+ * Deterministic verification for a completed write diff, issue
+ * #26. Diff scope, verified evidence locations, and the completion
+ * claim are checked against the exact diff content hash. No
+ * repository command is run here: test execution stays behind its
+ * separate host-execution approval, and an unrun command is never
+ * recorded as PASS.
+ */
+async function verifyWriteDiff(
+  runId: string,
+  record: WriteWorktree,
+  worker: WorkerSnapshot,
+): Promise<NonNullable<WriteWorktree["verification"]>> {
+  const requiredLocations: string[] = [];
+  const presentLocations: string[] = [];
+  for (const finding of worker.result?.findings ?? []) {
+    for (const evidence of finding.evidence) {
+      const location = evidence.line
+        ? `${evidence.path}:${evidence.line}`
+        : evidence.path;
+      requiredLocations.push(location);
+      if (evidence.verified === true) {
+        presentLocations.push(location);
+      }
+    }
+  }
+  const report = await verifyDeterministically({
+    runId,
+    attempt: record.attempt ?? 1,
+    revision: record.baseCommit,
+    cwd: record.worktreeDir,
+    diffContentHash: worker.diff?.contentHash,
+    claim: {
+      completed: worker.status === "completed",
+      summary: worker.result?.summary.slice(0, 512),
+    },
+    diff: {
+      expected: true,
+      changedFiles: worker.diff?.files.map((file) => file.path) ?? [],
+      allowedScope: [],
+    },
+    evidence: { requiredLocations, presentLocations },
+  });
+  return {
+    outcome: report.outcome,
+    checks: report.checks,
+    diffContentHash: worker.diff?.contentHash,
+  };
+}
+
 function journalPendingDiff(
   runId: string,
   record: { id: string; baseCommit: string; attempt?: number },
   diff: { files: { path: string }[] } | undefined,
+  verification?: WriteWorktree["verification"],
 ): void {
   const journal = new WorkerJournal();
+  for (const check of verification?.checks ?? []) {
+    journal.recordCheckProvenance({
+      runId,
+      attempt: check.attempt,
+      checkId: check.id,
+      provenanceRef: `check:${check.id}:${check.revision}:${check.diffContentHash ?? "no-diff-hash"}`,
+      status: check.outcome,
+      record: check,
+    });
+  }
   journal.recordDiffRegistered({
     runId,
     attempt: record.attempt,

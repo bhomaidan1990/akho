@@ -865,3 +865,40 @@ describe("WorkerJournal issue 18 durable replay", () => {
     );
   });
 });
+
+describe("conflict outcome retention (issue #26)", () => {
+  test("conflict keeps journal unprunable until terminal human action", () => {
+    const journal = tempJournal();
+    journal.recordDiffRegistered({
+      runId: "r1",
+      diffId: "d1",
+      baseCommit: "abc",
+      filePaths: ["a.txt"],
+    });
+    journal.recordApplyOutcome({
+      runId: "r1",
+      diffId: "d1",
+      outcome: "conflict",
+      error: "verification did not pass",
+    });
+    journal.recordWorkspaceState({
+      runId: "r1",
+      pendingApproval: true,
+      unresolvedDiffIds: ["d1"],
+      baseCommit: "abc",
+    });
+    expect(journal.canPrune()).toBe(false);
+    journal.recordApplyOutcome({
+      runId: "r1",
+      diffId: "d1",
+      outcome: "rejected",
+    });
+    journal.recordWorkspaceState({
+      runId: "r1",
+      pendingApproval: false,
+      unresolvedDiffIds: [],
+      baseCommit: "abc",
+    });
+    expect(journal.canPrune()).toBe(true);
+  });
+});

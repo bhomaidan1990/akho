@@ -214,7 +214,7 @@ describe("delegate_write approved plan integration (issue 25)", () => {
     const os = await import("node:os");
     const path = await import("node:path");
     const { execFileSync } = await import("node:child_process");
-    const { rejectPendingDiff } = await import("../subagents/worktree");
+    const { applyPendingDiff } = await import("../subagents/worktree");
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "write-plan-"));
     const repo = path.join(tmp, "repo");
     fs.mkdirSync(repo);
@@ -338,10 +338,26 @@ describe("delegate_write approved plan integration (issue 25)", () => {
       expect(fs.existsSync(path.join(repo, "hello.txt"))).toBe(false);
       expect(git("status", "--porcelain")).toBe("");
       expect(pendingDiffCount()).toBe(1);
-      const rejected = await rejectPendingDiff(parsed.records[1].diffRunId);
-      expect(rejected.rejected).toBe(true);
+      // Verification evidence bound to the exact diff, issue #26.
+      const writeWorker = parsed.workers.find(
+        (worker: { subtaskId?: string }) => worker.subtaskId === "patch",
+      );
+      expect(writeWorker.verificationOutcome).toBe("PASS");
+      expect(
+        writeWorker.checks.map(
+          (check: { id: string; outcome: string }) =>
+            `${check.id}:${check.outcome}`,
+        ),
+      ).toContain("diff-scope:PASS");
+      expect(writeWorker.applyBlockedReason).toBeUndefined();
+      // Human Apply is a separate action and only now mutates main.
+      const applied = await applyPendingDiff(parsed.records[1].diffRunId);
+      expect(applied.applied).toBe(true);
       expect(pendingDiffCount()).toBe(0);
-      expect(git("status", "--porcelain")).toBe("");
+      expect(fs.readFileSync(path.join(repo, "hello.txt"), "utf8")).toBe(
+        "hello\n",
+      );
+      expect(git("status", "--porcelain")).toContain("hello.txt");
     } finally {
       fs.rmSync(tmp, { recursive: true, force: true });
     }

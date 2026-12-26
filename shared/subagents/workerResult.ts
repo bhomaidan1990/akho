@@ -498,6 +498,11 @@ export interface WorkerSnapshot {
   diff?: WorkerDiffSummary;
   applyState?:
     "pending" | "applied" | "rejected" | "conflict" | "abandoned" | "none";
+  /** Verification checks bound to this worker diff, issue #26. */
+  checks?: CheckRecord[];
+  verificationOutcome?: CheckOutcome;
+  /** Why Apply is unavailable, when verification does not pass. */
+  applyBlockedReason?: string;
 }
 
 export interface WorkerRunSnapshot {
@@ -592,6 +597,11 @@ export const workerSnapshotSchema = z.object({
   applyState: z
     .enum(["pending", "applied", "rejected", "conflict", "abandoned", "none"])
     .optional(),
+  checks: z.array(z.record(z.string(), z.unknown())).max(64).optional(),
+  verificationOutcome: z
+    .enum(["PASS", "FAIL", "SKIPPED", "NOT RUN"])
+    .optional(),
+  applyBlockedReason: z.string().max(1024).optional(),
 });
 
 export const workerRunSnapshotSchema = z.object({
@@ -628,6 +638,10 @@ export function parseWorkerRunSnapshot(
   // downgrades to NOT RUN before the UI can render it (issue #19).
   return {
     ...parsed.data,
+    workers: parsed.data.workers.map((worker) => ({
+      ...worker,
+      checks: worker.checks ? parseCheckRecords(worker.checks) : undefined,
+    })),
     checks: parsed.data.checks
       ? parseCheckRecords(parsed.data.checks)
       : undefined,

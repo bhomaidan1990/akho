@@ -462,6 +462,7 @@ export type ToCoreFromIdeOrWebviewProtocol = {
       appliedFiles?: string[];
       error?: string;
       cleanupWarning?: string;
+      verificationReasons?: string[];
     },
   ];
   "subagents/rejectWorkerDiff": [
@@ -561,6 +562,10 @@ export type ToCoreFromIdeOrWebviewProtocol = {
         createdAt: number;
         diff?: import("../subagents/workerResult").WorkerDiffSummary;
         lastError?: string;
+        checks?: import("../subagents/verification").CheckRecord[];
+        verificationOutcome?: import("../subagents/verification").CheckOutcome;
+        applyApplicable: boolean;
+        applyBlockedReason?: string;
       }[];
     },
   ];
