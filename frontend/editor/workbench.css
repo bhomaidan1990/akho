@@ -1111,6 +1111,137 @@ code {
   display: none;
 }
 
+/* MCP info cards: same cards as chat, only position changed to
+   center editor under the logo and Start working buttons. */
+#mcp-notices {
+  position: absolute;
+  left: 50%;
+  top: calc(50% + 142px);
+  transform: translateX(-50%);
+  z-index: 5;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: min(420px, calc(100% - 32px));
+  max-height: calc(50% - 158px);
+  overflow-y: auto;
+  pointer-events: none;
+}
+.mcp-notice {
+  pointer-events: auto;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--card);
+  color: var(--text);
+  padding: 12px;
+  box-shadow: 0 8px 24px rgb(0 0 0 / 35%);
+  text-align: left;
+}
+.mcp-notice-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+.mcp-notice-icon {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  font-size: 11px;
+  font-weight: 700;
+  background: rgb(34 197 94 / 15%);
+  color: #4ade80;
+}
+.mcp-notice[data-level="error"] .mcp-notice-icon {
+  background: rgb(239 68 68 / 15%);
+  color: #f87171;
+}
+.mcp-notice[data-level="info"] .mcp-notice-icon {
+  background: rgb(99 102 241 / 15%);
+  color: #a5b4fc;
+}
+.mcp-notice-title {
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.25;
+}
+.mcp-notice-message {
+  margin-top: 2px;
+  font-size: 12px;
+  opacity: 0.8;
+  overflow-wrap: anywhere;
+}
+.mcp-notice-close {
+  margin-left: auto;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font-size: 16px;
+  line-height: 1;
+  opacity: 0.6;
+  cursor: pointer;
+}
+.mcp-notice-progress {
+  margin-top: 10px;
+  height: 3px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: var(--border);
+}
+.mcp-notice-progress > div {
+  height: 100%;
+  border-radius: 999px;
+  background: #22c55e;
+  transition: width 0.5s;
+}
+.mcp-notice-progress > div.connecting {
+  width: 45%;
+  animation: mcp-notice-progress 1.4s ease-in-out infinite alternate;
+}
+@keyframes mcp-notice-progress {
+  from {
+    margin-left: 0;
+  }
+  to {
+    margin-left: 55%;
+  }
+}
+.mcp-notice-details {
+  display: block;
+  margin-top: 8px;
+  max-height: 128px;
+  overflow-y: auto;
+  white-space: pre-wrap;
+  font-size: 12px;
+  opacity: 0.8;
+}
+.mcp-notice-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 10px;
+}
+.mcp-notice-actions button {
+  border: 0;
+  background: transparent;
+  color: inherit;
+  padding: 4px;
+  font-size: 12px;
+  opacity: 0.7;
+  cursor: pointer;
+}
+.mcp-notice-actions button.primary {
+  border: 1px solid rgb(99 102 241 / 40%);
+  border-radius: 6px;
+  background: rgb(99 102 241 / 15%);
+  padding: 4px 10px;
+  opacity: 1;
+}
+
 .overlay {
   position: fixed;
   z-index: 10;
