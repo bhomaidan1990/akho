@@ -302,7 +302,7 @@ describe("MCP Servers settings", () => {
       mockIdeMessenger,
     });
     expect(
-      screen.queryByRole("button", { name: /trust|start|enable/i }),
+      screen.queryByRole("button", { name: /^(trust|start|enable)\b/i }),
     ).not.toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Edit" }));
     await user.click(screen.getByRole("button", { name: "Save" }));

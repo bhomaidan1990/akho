@@ -253,7 +253,6 @@ function factsSharingWords(facts: MemoryFact[], question: string) {
 }
 
 export const BUNDLED_SKILL_NAMES: ReadonlySet<string> = new Set([
-  "blender",
   "chrome-devtools",
   "hit-miss-pick",
   "lfm3",

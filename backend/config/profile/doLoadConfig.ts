@@ -34,6 +34,8 @@ import {
 } from "@continuedev/shared/context/mcp/mcpSessionRecovery";
 import { resolveMcpToolModalities } from "@continuedev/shared/context/mcp/mcpToolModalities";
 import { GlobalContext } from "../../util/GlobalContext";
+import { readDisabledMcpServers } from "../../context/mcp/mcpDisabledStore";
+import { getMcpTrustState } from "../../context/mcp/workspaceTrust";
 import { getConfigJsonPath, getConfigYamlPath } from "../../util/paths";
 import { localPathOrUriToPath } from "../../util/pathToUri";
 import { IdeInfoService } from "../../util/IdeInfoService";
@@ -184,7 +186,19 @@ export default async function doLoadConfig(options: {
 
   // Add things from MCP servers
   const mcpManager = MCPManagerSingleton.getInstance();
-  const mcpServerStatuses = mcpManager.getStatuses();
+  const workspaceDirs =
+    typeof ide.getWorkspaceDirs === "function"
+      ? await ide.getWorkspaceDirs()
+      : [];
+  const disabledMcpServers = new Set(readDisabledMcpServers());
+  const mcpServerStatuses = mcpManager.getStatuses().map((server) => ({
+    ...server,
+    trust: getMcpTrustState(
+      mcpManager.getConnection?.(server.id)?.options ?? server,
+      workspaceDirs,
+    ),
+    enabled: server.status !== "disabled" && !disabledMcpServers.has(server.id),
+  }));
 
   // Statuses are plain serializable snapshots; the adapter boundary
   // keeps the SDK client out of them (see mcpAdapter.ts).
@@ -206,7 +220,9 @@ export default async function doLoadConfig(options: {
           parameters: tool.inputSchema,
         },
         faviconUrl: server.faviconUrl,
-        // MCP annotations are advisory; readOnlyHint opts this tool into Plan mode.
+        // MCP annotations are advisory. Read-only classification still
+        // drives approval and retry policy; Plan mode offers every tool
+        // of a trusted, enabled, connected server (2026-12-26).
         readonly: isMcpToolReadOnly(liveOptions, tool),
         type: "function" as const,
         uri: encodeMCPToolUri(server.id, tool.name),

@@ -8,6 +8,31 @@ import {
   mcpModelCapabilityForModels,
   resolveFrontendMcpToolModalities,
 } from "../util/mcpModelCapability";
+import { isTrustedEnabledConnectedMcpServer } from "@continuedev/shared/context/mcp/mcpPresets";
+
+/**
+ * Direct MCP schema budget in approximate tokens. An explicit
+ * experimental.directMcpToolsMaxTokens always wins, including 0
+ * forcing wrapper discovery. Otherwise every tool of an activated
+ * server is offered directly by default (Belal decision
+ * 2026-12-26): the budget is one quarter of the model context with
+ * an 8192-token floor, so a typical catalogue of about 5150 tokens
+ * fits directly even when the reported context is small or unknown,
+ * while a huge catalogue still falls back to search_mcp_tools plus
+ * call_mcp_tool instead of flooding the payload.
+ */
+export function directMcpToolsBudget(
+  explicit: number | undefined,
+  contextLength: number | undefined,
+): number {
+  if (explicit !== undefined) {
+    return explicit;
+  }
+  if (!contextLength || contextLength <= 0) {
+    return 8192;
+  }
+  return Math.max(8192, Math.floor(contextLength / 4));
+}
 
 export const selectActiveTools = createSelector(
   [
@@ -143,8 +168,16 @@ export const selectActiveTools = createSelector(
     );
     const mcpToolTokens =
       JSON.stringify(mcpTools.map((tool) => tool.function)).length / 4;
+    const contextLength =
+      (chatModel as { contextLength?: number } | undefined)?.contextLength ??
+      (
+        chatModel as
+          { defaultCompletionOptions?: { contextLength?: number } } | undefined
+      )?.defaultCompletionOptions?.contextLength;
     const sendMcpToolsDirectly =
-      mcpTools.length > 0 && mcpToolTokens <= (directMcpToolsMaxTokens ?? 3000);
+      mcpTools.length > 0 &&
+      mcpToolTokens <=
+        directMcpToolsBudget(directMcpToolsMaxTokens, contextLength);
     const sentTools = enabledTools.filter((tool) =>
       sendMcpToolsDirectly
         ? tool.function.name !== BuiltInToolNames.SearchMcpTools &&
@@ -153,23 +186,54 @@ export const selectActiveTools = createSelector(
     );
 
     if (mode === "chat" || mode === "plan") {
-      // Chat and Plan are non-mutating: expose only explicitly read-only
-      // tools, never shell. Plan investigates with read-only tools,
-      // including read-only MCP tools directly or through
-      // search_mcp_tools plus call_mcp_tool, and writes PLAN.md through
-      // create_plan. Write-capable MCP tools stay out of Plan, and the
-      // policy gate re-checks the MCP target before any call. Chat
-      // exposes no MCP tools at all. Acting happens in Agent sessions
-      // started from the approved plan.
-      return sentTools.filter(
-        (tool) =>
-          tool.readonly === true &&
-          tool.function.name !== BuiltInToolNames.RunTerminalCommand &&
-          (mode === "plan" ||
-            (tool.function.name !== BuiltInToolNames.CallMcpTool &&
-              tool.function.name !== BuiltInToolNames.SearchMcpTools &&
-              !tool.uri?.startsWith("mcp://"))),
+      // Chat stays non-mutating and exposes no MCP tools. Plan keeps
+      // built-in write tools and shell out, but every tool of a
+      // trusted, enabled, connected MCP server is active by default,
+      // read or write, direct or through search_mcp_tools plus
+      // call_mcp_tool (Belal decision 2026-12-26). Per-call approval
+      // still applies, and the policy gate re-checks the MCP target
+      // before any call. When no status snapshot is available, a
+      // direct MCP tool in the config already implies its server was
+      // connected at load, because untrusted and disabled servers
+      // never connect.
+      const activeServerIds = new Set(
+        (mcpServerStatuses ?? [])
+          .filter(isTrustedEnabledConnectedMcpServer)
+          .map((server) => server.id),
       );
+      const hasStatusSnapshot = (mcpServerStatuses?.length ?? 0) > 0;
+      const isActiveMcpTool = (tool: Tool): boolean => {
+        if (!tool.uri?.startsWith("mcp://")) return false;
+        if (!hasStatusSnapshot) return true;
+        const rest = tool.uri.slice("mcp://".length);
+        const slash = rest.indexOf("/");
+        if (slash < 0) return false;
+        try {
+          return activeServerIds.has(decodeURIComponent(rest.slice(0, slash)));
+        } catch {
+          return false;
+        }
+      };
+      return sentTools.filter((tool) => {
+        if (tool.function.name === BuiltInToolNames.RunTerminalCommand) {
+          return false;
+        }
+        if (mode === "chat") {
+          return (
+            tool.readonly === true &&
+            tool.function.name !== BuiltInToolNames.CallMcpTool &&
+            tool.function.name !== BuiltInToolNames.SearchMcpTools &&
+            !tool.uri?.startsWith("mcp://")
+          );
+        }
+        return (
+          tool.readonly === true ||
+          tool.function.name === BuiltInToolNames.CreatePlan ||
+          tool.function.name === BuiltInToolNames.SearchMcpTools ||
+          tool.function.name === BuiltInToolNames.CallMcpTool ||
+          isActiveMcpTool(tool)
+        );
+      });
     }
 
     return sentTools;
