@@ -171,6 +171,24 @@ describe("write plan approval presentation", () => {
     );
   });
 
+  it("a denial wins over a contradictory approval (issue #11)", () => {
+    const decisions = request.requiredApprovals.map((kind) => ({
+      kind,
+      planHash: request.planHash,
+      approved: true,
+    }));
+    expect(
+      writePlanApprovalsSatisfied(request, [
+        ...decisions,
+        {
+          kind: "write-plan" as const,
+          planHash: request.planHash,
+          approved: false,
+        },
+      ]),
+    ).toBe(false);
+  });
+
   it("local origin with tests blocked needs only plan approval", () => {
     const local = buildWritePlanApprovalRequest({
       plan: validation.plan,
