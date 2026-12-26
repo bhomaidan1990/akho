@@ -565,10 +565,8 @@ test("duplicate default Ollama is not emitted twice; key is trimmed", async () =
       "http://localhost:11434",
     );
     assert.equal(yaml.match(/AUTODETECT/g).length, 1);
-    assert.match(
-      yaml,
-      /context:\n  - provider: folder\n  - provider: tree\n  - provider: web\n  - provider: docs\n/,
-    );
+    assert.doesNotMatch(yaml, /^context:/m);
+    assert.doesNotMatch(yaml, /provider: (folder|tree|web|docs|codebase)\b/);
     assert.match(yaml, /apiKey: \$\{\{ secrets\./);
     assert.ok(!yaml.includes(DUMMY));
     const name = providerSecretName(added.provider);
@@ -618,35 +616,21 @@ test("remote http endpoints and credential URLs are denied", async () => {
   }
 });
 
-test("managed config keeps docs added from the app", async () => {
+test("managed config generates no context or docs entries", async () => {
   const { dir, store } = tempStore();
   try {
-    const docs = [
-      {
-        name: "Python tutorial",
-        startUrl: "https://docs.python.org/3/tutorial/",
-        faviconUrl: "",
-      },
-    ];
     const yaml = managedConfigYaml(
       [],
       store,
       "Continue Desktop",
       "http://localhost:11434",
-      docs,
     );
-    assert.deepEqual(parseYaml(yaml).docs, docs);
-    assert.equal(
-      parseYaml(
-        managedConfigYaml(
-          [],
-          store,
-          "Continue Desktop",
-          "http://localhost:11434",
-        ),
-      ).docs,
-      undefined,
-    );
+    const parsed = parseYaml(yaml);
+    assert.equal(parsed.context, undefined);
+    assert.equal(parsed.docs, undefined);
+    assert.doesNotMatch(yaml, /^context:/m);
+    assert.doesNotMatch(yaml, /^docs:/m);
+    assert.doesNotMatch(yaml, /provider: (folder|tree|web|docs|codebase)\b/);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -663,7 +647,6 @@ test("managed config keeps experimental settings", async () => {
       store,
       "Continue Desktop",
       "http://localhost:11434",
-      undefined,
       experimental,
     );
     assert.deepEqual(parseYaml(yaml).experimental, experimental);
@@ -983,7 +966,6 @@ test("managed regeneration preserves existing cloud models with legacy secret re
       "Continue Desktop",
       "http://localhost:11434",
       undefined,
-      undefined,
       preserved,
     );
     const models = parseYaml(yaml).models;
@@ -1023,16 +1005,14 @@ test("preservation does not resurrect removed GUI or SSH providers", async () =>
     // Provider removed: its marked model and DESKTOP_ ref are dropped,
     // while a hand-added legacy cloud model in the same file survives.
     const withLegacy =
-      generated.replace(
-        "context:",
-        [
-          "  - name: Gemini Flash Lite",
-          "    provider: gemini",
-          "    model: gemini-flash-lite",
-          "    apiKey: ${{ secrets.GEMINI_API_KEY }}",
-          "context:",
-        ].join("\n"),
-      ) + "";
+      generated +
+      [
+        "  - name: Gemini Flash Lite",
+        "    provider: gemini",
+        "    model: gemini-flash-lite",
+        "    apiKey: ${{ secrets.GEMINI_API_KEY }}",
+        "",
+      ].join("\n");
     const preserved = preservedManagedModels(withLegacy, []);
     assert.deepEqual(
       preserved.map((m) => m.name),
@@ -1043,7 +1023,6 @@ test("preservation does not resurrect removed GUI or SSH providers", async () =>
       store,
       "Continue Desktop",
       "http://localhost:11434",
-      undefined,
       undefined,
       preserved,
     );
@@ -1056,7 +1035,6 @@ test("preservation does not resurrect removed GUI or SSH providers", async () =>
       store,
       "Continue Desktop",
       "http://localhost:11434",
-      undefined,
       undefined,
       preservedManagedModels(afterRemoval, []),
     );
@@ -1090,7 +1068,6 @@ test("preservation does not resurrect removed GUI or SSH providers", async () =>
       store,
       "Continue Desktop",
       "http://localhost:11434",
-      undefined,
       undefined,
       preservedManagedModels(sshExisting, [connected]),
     );

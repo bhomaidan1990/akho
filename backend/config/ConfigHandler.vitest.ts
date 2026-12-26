@@ -121,3 +121,36 @@ test("legacy codebase entry is an info notice, not an error log", async () => {
     infoSpy.mockRestore();
   }
 });
+
+test("generated managed config without context loads with zero migration notices", async () => {
+  fs.writeFileSync(
+    path.join(globalDir, "config.yaml"),
+    [
+      "name: Continue Desktop",
+      "version: 1.0.0",
+      "schema: v1",
+      "models:",
+      "  - name: Ollama",
+      "    provider: ollama",
+      "    model: AUTODETECT",
+      "",
+    ].join("\n"),
+  );
+  const { Logger } = await import("../util/Logger");
+  const infoSpy = vi.spyOn(Logger, "info").mockImplementation(() => {});
+  const errorSpy = vi.spyOn(Logger, "error").mockImplementation(() => {});
+  try {
+    const handler = await createHandler();
+    const { errors } = await handler.loadConfig();
+    expect((errors ?? []).filter((e) => e.severity === "info")).toEqual([]);
+    expect(
+      infoSpy.mock.calls.filter(([msg]) =>
+        String(msg).includes("Context provider"),
+      ),
+    ).toHaveLength(0);
+    expect(errorSpy).not.toHaveBeenCalled();
+  } finally {
+    infoSpy.mockRestore();
+    errorSpy.mockRestore();
+  }
+});
