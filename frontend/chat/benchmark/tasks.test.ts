@@ -4,7 +4,7 @@ import { join } from "node:path";
 
 import { isSecurityConcern } from "../../../backend/indexing/ignore";
 import { gradeTask, Outcome, tasks, writeFiles } from "./tasks";
-import { looksComplex } from "../src/util/planSuggestion";
+import { assessmentPrompt, planOffered } from "../src/util/planAssessment";
 
 describe.each(tasks)("benchmark task $id", (task) => {
   let dir: string;
@@ -61,12 +61,26 @@ it("uses unique task ids", () => {
 });
 
 it.each(tasks.map(({ id, prompt }) => [id, prompt]))(
-  "does not suggest a plan for %s",
+  "assessment prompt carries %s and single-step policy offers no plan",
   (_id, text) => {
+    expect(assessmentPrompt(text)).toContain(text.slice(0, 80));
     expect(
-      looksComplex({
-        type: "doc",
-        content: [{ type: "paragraph", content: [{ type: "text", text }] }],
+      planOffered({
+        schemaVersion: 1,
+        band: "single_step",
+        estimatedSteps: 2,
+        independentSubtasks: 0,
+        dependencyDepth: 1,
+        ambiguity: "low",
+        risk: "low",
+        contextPressure: "low",
+        needsInvestigation: false,
+        splitRecommended: false,
+        planRecommended: false,
+        explicitPlanRequest: false,
+        confidence: 0.9,
+        rationale: "Single benchmark task.",
+        subtaskOutline: [],
       }),
     ).toBe(false);
   },
