@@ -1838,8 +1838,7 @@ function createWindow() {
       if (typeof connected !== "boolean")
         throw new Error("Invalid SSH request");
       const provider = settings.providers.find((p) => p.id === id);
-      if (provider?.ssh?.mode !== "managed")
-        throw new Error("Managed SSH connection not found");
+      if (!provider?.ssh) throw new Error("SSH connection not found");
       await stopSsh(id);
       if (connected) connectSsh(provider);
     },
@@ -2630,8 +2629,9 @@ function createWindow() {
       if (result.provider.ssh) {
         await closed;
         writeAppConfig();
-        if (result.provider.ssh.mode === "existing" || input.connect !== false)
-          connectSsh(result.provider);
+        // Down by default: only an explicit Save & connect activates
+        // this machine. Saving or editing alone never connects.
+        if (input.connect === true) connectSsh(result.provider);
       } else {
         void restartEngines();
       }
@@ -2904,10 +2904,8 @@ function createWindow() {
     },
   );
 
-  for (const provider of settings.providers) {
-    if (provider.ssh?.mode === "existing" || provider.ssh?.autoConnect === true)
-      connectSsh(provider);
-  }
+  // SSH machines stay down on startup. The user activates each
+  // machine with its Connect toggle; nothing connects by default.
   window.on("closed", () => {
     if (tunnels.size) {
       for (const tunnel of tunnels.values()) tunnel.stop();

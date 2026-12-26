@@ -9,7 +9,11 @@ import { test } from "node:test";
 
 import { parse as parseYaml, stringify as stringifyYaml } from "yaml";
 
-import { sshEndpoint, watchOllamaSsh } from "../src/main/ollamaSsh.ts";
+import {
+  sshEndpoint,
+  validateSsh,
+  watchOllamaSsh,
+} from "../src/main/ollamaSsh.ts";
 import {
   appConfigYaml,
   harvestCustomModels,
@@ -81,6 +85,75 @@ const gpu = {
   sshPort: 2222,
   autoConnect: true,
 };
+
+test("SSH stays down by default: legacy autoConnect is ignored", () => {
+  // Fresh settings and legacy autoConnect:true both stay disconnected
+  // until the user activates that machine.
+  assert.equal(validateSsh({ ...gpu, autoConnect: true }).autoConnect, false);
+  assert.equal(
+    validateSsh({ ...gpu, autoConnect: undefined }).autoConnect,
+    false,
+  );
+});
+
+test("two SSH machines: same model stays distinct, down machine unavailable", () => {
+  const { store } = tempStore(true);
+  const machine = (id, title, host, apiBase) => ({
+    id,
+    provider: "ollama",
+    title,
+    models: ["shared-model:latest"],
+    discoveredModels: ["shared-model:latest"],
+    ssh: { mode: "managed", host, remotePort: 11434, autoConnect: false },
+    ...(apiBase ? { apiBase } : {}),
+  });
+  const up = machine("a", "Machine A", "host-a", sshEndpoint(11441));
+  const down = machine("b", "Machine B", "host-b");
+  const models = parseYaml(
+    appConfigYaml([up, down], store, "http://localhost:11434"),
+  ).models.filter((m) => m.origin === "ssh");
+  assert.equal(models.length, 2);
+  const a = models.find((m) => m.originName === "Machine A");
+  const b = models.find((m) => m.originName === "Machine B");
+  assert.equal(a.model, "shared-model:latest");
+  assert.equal(a.apiBase, sshEndpoint(11441));
+  assert.equal(a.unavailable, undefined);
+  assert.equal(b.model, "shared-model:latest");
+  assert.equal(b.unavailable, true);
+});
+
+test(
+  "two SSH tunnels concurrently: one failing does not hide the other",
+  { timeout: 5000 },
+  async (t) => {
+    const server = createServer((socket) => socket.end());
+    await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+    t.after(() => server.close());
+    const upPort = server.address().port;
+    const models = async (url) => (url === sshEndpoint(upPort) ? ["m1"] : null);
+    const states = { up: [], down: [] };
+    const up = watchOllamaSsh(
+      { mode: "existing", localPort: upPort },
+      new Set(),
+      models,
+      (status) => states.up.push(status.state),
+    );
+    const down = watchOllamaSsh(
+      { mode: "existing", localPort: 9 },
+      new Set(),
+      models,
+      (status) => states.down.push(status.state),
+    );
+    t.after(async () => {
+      await up.stop();
+      await down.stop();
+    });
+    await up.test();
+    await down.test();
+    assert.equal(up.status.state, "connected");
+    assert.equal(down.status.state, "offline");
+  },
+);
 
 test("existing SSH tunnels do not require managed host details", () => {
   const provider = {
