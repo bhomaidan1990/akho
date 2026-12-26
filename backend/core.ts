@@ -159,8 +159,9 @@ import { walkDirCache } from "./indexing/walkDir";
 import { LLMLogger } from "./llm/logger";
 import { withChatModel } from "./config/selectedModels";
 import {
+  cloudApprovalPrompt,
   routingRequirementsForChat,
-  selectRoutedChatConfig,
+  selectRoutedChatConfigWithApproval,
 } from "./config/chatModelRouting";
 import { llmStreamChat } from "./llm/streamChat";
 import { BeforeAfterDiff } from "./nextEdit/context/diffFormatting";
@@ -1102,14 +1103,23 @@ export class Core {
       const { config } = await this.configHandler.loadConfig();
       const routedConfig =
         config &&
-        selectRoutedChatConfig(
-          config,
-          modelKey,
-          routingRequirementsForChat({
-            messages,
-            tools: options.tools,
-            maxTokens: options.maxTokens,
-          }),
+        (
+          await selectRoutedChatConfigWithApproval(
+            config,
+            modelKey,
+            routingRequirementsForChat({
+              messages,
+              tools: options.tools,
+              maxTokens: options.maxTokens,
+            }),
+            async (request) =>
+              (await this.ide.showToast(
+                "warning",
+                cloudApprovalPrompt(request),
+                "Allow",
+                "Deny",
+              )) === "Allow",
+          )
         ).config;
       const model = routedConfig?.selectedModelByRole.chat;
 

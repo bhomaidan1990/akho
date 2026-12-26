@@ -24,6 +24,7 @@ import {
   LLMOptions,
   MessageOption,
   ModelCapability,
+  ModelRoutingMetadata,
   ModelInstaller,
   PromptLog,
   PromptTemplate,
@@ -175,6 +176,7 @@ export abstract class BaseLLM implements ILLM {
 
   cacheBehavior?: CacheBehavior;
   capabilities?: ModelCapability;
+  routing?: ModelRoutingMetadata;
   roles?: ModelRole[];
 
   deployment?: string;
@@ -286,6 +288,7 @@ export abstract class BaseLLM implements ILLM {
     }
     this.accountId = options.accountId;
     this.capabilities = options.capabilities;
+    this.routing = options.routing;
     this.roles = options.roles;
 
     this.deployment = options.deployment;

@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { routeModel, RoutableModel } from "../llm/modelRouter";
+import {
+  preferredTierForRequirements,
+  routeModel,
+  RoutableModel,
+} from "../llm/modelRouter";
 
 const local: RoutableModel = {
   id: "local-fast",
@@ -215,5 +219,164 @@ describe("routeModel", () => {
     expect(d.trace.policyVersion).toBe(1);
     expect(d.trace.excluded[0].reasons.join(" ")).toContain("image-input");
     expect(d.trace.pricingSource).toBe("provider");
+  });
+
+  it("task type and risk derive tier, advisory cannot bypass filters", () => {
+    expect(
+      preferredTierForRequirements({ ...req, taskType: "simple", risk: "low" }),
+    ).toBe("fast");
+    expect(preferredTierForRequirements({ ...req, taskType: "standard" })).toBe(
+      "balanced",
+    );
+    expect(preferredTierForRequirements({ ...req, risk: "high" })).toBe(
+      "strong",
+    );
+    expect(preferredTierForRequirements({ ...req, advisoryScore: 0.9 })).toBe(
+      "strong",
+    );
+    expect(
+      preferredTierForRequirements({
+        ...req,
+        taskType: "simple",
+        risk: "low",
+        advisoryScore: 0.9,
+      }),
+    ).toBe("fast");
+    expect(
+      preferredTierForRequirements({ ...req, advisoryScore: Number.NaN }),
+    ).toBe("balanced");
+    const d = routeModel({
+      enabled: true,
+      models: [{ ...cloud, capabilities: { toolUse: false } }, local],
+      requirements: { ...req, advisoryTier: "strong" },
+    });
+    expect(d.modelId).toBe("local-fast");
+  });
+  it("same tier fit prefers local over cloud, no needless escalation", () => {
+    const cloudBalanced = {
+      ...cloud,
+      id: "a-cloud",
+      tier: "balanced" as const,
+    };
+    const localBalanced = {
+      ...local,
+      id: "z-local",
+      tier: "balanced" as const,
+    };
+    const d = routeModel({
+      enabled: true,
+      models: [cloudBalanced, localBalanced],
+      requirements: req,
+    });
+    expect(d).toMatchObject({ status: "selected", modelId: "z-local" });
+  });
+  it("cloud approval request names model origin reason cost class", () => {
+    const d = routeModel({
+      enabled: true,
+      models: [cloud],
+      requirements: req,
+    });
+    expect(d.status).toBe("approval-required");
+    expect(d.approvalRequest).toMatchObject({
+      modelId: "cloud-strong",
+      origin: "cloud",
+      costClass: "paid-cloud",
+      pricingSource: "provider",
+    });
+    expect(d.approvalRequest?.reason).toContain("approval required");
+  });
+  it("denial falls back to local automatic, blocks pinned, no substitute", () => {
+    const fallback = routeModel({
+      enabled: true,
+      models: [cloud, local],
+      requirements: {
+        ...req,
+        preferredTier: "strong",
+        cloudApproval: "denied",
+      },
+    });
+    expect(fallback).toMatchObject({
+      status: "selected",
+      modelId: "local-fast",
+    });
+    expect(fallback.excluded[0].reasons).toContain("cloud approval denied");
+    const pinned = routeModel({
+      enabled: true,
+      models: [cloud, local],
+      pinnedModelId: "cloud-strong",
+      requirements: { ...req, cloudApproval: "denied" },
+    });
+    expect(pinned.status).toBe("no-eligible-model");
+    expect(pinned.modelId).toBeUndefined();
+    expect(pinned.trace.approvalState).toBe("denied");
+    const none = routeModel({
+      enabled: true,
+      models: [cloud],
+      requirements: { ...req, cloudApproval: "denied" },
+    });
+    expect(none.status).toBe("no-eligible-model");
+    expect(none.reason).toContain("cloud approval denied");
+  });
+  it("unknown origin needs approval and cannot bypass cost cap", () => {
+    const unknown = { ...local, id: "mystery", origin: undefined };
+    const d = routeModel({
+      enabled: true,
+      models: [unknown],
+      requirements: req,
+    });
+    expect(d.status).toBe("approval-required");
+    expect(d.costClass).toBe("unknown");
+    expect(
+      routeModel({
+        enabled: true,
+        models: [unknown],
+        requirements: { ...req, maxCost: 1, cloudApproved: true },
+      }).status,
+    ).toBe("no-eligible-model");
+  });
+  it("stale or malformed pricing freshness is unknown, never zero", () => {
+    const stale = {
+      ...cloud,
+      pricing: { ...cloud.pricing, asOf: "2020-01-01" },
+    };
+    const requirements = {
+      ...req,
+      cloudApproved: true,
+      pricingReferenceTime: "2026-12-26T00:00:00Z",
+      maxPricingAgeDays: 90,
+    };
+    const d = routeModel({ enabled: true, models: [stale], requirements });
+    expect(d.estimatedCost).toBeUndefined();
+    expect(d.trace.pricingAsOf).toBe("2020-01-01");
+    expect(
+      routeModel({
+        enabled: true,
+        models: [stale],
+        requirements: { ...requirements, maxCost: 1 },
+      }).status,
+    ).toBe("no-eligible-model");
+    const fresh = {
+      ...cloud,
+      pricing: { ...cloud.pricing, asOf: "2026-12-01" },
+    };
+    expect(
+      routeModel({ enabled: true, models: [fresh], requirements })
+        .estimatedCost,
+    ).toBeCloseTo(0.027);
+  });
+  it("decision and exclusions deterministic under input permutation", () => {
+    const bad = { ...local, id: "a-bad", capabilities: { toolUse: false } };
+    const bad2 = { ...local, id: "z-bad", contextLength: 10 };
+    const one = routeModel({
+      enabled: true,
+      models: [bad2, local, bad],
+      requirements: req,
+    });
+    const two = routeModel({
+      enabled: true,
+      models: [bad, local, bad2],
+      requirements: req,
+    });
+    expect(two).toEqual(one);
   });
 });

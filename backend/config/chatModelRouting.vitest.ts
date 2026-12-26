@@ -4,8 +4,10 @@ import { RoutingRequirements } from "@continuedev/shared/llm/modelRouter";
 
 import { ContinueConfig, ILLM } from "..";
 import {
+  cloudApprovalPrompt,
   routingRequirementsForChat,
   selectRoutedChatConfig,
+  selectRoutedChatConfigWithApproval,
   toRoutableModel,
 } from "./chatModelRouting";
 
@@ -23,14 +25,20 @@ function fakeModel(overrides: Record<string, unknown> = {}): ILLM {
 
 function fakeConfig(
   models: ILLM[],
-  options: { routing?: boolean; selected?: ILLM | null } = {},
+  options: {
+    routing?: boolean;
+    selected?: ILLM | null;
+    policy?: Record<string, unknown>;
+  } = {},
 ): ContinueConfig {
   return {
     modelsByRole: { chat: models },
     selectedModelByRole: {
       chat: options.selected === undefined ? models[0] : options.selected,
     },
-    experimental: options.routing ? { enableModelRouting: true } : {},
+    experimental: options.routing
+      ? { enableModelRouting: true, modelRouting: options.policy }
+      : {},
   } as unknown as ContinueConfig;
 }
 
@@ -225,5 +233,109 @@ describe("routingRequirementsForChat", () => {
     expect(requirements.requiresVision).toBe(true);
     expect(requirements.outputReserveTokens).toBe(512);
     expect(requirements.estimatedInputTokens).toBeGreaterThan(1024);
+  });
+});
+
+describe("routing policy, budgets and cloud approval", () => {
+  const cloudModel = () =>
+    fakeModel({
+      title: "Cloud Strong",
+      model: "cloud-model",
+      apiBase: "https://api.example.com/",
+      contextLength: 200000,
+      routing: {
+        tier: "strong",
+        pricing: {
+          inputPerMillion: 3,
+          outputPerMillion: 15,
+          source: "config",
+          asOf: "2026-12-01",
+        },
+      },
+    });
+
+  it("maps tier and pricing only from explicit routing metadata", () => {
+    const routable = toRoutableModel(cloudModel());
+    expect(routable.tier).toBe("strong");
+    expect(routable.pricing?.source).toBe("config");
+    expect(toRoutableModel(fakeModel()).tier).toBeUndefined();
+    expect(toRoutableModel(fakeModel()).pricing).toBeUndefined();
+  });
+
+  it("configured budget cap excludes cloud model over cap", () => {
+    const config = fakeConfig([cloudModel(), fakeModel()], {
+      routing: true,
+      policy: { preferredTier: "strong", maxCost: 0.0001 },
+    });
+    const result = selectRoutedChatConfig(config, undefined, plainRequirements);
+    expect(result.config.selectedModelByRole.chat?.title).toBe("Local A");
+    expect(result.decision?.excluded[0].reasons).toContain(
+      "estimated cost exceeds cap",
+    );
+  });
+
+  it("approval handler receives request and approval selects same model", async () => {
+    const cloud = cloudModel();
+    const config = fakeConfig([cloud], { routing: true });
+    const seen: string[] = [];
+    const result = await selectRoutedChatConfigWithApproval(
+      config,
+      undefined,
+      plainRequirements,
+      async (request) => {
+        seen.push(cloudApprovalPrompt(request));
+        return true;
+      },
+    );
+    expect(result.config.selectedModelByRole.chat).toBe(cloud);
+    expect(seen[0]).toContain("Cloud Strong");
+    expect(seen[0]).toContain("origin cloud");
+    expect(seen[0]).toContain("cost class paid-cloud");
+    expect(seen[0]).toContain("from config as of 2026-12-01");
+  });
+
+  it("denial falls back to local, handler failure counts as denial", async () => {
+    const local = fakeModel();
+    const config = fakeConfig([cloudModel(), local], {
+      routing: true,
+      policy: { preferredTier: "strong" },
+    });
+    for (const handler of [
+      async () => false,
+      async () => {
+        throw new Error("timeout");
+      },
+    ]) {
+      const result = await selectRoutedChatConfigWithApproval(
+        config,
+        undefined,
+        plainRequirements,
+        handler,
+      );
+      expect(result.config.selectedModelByRole.chat).toBe(local);
+    }
+  });
+
+  it("denial with no local fallback blocks with reason", async () => {
+    const config = fakeConfig([cloudModel()], { routing: true });
+    await expect(
+      selectRoutedChatConfigWithApproval(
+        config,
+        undefined,
+        plainRequirements,
+        async () => false,
+      ),
+    ).rejects.toThrow(/cloud approval denied/);
+  });
+
+  it("invalid output reserve fails closed", () => {
+    const requirements = routingRequirementsForChat({
+      messages: [{ role: "user", content: "hi" }] as never,
+      maxTokens: Number.NaN,
+    });
+    const config = fakeConfig([fakeModel()], { routing: true });
+    expect(() =>
+      selectRoutedChatConfig(config, undefined, requirements),
+    ).toThrow(/token estimate invalid/);
   });
 });

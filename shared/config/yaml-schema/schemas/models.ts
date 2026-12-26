@@ -208,6 +208,19 @@ const baseModelFields = {
     )
     .optional(),
   capabilities: modelCapabilitySchema.array().optional(),
+  routing: z
+    .object({
+      tier: z.enum(["fast", "balanced", "strong"]).optional(),
+      pricing: z
+        .object({
+          inputPerMillion: z.number().nonnegative().optional(),
+          outputPerMillion: z.number().nonnegative().optional(),
+          source: z.string().max(200).optional(),
+          asOf: z.string().max(64).optional(),
+        })
+        .optional(),
+    })
+    .optional(),
   defaultCompletionOptions: completionOptionsSchema.optional(),
   cacheBehavior: cacheBehaviorSchema.optional(),
   requestOptions: requestOptionsSchema.optional(),
