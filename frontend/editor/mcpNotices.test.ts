@@ -57,4 +57,7 @@ test("cards render under Start working, outside chat section", () => {
   assert.ok(html.indexOf('id="mcp-notices"') < html.indexOf('id="chat-slot"'));
   assert.match(css, /#mcp-notices \{[^}]*left: 50%/s);
   assert.match(css, /#mcp-notices \{[^}]*pointer-events: none/s);
+  assert.match(css, /#mcp-notices \{[^}]*width: fit-content/s);
+  assert.match(css, /#empty-editor \{[^}]*scrollbar-width: none/s);
+  assert.match(css, /\.mcp-notice \{[^}]*min-height: 38px/s);
 });
