@@ -65,7 +65,7 @@ describe("delegate_research decomposition plan path", () => {
     ],
   };
 
-  function extras(planning: boolean, partials: unknown[] = []) {
+  function extras(planning: boolean, partials: unknown[] = [], toast = "Deny") {
     return {
       config: {
         experimental: {
@@ -80,6 +80,7 @@ describe("delegate_research decomposition plan path", () => {
       ide: {
         getWorkspaceDirs: async () => ["/tmp/ws"],
         readFile: async () => "line1\nline2",
+        showToast: async () => toast,
       },
       llm: {
         title: "Fake",
@@ -148,5 +149,97 @@ describe("delegate_research decomposition plan path", () => {
     expect(b.status).toBe("blocked");
     expect(b.waitingReason).toContain("dependency a ended as blocked");
     expect(JSON.stringify(partials)).toContain("Waiting for dependency a");
+  });
+  async function replanArg(requestedMode?: string) {
+    const { validateDecompositionPlan } =
+      await import("@continuedev/shared/subagents/decompositionPlan");
+    const validation = validateDecompositionPlan(plan);
+    if (!validation.ok) throw new Error("plan");
+    const proposed = structuredClone(plan);
+    proposed.subtasks[1].objective = "Trace b revised";
+    return {
+      previousPlan: plan,
+      plan: proposed,
+      previousPlanVersion: 1,
+      requestedMode,
+      originatingChecks: [
+        {
+          schemaVersion: 1,
+          id: "evidence",
+          type: "evidence",
+          runId: "plan-t1",
+          attempt: 1,
+          revision: validation.planHash,
+          cwd: "/tmp/ws",
+          procedureKind: "procedure",
+          procedure: "check evidence",
+          startedAt: 1,
+          endedAt: 2,
+          exitStatus: null,
+          outcome: "FAIL",
+          evidenceKind: "executed",
+          output: "missing evidence",
+          outputTruncated: false,
+          artifactRefs: [],
+          reason: "Required evidence location is missing.",
+          required: true,
+        },
+      ],
+    };
+  }
+
+  it("replan denial blocks with zero workers and approval state", async () => {
+    const { delegateResearchImpl } = await import("./delegateResearch");
+    const items = await delegateResearchImpl(
+      { replan: await replanArg() },
+      extras(true, [], "Deny"),
+    );
+    const parsed = JSON.parse(items[0].content);
+    expect(parsed.mode).toBe("blocked");
+    expect(parsed.workersStarted).toBe(0);
+    expect(parsed.repairReplan.approval.status).toBe("denied");
+    expect(parsed.repairReplan.blocked.nextAction).toContain("no workers");
+  });
+
+  it("stale replan evidence is rejected before approval", async () => {
+    const { delegateResearchImpl } = await import("./delegateResearch");
+    const arg = await replanArg();
+    arg.originatingChecks[0].revision = "stale-hash";
+    const items = await delegateResearchImpl(
+      { replan: arg },
+      extras(true, [], "Allow"),
+    );
+    const parsed = JSON.parse(items[0].content);
+    expect(parsed.mode).toBe("blocked");
+    expect(parsed.workersStarted).toBe(0);
+    expect(parsed.notice).toContain("not an executed failure");
+  });
+
+  it("approved read-to-write still routes only through M5, zero read workers", async () => {
+    const { delegateResearchImpl } = await import("./delegateResearch");
+    const items = await delegateResearchImpl(
+      { replan: await replanArg("write") },
+      extras(true, [], "Allow"),
+    );
+    const parsed = JSON.parse(items[0].content);
+    expect(parsed.mode).toBe("blocked");
+    expect(parsed.workersStarted).toBe(0);
+    expect(parsed.repairReplan.approval.status).toBe("approved");
+    expect(parsed.notice).toContain("M5 isolation boundary");
+  });
+
+  it("approved scope replan executes plan version 2 sequentially", async () => {
+    const { delegateResearchImpl } = await import("./delegateResearch");
+    const partials: unknown[] = [];
+    const items = await delegateResearchImpl(
+      { replan: await replanArg() },
+      extras(true, partials, "Allow"),
+    );
+    const parsed = JSON.parse(items[0].content);
+    expect(parsed.repairReplan.planVersion).toBe(2);
+    expect(parsed.repairReplan.replanCount).toBe(1);
+    expect(parsed.repairReplan.approval.status).toBe("approved");
+    expect(parsed.workersStarted).toBe(1);
+    expect(JSON.stringify(partials)).toContain("Waiting for replan approval");
   });
 });

@@ -161,7 +161,7 @@ describe("executeSequentialPlan", () => {
     expect(result.synthesis?.text).toContain("grep tool unavailable");
   });
 
-  it("invalid result gets one repair, then fails visibly", async () => {
+  it("invalid result gets two repairs, then BLOCKED with history", async () => {
     let calls = 0;
     const runner: SubtaskRunner = async ({ subtask }) => {
       calls++;
@@ -179,11 +179,16 @@ describe("executeSequentialPlan", () => {
       runSubtask: runner,
     });
     const a = result.records.find((r) => r.id === "a");
-    expect(a?.status).toBe("failed");
-    expect(a?.repairTurns).toBe(1);
+    expect(a?.status).toBe("blocked");
+    expect(a?.repairTurns).toBe(2);
+    expect(a?.repairHistory).toHaveLength(2);
+    expect(a?.repairHistory?.[1].outcome).toBe("still-failing");
+    expect(a?.decisionReason).toContain("BLOCKED");
     expect(a?.result?.blockers.join(" ")).toContain("unsupported");
-    // a twice (initial plus one repair), c once, b never.
-    expect(calls).toBe(3);
+    expect(a?.result?.blockers.join(" ")).toContain("Next action");
+    // a three times (initial plus two repairs), c once, b never.
+    expect(calls).toBe(4);
+    expect(result.repairHistory).toHaveLength(2);
   });
 
   it("repair can succeed on the second bounded attempt", async () => {
@@ -219,6 +224,34 @@ describe("executeSequentialPlan", () => {
     });
     expect(result.synthesis?.status).toBe("completed");
     expect(result.synthesis?.totals.repairTurns).toBe(1);
+  });
+
+  it("worker retries cannot loop past the repair cap", async () => {
+    const validation = validateDecompositionPlan(planInput());
+    if (!validation.ok) throw new Error("plan");
+    let calls = 0;
+    const executor = new SequentialPlanExecutor({
+      plan: validation.plan,
+      order: validation.order,
+      runSubtask: async ({ subtask }) => {
+        calls++;
+        if (subtask.id === "a") {
+          return {
+            result: { ...goodResult(), findings: [], filesRead: [] },
+            usage,
+          };
+        }
+        return { result: goodResult(), usage };
+      },
+    });
+    await executor.run();
+    const callsAfterRun = calls;
+    await executor.retrySubtask("a");
+    await executor.retrySubtask("a");
+    expect(calls).toBe(callsAfterRun);
+    const a = executor.snapshotRecords().find((r) => r.id === "a");
+    expect(a?.status).toBe("blocked");
+    expect(a?.repairTurns).toBe(2);
   });
 
   it("per-worker and aggregate budgets are enforced", async () => {

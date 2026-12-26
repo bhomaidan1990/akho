@@ -411,3 +411,76 @@ describe("WorkerRows verification checks (issue #19)", () => {
     expect(screen.getByText(/Verification: FAIL/)).toBeTruthy();
   });
 });
+
+describe("WorkerRows repair replan approval", () => {
+  it("shows repair count, blocked state, approval, and history", () => {
+    render(
+      <IdeMessengerContext.Provider value={{ request: vi.fn() } as never}>
+        <WorkerRows
+          toolCallState={stateWithSnapshot(
+            [
+              {
+                ...baseWorker,
+                status: "blocked",
+                repairAttempts: 2,
+                decisionReason: "Repair limit reached.",
+              },
+            ],
+            {
+              repairReplan: {
+                schemaVersion: 1,
+                repairAttempts: 2,
+                replanCount: 1,
+                planVersion: 2,
+                decisionReason: "Evidence proved scope wrong.",
+                approval: {
+                  schemaVersion: 1,
+                  id: "approval-1",
+                  kind: "replan",
+                  status: "pending",
+                  reasons: ["scope-change"],
+                  decisionReason: "Scope changed.",
+                  originatingCheckIds: ["evidence"],
+                  planVersion: 2,
+                  requestedAt: 1,
+                  nextAction: "Waiting for explicit approval.",
+                },
+                history: [
+                  {
+                    schemaVersion: 1,
+                    id: "repair:w1:1:1",
+                    subtaskId: "w1",
+                    attempt: 1,
+                    repairAttempt: 1,
+                    failureCategory: "missing-evidence",
+                    modelId: "fake",
+                    outcome: "still-failing",
+                    tokens: 12,
+                    latencyMs: 7,
+                    checkIds: ["evidence"],
+                    provenanceRef: "repair:w1:attempt-1:repair-1",
+                    startedAt: 1,
+                    endedAt: 2,
+                  },
+                ],
+                blocked: {
+                  evidenceCheckIds: ["evidence"],
+                  nextAction: "Approve or deny the replan.",
+                },
+              },
+            },
+          )}
+        />
+      </IdeMessengerContext.Provider>,
+    );
+    expect(screen.getByTestId("worker-repair-replan")).toBeTruthy();
+    expect(screen.getByText(/Repair attempts: 2 of 2/)).toBeTruthy();
+    expect(screen.getByText(/Replans: 1/)).toBeTruthy();
+    expect(
+      screen.getByTestId("worker-approval-state").getAttribute("data-status"),
+    ).toBe("pending");
+    expect(screen.getByText(/BLOCKED. Evidence: evidence/)).toBeTruthy();
+    expect(screen.getByText(/missing-evidence, still-failing/)).toBeTruthy();
+    expect(screen.getByTestId("worker-repair-w1")).toBeTruthy();
+  });
+});

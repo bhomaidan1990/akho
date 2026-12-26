@@ -1,7 +1,16 @@
 import { ContextItem } from "../..";
 import { validateDecompositionPlan } from "@continuedev/shared/subagents/decompositionPlan";
+import {
+  ApprovalState,
+  assessVerificationFailure,
+  decideApproval,
+  RepairReplanState,
+  replanApprovalPrompt,
+  validateReplanProposal,
+} from "@continuedev/shared/subagents/repairReplan";
 import type { SubtaskExecutionRecord } from "@continuedev/shared/subagents/sequentialExecution";
 import {
+  parseCheckRecords,
   VerificationReport,
   verifyDeterministically,
 } from "@continuedev/shared/subagents/verification";
@@ -47,6 +56,15 @@ export const delegateResearchImpl: ToolImpl = async (args, extras) => {
     throw new Error(
       "Subagent Phase A is disabled. Enable experimental.enableSubagentsPhaseA to delegate research.",
     );
+  }
+  const replanArg =
+    args !== null && typeof args === "object"
+      ? (args as Record<string, unknown>).replan
+      : undefined;
+  if (replanArg !== undefined) {
+    const replanInput =
+      typeof replanArg === "string" ? safeParseJson(replanArg) : replanArg;
+    return delegateReplanImpl(replanInput, extras);
   }
   const planArg =
     args !== null && typeof args === "object"
@@ -199,9 +217,24 @@ export const delegateResearchImpl: ToolImpl = async (args, extras) => {
  * chat is never blocked. Inline rows show plan, worker, and
  * waiting or blocked dependency state through partial snapshots.
  */
+interface DelegatePlanOptions {
+  planVersion?: number;
+  parentPlanVersion?: number;
+  replanCount?: number;
+  originatingCheckIds?: string[];
+  approvalState?: ApprovalState;
+  decisionReason?: string;
+  approvalReasons?: ApprovalState["reasons"];
+  runId?: string;
+  journal?: WorkerJournal;
+  journalError?: string;
+  skipJournalSetup?: boolean;
+}
+
 async function delegatePlanImpl(
   planInput: unknown,
   extras: Parameters<ToolImpl>[1],
+  options: DelegatePlanOptions = {},
 ): Promise<ContextItem[]> {
   const enabled =
     extras.config.experimental?.enableDecompositionPlanning === true;
@@ -224,7 +257,8 @@ async function delegatePlanImpl(
     ];
   }
 
-  const runId = `plan-${extras.toolCallId ?? Date.now()}`;
+  const runId = options.runId ?? `plan-${extras.toolCallId ?? Date.now()}`;
+  const planVersion = options.planVersion ?? 1;
   const createdAt = Date.now();
   // Durable plan state (issue #18): with Phase C on, the plan
   // version and every worker state are journaled before the UI is
@@ -232,11 +266,12 @@ async function delegatePlanImpl(
   // run from the journal alone. Journal failure is reported on the
   // snapshot persistence field, never silent.
   const journal =
-    extras.config.experimental?.enableSubagentsPhaseC === true
+    options.journal ??
+    (extras.config.experimental?.enableSubagentsPhaseC === true
       ? new WorkerJournal()
-      : undefined;
-  let journalError: string | undefined;
-  if (journal) {
+      : undefined);
+  let journalError: string | undefined = options.journalError;
+  if (journal && !options.skipJournalSetup) {
     try {
       journal.append({
         runId,
@@ -250,9 +285,14 @@ async function delegatePlanImpl(
       });
       journal.recordPlanVersion({
         runId,
-        planVersion: validation.plan.schemaVersion,
+        planVersion,
         planHash: validation.planHash,
         subtaskIds: validation.plan.subtasks.map((task) => task.id),
+        parentPlanVersion: options.parentPlanVersion,
+        originatingCheckIds: options.originatingCheckIds,
+        decisionReason: options.decisionReason,
+        approvalReasons: options.approvalReasons,
+        plan: validation.plan,
       });
     } catch (error) {
       journalError = error instanceof Error ? error.message : String(error);
@@ -260,6 +300,15 @@ async function delegatePlanImpl(
   }
   const liveWorkers = new Map<string, WorkerSnapshot>();
   let verification: VerificationReport | undefined;
+  const repairReplan: RepairReplanState = {
+    schemaVersion: 1,
+    repairAttempts: 0,
+    replanCount: options.replanCount ?? 0,
+    planVersion,
+    decisionReason: options.decisionReason,
+    approval: options.approvalState,
+    history: [],
+  };
   let records: SubtaskExecutionRecord[] = validation.plan.subtasks.map(
     (task) => ({
       id: task.id,
@@ -298,6 +347,8 @@ async function delegatePlanImpl(
         toolsCalled: live?.toolsCalled ?? [],
         validationFailures: live?.validationFailures ?? 0,
         waitingReason: record?.waitingReason,
+        repairAttempts: record?.repairTurns ?? 0,
+        decisionReason: record?.decisionReason,
         result: record?.result ?? live?.result,
         mode: "read" as const,
       } satisfies WorkerSnapshot;
@@ -326,6 +377,10 @@ async function delegatePlanImpl(
         : undefined,
       checks: verification?.checks,
       verificationOutcome: verification?.outcome,
+      repairReplan: {
+        ...repairReplan,
+        history: [...repairReplan.history],
+      },
     };
   };
   const emit = () => {
@@ -395,8 +450,33 @@ async function delegatePlanImpl(
     planInput,
     runSubtask: runner,
     parentSignal: extras.abortSignal,
+    modelId: extras.llm.title ?? extras.llm.model,
+    onRepairHistory: (entry) => {
+      // Persist repair provenance before the UI is notified.
+      if (journal && !journalError) {
+        try {
+          journal.recordRepairHistory({ runId, entry });
+        } catch (error) {
+          journalError = error instanceof Error ? error.message : String(error);
+        }
+      }
+      if (!repairReplan.history.some((existing) => existing.id === entry.id)) {
+        repairReplan.history.push(entry);
+      }
+      repairReplan.repairAttempts = repairReplan.history.length;
+    },
     onState: (next) => {
       records = next;
+      repairReplan.repairAttempts = next.reduce(
+        (sum, record) => sum + record.repairTurns,
+        0,
+      );
+      const blockedRecord = next.find(
+        (record) => record.status === "blocked" && record.decisionReason,
+      );
+      if (blockedRecord?.decisionReason) {
+        repairReplan.decisionReason = blockedRecord.decisionReason;
+      }
       emit();
     },
   });
@@ -465,6 +545,32 @@ async function delegatePlanImpl(
         journalError = error instanceof Error ? error.message : String(error);
       }
     }
+    const assessment = assessVerificationFailure({
+      checks: verification.checks,
+      expected: {
+        runId,
+        attempt: verification.attempt,
+        revision: validation.planHash,
+      },
+      repairHistory: repairReplan.history,
+      budgetExhausted: records.some(
+        (record) => record.status === "budget_exhausted",
+      ),
+    });
+    if (assessment.action !== "none") {
+      repairReplan.decisionReason = assessment.decisionReason;
+      if (assessment.action !== "none") {
+        // The executor already used its in-run bounded repair path.
+        // A remaining verification failure is visibly BLOCKED here,
+        // never an implied unbounded auto-repair loop.
+        repairReplan.blocked = {
+          evidenceCheckIds: assessment.originatingCheckIds,
+          nextAction:
+            assessment.nextAction ??
+            "Retry the failed subtask explicitly within the two-repair cap, or review the verification evidence and decide manually.",
+        };
+      }
+    }
     emit();
   }
   const snapshot = buildSnapshot();
@@ -485,6 +591,8 @@ async function delegatePlanImpl(
                 status: subtask.status,
                 attempt: subtask.attempt,
                 waitingReason: subtask.waitingReason,
+                repairTurns: subtask.repairTurns,
+                decisionReason: subtask.decisionReason,
                 blockers: subtask.blockers,
               })),
             }
@@ -500,11 +608,340 @@ async function delegatePlanImpl(
               })),
             }
           : undefined,
-        notice: result.notice,
+        repairReplan,
+        notice: repairReplan.blocked
+          ? `${result.notice} BLOCKED: ${repairReplan.decisionReason ?? ""} Next action: ${repairReplan.blocked.nextAction}`
+          : result.notice,
         workersStarted: result.workersStarted,
       }),
     },
   ];
+}
+
+/**
+ * Evidence-linked replan path (issue #20, M3.S3). A replan argument
+ * carries the previous plan, the proposed plan, and the originating
+ * verifier checks. Stale or inferred evidence is rejected before
+ * any prompt. Scope, cost, paid or cloud origin, capability, and
+ * write changes prompt Allow or Deny through the existing toast
+ * seam, with pending approval journaled before the prompt so a
+ * restart reconciles as pending-approval, never auto-approved.
+ * Denial blocks with zero replan workers. An approved read-to-write
+ * transition still never executes here: writes route only through
+ * the M5 isolation boundary.
+ */
+async function delegateReplanImpl(
+  replanInput: unknown,
+  extras: Parameters<ToolImpl>[1],
+): Promise<ContextItem[]> {
+  const enabled =
+    extras.config.experimental?.enableDecompositionPlanning === true;
+  const input =
+    replanInput !== null && typeof replanInput === "object"
+      ? (replanInput as Record<string, unknown>)
+      : {};
+  const previousPlan = input.previousPlan ?? input.currentPlan;
+  const proposedPlan = input.plan ?? input.proposedPlan;
+  const checks = parseCheckRecords(
+    input.originatingChecks ?? input.checks ?? [],
+  );
+  const originatingCheckIds = Array.isArray(input.originatingCheckIds)
+    ? input.originatingCheckIds.filter(
+        (id): id is string => typeof id === "string",
+      )
+    : checks.map((check) => check.id);
+  const currentPlanVersion =
+    typeof input.previousPlanVersion === "number"
+      ? input.previousPlanVersion
+      : typeof input.currentPlanVersion === "number"
+        ? input.currentPlanVersion
+        : 1;
+  const runId = `plan-${extras.toolCallId ?? Date.now()}`;
+  const journal =
+    extras.config.experimental?.enableSubagentsPhaseC === true
+      ? new WorkerJournal()
+      : undefined;
+  let journalError: string | undefined;
+  const state: RepairReplanState = {
+    schemaVersion: 1,
+    repairAttempts: 0,
+    replanCount: 1,
+    planVersion: currentPlanVersion + 1,
+    history: [],
+  };
+  const blockedItem = (notice: string): ContextItem[] => [
+    {
+      name: "Delegate Research",
+      description:
+        "Replan blocked. No replan workers started. Report the blocker, decision reason, and next action to the user, never present the replan as executed.",
+      content: JSON.stringify({
+        mode: "blocked",
+        notice,
+        workersStarted: 0,
+        repairReplan: state,
+        checks: checks.map((check) => ({
+          id: check.id,
+          outcome: check.outcome,
+          evidenceKind: check.evidenceKind,
+          reason: check.reason,
+        })),
+      }),
+    },
+  ];
+  if (!enabled) {
+    state.decisionReason =
+      "Decomposition planning is disabled, so no replan workers started.";
+    state.blocked = {
+      evidenceCheckIds: originatingCheckIds,
+      nextAction:
+        "Enable decomposition planning or continue as a single agent.",
+    };
+    return blockedItem(state.decisionReason);
+  }
+  const currentValidation = validateDecompositionPlan(previousPlan);
+  const expectedRaw =
+    input.expected !== null && typeof input.expected === "object"
+      ? (input.expected as Record<string, unknown>)
+      : {};
+  const expected = {
+    runId:
+      typeof expectedRaw.runId === "string"
+        ? expectedRaw.runId
+        : (checks[0]?.runId ?? runId),
+    attempt:
+      typeof expectedRaw.attempt === "number"
+        ? expectedRaw.attempt
+        : (checks[0]?.attempt ?? 1),
+    revision:
+      typeof expectedRaw.revision === "string"
+        ? expectedRaw.revision
+        : currentValidation.ok
+          ? currentValidation.planHash
+          : (checks[0]?.revision ?? ""),
+  };
+  const proposal = validateReplanProposal({
+    currentPlan: previousPlan,
+    proposedPlan,
+    checks,
+    expected,
+    originatingCheckIds,
+    currentPlanVersion,
+    currentOrigin:
+      typeof input.currentOrigin === "string" ? input.currentOrigin : undefined,
+    proposedOrigin:
+      typeof input.proposedOrigin === "string"
+        ? input.proposedOrigin
+        : undefined,
+    requestedMode:
+      input.requestedMode === "write" || input.mode === "write"
+        ? "write"
+        : "read-only",
+    remainingBudget:
+      input.remainingBudget !== null &&
+      typeof input.remainingBudget === "object"
+        ? (input.remainingBudget as {
+            contextTokens: number;
+            toolCalls: number;
+            timeSeconds: number;
+            costUsd?: number;
+          })
+        : undefined,
+  });
+  if (!proposal.ok) {
+    state.decisionReason = `Replan rejected: ${proposal.errors.join("; ")}`;
+    state.approval = {
+      schemaVersion: 1,
+      id: `approval-${runId}`,
+      kind: "replan",
+      status: "blocked",
+      reasons: [],
+      decisionReason: state.decisionReason,
+      originatingCheckIds,
+      planVersion: state.planVersion,
+      requestedAt: Date.now(),
+      nextAction:
+        "Supply executed verifier evidence for the exact run, attempt, and revision proving an assumption or dependency was wrong.",
+    };
+    state.blocked = {
+      evidenceCheckIds: originatingCheckIds,
+      nextAction: state.approval.nextAction as string,
+    };
+    if (journal) {
+      try {
+        journal.recordApprovalState({ runId, approval: state.approval });
+      } catch (error) {
+        journalError = error instanceof Error ? error.message : String(error);
+      }
+    }
+    return blockedItem(
+      `${state.decisionReason}${journalError ? ` Journal degraded: ${journalError}` : ""}`,
+    );
+  }
+
+  state.planVersion = proposal.planVersion;
+  state.decisionReason = proposal.decisionReason;
+  let approval: ApprovalState | undefined;
+  if (proposal.requiresApproval) {
+    approval = {
+      schemaVersion: 1,
+      id: `approval-${runId}`,
+      kind: proposal.writeTransition ? "read-to-write" : "replan",
+      status: "pending",
+      reasons: proposal.approvalReasons,
+      decisionReason: proposal.decisionReason,
+      originatingCheckIds: proposal.originatingCheckIds,
+      planVersion: proposal.planVersion,
+      proposedPlanHash: proposal.planHash,
+      requestedAt: Date.now(),
+      nextAction: "Waiting for explicit approval.",
+    };
+    state.approval = approval;
+  }
+  if (journal) {
+    try {
+      journal.append({
+        runId,
+        type: "run_created",
+        payload: {
+          titles: proposal.plan.subtasks.map((task) =>
+            task.objective.slice(0, 80),
+          ),
+          workerIds: proposal.plan.subtasks.map((task) => task.id),
+        },
+      });
+      for (const check of checks) {
+        journal.recordCheckProvenance({
+          runId,
+          attempt: check.attempt,
+          checkId: check.id,
+          provenanceRef: `check:${check.id}:${check.revision}`,
+          status: check.outcome,
+          record: check,
+        });
+      }
+      journal.recordPlanVersion({
+        runId,
+        planVersion: proposal.planVersion,
+        planHash: proposal.planHash,
+        subtaskIds: proposal.plan.subtasks.map((task) => task.id),
+        parentPlanVersion: currentPlanVersion,
+        originatingCheckIds: proposal.originatingCheckIds,
+        decisionReason: proposal.decisionReason,
+        approvalReasons: proposal.approvalReasons,
+        plan: proposal.plan,
+      });
+      if (approval) {
+        // Pending approval is durable before the prompt is shown.
+        journal.recordApprovalState({ runId, approval });
+      }
+    } catch (error) {
+      journalError = error instanceof Error ? error.message : String(error);
+    }
+  }
+  const emitApprovalSnapshot = () => {
+    if (!extras.toolCallId || !extras.onPartialOutput) {
+      return;
+    }
+    const snapshot: WorkerRunSnapshot = {
+      runId,
+      sessionId: extras.sessionId,
+      toolCallId: extras.toolCallId,
+      createdAt: Date.now(),
+      workers: proposal.plan.subtasks.map((task) => ({
+        workerId: task.id,
+        subtaskId: task.id,
+        attempt: 1,
+        runId,
+        title: task.objective.slice(0, 80),
+        status: "queued" as const,
+        modelTitle: extras.llm.title ?? extras.llm.model,
+        modelLocation: modelLocation(extras.llm),
+        elapsedMs: 0,
+        tokensUsed: 0,
+        contextTokens: 0,
+        toolsAllowed: [...task.requiredReadCapabilities, "submit_result"],
+        toolsCalled: [],
+        validationFailures: 0,
+        waitingReason:
+          state.approval?.status === "pending"
+            ? "Waiting for replan approval."
+            : state.blocked?.nextAction,
+        repairAttempts: 0,
+        decisionReason: state.decisionReason,
+        mode: "read" as const,
+      })),
+      persistence: journal
+        ? journalError
+          ? { durable: false, degraded: true, error: journalError }
+          : { durable: true, degraded: false }
+        : undefined,
+      checks,
+      repairReplan: { ...state, history: [...state.history] },
+    };
+    extras.onPartialOutput({
+      toolCallId: extras.toolCallId,
+      contextItems: [snapshotItem(snapshot)],
+    });
+  };
+  emitApprovalSnapshot();
+
+  if (approval) {
+    let approved = false;
+    try {
+      approved =
+        (await extras.ide.showToast(
+          "warning",
+          replanApprovalPrompt(approval),
+          "Allow",
+          "Deny",
+        )) === "Allow";
+    } catch {
+      approved = false;
+    }
+    approval = decideApproval(approval, approved);
+    state.approval = approval;
+    if (journal && !journalError) {
+      try {
+        journal.recordApprovalState({ runId, approval });
+      } catch (error) {
+        journalError = error instanceof Error ? error.message : String(error);
+      }
+    }
+    if (!approved) {
+      state.blocked = {
+        evidenceCheckIds: proposal.originatingCheckIds,
+        nextAction: approval.nextAction as string,
+      };
+      emitApprovalSnapshot();
+      return blockedItem(
+        `Replan denied by the user. No replan workers started. ${approval.nextAction}`,
+      );
+    }
+  }
+  if (proposal.writeTransition) {
+    state.blocked = {
+      evidenceCheckIds: proposal.originatingCheckIds,
+      nextAction:
+        "Route the approved write only through the M5 isolation boundary (delegate_write after M5.S1 isolation). The read-only plan path started no write workers.",
+    };
+    emitApprovalSnapshot();
+    return blockedItem(
+      `Read-to-write transition approved, but write execution is gated by the M5 isolation boundary. No workers started in the read-only plan path. Next action: ${state.blocked.nextAction}`,
+    );
+  }
+  return delegatePlanImpl(proposedPlan, extras, {
+    planVersion: proposal.planVersion,
+    parentPlanVersion: currentPlanVersion,
+    replanCount: 1,
+    originatingCheckIds: proposal.originatingCheckIds,
+    approvalState: approval,
+    decisionReason: proposal.decisionReason,
+    approvalReasons: proposal.approvalReasons,
+    runId,
+    journal,
+    journalError,
+    skipJournalSetup: journal !== undefined,
+  });
 }
 
 function safeParseJson(value: string): unknown {

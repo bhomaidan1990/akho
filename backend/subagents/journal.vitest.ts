@@ -689,6 +689,100 @@ describe("WorkerJournal issue 18 durable replay", () => {
     expect(runs[0].settled).toBe(false);
   });
 
+  test("repair history, evidence replan, and pending approval replay after restart", () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "worker-journal-"));
+    const journal = new WorkerJournal(dir);
+    const plan = {
+      schemaVersion: 1 as const,
+      objective: "Trace revised",
+      subtasks: [
+        {
+          id: "a",
+          objective: "Trace a",
+          acceptanceCriteria: ["evidence"],
+          dependencies: [],
+          requiredReadCapabilities: ["read_file" as const],
+          risk: "low" as const,
+          budget: { contextTokens: 8000, toolCalls: 8, timeSeconds: 300 },
+          status: "pending" as const,
+          mode: "read-only" as const,
+        },
+        {
+          id: "b",
+          objective: "Trace b revised",
+          acceptanceCriteria: ["evidence"],
+          dependencies: ["a"],
+          requiredReadCapabilities: ["read_file" as const],
+          risk: "low" as const,
+          budget: { contextTokens: 8000, toolCalls: 8, timeSeconds: 300 },
+          status: "pending" as const,
+          mode: "read-only" as const,
+        },
+      ],
+    };
+    journal.append({
+      runId: "plan-2",
+      type: "run_created",
+      payload: { titles: ["A", "B"], workerIds: ["a", "b"] },
+    });
+    journal.recordRepairHistory({
+      runId: "plan-2",
+      entry: {
+        schemaVersion: 1,
+        id: "repair:a:1:1",
+        subtaskId: "a",
+        attempt: 1,
+        repairAttempt: 1,
+        failureCategory: "missing-evidence",
+        modelId: "fake",
+        outcome: "still-failing",
+        tokens: 12,
+        latencyMs: 7,
+        checkIds: ["evidence"],
+        provenanceRef: "repair:a:attempt-1:repair-1",
+        startedAt: 1,
+        endedAt: 2,
+      },
+    });
+    journal.recordPlanVersion({
+      runId: "plan-2",
+      planVersion: 2,
+      planHash: "hash-b",
+      subtaskIds: ["a", "b"],
+      parentPlanVersion: 1,
+      originatingCheckIds: ["evidence"],
+      decisionReason: "Evidence proved the scope assumption wrong.",
+      approvalReasons: ["scope-change"],
+      plan,
+    });
+    journal.recordApprovalState({
+      runId: "plan-2",
+      approval: {
+        schemaVersion: 1,
+        id: "approval-plan-2",
+        kind: "replan",
+        status: "pending",
+        reasons: ["scope-change"],
+        decisionReason: "Scope changed.",
+        originatingCheckIds: ["evidence"],
+        planVersion: 2,
+        proposedPlanHash: "hash-b",
+        requestedAt: 10,
+      },
+    });
+    // Restart during pending approval: new journal instance, same dir.
+    const restarted = new WorkerJournal(dir);
+    const runs = reconcileJournal(restarted);
+    expect(runs[0].repairHistory).toHaveLength(1);
+    expect(runs[0].repairHistory[0].failureCategory).toBe("missing-evidence");
+    expect(runs[0].replanCount).toBe(1);
+    expect(runs[0].planVersions[0].originatingCheckIds).toEqual(["evidence"]);
+    expect(runs[0].planVersions[0].plan?.objective).toBe("Trace revised");
+    expect(runs[0].approvalState?.status).toBe("pending");
+    expect(runs[0].classification).toBe("pending-approval");
+    expect(restarted.canPrune()).toBe(false);
+  });
+
   test("operation classification: terminal and MCP unknown, declared idempotent cannot downgrade side-effecting", () => {
     expect(classifyOperation("run_terminal_command")).toBe("unknown");
     expect(classifyOperation("mcp__server__tool")).toBe("unknown");

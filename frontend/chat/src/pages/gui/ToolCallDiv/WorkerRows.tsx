@@ -125,6 +125,15 @@ function WorkerRow({
           </button>
         )}
       </div>
+      {(worker.repairAttempts ?? 0) > 0 || worker.decisionReason ? (
+        <div
+          className="mt-1 text-[12px] text-description"
+          data-testid={`worker-repair-${worker.workerId}`}
+        >
+          Repairs: {worker.repairAttempts ?? 0} of 2
+          {worker.decisionReason ? `. ${worker.decisionReason}` : ""}
+        </div>
+      ) : null}
       {worker.waitingReason && (
         <div
           className="mt-1 text-[12px] text-description"
@@ -493,6 +502,63 @@ export function WorkerRows({
 
   return (
     <div className="flex flex-col gap-2" data-testid="worker-rows">
+      {snapshot.repairReplan && (
+        <div
+          className="rounded-md border border-border px-3 py-2 text-[12px]"
+          data-testid="worker-repair-replan"
+        >
+          <div className="font-medium text-foreground">
+            Repair attempts: {snapshot.repairReplan.repairAttempts} of 2 per
+            task · Replans: {snapshot.repairReplan.replanCount}
+            {snapshot.repairReplan.planVersion
+              ? ` · Plan version ${snapshot.repairReplan.planVersion}`
+              : ""}
+          </div>
+          {snapshot.repairReplan.decisionReason && (
+            <div className="text-description">
+              {snapshot.repairReplan.decisionReason}
+            </div>
+          )}
+          {snapshot.repairReplan.approval && (
+            <div
+              className="text-description"
+              data-testid="worker-approval-state"
+              data-status={snapshot.repairReplan.approval.status}
+            >
+              Approval: {snapshot.repairReplan.approval.status}
+              {snapshot.repairReplan.approval.reasons.length
+                ? ` (${snapshot.repairReplan.approval.reasons.join(", ")})`
+                : ""}
+              {snapshot.repairReplan.approval.nextAction
+                ? `. ${snapshot.repairReplan.approval.nextAction}`
+                : ""}
+            </div>
+          )}
+          {snapshot.repairReplan.blocked && (
+            <div className="text-yellow-500" data-testid="worker-blocked-state">
+              BLOCKED. Evidence:{" "}
+              {snapshot.repairReplan.blocked.evidenceCheckIds.join(", ") ||
+                "none"}
+              . Next action: {snapshot.repairReplan.blocked.nextAction}
+            </div>
+          )}
+          {snapshot.repairReplan.history.map((entry) => (
+            <div
+              key={entry.id}
+              className="text-description"
+              data-testid={`worker-repair-history-${entry.id}`}
+            >
+              Repair {entry.repairAttempt} for {entry.subtaskId ?? "task"}:{" "}
+              {entry.failureCategory}, {entry.outcome}, {entry.tokens} tokens,{" "}
+              {entry.latencyMs}ms
+              {entry.modelId ? `, model ${entry.modelId}` : ""}
+              {entry.costUsd !== undefined
+                ? `, cost ${entry.costUsd}`
+                : ", cost unknown"}
+            </div>
+          ))}
+        </div>
+      )}
       {snapshot.checks && snapshot.checks.length > 0 && (
         <div
           className="rounded-md border border-border px-3 py-2 text-[12px]"

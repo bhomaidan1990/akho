@@ -3,6 +3,17 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 
 import {
+  DecompositionPlan,
+  validateDecompositionPlan,
+} from "@continuedev/shared/subagents/decompositionPlan";
+import {
+  ApprovalReason,
+  ApprovalState,
+  normalizeApprovalState,
+  normalizeRepairHistoryEntry,
+  RepairHistoryEntry,
+} from "@continuedev/shared/subagents/repairReplan";
+import {
   CheckRecord,
   normalizeCheckRecord,
 } from "@continuedev/shared/subagents/verification";
@@ -36,6 +47,9 @@ export const WORKER_JOURNAL_SCHEMA_VERSION = 1;
 const MAX_PAYLOAD_CHARS = 2000;
 /** Full bounded check records (issue #19) need a larger cap. */
 const MAX_CHECK_PAYLOAD_CHARS = 8192;
+/** A validated plan (issue #20) is bounded by the plan schema caps. */
+const MAX_PLAN_PAYLOAD_CHARS = 32768;
+const MAX_REPAIR_PAYLOAD_CHARS = 4096;
 
 export type WorkerEventType =
   | "run_created"
@@ -47,6 +61,8 @@ export type WorkerEventType =
   | "operation_started"
   | "operation_finished"
   | "plan_version"
+  | "repair_history"
+  | "approval_state"
   | "check_provenance"
   | "workspace_state"
   | "checkpoint";
@@ -460,7 +476,12 @@ export class WorkerJournal {
           input.payload ?? {},
           input.type === "check_provenance"
             ? MAX_CHECK_PAYLOAD_CHARS
-            : MAX_PAYLOAD_CHARS,
+            : input.type === "plan_version"
+              ? MAX_PLAN_PAYLOAD_CHARS
+              : input.type === "repair_history" ||
+                  input.type === "approval_state"
+                ? MAX_REPAIR_PAYLOAD_CHARS
+                : MAX_PAYLOAD_CHARS,
         ),
       };
       const line = Buffer.from(
@@ -681,14 +702,28 @@ export class WorkerJournal {
       }));
   }
 
-  /** Persist a plan version before workers run under it. */
+  /**
+   * Persist a plan version before workers run under it. Replans
+   * (issue #20) also persist the validated plan itself, the parent
+   * version, originating check ids, decision reason, and approval
+   * reasons, so the replan is replayable after restart.
+   */
   recordPlanVersion(input: {
     runId: string;
     attempt?: number;
     planVersion: number;
     planHash: string;
     subtaskIds: string[];
+    parentPlanVersion?: number;
+    originatingCheckIds?: string[];
+    decisionReason?: string;
+    approvalReasons?: ApprovalReason[];
+    plan?: DecompositionPlan;
   }): WorkerEvent {
+    const plan =
+      input.plan && validateDecompositionPlan(input.plan).ok
+        ? input.plan
+        : undefined;
     return this.append({
       runId: input.runId,
       attempt: input.attempt,
@@ -697,7 +732,61 @@ export class WorkerJournal {
         planVersion: input.planVersion,
         planHash: input.planHash,
         subtaskIds: input.subtaskIds.slice(0, 64),
+        ...(input.parentPlanVersion !== undefined
+          ? { parentPlanVersion: input.parentPlanVersion }
+          : {}),
+        ...(input.originatingCheckIds?.length
+          ? { originatingCheckIds: input.originatingCheckIds.slice(0, 16) }
+          : {}),
+        ...(input.decisionReason
+          ? { decisionReason: input.decisionReason.slice(0, 512) }
+          : {}),
+        ...(input.approvalReasons?.length
+          ? { approvalReasons: input.approvalReasons }
+          : {}),
+        ...(plan ? { plan } : {}),
       },
+    });
+  }
+
+  /** Persist one bounded repair history entry (issue #20). */
+  recordRepairHistory(input: {
+    runId: string;
+    attempt?: number;
+    entry: RepairHistoryEntry;
+  }): WorkerEvent {
+    const entry = normalizeRepairHistoryEntry(input.entry);
+    if (!entry) {
+      throw new Error("Invalid repair history entry, refusing to journal it.");
+    }
+    return this.append({
+      runId: input.runId,
+      workerId: entry.subtaskId,
+      attempt: input.attempt ?? entry.attempt,
+      type: "repair_history",
+      payload: { entry },
+    });
+  }
+
+  /**
+   * Persist approval state before prompting and after deciding
+   * (issue #20). A restart during a pending approval reconciles
+   * as pending-approval, never auto-approved.
+   */
+  recordApprovalState(input: {
+    runId: string;
+    attempt?: number;
+    approval: ApprovalState;
+  }): WorkerEvent {
+    const approval = normalizeApprovalState(input.approval);
+    if (!approval) {
+      throw new Error("Invalid approval state, refusing to journal it.");
+    }
+    return this.append({
+      runId: input.runId,
+      attempt: input.attempt,
+      type: "approval_state",
+      payload: { approval },
     });
   }
 
@@ -765,8 +854,14 @@ export class WorkerJournal {
     const unresolvedDiffs = new Set<string>();
     let workspaceDiffs = new Set<string>();
     let pendingApproval = false;
+    const approvalById = new Map<string, string>();
     for (const event of this.readAll()) {
-      if (event.type === "diff_registered") {
+      if (event.type === "approval_state") {
+        const approval = normalizeApprovalState(event.payload.approval);
+        if (approval) {
+          approvalById.set(approval.id, approval.status);
+        }
+      } else if (event.type === "diff_registered") {
         const diffId = event.payload.diffId;
         unresolvedDiffs.add(
           typeof diffId === "string" && diffId ? diffId : event.runId,
@@ -808,6 +903,7 @@ export class WorkerJournal {
     }
     return (
       !pendingApproval &&
+      ![...approvalById.values()].includes("pending") &&
       unresolvedDiffs.size === 0 &&
       workspaceDiffs.size === 0
     );
@@ -1022,6 +1118,12 @@ export interface ReconciledPlanVersion {
   planVersion: number;
   planHash: string;
   subtaskIds: string[];
+  parentPlanVersion?: number;
+  originatingCheckIds?: string[];
+  decisionReason?: string;
+  approvalReasons?: ApprovalReason[];
+  /** Validated plan payload, replayable after restart (issue #20). */
+  plan?: DecompositionPlan;
 }
 
 export interface ReconciledCheckProvenance {
@@ -1051,6 +1153,11 @@ export interface ReconciledRun {
   checkProvenanceRefs: ReconciledCheckProvenance[];
   /** Full check records replayed from the journal (issue #19). */
   checkRecords: CheckRecord[];
+  /** Repair history replayed from the journal (issue #20). */
+  repairHistory: RepairHistoryEntry[];
+  /** Latest approval state, pending survives restart (issue #20). */
+  approvalState?: ApprovalState;
+  replanCount: number;
   pendingApproval: boolean;
   unresolvedDiffIds: string[];
   workspaceState?: ReconciledWorkspaceState;
@@ -1098,6 +1205,8 @@ export function reconcileJournal(journal: WorkerJournal): ReconciledRun[] {
         planVersions: [],
         checkProvenanceRefs: [],
         checkRecords: [],
+        repairHistory: [],
+        replanCount: 0,
         pendingApproval: false,
         unresolvedDiffIds: [],
       };
@@ -1169,19 +1278,70 @@ export function reconcileJournal(journal: WorkerJournal): ReconciledRun[] {
         run.pendingApproval = true;
       }
     } else if (event.type === "plan_version") {
-      const { planVersion, planHash, subtaskIds } = event.payload;
+      const {
+        planVersion,
+        planHash,
+        subtaskIds,
+        parentPlanVersion,
+        originatingCheckIds,
+        decisionReason,
+        approvalReasons,
+      } = event.payload;
       if (
         typeof planVersion === "number" &&
         typeof planHash === "string" &&
         planHash
       ) {
-        run.planVersions.push({
+        const planValidation = validateDecompositionPlan(event.payload.plan);
+        const version: ReconciledPlanVersion = {
           planVersion,
           planHash,
           subtaskIds: Array.isArray(subtaskIds)
             ? subtaskIds.filter((id): id is string => typeof id === "string")
             : [],
-        });
+          ...(typeof parentPlanVersion === "number"
+            ? { parentPlanVersion }
+            : {}),
+          ...(Array.isArray(originatingCheckIds)
+            ? {
+                originatingCheckIds: originatingCheckIds.filter(
+                  (id): id is string => typeof id === "string",
+                ),
+              }
+            : {}),
+          ...(typeof decisionReason === "string" && decisionReason
+            ? { decisionReason }
+            : {}),
+          ...(Array.isArray(approvalReasons)
+            ? {
+                approvalReasons: approvalReasons.filter(
+                  (reason): reason is ApprovalReason =>
+                    typeof reason === "string",
+                ),
+              }
+            : {}),
+          ...(planValidation.ok ? { plan: planValidation.plan } : {}),
+        };
+        run.planVersions.push(version);
+        if (version.originatingCheckIds?.length) {
+          run.replanCount += 1;
+        }
+      }
+    } else if (event.type === "repair_history") {
+      const entry = normalizeRepairHistoryEntry(event.payload.entry);
+      if (
+        entry &&
+        !run.repairHistory.some((existing) => existing.id === entry.id)
+      ) {
+        run.repairHistory.push(entry);
+      }
+    } else if (event.type === "approval_state") {
+      const approval = normalizeApprovalState(event.payload.approval);
+      if (approval) {
+        run.approvalState = approval;
+        if (approval.status === "pending") {
+          run.pendingApproval = true;
+        }
       }
     } else if (event.type === "check_provenance") {
       const { checkId, provenanceRef, status } = event.payload;
@@ -1260,6 +1420,7 @@ export function reconcileJournal(journal: WorkerJournal): ReconciledRun[] {
       hasJournalEvidence: true,
       pendingApproval:
         run.pendingApproval ||
+        run.approvalState?.status === "pending" ||
         run.unresolvedDiffIds.length > 0 ||
         run.workers.some((worker) => worker.applyState === "pending"),
       unresolvedOperations: runUnresolved,

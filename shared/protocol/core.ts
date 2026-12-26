@@ -509,6 +509,11 @@ export type ToCoreFromIdeOrWebviewProtocol = {
             planVersion: number;
             planHash: string;
             subtaskIds: string[];
+            parentPlanVersion?: number;
+            originatingCheckIds?: string[];
+            decisionReason?: string;
+            approvalReasons?: string[];
+            plan?: import("../subagents/decompositionPlan").DecompositionPlan;
           }[];
           checkProvenanceRefs: {
             checkId: string;
@@ -516,6 +521,9 @@ export type ToCoreFromIdeOrWebviewProtocol = {
             status: string;
           }[];
           checkRecords: import("../subagents/verification").CheckRecord[];
+          repairHistory: import("../subagents/repairReplan").RepairHistoryEntry[];
+          approvalState?: import("../subagents/repairReplan").ApprovalState;
+          replanCount: number;
         }[];
       };
       journalHealth?: {
