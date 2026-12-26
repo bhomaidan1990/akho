@@ -28,6 +28,7 @@ export const Cohere: ModelProvider = {
       description:
         "Command A Vision is Cohere's first model capable of processing images, excelling in enterprise use cases such as analyzing charts, graphs, and diagrams, table understanding, OCR, document Q&A, and object detection.",
       recommendedFor: ["chat"],
+      capabilities: { uploadImage: true },
     },
     {
       model: "command-a-03-2025",

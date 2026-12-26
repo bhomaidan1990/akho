@@ -175,11 +175,11 @@ async function modelConfigToBaseLLM({
         const user = parseUserCapabilities(model.capabilities);
         llm.capabilities = {
           ...llm.capabilities,
-          uploadImage: user?.uploadImage ?? reported.includes("vision"),
-          tools: user?.tools ?? reported.includes("tools"),
-          reasoning: user?.reasoning ?? reported.includes("thinking"),
-          autocomplete: user?.autocomplete ?? reported.includes("insert"),
-          fim: user?.fim ?? reported.includes("insert"),
+          uploadImage: reported.includes("vision"),
+          tools: reported.includes("tools"),
+          reasoning: reported.includes("thinking"),
+          autocomplete: reported.includes("insert"),
+          fim: reported.includes("insert"),
         };
       }
     } catch {

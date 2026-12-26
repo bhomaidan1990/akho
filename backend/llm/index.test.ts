@@ -92,36 +92,15 @@ describe("BaseLLM", () => {
   });
 
   describe("supportsImages", () => {
-    test("should return true when modelSupportsImages returns true", () => {
-      baseLLM.model = "gpt-4-vision";
+    test("should return true only with explicit image capability", () => {
+      baseLLM.capabilities = { uploadImage: true };
       expect(baseLLM.supportsImages()).toBe(true);
-
       baseLLM.model = "fancy-vision-model";
-      expect(baseLLM.supportsImages()).toBe(true);
-
-      baseLLM.model = "gemma3:4b";
-      expect(baseLLM.supportsImages()).toBe(true);
-
-      baseLLM.model = "google/gemma-3-270m";
-      expect(baseLLM.supportsImages()).toBe(true);
-
-      baseLLM.model = "gemma4:31b";
-      expect(baseLLM.supportsImages()).toBe(true);
-
-      baseLLM.model = "google/gemma-4-31b-it";
-      expect(baseLLM.supportsImages()).toBe(true);
-
-      baseLLM.model = "foo/paligemma-custom-100";
-      expect(baseLLM.supportsImages()).toBe(true);
-
-      baseLLM.model = "foo/medgemma_4b_it_16Q";
-      expect(baseLLM.supportsImages()).toBe(true);
-
-      baseLLM.model = "qwen2.5vl";
       expect(baseLLM.supportsImages()).toBe(true);
     });
 
     test("should return false when modelSupportsImages returns false", () => {
+      baseLLM.capabilities = {};
       expect(baseLLM.supportsImages()).toBe(false);
 
       baseLLM.model = "gemma3n";

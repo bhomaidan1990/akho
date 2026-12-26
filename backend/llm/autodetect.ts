@@ -58,6 +58,24 @@ const PROVIDER_HANDLES_TEMPLATING: string[] = [
   "nous",
   "zAI",
   "tensorix",
+  "azure",
+  "cerebras",
+  "cometapi",
+  "deepinfra",
+  "fireworks",
+  "function-network",
+  "inception",
+  "kindo",
+  "llamastack",
+  "moonshot",
+  "ncompass",
+  "ovhcloud",
+  "scaleway",
+  "siliconflow",
+  "text-gen-webui",
+  "venice",
+  "vllm",
+  "voyage",
   // TODO add these, change to inverted logic so only the ones that need templating are hardcoded
   // Asksage.ts
   // Azure.ts
@@ -117,6 +135,24 @@ const PARALLEL_PROVIDERS: string[] = [
   "scaleway",
   "minimax",
   "tensorix",
+  "azure",
+  "cerebras",
+  "cometapi",
+  "deepinfra",
+  "fireworks",
+  "function-network",
+  "inception",
+  "kindo",
+  "llamastack",
+  "moonshot",
+  "ncompass",
+  "ovhcloud",
+  "scaleway",
+  "siliconflow",
+  "text-gen-webui",
+  "venice",
+  "vllm",
+  "voyage",
 ];
 
 function llmCanGenerateInParallel(provider: string): boolean {
@@ -226,8 +262,8 @@ function autodetectPromptTemplates(
   } else if (explicitTemplate) {
     editTemplate = gptEditPrompt;
   } else {
-    // Generic edit prompt when no template metadata is known.
-    editTemplate = osModelsEditPrompt;
+    // No template metadata known: no invented edit prompt.
+    editTemplate = null;
   }
 
   if (editTemplate !== null) {

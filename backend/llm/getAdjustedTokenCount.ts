@@ -2,7 +2,7 @@
  * Generic conservative token-count safety buffer for every model.
  * The model name never selects a multiplier.
  */
-const TOKEN_SAFETY_MULTIPLIER = 1.26;
+const TOKEN_SAFETY_MULTIPLIER = 1;
 
 export function getAdjustedTokenCountFromModel(
   baseTokens: number,

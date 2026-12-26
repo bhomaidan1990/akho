@@ -68,6 +68,7 @@ const mockClaudeModel: ModelDescription = {
   provider: "anthropic",
   underlyingProviderName: "anthropic",
   completionOptions: { reasoningBudgetTokens: 2048 },
+  capabilities: { tools: true, uploadImage: true },
 };
 
 // Mock editor state (what user types in the input)

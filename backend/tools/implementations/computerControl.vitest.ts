@@ -8,6 +8,7 @@ const visionModel = {
   providerName: "anthropic",
   model: "claude-sonnet-4-5",
   title: "Claude",
+  capabilities: { uploadImage: true },
 };
 
 const nonVisionModel = {

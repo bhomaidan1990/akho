@@ -1,4 +1,4 @@
-import { Tiktoken } from "js-tiktoken";
+import { Tiktoken, getEncoding } from "js-tiktoken";
 
 import {
   ChatMessage,
@@ -61,8 +61,12 @@ function asyncEncoderForModel(_modelName: string): AsyncEncoder {
   return llamaAsyncEncoder;
 }
 
+let genericEncoding: Encoding | null = null;
 function encodingForModel(_modelName: string): Encoding {
-  return llamaEncoding;
+  if (!genericEncoding) {
+    genericEncoding = getEncoding("cl100k_base");
+  }
+  return genericEncoding;
 }
 
 function countImageTokens(content: MessagePart): number {
