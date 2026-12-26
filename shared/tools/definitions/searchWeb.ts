@@ -13,7 +13,7 @@ export const searchWebTool: Tool = {
   function: {
     name: BuiltInToolNames.SearchWeb,
     description:
-      "Performs a web search, returning top results. Queries go to Exa (keyless) by default, or to the user-selected DDGS engines if the user opted in. Use this tool sparingly - only for questions that require specialized, external, and/or up-to-date knowledge. Common programming questions do not require web search.",
+      "Performs a web search, returning top results. Queries go to the user-ordered Web search engines (Exa, DDGS, DuckDuckGo only, or Crawl4AI) with automatic fallback; results name the engine used. Use this tool sparingly - only for questions that require specialized, external, and/or up-to-date knowledge. Common programming questions do not require web search.",
     parameters: {
       type: "object",
       required: ["query"],

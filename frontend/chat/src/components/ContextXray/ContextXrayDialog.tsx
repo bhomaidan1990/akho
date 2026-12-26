@@ -195,10 +195,23 @@ export default function ContextXrayDialog() {
                       <dd className="m-0 text-right">
                         {breakdown.demandTokens.toLocaleString()}
                       </dd>
-                      <dt>Effective window</dt>
+                      <dt>
+                        Effective window
+                        {breakdown.contextLengthSource
+                          ? ` (${breakdown.contextLengthSource})`
+                          : ""}
+                      </dt>
                       <dd className="m-0 text-right">
                         {breakdown.contextLength?.toLocaleString() ?? "Unknown"}
                       </dd>
+                      {breakdown.trainedContextLength !== undefined && (
+                        <>
+                          <dt>Trained maximum</dt>
+                          <dd className="m-0 text-right">
+                            {breakdown.trainedContextLength.toLocaleString()}
+                          </dd>
+                        </>
+                      )}
                       <dt>Reserved for response / safety</dt>
                       <dd className="m-0 text-right">
                         {breakdown.outputReserve?.toLocaleString()} /{" "}

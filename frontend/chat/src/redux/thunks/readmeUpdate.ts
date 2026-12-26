@@ -57,7 +57,7 @@ export function discoverReadme(
   calls: ToolCallState[],
   tools: Tool[],
   explicitMarkdown: boolean,
-  contextLength: number,
+  contextLength: number | undefined,
 ) {
   const enabled = (name: Names) =>
     tools.some((tool) => tool.function.name === name);
@@ -215,7 +215,7 @@ export function discoverReadme(
     ].find((path) => !read(path));
     if (listing && !candidate) continue;
     if (
-      (evidenceSize >= contextLength &&
+      (evidenceSize >= (contextLength ?? Number.POSITIVE_INFINITY) &&
         calls.some((call) => call.parsedArgs?.filepath?.includes("/"))) ||
       calls.length >= 15
     ) {

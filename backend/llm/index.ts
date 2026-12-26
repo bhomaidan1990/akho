@@ -334,6 +334,27 @@ export abstract class BaseLLM implements ILLM {
     return this._contextLength ?? DEFAULT_CONTEXT_LENGTH;
   }
 
+  /** Explicit or provider-reported context; undefined stays unknown. */
+  get knownContextLength(): number | undefined {
+    return this._contextLength;
+  }
+
+  get trainedContextLength(): number | undefined {
+    return undefined;
+  }
+
+  get loadedContextLength(): number | undefined {
+    return undefined;
+  }
+
+  get configuredContextLength(): number | undefined {
+    return this._contextLength;
+  }
+
+  get effectiveContextLength(): number | undefined {
+    return this.knownContextLength;
+  }
+
   getConfigurationStatus() {
     return LLMConfigurationStatuses.VALID;
   }
@@ -572,6 +593,16 @@ export abstract class BaseLLM implements ILLM {
         throw e;
       }
     };
+    const probeUrl = String(url);
+    const isProbe =
+      probeUrl.includes("/api/show") ||
+      probeUrl.includes("/api/tags") ||
+      probeUrl.includes("/api/ps");
+    // Discovery probes get one attempt. Retrying a dead SSH tunnel or
+    // offline local provider only delays config load and spams logs.
+    if (isProbe) {
+      return customFetch(url, init) as unknown as Promise<Response>;
+    }
     return withExponentialBackoff<Response>(
       () => customFetch(url, init) as any,
       5,
@@ -1055,7 +1086,10 @@ export abstract class BaseLLM implements ILLM {
     return {
       modelName: completionOptions.model,
       msgs: messages,
-      knownContextLength: window?.contextLength ?? this._contextLength,
+      knownContextLength: window?.contextLength ?? this.knownContextLength,
+      contextLengthSource: window?.source,
+      trainedContextLength:
+        window?.trainedContextLength ?? this.trainedContextLength,
       maxTokens:
         window?.maxTokens ?? completionOptions.maxTokens ?? DEFAULT_MAX_TOKENS,
       supportsImages: this.supportsImages(),

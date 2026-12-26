@@ -133,6 +133,8 @@ export interface SettingsInfo {
 }
 
 export interface ChatModel {
+  /** Stable selection identity; titles can collide across providers. */
+  key?: string;
   title: string;
   provider: string;
   apiBase?: string;

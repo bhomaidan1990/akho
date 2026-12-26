@@ -240,7 +240,8 @@ describe("Ollama context on the wire", () => {
     );
     expect(requestContextGrowth).toHaveBeenCalledTimes(1);
     expect(bodies.map((b) => b.options.num_ctx).sort()).toEqual([2048, 4096]);
-    expect(model.contextLength).toBe(1024);
+    expect(model.trainedContextLength).toBe(16384);
+    expect(model.loadedContextLength).toBe(2048);
   });
 
   it("keeps explicit and fixed limits and never resizes when capacity is unknown", async () => {
@@ -276,15 +277,19 @@ describe("Ollama context on the wire", () => {
       }),
     );
     expect(bodies[1].options).not.toHaveProperty("num_ctx");
-    // Trained context from /api/show model_info is capacity evidence
-    // even when the model is not loaded yet (SSH autodetect).
-    expect(
-      (
-        await model.resolveChatWindow(prompt(2500), options, signal, {
-          requestContextGrowth,
-        })
-      ).contextLength,
-    ).toBe(16384);
+    // Trained context bounds approved growth only. Not loaded and no
+    // Modelfile default means effective stays the honest fallback,
+    // never the trained maximum.
+    const notLoaded = await model.resolveChatWindow(
+      prompt(2500),
+      options,
+      signal,
+      { requestContextGrowth },
+    );
+    expect(notLoaded.contextLength).toBe(8192);
+    expect(notLoaded.source).toBe("unknown-default");
+    expect(notLoaded.trainedContextLength).toBe(16384);
+    expect(notLoaded.numCtx).toBeUndefined();
     loaded = 2048;
     trained = undefined;
     const unknown = new Ollama({ apiBase, model: "fixture" });
@@ -359,55 +364,50 @@ describe("Ollama context on the wire", () => {
     expect(bodies).toHaveLength(1);
   });
 
-  describe("fits the window to GPU memory without a configured context", () => {
+  describe("never auto-fits the window to GPU memory", () => {
     const run = async (target = model) => {
       await finish(target.streamChat(prompt(10), signal, options));
       return bodies.map((body) => body.options?.num_ctx);
     };
 
-    it("loads the trained window when it stays on the GPU", async () => {
+    it("keeps the loaded window even when a larger one would fit", async () => {
       vram = 1_000_000;
-      expect(await run()).toEqual([16384, 16384]);
-      expect(await run()).toEqual([16384, 16384, 16384]);
-    });
-
-    it("steps down by powers of two to the largest window that fits", async () => {
-      vram = 1000 + 8192;
-      expect(await run()).toEqual([16384, 8192, 8192]);
-    });
-
-    it("reloads the server default when no larger window fits", async () => {
-      vram = 1000 + 3000;
-      expect(await run()).toEqual([16384, 8192, 4096, 2048, 2048]);
-    });
-
-    it("steps down when Ollama refuses a window for lack of memory", async () => {
-      vram = 1_000_000;
-      oomAbove = 4096;
-      expect(await run()).toEqual([16384, 8192, 4096, 4096]);
-    });
-
-    it("keeps the loaded window and probes again when the model vanishes from ps mid-probe", async () => {
-      vram = 1_000_000;
-      hiddenAfterLoad = 16384;
-      expect(await run()).toEqual([16384, 2048]);
-      expect(await run()).toEqual([16384, 2048, 16384]);
-    });
-
-    it("never probes a model that already spills to the CPU, an unreported size, or a configured window", async () => {
-      vram = 500;
       expect(await run()).toEqual([2048]);
-      vram = undefined;
-      digest = "unreported";
       expect(await run()).toEqual([2048, 2048]);
+    });
+
+    it("local trained 262144 loaded 32768 sends only 32768", async () => {
+      trained = 262144;
+      loaded = 32768;
       vram = 1_000_000;
-      digest = "configured";
-      const configured = new Ollama({
-        apiBase,
-        model: "fixture",
-        contextLength: 4096,
+      const local = new Ollama({ apiBase, model: "fixture" });
+      expect(await run(local)).toEqual([32768]);
+      expect(local.trainedContextLength).toBe(262144);
+      expect(local.loadedContextLength).toBe(32768);
+    });
+
+    it("SSH trained 131072 loaded 4096 grows only to fit, with approval", async () => {
+      trained = 131072;
+      loaded = 4096;
+      const ssh = new Ollama({ apiBase, model: "fixture" });
+      const requestContextGrowth = vi.fn(async () => true);
+      const window = await ssh.resolveChatWindow(
+        prompt(5000),
+        options,
+        signal,
+        { requestContextGrowth },
+      );
+      expect(requestContextGrowth).toHaveBeenCalledWith(
+        expect.objectContaining({ current: 4096, proposed: 8192 }),
+        signal,
+      );
+      expect(window).toMatchObject({
+        contextLength: 8192,
+        numCtx: 8192,
+        source: "approved-growth",
+        trainedContextLength: 131072,
       });
-      expect(await run(configured)).toEqual([2048, 2048, 4096]);
+      expect(bodies).toHaveLength(0);
     });
   });
 });

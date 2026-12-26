@@ -53,12 +53,23 @@ vi.mock("../../llm/llms", () => ({
       static defaultOptions = {};
       detectedCapabilities: Record<string, string[]> = {};
       detectedContextLengths: Record<string, number> = {};
+      contextLength?: number;
+      detectedContextLength?: number;
 
       constructor(options: any) {
         Object.assign(this, options);
       }
 
+      get knownContextLength() {
+        return this.contextLength ?? this.detectedContextLength;
+      }
+
       async listModels() {
+        if ((this as any).apiBase?.includes("46759")) {
+          throw new Error(
+            "Error fetching tags: request to http://127.0.0.1:46759/api/tags failed, reason: connect ECONNREFUSED 127.0.0.1:46759",
+          );
+        }
         this.detectedCapabilities = {
           "magistral:latest": ["completion", "tools", "thinking"],
           "llava:latest": ["completion", "vision"],
@@ -285,6 +296,29 @@ describe("llmsFromModelConfig requestOptions merging", () => {
     });
   });
 
+  it("stale SSH tunnel port publishes zero models with one offline warning, no stack", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const result = await llmsFromModelConfig({
+      model: {
+        name: "Manha",
+        provider: "ollama",
+        model: "AUTODETECT",
+        apiBase: "http://127.0.0.1:46759",
+        origin: "ssh",
+        originName: "Manha",
+      } as ModelConfig,
+      uniqueId: "test-id",
+      llmLogger: mockLLMLogger,
+      config: mockConfig,
+    });
+    expect(result).toEqual([]);
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(warn.mock.calls[0][0]).toContain("Model provider offline: Manha");
+    expect(warn.mock.calls[0][0]).not.toContain("46759");
+    expect(warn.mock.calls[0]).toHaveLength(1);
+    warn.mockRestore();
+  });
+
   it("should handle unknown provider gracefully", async () => {
     const model: ModelConfig = {
       name: "unknown-provider",
@@ -495,7 +529,25 @@ describe("llmsFromModelConfig requestOptions merging", () => {
     });
   });
 
-  it("caps huge-context thinking autodetect models with a larger output budget", async () => {
+  it("unavailable AUTODETECT machine publishes zero placeholder models", async () => {
+    const result = await llmsFromModelConfig({
+      model: {
+        name: "Machine A",
+        provider: "ollama",
+        model: "AUTODETECT",
+        apiBase: "http://127.0.0.1:9",
+        origin: "ssh",
+        originName: "Machine A",
+        unavailable: true,
+      },
+      uniqueId: "test-id",
+      llmLogger: mockLLMLogger,
+      config: mockConfig,
+    });
+    expect(result).toEqual([]);
+  });
+
+  it("uses live detected context without SSH or thinking caps", async () => {
     const result = await llmsFromModelConfig({
       model: {
         name: "Jetson",
@@ -512,10 +564,12 @@ describe("llmsFromModelConfig requestOptions merging", () => {
     const thinking = result.find(
       (llm) => llm.model === "magistral:latest",
     ) as any;
-    expect(thinking.contextLength).toBe(131072);
-    expect(thinking.completionOptions.maxTokens).toBe(16384);
+    expect(thinking.knownContextLength).toBe(1048576);
+    expect(thinking.detectedContextLength).toBe(1048576);
+    expect(thinking.completionOptions.maxTokens).toBeUndefined();
     const plain = result.find((llm) => llm.model === "plain:latest") as any;
-    expect(plain.contextLength).toBe(32768);
+    expect(plain.knownContextLength).toBeUndefined();
+    expect(plain.detectedContextLength).toBeUndefined();
     expect(plain.completionOptions.maxTokens).toBeUndefined();
   });
 
@@ -540,7 +594,7 @@ describe("llmsFromModelConfig requestOptions merging", () => {
     expect(thinking.completionOptions.maxTokens).toBe(32768);
   });
 
-  it("derives injected output budget from a smaller explicit context", async () => {
+  it("explicit context wins without conflating max output tokens", async () => {
     const result = await llmsFromModelConfig({
       model: {
         name: "Jetson",
@@ -557,7 +611,7 @@ describe("llmsFromModelConfig requestOptions merging", () => {
       (llm) => llm.model === "magistral:latest",
     ) as any;
     expect(thinking.contextLength).toBe(32768);
-    expect(thinking.completionOptions.maxTokens).toBe(8192);
+    expect(thinking.completionOptions.maxTokens).toBeUndefined();
   });
 
   it("applies discovered-model overrides carried on AUTODETECT", async () => {
@@ -582,7 +636,7 @@ describe("llmsFromModelConfig requestOptions merging", () => {
     expect(thinking.contextLength).toBe(131072);
     expect(thinking.completionOptions.maxTokens).toBe(32768);
     const plain = result.find((llm) => llm.model === "plain:latest") as any;
-    expect(plain.contextLength).toBe(32768);
+    expect(plain.knownContextLength).toBeUndefined();
     expect(plain.completionOptions.maxTokens).toBeUndefined();
   });
 

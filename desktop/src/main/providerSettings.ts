@@ -47,7 +47,6 @@ export interface AppConfigSettings {
   docs?: unknown[];
   importedModels?: Record<string, unknown>[];
   localModelDetail?: ModelDetail;
-  discoveredLocalModels?: string[];
 }
 
 export interface ProviderSettingsEntry {
@@ -57,8 +56,6 @@ export interface ProviderSettingsEntry {
   models: string[];
   modelOverrides?: Record<string, ModelOverride>;
   modelDetails?: Record<string, ModelDetail>;
-  /** Names returned by server discovery (api/tags), stored as data. */
-  discoveredModels?: string[];
   apiBase?: string;
   ssh?: SshConnection;
   /** Only a `${{ secrets.NAME }}` reference; value lives in SecretStore. */
@@ -100,6 +97,45 @@ export const providerKinds = new Set([
   "groq",
   "ollama",
 ]);
+
+/**
+ * Model names are runtime discovery data, never settings data.
+ * Strip legacy discovered-name lists and SSH explicit model lists
+ * from loaded settings. Explicit user limits keyed by model name
+ * (modelOverrides/modelDetails) remain: they never instantiate a
+ * model and apply only after live discovery returns that name.
+ */
+export function stripStoredDiscoveredModels<
+  T extends {
+    providers?: ProviderSettingsEntry[];
+    appConfig?: AppConfigSettings;
+  },
+>(settings: T): T {
+  const providers = settings.providers?.map((provider) => {
+    const clean = { ...provider } as ProviderSettingsEntry &
+      Record<string, unknown>;
+    delete clean.discoveredModels;
+    if (clean.ssh) clean.models = [];
+    return clean;
+  });
+  let appConfig = settings.appConfig;
+  if (appConfig) {
+    const clean = { ...appConfig } as AppConfigSettings &
+      Record<string, unknown>;
+    delete clean.discoveredLocalModels;
+    if (clean.importedModels) {
+      clean.importedModels = clean.importedModels.filter(
+        (model) => model.origin !== "ssh",
+      );
+    }
+    appConfig = clean;
+  }
+  return {
+    ...settings,
+    ...(providers ? { providers } : {}),
+    ...(appConfig ? { appConfig } : {}),
+  };
+}
 
 export function providerSecretName(provider: { id: string }): string {
   return `DESKTOP_${provider.id.toUpperCase().replace(/[^A-Z0-9]/g, "_")}_API_KEY`;
@@ -197,14 +233,18 @@ export async function saveProviderSettings(
   if (!Array.isArray(input.models)) {
     throw new Error("Add at least one model");
   }
-  const models = input.models
-    .map((m) => (typeof m === "string" ? m.trim() : ""))
-    .filter(Boolean);
+  const ssh = input.ssh && validateSsh(input.ssh);
+  // SSH model names come only from live discovery after connect.
+  // Never persist a caller-supplied SSH model list.
+  const models = ssh
+    ? []
+    : input.models
+        .map((m) => (typeof m === "string" ? m.trim() : ""))
+        .filter(Boolean);
   const isOllama = input.provider === "ollama";
   if (!models.length && !isOllama) {
     throw new Error("Add at least one model");
   }
-  const ssh = input.ssh && validateSsh(input.ssh);
   if (isOllama && !ssh && !input.apiBase?.trim()) {
     throw new Error("Enter the Ollama server address");
   }
@@ -269,9 +309,6 @@ export async function saveProviderSettings(
       : {}),
     apiBase,
     ...(existing?.modelDetails ? { modelDetails: existing.modelDetails } : {}),
-    ...(existing?.discoveredModels
-      ? { discoveredModels: existing.discoveredModels }
-      : {}),
     ...(ssh ? { ssh } : {}),
     secretRef: existing?.secretRef,
   };
@@ -353,7 +390,12 @@ export function toUiProviders(
   store: SecretStore,
 ) {
   return providers.map((provider) => {
-    const { key: _key, secretRef: _ref, ...rest } = provider;
+    const {
+      key: _key,
+      secretRef: _ref,
+      discoveredModels: _discovered,
+      ...rest
+    } = provider as ProviderSettingsEntry & Record<string, unknown>;
     return {
       ...rest,
       title: provider.ssh ? deriveSshLabel(provider) : provider.title,
@@ -474,10 +516,11 @@ function modelIdentity(entry: Record<string, unknown>): string {
 /**
  * App-owned runtime config body, generated from app settings into
  * userData (never the legacy global config). Only secret references
- * are written. Local Ollama uses AUTODETECT (engine lists api/tags);
- * SSH providers use AUTODETECT when connected and are listed with
- * unavailable: true when disconnected, using discovered names stored
- * in settings. Cloud and custom providers list explicit models.
+ * are written. Local Ollama uses AUTODETECT (engine lists api/tags).
+ * SSH providers publish zero models while disconnected and one
+ * AUTODETECT entry while connected, so names enter runtime only
+ * from live discovery. Cloud and custom providers list explicit
+ * user-configured models.
  */
 export function appConfigYaml(
   providers: ProviderSettingsEntry[],
@@ -504,29 +547,27 @@ export function appConfigYaml(
     });
   }
   for (const provider of providers) {
+    if (provider.ssh && !provider.apiBase) {
+      // Machine/status only in Settings. No placeholder, unavailable,
+      // stored, or explicit SSH model enters engine config.
+      continue;
+    }
     const label = provider.ssh ? deriveSshLabel(provider) : provider.title;
     const overrides = sanitizeModelOverrides(provider.modelOverrides);
     const apiKeyRef = providerApiKeyRef(provider, store);
-    const disconnected = Boolean(provider.ssh && !provider.apiBase);
-    const apiBase =
-      provider.apiBase ??
-      (disconnected
-        ? `http://127.0.0.1:${provider.ssh?.localPort ?? 9}`
-        : undefined);
+    const apiBase = provider.apiBase;
     const common = {
       provider: provider.provider,
       ...(apiBase ? { apiBase } : {}),
       ...(provider.ssh
         ? { origin: "ssh", originName: deriveSshLabel(provider) }
         : {}),
-      ...(disconnected ? { unavailable: true } : {}),
       ...(apiKeyRef ? { apiKey: apiKeyRef } : {}),
     };
     const discovered = discoveredOverrides(overrides);
     if (
       provider.provider === "ollama" &&
-      !provider.models.length &&
-      !disconnected
+      (provider.ssh || !provider.models.length)
     ) {
       models.push({
         name: provider.ssh
@@ -542,16 +583,10 @@ export function appConfigYaml(
       });
       continue;
     }
-    const names = [
-      ...provider.models,
-      ...(disconnected ? (provider.discoveredModels ?? []) : []),
-      ...Object.keys(discovered ?? {}),
-    ].filter(
+    const names = [...provider.models, ...Object.keys(discovered ?? {})].filter(
       (model, i, all) => model !== "AUTODETECT" && all.indexOf(model) === i,
     );
     if (!names.length) {
-      // Disconnected SSH with no discovered names yet: still listed,
-      // unavailable, and never autodetected against a local server.
       models.push({ name: label, model: "AUTODETECT", ...common });
       continue;
     }
@@ -567,6 +602,7 @@ export function appConfigYaml(
   }
   const seen = new Set(models.map(modelIdentity));
   for (const imported of appConfig?.importedModels ?? []) {
+    if (imported.origin === "ssh") continue;
     const clean = { ...imported };
     if (
       typeof clean.apiKey === "string" &&

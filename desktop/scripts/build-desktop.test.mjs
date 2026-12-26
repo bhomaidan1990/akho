@@ -182,6 +182,7 @@ test("engine build copies the complete bundled models directory", () => {
   );
   assert.ok(engineBuild.includes('join(backendDir, "models")'));
   assert.ok(engineBuild.includes('join(appDir, "models")'));
+  assert.ok(!engineBuild.includes("all-MiniLM-L6-v2"));
   assert.ok(
     existsSync(join(repoRoot, "backend/models/bundled-embedder.json")),
     "bundled embedder manifest ships with the model files",

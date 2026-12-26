@@ -430,7 +430,7 @@ test(
   "engine reports the free page reader without a key",
   { skip },
   async () => {
-    const free = { hasKey: false, mode: "free" };
+    const free = { hasKey: false, mode: "free", preference: "automatic" };
     assert.deepEqual(await client.request("webReader/setKey", { apiKey: "" }), [
       free,
     ]);

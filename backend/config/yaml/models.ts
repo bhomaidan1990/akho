@@ -190,6 +190,31 @@ async function modelConfigToBaseLLM({
   return llm;
 }
 
+export function isModelProviderOfflineError(error: unknown): boolean {
+  const text = error instanceof Error ? error.message : String(error);
+  const code = (error as { code?: string } | undefined)?.code;
+  return (
+    code === "ECONNREFUSED" ||
+    code === "ENOTFOUND" ||
+    code === "ETIMEDOUT" ||
+    /ECONNREFUSED|ENOTFOUND|ETIMEDOUT|fetch failed|Error fetching tags|Unable to connect to local Ollama/i.test(
+      text,
+    )
+  );
+}
+
+export function warnModelListingFailure(label: string, error: unknown): void {
+  if (isModelProviderOfflineError(error)) {
+    console.warn(
+      `Model provider offline: ${label} is unreachable, zero models published. Reconnect it in Settings to rediscover models.`,
+    );
+    return;
+  }
+  console.warn(
+    `Error listing models for ${label}: ${error instanceof Error ? error.message : String(error)}`,
+  );
+}
+
 async function autodetectModels({
   llm,
   model,
@@ -217,21 +242,14 @@ async function autodetectModels({
         const detectedContextLength = (
           llm as { detectedContextLengths?: Record<string, number> }
         ).detectedContextLengths?.[modelName];
-        // Huge-context thinking models must not run uncapped: a very
-        // large prompt at high thinking can burn the whole output
-        // budget. Cap context
-        // at 131072 and give a 16384 output budget by default.
-        // SSH autodetect otherwise keeps the 32768 cap that protects
-        // small remote GPUs. Explicit per-model overrides always win.
-        const hugeThinking =
-          !!reported?.includes("thinking") &&
-          (detectedContextLength ?? 0) >= 262144;
+        // Context comes only from an explicit user override or live
+        // endpoint metadata (detectedContextLength). No SSH, thinking,
+        // or generic cap is presented as the model context.
         const discoveredOverride = model.modelOverrides?.[modelName];
         const contextLength =
           discoveredOverride?.contextLength ??
           model.contextLength ??
-          model.defaultCompletionOptions?.contextLength ??
-          (hugeThinking ? 131072 : model.origin === "ssh" ? 32768 : undefined);
+          model.defaultCompletionOptions?.contextLength;
         const detected = await modelConfigToBaseLLM({
           model: {
             ...model,
@@ -243,20 +261,7 @@ async function autodetectModels({
                     maxTokens: discoveredOverride.maxTokens,
                   },
                 }
-              : hugeThinking && !model.defaultCompletionOptions?.maxTokens
-                ? {
-                    defaultCompletionOptions: {
-                      ...model.defaultCompletionOptions,
-                      // Derive from effective context so an explicit
-                      // smaller contextLength keeps the quarter-context
-                      // clamp instead of a 16384 reservation.
-                      maxTokens: Math.min(
-                        16384,
-                        Math.floor((contextLength ?? 131072) / 4),
-                      ),
-                    },
-                  }
-                : {}),
+              : {}),
             modelOverrides: undefined,
             model: modelName,
             // Clean model name only: SSH is shown by the yellow icon
@@ -295,7 +300,7 @@ async function autodetectModels({
     );
     return detectedModels.filter((x) => typeof x !== "undefined") as BaseLLM[];
   } catch (e) {
-    console.warn("Error listing models: ", e);
+    warnModelListingFailure(model.originName ?? model.name, e);
     return [];
   }
 }
@@ -333,7 +338,12 @@ export async function llmsFromModelConfig({
     return [];
   }
 
-  if (model.model === AUTODETECT && !model.unavailable) {
+  if (model.unavailable) {
+    // A disconnected machine is not a model. Publish zero models;
+    // the picker renders the machine with a Connect action instead.
+    return [];
+  }
+  if (model.model === AUTODETECT) {
     const models = await autodetectModels({
       llm: baseLlm,
       model,

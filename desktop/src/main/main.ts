@@ -105,6 +105,7 @@ import { loopbackPort, sshEndpoint, watchOllamaSsh } from "./ollamaSsh";
 import { readSettingsFile, writeSettingsFile } from "./settingsFile";
 import {
   CRAWL4AI_SECRET_NAME,
+  EXA_SECRET_NAME,
   SecretStore,
   migratePlaintextSecret,
   applyProviderSecretCleanup,
@@ -123,6 +124,7 @@ import {
   deriveSshLabel,
   removeProviderSettings,
   saveProviderSettings,
+  stripStoredDiscoveredModels,
   toUiProviders,
   type AppConfigSettings,
   type ProviderSettingsEntry,
@@ -288,7 +290,11 @@ function checkSshPort(base: string, exceptId?: string) {
 }
 
 function saveSettings() {
-  // Defense in depth: never persist a legacy key field, only secretRefs.
+  // Defense in depth: never persist a legacy key field, only
+  // secretRefs, and never persist discovered model names.
+  const stripped = stripStoredDiscoveredModels(settings);
+  settings.providers = stripped.providers;
+  settings.appConfig = stripped.appConfig;
   const safe: Settings = {
     ...settings,
     providers: settings.providers.map(({ key: _key, ...rest }) => rest),
@@ -416,9 +422,11 @@ function engineEnv(workspacePath: string) {
   const { env, withheld } = buildEngineEnv(
     process.env,
     (name) => secretStore.get(name),
-    referencedNames(globalDir(), workspacePath, appConfigPath()).add(
+    new Set([
+      ...referencedNames(globalDir(), workspacePath, appConfigPath()),
       CRAWL4AI_SECRET_NAME,
-    ),
+      EXA_SECRET_NAME,
+    ]),
   );
   const withheldNotice = withheldEnvLog.message(
     withheld,
@@ -1773,23 +1781,8 @@ function createWindow() {
   };
 
   function refreshSshModels() {
-    for (const provider of settings.providers) {
-      if (!provider.ssh) continue;
-      const status = tunnels.get(provider.id)?.status;
-      if (status?.state !== "connected" || !status.port) continue;
-      void ollamaModels(sshEndpoint(status.port)).then((models) => {
-        if (!models) return;
-        const current = settings.providers.find((p) => p.id === provider.id);
-        if (
-          current &&
-          JSON.stringify(current.discoveredModels ?? []) !==
-            JSON.stringify(models)
-        ) {
-          current.discoveredModels = models;
-          saveSettings();
-        }
-      });
-    }
+    // Names are discovered by the engine from the connected endpoint
+    // during config refresh. Desktop main never stores them.
     // App settings publish to the app-owned runtime config.
     writeAppConfig();
     for (const project of projects) {
@@ -1804,9 +1797,10 @@ function createWindow() {
   function stopSsh(id: string) {
     const tunnel = tunnels.get(id);
     if (!tunnel) return;
+    const wasConnected = tunnel.status.state === "connected";
     const closed = tunnel.stop();
     tunnels.delete(id);
-    if (tunnel.status.state === "connected") refreshSshModels();
+    if (wasConnected) refreshSshModels();
     return closed;
   }
 
@@ -1828,6 +1822,8 @@ function createWindow() {
         online = status.state === "connected";
         if (!window.isDestroyed()) safeSend(window.webContents, "ssh:status");
       },
+      spawn,
+      { label: deriveSshLabel(provider) },
     );
     tunnels.set(provider.id, tunnel);
   }
@@ -1840,12 +1836,52 @@ function createWindow() {
       const provider = settings.providers.find((p) => p.id === id);
       if (!provider?.ssh) throw new Error("SSH connection not found");
       await stopSsh(id);
+      saveSettings();
       if (connected) connectSsh(provider);
+      else refreshSshModels();
     },
   );
 
   const projectFor = (event: IpcMainEvent | IpcMainInvokeEvent) =>
     projects.find((p) => isTrustedSender(event, p.view.webContents, chatPage));
+
+  const sshMachineRows = () =>
+    settings.providers
+      .filter((provider) => provider.ssh)
+      .map((provider) => {
+        const status = tunnels.get(provider.id)?.status;
+        return {
+          id: provider.id,
+          label: deriveSshLabel(provider),
+          state: status?.state ?? "disconnected",
+          detail: status?.detail,
+        };
+      });
+  const handleChat = (
+    channel: string,
+    listener: (event: IpcMainInvokeEvent, ...args: any[]) => unknown,
+  ) =>
+    ipcMain.handle(channel, (event, ...args) => {
+      if (!projectFor(event)) throw new Error("Not allowed from this window");
+      return listener(event, ...args);
+    });
+  handleChat("sshMachines:list", () => sshMachineRows());
+  handleChat(
+    "sshMachines:setConnected",
+    async (_event, id: string, connected: boolean) => {
+      if (typeof connected !== "boolean")
+        throw new Error("Invalid SSH request");
+      const provider = settings.providers.find((p) => p.id === id);
+      if (!provider?.ssh) throw new Error("SSH connection not found");
+      await stopSsh(id);
+      // Disconnect clears persisted discovered names and republishes
+      // zero models for this machine before any reconnect discovery.
+      saveSettings();
+      if (connected) connectSsh(provider);
+      else refreshSshModels();
+      return sshMachineRows();
+    },
+  );
 
   const requireActive = () => {
     if (!active) {
@@ -2561,14 +2597,6 @@ function createWindow() {
   });
   handleWorkbench("ollama:status", async (_event, url?: string) => {
     const models = await ollamaModels(url ?? settings.ollamaUrl);
-    if (models && !url) {
-      // Discovered local names are stored as data in app settings.
-      settings.appConfig = {
-        ...(settings.appConfig ?? {}),
-        discoveredLocalModels: models,
-      };
-      saveSettings();
-    }
     return {
       url: url ? normalizeUrl(url) : settings.ollamaUrl,
       models,
@@ -3080,6 +3108,8 @@ async function main() {
     isAllowedPermission(permission),
   );
   settings = loadSettings();
+  const beforeStrip = JSON.stringify(settings);
+  settings = stripStoredDiscoveredModels(settings);
   nativeTheme.themeSource = settings.theme ?? "dark";
   secretStore = new SecretStore(join(app.getPath("userData"), "secrets.json"), {
     encryptionAvailable: await keychainEncryptionAvailable(),
@@ -3099,7 +3129,7 @@ async function main() {
       provider.secretRef = secretRef(secretName(provider));
     }
   }
-  if (strippedLegacy) {
+  if (strippedLegacy || JSON.stringify(settings) !== beforeStrip) {
     saveSettings();
   }
   await secretStore.init();

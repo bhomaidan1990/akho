@@ -128,7 +128,8 @@ test("migration imports models routes roles limits capabilities docs rules refs"
   assert.ok(!JSON.stringify(result.providers).includes(DUMMY));
   assert.ok(!JSON.stringify(result.appConfig).includes(DUMMY));
   const ssh = result.providers.find((p) => p.ssh);
-  assert.deepEqual(ssh.discoveredModels, ["remote-model:latest"]);
+  assert.equal(ssh.discoveredModels, undefined);
+  assert.deepEqual(ssh.models, []);
   assert.deepEqual(result.appConfig.docs, [
     { name: "Docs", startUrl: "https://docs.example.com" },
   ]);
@@ -148,9 +149,8 @@ test("migration imports models routes roles limits capabilities docs rules refs"
     ),
   );
   assert.ok(yaml.models.some((m) => m.model === "AUTODETECT" && !m.origin));
-  assert.ok(
-    yaml.models.some((m) => m.origin === "ssh" && m.unavailable === true),
-  );
+  assert.ok(!yaml.models.some((m) => m.origin === "ssh"));
+  assert.ok(!JSON.stringify(yaml).includes("remote-model:latest"));
   assert.deepEqual(yaml.docs, result.appConfig.docs);
 });
 

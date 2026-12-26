@@ -39,9 +39,11 @@ export function modelOrigin(model: ILLM): RoutableModel["origin"] {
 
 function knownContextLength(model: ILLM): number | undefined {
   // BaseLLM.contextLength falls back to a default when unknown, which
-  // would invent capacity. The raw field keeps unknown unknown so
-  // routing fails closed. Plain description objects carry the field
-  // directly.
+  // would invent capacity. knownContextLength keeps unknown unknown
+  // so routing fails closed.
+  if ("knownContextLength" in model) {
+    return model.knownContextLength;
+  }
   const raw = (model as { _contextLength?: number })._contextLength;
   if (raw !== undefined || "_contextLength" in model) {
     return raw;

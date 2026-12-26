@@ -27,6 +27,7 @@ import {
   SlashCommandWithSource,
 } from "..";
 import { dedupeSshDuplicates } from "./sshModelDedupe";
+import { warnModelListingFailure } from "./yaml/models";
 import { convertCustomCommandToSlashCommand } from "../commands/slash/customSlashCommand";
 import { slashCommandFromPromptFile } from "../commands/slash/promptFileSlashCommand";
 import { MCPManagerSingleton } from "../context/mcp/MCPManagerSingleton";
@@ -234,7 +235,7 @@ async function intermediateToFinalConfig({
         llmLogger,
         config.completionOptions,
       );
-      if (!llm) {
+      if (!llm || llm.unavailable) {
         return;
       }
 
@@ -265,7 +266,7 @@ async function intermediateToFinalConfig({
             ) as BaseLLM[]),
           );
         } catch (e) {
-          console.warn("Error listing models: ", e);
+          warnModelListingFailure(llm.originName ?? desc.title, e);
         }
       } else {
         models.push(llm);
@@ -537,7 +538,11 @@ function llmToSerializedModelDescription(llm: ILLM): ModelDescription {
     origin: llm.origin,
     originName: llm.originName,
     unavailable: llm.unavailable,
-    contextLength: llm.contextLength,
+    contextLength: llm.effectiveContextLength,
+    trainedContextLength: llm.trainedContextLength,
+    loadedContextLength: llm.loadedContextLength,
+    configuredContextLength: llm.configuredContextLength,
+    effectiveContextLength: llm.effectiveContextLength,
     template: llm.template,
     completionOptions: llm.completionOptions,
     baseAgentSystemMessage: llm.baseAgentSystemMessage,

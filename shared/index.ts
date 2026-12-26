@@ -78,6 +78,15 @@ export interface ILLM
   get underlyingProviderName(): string;
 
   autocompleteOptions?: Partial<TabAutocompleteOptions>;
+  knownContextLength?: number;
+  /** Trained maximum only, never the effective window. */
+  trainedContextLength?: number;
+  /** Window Ollama currently has loaded, when observed via /api/ps. */
+  loadedContextLength?: number;
+  /** Explicit user configured window. */
+  configuredContextLength?: number;
+  /** Window a request will actually use, when known. */
+  effectiveContextLength?: number;
 
   lastRequestId?: string;
 
@@ -673,6 +682,7 @@ export interface LLMOptions {
   baseChatSystemMessage?: string;
   autocompleteOptions?: Partial<TabAutocompleteOptions>;
   contextLength?: number;
+  knownContextLength?: number;
   maxStopWords?: number;
   completionOptions?: Partial<CompletionOptions>;
   requestOptions?: RequestOptions;
@@ -1253,6 +1263,10 @@ export interface ModelDescription {
   onPremProxyUrl?: string | null;
 
   contextLength?: number;
+  trainedContextLength?: number;
+  loadedContextLength?: number;
+  configuredContextLength?: number;
+  effectiveContextLength?: number;
   maxStopWords?: number;
   template?: TemplateType;
   completionOptions?: BaseCompletionOptions;
@@ -1812,6 +1826,9 @@ export interface ExperimentalConfig {
   modelRoles?: ExperimentalModelRoles;
   promptPath?: string;
   webSearchPreset?: SharedConfigSchema["webSearchPreset"];
+  webSearchOrder?: SharedConfigSchema["webSearchOrder"];
+  webSearchConnectedEngines?: SharedConfigSchema["webSearchConnectedEngines"];
+  webReaderMode?: SharedConfigSchema["webReaderMode"];
   enableExperimentalTools?: boolean;
   enableSkillCatalog?: boolean;
   /** Capability-based model routing for chat selection (issue #12), off by default. Off preserves existing selection exactly. */
@@ -2247,8 +2264,10 @@ export interface ContextTokenBreakdown {
   categories: Record<ContextTokenCategory, number>;
   recalledMemory?: string[];
   totalTokens: number;
-  /** Model context length used for the capacity meter, if known. */
+  /** Effective context length used for the capacity meter, if known. */
   contextLength?: number;
+  contextLengthSource?: ContextLengthSource;
+  trainedContextLength?: number;
   /** Tokens available for input after output/safety reservations. */
   availableTokens: number;
   /** totalTokens / availableTokens */
@@ -2267,11 +2286,20 @@ export interface CompiledMessagesResult {
   breakdown?: ContextTokenBreakdown;
 }
 
+export type ContextLengthSource =
+  | "configured"
+  | "loaded"
+  | "model-default"
+  | "approved-growth"
+  | "unknown-default";
+
 export interface ChatContextWindow {
   contextLength: number;
   maxTokens: number;
   numCtx?: number;
   increased?: boolean;
+  source?: ContextLengthSource;
+  trainedContextLength?: number;
 }
 
 export interface MessageOption {

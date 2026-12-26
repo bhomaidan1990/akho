@@ -63,14 +63,12 @@ test("legacy global config files are ignored, app config is loaded", async () =>
       "    provider: ollama",
       "    model: app-model",
       "    apiBase: http://127.0.0.1:9",
-      "    unavailable: true",
       "",
     ].join("\n"),
   );
   const handler = await createHandler();
   const { config } = await handler.loadConfig();
   expect(config?.modelsByRole.chat.map((m) => m.title)).toEqual(["App Model"]);
-  expect(config?.modelsByRole.chat[0].unavailable).toBe(true);
   fs.writeFileSync(path.join(globalDir, "config.yaml"), "models: [unclosed");
   const again = await handler.reloadConfig("test legacy changed");
   expect(again.config?.modelsByRole.chat.map((m) => m.title)).toEqual([

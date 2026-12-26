@@ -74,6 +74,8 @@ export function computeContextTokenBreakdown(args: {
   tools?: Tool[];
   responseSchema?: Record<string, unknown>;
   contextLength?: number;
+  contextLengthSource?: ContextTokenBreakdown["contextLengthSource"];
+  trainedContextLength?: number;
   availableTokens: number;
   prunedTokens?: number;
   summarizedToolOutputs?: number;
@@ -124,6 +126,8 @@ export function computeContextTokenBreakdown(args: {
     categories,
     totalTokens,
     contextLength: args.contextLength,
+    contextLengthSource: args.contextLengthSource,
+    trainedContextLength: args.trainedContextLength,
     availableTokens: args.availableTokens,
     contextPercentage:
       args.availableTokens > 0 ? totalTokens / args.availableTokens : 0,

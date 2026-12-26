@@ -4,7 +4,7 @@
   "type": "module",
   "scripts": {
     "tsc:check": "tsc --noEmit",
-    "test": "node --test shellPanelInput.test.ts modelLocation.test.ts modelOverrides.test.ts review.test.ts settingsTopbar.test.ts autocomplete.test.ts searchSettings.test.ts settingsStatus.test.ts planPreview.test.ts planPanel.test.ts",
+    "test": "node --test shellPanelInput.test.ts modelLocation.test.ts modelOverrides.test.ts review.test.ts settingsTopbar.test.ts autocomplete.test.ts searchSettings.test.ts settingsStatus.test.ts sshStatus.test.ts planPreview.test.ts planPanel.test.ts",
     "test:all": "npm test"
   },
   "dependencies": {
