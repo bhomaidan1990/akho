@@ -1352,7 +1352,15 @@ function renderMcpNotices() {
       if (notice.title) {
         body.append(element("div", "mcp-notice-title", notice.title));
       }
-      body.append(element("div", "mcp-notice-message", notice.message));
+      if (notice.progress !== null) {
+        body.append(
+          element(
+            "div",
+            "mcp-notice-message",
+            notice.message.replace(" tools available.", " tools"),
+          ),
+        );
+      }
       const close = element("button", "mcp-notice-close", "\u00d7");
       close.setAttribute("aria-label", "Dismiss");
       close.onclick = dismiss;
@@ -1411,12 +1419,7 @@ function renderMcpNotices() {
         };
         actions.append(button);
       }
-      if (!notice.actions?.length && notice.level !== "error") {
-        const button = element("button", "", "Dismiss");
-        button.onclick = dismiss;
-        actions.append(button);
-      }
-      card.append(actions);
+      if (actions.childElementCount) card.append(actions);
       return card;
     }),
   );
