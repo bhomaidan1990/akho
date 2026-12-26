@@ -354,7 +354,8 @@ class Ollama extends BaseLLM implements ModelInstaller {
         }
         Ollama.modelInfoFailures.delete(failureKey);
         const body = await response.json();
-        this.trainedLimit = this.trainedContextFromInfo(body.model_info) ?? this.trainedLimit;
+        this.trainedLimit =
+          this.trainedContextFromInfo(body.model_info) ?? this.trainedLimit;
         this.modelDefault = this.contextLengthFromShow(body);
         if (Array.isArray(body.capabilities)) {
           const reported = body.capabilities;
