@@ -7,7 +7,7 @@ import { redactSecrets } from "@continuedev/shared/util/errorReport";
 
 import { WorkerToolExecutor } from "./orchestrator";
 import { guardWorkerArgs } from "./toolExecutor";
-import { resolveContainedPath } from "./worktree";
+import { assertNoSymlinkComponents, resolveContainedPath } from "./worktree";
 
 export { resolveContainedPath as resolveInWorktree };
 
@@ -285,12 +285,30 @@ export function createWriteWorkerToolExecutor(
     if (filepath && !resolved) {
       return `Blocked: "${filepath}" is outside the worker worktree. Use a relative path inside the worktree.`;
     }
+    if (resolved) {
+      // Symlink rejection at the worker boundary, issue #24: never
+      // read, write, edit, or delete through a symlink component,
+      // even one whose target stays inside the worktree.
+      try {
+        assertNoSymlinkComponents(worktreeDir, resolved);
+      } catch {
+        return `Blocked: "${filepath}" crosses a symlink. Symlink paths are not available to write workers.`;
+      }
+    }
     let output: string;
     switch (toolName) {
       case "ls": {
         const dirPath =
           typeof args.dirPath === "string" && args.dirPath ? args.dirPath : ".";
         const dir = resolveContainedPath(worktreeDir, dirPath);
+        if (dir) {
+          try {
+            assertNoSymlinkComponents(worktreeDir, dir);
+          } catch {
+            output = `Blocked: "${dirPath}" crosses a symlink.`;
+            break;
+          }
+        }
         if (!dir || !fs.existsSync(dir)) {
           output = `Tool error: directory "${dirPath}" not found in worktree.`;
           break;

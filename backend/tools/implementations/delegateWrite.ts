@@ -155,7 +155,10 @@ const runOneWriteWorker: ToolImpl = async (args, extras) => {
   await cleanupStaleWorktrees().catch(() => 0);
   let record;
   try {
-    record = await createWriteWorktree(workspaceDir, undefined, slotId);
+    record = await createWriteWorktree(workspaceDir, undefined, slotId, {
+      workerId: "w1",
+      attempt: 1,
+    });
     // Persist run identity (title) before the worker starts; failure
     // here is a lifecycle failure, not something to run through.
     setWriteRunState(record, "running", { title: tasks[0].title });
@@ -176,10 +179,10 @@ const runOneWriteWorker: ToolImpl = async (args, extras) => {
         extras.config.experimental?.enableSubagentsPhaseBTestExecution === true,
     }),
     maxWorkers: 1,
-    journal:
-      extras.config.experimental?.enableSubagentsPhaseC === true
-        ? new WorkerJournal()
-        : undefined,
+    // M3 journal semantics for every write run, issue #24: pending
+    // approval and workspace state reconcile after restart in
+    // Phase B too, not only Phase C.
+    journal: new WorkerJournal(),
     maxStepsPerWorker: 16,
     maxToolsPerWorker: 8,
     mode: "write",
@@ -187,6 +190,20 @@ const runOneWriteWorker: ToolImpl = async (args, extras) => {
     systemPrompt: WRITE_WORKER_SYSTEM_PROMPT,
     submitAfterToolSteps: 10,
     onWorkerCompleted: async (worker) => {
+      worker.isolation = {
+        workspace: "git-worktree",
+        process: "host",
+        testExecution:
+          extras.config.experimental?.enableSubagentsPhaseBTestExecution ===
+          true
+            ? "host-approved"
+            : "blocked",
+        description:
+          extras.config.experimental?.enableSubagentsPhaseBTestExecution ===
+          true
+            ? "Git worktree workspace isolation only, not an OS sandbox. Repository tests run with host permissions under your explicit approval."
+            : "Git worktree workspace isolation only, not an OS sandbox. Repository test execution is blocked without separate explicit approval.",
+      };
       worker.diff = await diffSummary(record);
       worker.applyState = worker.diff.files.length > 0 ? "pending" : "none";
     },
@@ -208,6 +225,22 @@ const runOneWriteWorker: ToolImpl = async (args, extras) => {
       }
     },
     onSnapshot: (snapshot) => {
+      for (const worker of snapshot.workers) {
+        worker.isolation ??= {
+          workspace: "git-worktree",
+          process: "host",
+          testExecution:
+            extras.config.experimental?.enableSubagentsPhaseBTestExecution ===
+            true
+              ? "host-approved"
+              : "blocked",
+          description:
+            extras.config.experimental?.enableSubagentsPhaseBTestExecution ===
+            true
+              ? "Git worktree workspace isolation only, not an OS sandbox. Repository tests run with host permissions under your explicit approval."
+              : "Git worktree workspace isolation only, not an OS sandbox. Repository test execution is blocked without separate explicit approval.",
+        };
+      }
       if (!runIdRef) {
         runIdRef = snapshot.runId;
         try {
@@ -265,6 +298,12 @@ const runOneWriteWorker: ToolImpl = async (args, extras) => {
         // Entry stays registered in memory (see registerPendingDiff);
         // the marker on disk still identifies the worktree.
       }
+      try {
+        journalPendingDiff(snapshot.runId, record, worker?.diff);
+      } catch {
+        // Marker remains authoritative; journal failure is visible
+        // through journal health on the run snapshot.
+      }
       if (worker) {
         worker.status = "interrupted";
         worker.error = `Write worker stopped: run identity could not be persisted (${persistenceError}). Its worktree is preserved; review the diff, apply, reject, or abandon it.`;
@@ -285,6 +324,7 @@ const runOneWriteWorker: ToolImpl = async (args, extras) => {
             worker.applyState = state;
           },
         });
+        journalPendingDiff(snapshot.runId, record, worker.diff);
       } catch (error) {
         // Pending state could not be persisted: keep the in-memory
         // registration and the worktree, surface the failure on the
@@ -331,6 +371,28 @@ const runOneWriteWorker: ToolImpl = async (args, extras) => {
     unregister();
   }
 };
+
+function journalPendingDiff(
+  runId: string,
+  record: { id: string; baseCommit: string; attempt?: number },
+  diff: { files: { path: string }[] } | undefined,
+): void {
+  const journal = new WorkerJournal();
+  journal.recordDiffRegistered({
+    runId,
+    attempt: record.attempt,
+    diffId: record.id,
+    baseCommit: record.baseCommit,
+    filePaths: diff?.files.map((file) => file.path) ?? [],
+  });
+  journal.recordWorkspaceState({
+    runId,
+    attempt: record.attempt,
+    pendingApproval: true,
+    unresolvedDiffIds: [record.id],
+    baseCommit: record.baseCommit,
+  });
+}
 
 function snapshotItem(snapshot: unknown): ContextItem {
   return {

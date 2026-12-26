@@ -145,6 +145,13 @@ describe("WorkerRows", () => {
               status: "completed",
               mode: "write",
               applyState: "pending",
+              isolation: {
+                workspace: "git-worktree",
+                process: "host",
+                testExecution: "blocked",
+                description:
+                  "Git worktree workspace isolation only, not an OS sandbox.",
+              },
               diff: {
                 baseCommit: "abcdef123456",
                 files: [
@@ -164,6 +171,12 @@ describe("WorkerRows", () => {
     );
     expect(screen.getByTestId("worker-diff")).toBeTruthy();
     expect(screen.getByText(/Main tree unchanged/)).toBeTruthy();
+    expect(screen.getByTestId("worker-isolation").textContent).toContain(
+      "not an OS sandbox",
+    );
+    expect(screen.getByTestId("worker-isolation").textContent).toContain(
+      "blocked",
+    );
     fireEvent.click(screen.getByTestId("worker-diff-apply"));
     expect(request).toHaveBeenCalledWith("subagents/applyWorkerDiff", {
       runId: "run-1",

@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -56,6 +56,13 @@ export interface WriteWorktree {
   createdAt: number;
   state?: WriteRunState;
   runId?: string;
+  /** Unique ownership identity for this writer attempt, issue #24. */
+  workerId?: string;
+  attempt?: number;
+  /** Managed root the worktree and marker must live directly under. */
+  managedRoot?: string;
+  /** Git common dir proving main and worktree are the same repository. */
+  repoCommonDir?: string;
   diff?: WorkerDiffSummary;
   title?: string;
   applyTransaction?: { dir: string; phase: "prepared" | "applied" };
@@ -161,6 +168,82 @@ export async function resolveRepoRoot(dir: string): Promise<string> {
   return top;
 }
 
+function realpathOrResolve(target: string): string {
+  try {
+    return fs.realpathSync(target);
+  } catch {
+    return path.resolve(target);
+  }
+}
+
+async function gitCommonDir(dir: string): Promise<string> {
+  const out = (await git(dir, ["rev-parse", "--git-common-dir"])).trim();
+  return realpathOrResolve(path.resolve(dir, out));
+}
+
+/**
+ * Repository identity validation for every worktree operation,
+ * issue #24: the main dir must be the repository top level, the
+ * worktree must be registered with that same repository (same git
+ * common dir), and its HEAD must still be the recorded base commit
+ * on a detached HEAD. A forged or stale marker pointing at another
+ * repository, an unregistered directory, or a switched branch is
+ * refused before any read, mutation, or removal.
+ */
+export async function assertWriteRecordIdentity(
+  record: WriteWorktree,
+  options: { requireWorktree?: boolean } = {},
+): Promise<void> {
+  if (!validateWorktreeOwnership(record)) {
+    throw new Error(
+      "Refusing operation: worktree ownership cannot be validated under the managed root.",
+    );
+  }
+  const top = await resolveRepoRoot(record.mainDir);
+  if (realpathOrResolve(top) !== realpathOrResolve(record.mainDir)) {
+    throw new Error(
+      "Refusing operation: recorded main dir is not the repository top level.",
+    );
+  }
+  const common = await gitCommonDir(record.mainDir);
+  if (
+    record.repoCommonDir &&
+    realpathOrResolve(record.repoCommonDir) !== common
+  ) {
+    throw new Error(
+      "Refusing operation: recorded repository identity does not match the main tree.",
+    );
+  }
+  if (!fs.existsSync(record.worktreeDir)) {
+    if (options.requireWorktree !== false) {
+      throw new Error("Refusing operation: owned worktree is missing.");
+    }
+    return;
+  }
+  const worktreeCommon = await gitCommonDir(record.worktreeDir);
+  if (worktreeCommon !== common) {
+    throw new Error(
+      "Refusing operation: worktree belongs to a different repository.",
+    );
+  }
+  const list = await git(record.mainDir, ["worktree", "list", "--porcelain"]);
+  const registered = list
+    .split("\n")
+    .filter((line) => line.startsWith("worktree "))
+    .map((line) => realpathOrResolve(line.slice("worktree ".length).trim()));
+  if (!registered.includes(realpathOrResolve(record.worktreeDir))) {
+    throw new Error(
+      "Refusing operation: worktree is not registered with the recorded repository.",
+    );
+  }
+  const head = (await git(record.worktreeDir, ["rev-parse", "HEAD"])).trim();
+  if (head !== record.baseCommit) {
+    throw new Error(
+      "Refusing operation: worktree HEAD moved from the recorded base commit.",
+    );
+  }
+}
+
 /**
  * Centralized contained-path resolution, shared by the write worker
  * tools, evidence verification, and apply. Rejects empty, absolute,
@@ -188,7 +271,20 @@ export function resolveContainedPath(
     /^[a-zA-Z]:/.test(v) ||
     /^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(v) ||
     v.split("/").includes("..") ||
-    v.split("/").some((part) => part.toLowerCase() === ".git")
+    v.split("/").some((part) => part.toLowerCase() === ".git") ||
+    // Windows drive-relative and alternate data stream shapes, reserved
+    // device names, trailing dot or space, and control characters are
+    // rejected on every host so a path reviewed on one OS cannot mean
+    // something else when applied on Windows.
+    v
+      .split("/")
+      .some(
+        (part) =>
+          part.includes(":") ||
+          /[\u0000-\u001f]/.test(part) ||
+          /[. ]$/.test(part) ||
+          /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\..*)?$/i.test(part),
+      )
   ) {
     return undefined;
   }
@@ -339,8 +435,37 @@ export async function createWriteWorktree(
   workspaceDir: string,
   root: string = worktreeRoot(),
   id: string = randomUUID(),
+  ownership: { runId?: string; workerId?: string; attempt?: number } = {},
 ): Promise<WriteWorktree> {
+  if (!/^[A-Za-z0-9-]+$/.test(id)) {
+    throw new Error("Write worker refused: invalid worktree id.");
+  }
+  if (
+    ownership.attempt !== undefined &&
+    (!Number.isInteger(ownership.attempt) || ownership.attempt < 1)
+  ) {
+    throw new Error("Write worker refused: invalid attempt identity.");
+  }
   const mainDir = await resolveRepoRoot(workspaceDir);
+  const rootResolved = path.resolve(root);
+  const mainResolved = realpathOrResolve(mainDir);
+  if (
+    rootResolved === mainResolved ||
+    rootResolved.startsWith(mainResolved + path.sep) ||
+    mainResolved.startsWith(rootResolved + path.sep)
+  ) {
+    throw new Error(
+      "Write worker refused: managed worktree root must be outside the repository.",
+    );
+  }
+  if (
+    fs.existsSync(path.join(rootResolved, id)) ||
+    fs.existsSync(path.join(rootResolved, `${id}.json`))
+  ) {
+    throw new Error(
+      "Write worker refused: worktree identity already exists; ownership is unique per run, worker, and attempt.",
+    );
+  }
   const dirty = await statusPaths(mainDir);
   if (dirty.length > 0) {
     throw new Error(
@@ -348,16 +473,22 @@ export async function createWriteWorktree(
     );
   }
   const baseCommit = (await git(mainDir, ["rev-parse", "HEAD"])).trim();
-  fs.mkdirSync(root, { recursive: true });
-  const worktreeDir = path.join(root, id);
+  fs.mkdirSync(rootResolved, { recursive: true });
+  const managedRoot = realpathOrResolve(rootResolved);
+  const worktreeDir = path.join(managedRoot, id);
   const record: WriteWorktree = {
     id,
     mainDir,
     worktreeDir,
     baseCommit,
-    markerFile: path.join(root, `${id}.json`),
+    markerFile: path.join(managedRoot, `${id}.json`),
     createdAt: Date.now(),
     state: "running",
+    runId: ownership.runId,
+    workerId: ownership.workerId,
+    attempt: ownership.attempt ?? 1,
+    managedRoot,
+    repoCommonDir: await gitCommonDir(mainDir),
   };
   // Persist the marker before creating the worktree: if registration
   // fails, no orphaned worktree is left behind, and a crash between
@@ -378,12 +509,14 @@ export async function createWriteWorktree(
     fs.rmSync(record.markerFile, { force: true });
     throw error;
   }
+  await assertWriteRecordIdentity(record);
   return record;
 }
 
 export async function diffSummary(
   record: WriteWorktree,
 ): Promise<WorkerDiffSummary> {
+  await assertWriteRecordIdentity(record);
   // Intent-to-add makes untracked files visible to diff; index-only,
   // inside the disposable worktree. Failures propagate: a silently
   // empty diff would discard recoverable worker changes.
@@ -508,10 +641,39 @@ export async function diffSummary(
   if (truncated) {
     patch = patch.slice(0, 12000) + "\n[diff truncated in preview]";
   }
+  // Content hash over the complete diff, issue #24: Apply recomputes
+  // and compares it so content changed after human review, including
+  // binary bytes and modes the patch preview cannot show, is refused.
+  const hash = createHash("sha256");
+  for (const file of [...files].sort((a, b) => a.path.localeCompare(b.path))) {
+    hash.update(
+      `${file.path}\0${file.status}\0${file.renamedFrom ?? ""}\0${file.binary ? "binary" : "text"}\0`,
+    );
+    const full = resolveContainedPath(record.worktreeDir, file.path, {
+      allowFinalSymlink: true,
+    });
+    try {
+      const lst = full ? fs.lstatSync(full) : undefined;
+      if (!lst) {
+        hash.update("missing\0");
+      } else if (lst.isSymbolicLink()) {
+        hash.update(`symlink:${fs.readlinkSync(full!)}\0`);
+      } else if (lst.isFile()) {
+        hash.update(`file:${lst.mode & 0o7777}:`);
+        hash.update(fs.readFileSync(full!));
+        hash.update("\0");
+      } else {
+        hash.update("other\0");
+      }
+    } catch {
+      hash.update("missing\0");
+    }
+  }
   return {
     baseCommit: record.baseCommit,
     files,
     patchPreview: patch,
+    contentHash: hash.digest("hex"),
     ...(truncated ? { truncated: true } : {}),
   };
 }
@@ -525,6 +687,7 @@ export async function removeWorktree(
       "Refusing to remove a worktree whose ownership cannot be validated under the managed root.",
     );
   }
+  await assertWriteRecordIdentity(record, { requireWorktree: false });
   activeRecordIds.delete(record.id);
   await git(record.mainDir, [
     "worktree",
@@ -554,7 +717,34 @@ interface PlannedChange {
   createdDirs: string[];
 }
 
+/** M3 journal sink for pending approval and Apply outcomes, issue #24. */
+export interface WriteJournalSink {
+  recordWorkspaceState(input: {
+    runId: string;
+    attempt?: number;
+    pendingApproval: boolean;
+    unresolvedDiffIds: string[];
+    baseCommit?: string;
+  }): unknown;
+  recordDiffRegistered?(input: {
+    runId: string;
+    attempt?: number;
+    diffId: string;
+    baseCommit: string;
+    filePaths: string[];
+  }): unknown;
+  recordApplyOutcome?(input: {
+    runId: string;
+    attempt?: number;
+    diffId: string;
+    outcome: "applied" | "rejected" | "abandoned" | "conflict";
+    appliedFiles?: string[];
+    error?: string;
+  }): unknown;
+}
+
 export interface ApplyHooks {
+  journal?: WriteJournalSink;
   /** Test seam: runs after preflight and staging, before revalidation. */
   afterPreflight?: () => void | Promise<void>;
   /** Test seam: runs before mutating each planned change. */
@@ -694,27 +884,12 @@ function planChange(
   assertNoSymlinkComponents(record.worktreeDir, source, false);
   const lst = fs.lstatSync(source);
   if (lst.isSymbolicLink()) {
-    const linkTarget = fs.readlinkSync(source);
-    // Only recreate symlinks whose target stays inside the repo.
-    const resolvedLink = path.resolve(path.dirname(target), linkTarget);
-    const mainResolved = path.resolve(record.mainDir);
-    if (
-      path.isAbsolute(linkTarget) ||
-      (resolvedLink !== mainResolved &&
-        !resolvedLink.startsWith(mainResolved + path.sep))
-    ) {
-      throw new Error(
-        `Refusing to apply symlink "${relativePath}" pointing outside the repository.`,
-      );
-    }
-    return {
-      relativePath,
-      target,
-      kind: "symlink",
-      linkTarget,
-      original,
-      createdDirs: [],
-    };
+    // Source symlinks are rejected at integration, issue #24. The
+    // write worker cannot create one, so a symlink in the diff came
+    // from outside the worker boundary and is never recreated.
+    throw new Error(
+      `Refusing to apply symlink source "${relativePath}". Resolve it manually, then apply again or reject.`,
+    );
   }
   if (!lst.isFile()) {
     throw new Error(`Refusing to apply non-file source "${relativePath}".`);
@@ -947,6 +1122,80 @@ export function applyWorktreeDiff(
   return run;
 }
 
+function canonicalDiffFiles(diff: WorkerDiffSummary): string {
+  return diff.files
+    .map(
+      (file) =>
+        `${file.path}\0${file.status}\0${file.renamedFrom ?? ""}\0${file.binary ? "binary" : "text"}`,
+    )
+    .sort()
+    .join("\n");
+}
+
+/**
+ * Complete-diff recheck immediately before mutation, issue #24:
+ * recompute the diff from the owned worktree and require the exact
+ * reviewed file list and content hash. Anything changed after
+ * review, including a new file or binary bytes, refuses Apply and
+ * preserves the pending diff for a fresh human review.
+ */
+async function assertCompleteDiffUnchanged(
+  record: WriteWorktree,
+  diff: WorkerDiffSummary,
+): Promise<void> {
+  if (diff.baseCommit !== record.baseCommit) {
+    throw new Error(
+      "Conflict: reviewed diff base does not match the owned worktree base. Review the diff again.",
+    );
+  }
+  if (diff.files.length === 0) {
+    throw new Error(
+      "Refusing to apply an empty diff. There is nothing reviewed to apply; reject or abandon this run.",
+    );
+  }
+  // Path and symlink validation first: a malicious hand-built diff
+  // is rejected for its paths, not merely for a missing hash.
+  for (const file of diff.files) {
+    for (const relativePath of [file.path, file.renamedFrom]) {
+      if (!relativePath) {
+        continue;
+      }
+      const target = resolveContainedPath(record.mainDir, relativePath, {
+        allowFinalSymlink: true,
+      });
+      if (!target) {
+        throw new Error(
+          `Refusing to apply unsafe path "${relativePath}": absolute, traversal, drive, UNC, symlink-escaping, and escaping paths are rejected.`,
+        );
+      }
+      assertNoSymlinkComponents(record.mainDir, target, false);
+      const source = resolveContainedPath(record.worktreeDir, relativePath, {
+        allowFinalSymlink: true,
+      });
+      if (!source) {
+        throw new Error(
+          `Refusing to apply unsafe source path "${relativePath}".`,
+        );
+      }
+      assertNoSymlinkComponents(record.worktreeDir, source, false);
+    }
+  }
+  if (!diff.contentHash) {
+    throw new Error(
+      "Conflict: reviewed diff has no content hash, so it cannot be proven unchanged. Review the refreshed diff again before applying.",
+    );
+  }
+  const current = await diffSummary(record);
+  if (
+    canonicalDiffFiles(current) !== canonicalDiffFiles(diff) ||
+    current.contentHash !== diff.contentHash
+  ) {
+    throw new Error(
+      "Conflict: worktree diff changed after review. The pending diff is preserved; review the refreshed diff, then apply again or reject.",
+    );
+  }
+}
+
 async function applyWorktreeDiffInner(
   record: WriteWorktree,
   diff: WorkerDiffSummary,
@@ -960,7 +1209,9 @@ async function applyWorktreeDiffInner(
         "An interrupted apply could not be recovered; refusing to apply again.",
     );
   }
+  await assertWriteRecordIdentity(record);
   await assertApplyStillValid(record, diff);
+  await assertCompleteDiffUnchanged(record, diff);
   const stagingDir = applyTransactionDir(record);
   fs.rmSync(stagingDir, { recursive: true, force: true });
   fs.mkdirSync(stagingDir, { recursive: true });
@@ -1018,7 +1269,9 @@ async function applyWorktreeDiffInner(
   // Close the race window: HEAD or affected paths may have changed
   // between preflight and mutation.
   try {
+    await assertWriteRecordIdentity(record);
     await assertApplyStillValid(record, diff);
+    await assertCompleteDiffUnchanged(record, diff);
   } catch (error) {
     fs.rmSync(stagingDir, { recursive: true, force: true });
     setWriteRunState(record, "pending_approval", {
@@ -1254,7 +1507,19 @@ export async function cleanupStaleWorktrees(
       TERMINAL_STATES.has(state) &&
       now - (record.updatedAt ?? record.createdAt) > maxAgeMs
     ) {
-      await removeWorktree(record);
+      // Ordinary cleanup refuses a dirty or unresolved worktree,
+      // issue #24: terminal state alone does not prove the only
+      // copy of a change is safe to delete.
+      if (fs.existsSync(record.worktreeDir)) {
+        try {
+          if ((await statusPaths(record.worktreeDir)).length > 0) {
+            continue;
+          }
+        } catch {
+          continue;
+        }
+      }
+      await removeWorktree(record, { root });
       removed++;
     }
   }
@@ -1331,14 +1596,24 @@ export function pendingOverlapFiles(runId: string): string[] {
  */
 export function validateWorktreeOwnership(
   record: WriteWorktree,
-  root: string = path.dirname(path.resolve(record.markerFile)),
+  root?: string,
 ): boolean {
-  const resolvedRoot = path.resolve(root);
+  const resolvedRoot = path.resolve(
+    root ?? record.managedRoot ?? path.dirname(path.resolve(record.markerFile)),
+  );
   return (
     path.resolve(record.worktreeDir) === path.join(resolvedRoot, record.id) &&
     path.resolve(record.markerFile) ===
       path.join(resolvedRoot, `${record.id}.json`) &&
-    /^[A-Za-z0-9-]+$/.test(record.id)
+    /^[A-Za-z0-9-]+$/.test(record.id) &&
+    (record.managedRoot === undefined ||
+      path.resolve(record.managedRoot) === resolvedRoot) &&
+    (record.attempt === undefined ||
+      (Number.isInteger(record.attempt) && record.attempt >= 1)) &&
+    (record.workerId === undefined ||
+      (typeof record.workerId === "string" &&
+        record.workerId.length > 0 &&
+        record.workerId.length <= 128))
   );
 }
 
@@ -1355,6 +1630,38 @@ export function registerPendingDiff(runId: string, entry: PendingDiff): void {
 
 export function pendingDiffCount(): number {
   return pending.size;
+}
+
+function journalWriteOutcome(
+  journal: WriteJournalSink | undefined,
+  runId: string,
+  record: WriteWorktree,
+  outcome: "applied" | "rejected" | "abandoned" | "conflict",
+  extra: { appliedFiles?: string[]; error?: string } = {},
+): void {
+  if (!journal) {
+    return;
+  }
+  try {
+    journal.recordApplyOutcome?.({
+      runId,
+      attempt: record.attempt,
+      diffId: record.id,
+      outcome,
+      ...extra,
+    });
+    journal.recordWorkspaceState({
+      runId,
+      attempt: record.attempt,
+      pendingApproval: outcome === "conflict",
+      unresolvedDiffIds: outcome === "conflict" ? [record.id] : [],
+      baseCommit: record.baseCommit,
+    });
+  } catch {
+    // Marker state remains authoritative for recovery; a journal
+    // failure must not turn a completed human action into a retry
+    // that could apply twice.
+  }
 }
 
 export async function applyPendingDiff(
@@ -1389,6 +1696,9 @@ export async function applyPendingDiff(
       hooks,
     );
     const overlapFiles = pendingOverlapFiles(runId);
+    journalWriteOutcome(hooks.journal, runId, entry.record, "applied", {
+      appliedFiles,
+    });
     pending.delete(runId);
     releaseWriteSlot(entry.record.id);
     releaseWriteSlot(runId);
@@ -1404,6 +1714,7 @@ export async function applyPendingDiff(
     if (entry.record.state === "applied") {
       // Files were applied and verified; a later failure is cleanup,
       // never an apply failure and never back to pending.
+      journalWriteOutcome(hooks.journal, runId, entry.record, "applied");
       pending.delete(runId);
       releaseWriteSlot(entry.record.id);
       releaseWriteSlot(runId);
@@ -1428,6 +1739,9 @@ export async function applyPendingDiff(
         // Marker write failure must not mask the apply error.
       }
     }
+    journalWriteOutcome(hooks.journal, runId, entry.record, "conflict", {
+      error: message,
+    });
     entry.onStateChange?.("conflict");
     return { applied: false, error: message };
   } finally {
@@ -1438,6 +1752,7 @@ export async function applyPendingDiff(
 export async function rejectPendingDiff(
   runId: string,
   root: string = worktreeRoot(),
+  journal?: WriteJournalSink,
 ): Promise<{ rejected: boolean; error?: string }> {
   recoverPendingDiffs(root);
   const entry = pending.get(runId);
@@ -1478,6 +1793,7 @@ export async function rejectPendingDiff(
     entry.record.state = "rejected";
   }
   await removeWorktree(entry.record, { keepMarker: true });
+  journalWriteOutcome(journal, runId, entry.record, "rejected");
   pending.delete(runId);
   releaseWriteSlot(entry.record.id);
   releaseWriteSlot(runId);
@@ -1489,6 +1805,7 @@ export async function rejectPendingDiff(
 export async function abandonPendingDiff(
   runId: string,
   root: string = worktreeRoot(),
+  journal?: WriteJournalSink,
 ): Promise<{ abandoned: boolean; error?: string }> {
   recoverPendingDiffs(root);
   const entry = pending.get(runId);
@@ -1524,6 +1841,7 @@ export async function abandonPendingDiff(
     entry.record.state = "abandoned";
   }
   await removeWorktree(entry.record, { keepMarker: true });
+  journalWriteOutcome(journal, runId, entry.record, "abandoned");
   pending.delete(runId);
   releaseWriteSlot(entry.record.id);
   releaseWriteSlot(runId);
@@ -1555,7 +1873,10 @@ export async function listRecoveredWriteRuns(
   const runs: RecoveredWriteRun[] = [];
   for (const [runId, entry] of pending) {
     let diff = entry.diff ?? entry.record.diff;
-    if (!diff && fs.existsSync(entry.record.worktreeDir)) {
+    if (
+      (!diff || !diff.contentHash) &&
+      fs.existsSync(entry.record.worktreeDir)
+    ) {
       try {
         diff = await diffSummary(entry.record);
         entry.diff = diff;
