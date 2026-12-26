@@ -27,6 +27,7 @@ export const sharedConfigSchema = z
     enableModelRoutingTrace: z.boolean(),
     enableSubagentsPhaseA: z.boolean(),
     enableDecompositionPlanning: z.boolean(),
+    enableParallelReadOnlyWorkers: z.boolean(),
     enableSubagentsPhaseB: z.boolean(),
     enableSubagentsPhaseBTestExecution: z.boolean(),
     enableSubagentsPhaseC: z.boolean(),
@@ -236,6 +237,11 @@ export function modifyAnyConfigWithSharedConfig<
   if (sharedConfig.enableDecompositionPlanning !== undefined) {
     configCopy.experimental.enableDecompositionPlanning =
       sharedConfig.enableDecompositionPlanning;
+  }
+
+  if (sharedConfig.enableParallelReadOnlyWorkers !== undefined) {
+    configCopy.experimental.enableParallelReadOnlyWorkers =
+      sharedConfig.enableParallelReadOnlyWorkers;
   }
 
   if (sharedConfig.enableSubagentsPhaseA !== undefined) {

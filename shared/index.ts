@@ -1948,6 +1948,8 @@ export interface ExperimentalConfig {
   enableSubagentsPhaseA?: boolean;
   /** Bounded decomposition planning (issue #16), off by default. Off restores single-agent behavior exactly. */
   enableDecompositionPlanning?: boolean;
+  /** Parallel read-only plan workers (issue #23), off by default. Off keeps plan execution serial. */
+  enableParallelReadOnlyWorkers?: boolean;
   /** Phase B single write worker in isolated worktree, off by default. */
   enableSubagentsPhaseB?: boolean;
   /**

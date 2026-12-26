@@ -279,6 +279,15 @@ async function delegatePlanImpl(
   const runId = options.runId ?? `plan-${extras.toolCallId ?? Date.now()}`;
   const planVersion = options.planVersion ?? 1;
   const createdAt = Date.now();
+  // Parallel read-only admission is independently flaggable and
+  // safe-default off (issue #23): without the flag the plan runs
+  // serially exactly as in M2, whatever the capacity snapshot says.
+  const parallelEnabled =
+    extras.config.experimental?.enableParallelReadOnlyWorkers === true;
+  const capacity = capacitySnapshotForModel(extras.llm, extras.config, {
+    explicitMaxWorkers: extras.config.experimental?.subagentsMaxWorkers,
+  });
+  const effectiveLimit = parallelEnabled ? capacity.capacity : 1;
   // Durable plan state (issue #18): with Phase C on, the plan
   // version and every worker state are journaled before the UI is
   // notified, so a disconnect or restart can reconstruct the plan
@@ -366,6 +375,20 @@ async function delegatePlanImpl(
         toolsCalled: live?.toolsCalled ?? [],
         validationFailures: live?.validationFailures ?? 0,
         waitingReason: record?.waitingReason,
+        scheduling: {
+          parallelEnabled,
+          origin: capacity.origin,
+          resourceLimit: effectiveLimit,
+          poolKey: capacity.poolKey,
+          capacityStatus: capacity.status,
+          usage: {
+            contextTokens:
+              live?.contextTokens ?? record?.usage.contextTokens ?? 0,
+            toolCalls: record?.usage.toolCalls ?? live?.toolsCalled.length ?? 0,
+            tokens: live?.tokensUsed ?? record?.usage.tokens ?? 0,
+            costUsd: record?.usage.costUsd,
+          },
+        },
         repairAttempts: record?.repairTurns ?? 0,
         decisionReason: record?.decisionReason,
         result: record?.result ?? live?.result,
@@ -394,6 +417,7 @@ async function delegatePlanImpl(
           ? { durable: false, degraded: true, error: journalError }
           : { durable: true, degraded: false }
         : undefined,
+      capacity,
       checks: verification?.checks,
       verificationOutcome: verification?.outcome,
       repairReplan: {
@@ -415,7 +439,22 @@ async function delegatePlanImpl(
               title: worker.title,
               status: worker.status,
               waitingReason: worker.waitingReason,
+              modelTitle: worker.modelTitle,
+              modelLocation: worker.modelLocation,
+              elapsedMs: worker.elapsedMs,
+              tokensUsed: worker.tokensUsed,
+              contextTokens: worker.contextTokens,
+              scheduling: worker.scheduling,
             })),
+            capacity: snapshot.capacity
+              ? {
+                  capacity: snapshot.capacity.capacity,
+                  origin: snapshot.capacity.origin,
+                  poolKey: snapshot.capacity.poolKey,
+                  status: snapshot.capacity.status,
+                  source: snapshot.capacity.source,
+                }
+              : undefined,
           },
         });
       } catch (error) {
@@ -474,17 +513,15 @@ async function delegatePlanImpl(
     // so they stay serial. Phase A read tools exclude MCP, so no
     // MCP pool is required here; the executor constrains MCP
     // pools whenever a subtask declares one.
-    admission: {
-      pools: [
-        capacitySnapshotForModel(extras.llm, extras.config, {
-          explicitMaxWorkers: extras.config.experimental?.subagentsMaxWorkers,
-        }),
-      ],
-      perRunLimit: extras.config.experimental?.subagentsMaxWorkers,
-      globalLimit:
-        extras.config.experimental?.workerCapacity?.globalConcurrencyLimit,
-      globalManager: globalAdmissionManager,
-    },
+    admission: parallelEnabled
+      ? {
+          pools: [capacity],
+          perRunLimit: extras.config.experimental?.subagentsMaxWorkers,
+          globalLimit:
+            extras.config.experimental?.workerCapacity?.globalConcurrencyLimit,
+          globalManager: globalAdmissionManager,
+        }
+      : undefined,
     parentSignal: extras.abortSignal,
     modelId: extras.llm.title ?? extras.llm.model,
     onRepairHistory: (entry) => {

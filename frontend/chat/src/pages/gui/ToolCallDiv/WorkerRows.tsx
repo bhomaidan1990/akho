@@ -134,6 +134,25 @@ function WorkerRow({
           {worker.decisionReason ? `. ${worker.decisionReason}` : ""}
         </div>
       ) : null}
+      {worker.scheduling && (
+        <div
+          className="mt-1 text-[12px] text-description"
+          data-testid={`worker-scheduling-${worker.workerId}`}
+        >
+          {worker.scheduling.parallelEnabled
+            ? "Parallel read-only"
+            : "Serial (parallel read-only off)"}{" "}
+          · origin {worker.scheduling.origin} · resource limit{" "}
+          {worker.scheduling.resourceLimit} ({worker.scheduling.poolKey},{" "}
+          {worker.scheduling.capacityStatus}) · context{" "}
+          {worker.scheduling.usage.contextTokens} tokens ·{" "}
+          {worker.scheduling.usage.toolCalls} tool calls ·{" "}
+          {worker.scheduling.usage.tokens} tokens · cost{" "}
+          {worker.scheduling.usage.costUsd === undefined
+            ? "unknown"
+            : `$${worker.scheduling.usage.costUsd.toFixed(4)}`}
+        </div>
+      )}
       {worker.waitingReason && (
         <div
           className="mt-1 text-[12px] text-description"

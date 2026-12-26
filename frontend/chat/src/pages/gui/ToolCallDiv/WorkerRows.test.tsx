@@ -484,3 +484,70 @@ describe("WorkerRows repair replan approval", () => {
     expect(screen.getByTestId("worker-repair-w1")).toBeTruthy();
   });
 });
+
+describe("WorkerRows scheduling state (issue #23)", () => {
+  const scheduling = {
+    parallelEnabled: true,
+    origin: "cloud",
+    resourceLimit: 3,
+    poolKey: "model-host:cloud:provider-a",
+    capacityStatus: "trusted",
+    usage: { contextTokens: 900, toolCalls: 2, tokens: 120 },
+  };
+  it("distinguishes queued blocked failed cancelled completed with limit and wait reason", () => {
+    const statuses = ["queued", "blocked", "failed", "cancelled", "completed"];
+    render(
+      <IdeMessengerContext.Provider value={{ request: vi.fn() } as never}>
+        <WorkerRows
+          toolCallState={stateWithSnapshot(
+            statuses.map((status, index) => ({
+              ...baseWorker,
+              workerId: `w${index}`,
+              title: `Task ${status}`,
+              status,
+              scheduling,
+              waitingReason:
+                status === "queued"
+                  ? "Waiting for capacity: pool model-host:cloud:provider-a is full (3/3)."
+                  : undefined,
+            })),
+          )}
+        />
+      </IdeMessengerContext.Provider>,
+    );
+    for (const [index, status] of statuses.entries()) {
+      expect(
+        screen.getByTestId(`worker-row-w${index}`).getAttribute("data-status"),
+      ).toBe(status);
+      expect(
+        screen.getByTestId(`worker-scheduling-w${index}`).textContent,
+      ).toContain("resource limit 3");
+      expect(
+        screen.getByTestId(`worker-scheduling-w${index}`).textContent,
+      ).toContain("origin cloud");
+      expect(
+        screen.getByTestId(`worker-scheduling-w${index}`).textContent,
+      ).toContain("cost unknown");
+    }
+    expect(screen.getByTestId("worker-waiting-w0").textContent).toContain(
+      "full (3/3)",
+    );
+  });
+
+  it("interrupted is never shown as completed", () => {
+    render(
+      <IdeMessengerContext.Provider value={{ request: vi.fn() } as never}>
+        <WorkerRows
+          toolCallState={stateWithSnapshot([
+            { ...baseWorker, status: "interrupted", scheduling },
+          ])}
+        />
+      </IdeMessengerContext.Provider>,
+    );
+    expect(
+      screen.getByTestId("worker-row-w1").getAttribute("data-status"),
+    ).toBe("interrupted");
+    expect(screen.getByText(/Interrupted/)).toBeTruthy();
+    expect(screen.queryByText(/^Completed$/)).toBeNull();
+  });
+});

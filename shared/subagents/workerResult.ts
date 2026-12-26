@@ -433,6 +433,24 @@ export interface WorkerDiffSummary {
   truncated?: boolean;
 }
 
+/** Bounded scheduling explanation for one worker, issue #23. */
+export interface WorkerSchedulingState {
+  /** Parallel read-only admission enabled for this run. */
+  parallelEnabled: boolean;
+  origin: "local" | "ssh" | "cloud" | "unknown";
+  /** Effective resource limit governing this worker. */
+  resourceLimit: number;
+  poolKey: string;
+  capacityStatus: string;
+  /** Bounded usage. Undefined cost means unknown, never zero. */
+  usage: {
+    contextTokens: number;
+    toolCalls: number;
+    tokens: number;
+    costUsd?: number;
+  };
+}
+
 export interface WorkerSnapshot {
   workerId: string;
   /** Execution attempt, 1-based. Retry creates a new attempt (442). */
@@ -443,6 +461,7 @@ export interface WorkerSnapshot {
   subtaskId?: string;
   /** Explicit dependency or budget waiting reason, issue #17. */
   waitingReason?: string;
+  scheduling?: WorkerSchedulingState;
   repairAttempts?: number;
   decisionReason?: string;
   title: string;
@@ -495,7 +514,22 @@ export const workerSnapshotSchema = z.object({
   attempt: z.number().int().min(1).optional(),
   runId: z.string().optional(),
   subtaskId: z.string().optional(),
-  waitingReason: z.string().optional(),
+  waitingReason: z.string().max(512).optional(),
+  scheduling: z
+    .object({
+      parallelEnabled: z.boolean(),
+      origin: z.enum(["local", "ssh", "cloud", "unknown"]),
+      resourceLimit: z.number().int().min(1).max(64),
+      poolKey: z.string().max(256),
+      capacityStatus: z.string().max(64),
+      usage: z.object({
+        contextTokens: z.number().min(0).max(10_000_000),
+        toolCalls: z.number().int().min(0).max(100_000),
+        tokens: z.number().min(0).max(10_000_000),
+        costUsd: z.number().min(0).max(1_000_000).optional(),
+      }),
+    })
+    .optional(),
   repairAttempts: z.number().int().min(0).max(32).optional(),
   decisionReason: z.string().max(512).optional(),
   title: z.string(),

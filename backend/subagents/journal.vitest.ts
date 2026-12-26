@@ -48,7 +48,8 @@ describe("WorkerJournal (issue 443)", () => {
       type: "worker_state",
       payload: { note: "x".repeat(5000), key: "sk-1234567890abcdef" },
     });
-    expect(JSON.stringify(event.payload).length).toBeLessThan(2600);
+    // worker_state cap is 8192 since issue #23 scheduling state.
+    expect(JSON.stringify(event.payload).length).toBeLessThan(9000);
     expect(JSON.stringify(journal.readAll())).not.toContain(
       "sk-1234567890abcdef",
     );
@@ -800,5 +801,63 @@ describe("WorkerJournal issue 18 durable replay", () => {
     });
     expect(op.classification).toBe("idempotent");
     expect(journal.unresolvedOperations()[0].recovery).toBe("manual-review");
+  });
+
+  test("reconnect replay reconstructs scheduling state, running never completed (issue #23)", () => {
+    const journal = tempJournal();
+    const scheduling = {
+      parallelEnabled: true,
+      origin: "cloud",
+      resourceLimit: 3,
+      poolKey: "model-host:cloud:provider-a",
+      capacityStatus: "trusted",
+      usage: { contextTokens: 900, toolCalls: 2, tokens: 120 },
+    };
+    journal.append({
+      runId: "r1",
+      type: "run_created",
+      payload: { titles: ["Trace a", "Trace b"], workerIds: ["a", "b"] },
+    });
+    journal.append({
+      runId: "r1",
+      type: "worker_state",
+      payload: {
+        workers: [
+          {
+            workerId: "a",
+            title: "Trace a",
+            status: "running",
+            modelTitle: "Fake",
+            modelLocation: "Cloud",
+            elapsedMs: 5000,
+            tokensUsed: 120,
+            contextTokens: 900,
+            scheduling,
+          },
+          {
+            workerId: "b",
+            title: "Trace b",
+            status: "queued",
+            waitingReason:
+              "Waiting for capacity: pool model-host:cloud:provider-a is full (3/3).",
+            scheduling,
+          },
+        ],
+      },
+    });
+    const runs = reconcileJournal(journal);
+    expect(runs[0].settled).toBe(false);
+    expect(runs[0].workers[0].status).toBe("running");
+    expect(runs[0].workers[0].status).not.toBe("completed");
+    expect(runs[0].workers[0].scheduling?.resourceLimit).toBe(3);
+    expect(runs[0].workers[0].scheduling?.origin).toBe("cloud");
+    expect(runs[0].workers[0].elapsedMs).toBe(5000);
+    expect(runs[0].workers[1].status).toBe("queued");
+    expect(runs[0].workers[1].waitingReason).toContain("full (3/3)");
+    const replay = journal.replay(999);
+    expect(replay.snapshotNeeded).toBe(true);
+    expect(replay.snapshot?.runs[0].workers[1].scheduling?.poolKey).toBe(
+      "model-host:cloud:provider-a",
+    );
   });
 });
