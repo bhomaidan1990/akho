@@ -125,6 +125,14 @@ function WorkerRow({
           </button>
         )}
       </div>
+      {worker.waitingReason && (
+        <div
+          className="mt-1 text-[12px] text-description"
+          data-testid={`worker-waiting-${worker.workerId}`}
+        >
+          {worker.waitingReason}
+        </div>
+      )}
       {showWriteSection && (
         <div
           className="mt-2 flex flex-col gap-1 text-[12px]"
@@ -371,9 +379,21 @@ export function WorkerRows({
     return undefined;
   }, [toolCallState.output]);
 
+  const planSubtasks = Array.isArray(
+    (toolCallState.parsedArgs?.plan as { subtasks?: unknown[] } | undefined)
+      ?.subtasks,
+  )
+    ? ((toolCallState.parsedArgs?.plan as { subtasks: unknown[] })
+        .subtasks as Array<{ objective?: string; dependencies?: string[] }>)
+    : [];
   const tasks = Array.isArray(toolCallState.parsedArgs?.tasks)
     ? toolCallState.parsedArgs.tasks
-    : [];
+    : planSubtasks.map((subtask) => ({
+        title: subtask.objective ?? "Plan subtask",
+        waitingReason: subtask.dependencies?.length
+          ? `Waiting for dependency ${subtask.dependencies.join(", ")}.`
+          : undefined,
+      }));
 
   const ideMessenger = useContext(IdeMessengerContext);
   const [recovered, setRecovered] = useState<WorkerSnapshot[]>();
@@ -451,19 +471,22 @@ export function WorkerRows({
                     : "Research worker",
               },
             ]
-        ).map((task: { title?: string }, index: number) => (
-          <div
-            key={index}
-            className="rounded-md border border-border px-3 py-2 text-[13px] text-description"
-          >
-            {task.title ?? `Worker ${index + 1}`} ·{" "}
-            {toolCallState.status === "generated"
-              ? "Waiting for approval"
-              : toolCallState.status === "canceled"
-                ? "Canceled"
-                : "Queued"}
-          </div>
-        ))}
+        ).map(
+          (task: { title?: string; waitingReason?: string }, index: number) => (
+            <div
+              key={index}
+              className="rounded-md border border-border px-3 py-2 text-[13px] text-description"
+            >
+              {task.title ?? `Worker ${index + 1}`} ·{" "}
+              {toolCallState.status === "generated"
+                ? "Waiting for approval"
+                : toolCallState.status === "canceled"
+                  ? "Canceled"
+                  : "Queued"}
+              {task.waitingReason ? ` · ${task.waitingReason}` : ""}
+            </div>
+          ),
+        )}
       </div>
     );
   }

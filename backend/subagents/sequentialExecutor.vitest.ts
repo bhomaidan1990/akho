@@ -1,0 +1,363 @@
+import * as fs from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
+
+import { afterEach, describe, expect, it } from "vitest";
+
+import { WorkerResult } from "@continuedev/shared/subagents/workerResult";
+
+import {
+  createPhaseASubtaskRunner,
+  executeSequentialPlan,
+  SequentialPlanExecutor,
+  SubtaskRunner,
+} from "./sequentialExecutor";
+import { validateDecompositionPlan } from "@continuedev/shared/subagents/decompositionPlan";
+
+function planInput() {
+  return {
+    schemaVersion: 1,
+    objective: "Trace routing and workers",
+    subtasks: [
+      {
+        id: "a",
+        objective: "Trace routing",
+        acceptanceCriteria: ["evidence"],
+        dependencies: [],
+        requiredReadCapabilities: ["grep_search", "read_file"],
+        risk: "low",
+        budget: { contextTokens: 8000, toolCalls: 8, timeSeconds: 300 },
+      },
+      {
+        id: "b",
+        objective: "Trace workers",
+        acceptanceCriteria: ["evidence"],
+        dependencies: ["a"],
+        requiredReadCapabilities: ["read_file"],
+        risk: "low",
+        budget: { contextTokens: 8000, toolCalls: 8, timeSeconds: 300 },
+      },
+      {
+        id: "c",
+        objective: "Trace UI rows",
+        acceptanceCriteria: ["evidence"],
+        dependencies: [],
+        requiredReadCapabilities: ["read_file"],
+        risk: "low",
+        budget: { contextTokens: 8000, toolCalls: 8, timeSeconds: 300 },
+      },
+    ],
+  };
+}
+
+function goodResult(pathName = "backend/a.ts"): WorkerResult {
+  return {
+    schemaVersion: 1,
+    status: "completed",
+    summary: "Found it",
+    findings: [
+      {
+        claim: "Claim",
+        evidence: [
+          { path: pathName, line: 3, observation: "seen", verified: true },
+        ],
+      },
+    ],
+    filesRead: [pathName],
+    blockers: [],
+  };
+}
+
+const usage = { contextTokens: 500, toolCalls: 2, tokens: 300, wallMs: 40 };
+
+const dirs: string[] = [];
+afterEach(() => {
+  for (const dir of dirs.splice(0)) {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+describe("executeSequentialPlan", () => {
+  it("flag disabled and invalid plan start zero workers", async () => {
+    let calls = 0;
+    const runner: SubtaskRunner = async () => {
+      calls++;
+      return { result: goodResult(), usage };
+    };
+    const off = await executeSequentialPlan({
+      enabled: false,
+      planInput: planInput(),
+      runSubtask: runner,
+    });
+    expect(off.mode).toBe("single-agent");
+    expect(off.workersStarted).toBe(0);
+    const invalid = await executeSequentialPlan({
+      enabled: true,
+      planInput: { schemaVersion: 1, objective: "x", subtasks: [] },
+      runSubtask: runner,
+    });
+    expect(invalid.mode).toBe("single-agent");
+    expect(invalid.workersStarted).toBe(0);
+    expect(calls).toBe(0);
+  });
+
+  it("executes sequentially in dependency order, never in parallel", async () => {
+    let active = 0;
+    let maxActive = 0;
+    const order: string[] = [];
+    const runner: SubtaskRunner = async ({ subtask, prompt }) => {
+      active++;
+      maxActive = Math.max(maxActive, active);
+      order.push(subtask.id);
+      if (subtask.id === "b") {
+        expect(prompt).toContain("Dependency a typed findings");
+        expect(prompt).toContain("Claim");
+      }
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      active--;
+      return { result: goodResult(), usage };
+    };
+    const result = await executeSequentialPlan({
+      enabled: true,
+      planInput: planInput(),
+      runSubtask: runner,
+    });
+    expect(result.mode).toBe("decomposed");
+    expect(order).toEqual(["a", "b", "c"]);
+    expect(maxActive).toBe(1);
+    expect(result.synthesis?.status).toBe("completed");
+    expect(result.workersStarted).toBe(3);
+  });
+
+  it("failed dependency blocks dependents, independent subtasks still run", async () => {
+    const seen: string[] = [];
+    const runner: SubtaskRunner = async ({ subtask }) => {
+      seen.push(subtask.id);
+      if (subtask.id === "a") {
+        return {
+          result: {
+            schemaVersion: 1,
+            status: "blocked",
+            summary: "",
+            findings: [],
+            filesRead: [],
+            blockers: ["grep tool unavailable"],
+          },
+          usage,
+        };
+      }
+      return { result: goodResult(), usage };
+    };
+    const result = await executeSequentialPlan({
+      enabled: true,
+      planInput: planInput(),
+      runSubtask: runner,
+    });
+    expect(seen).toEqual(["a", "c"]);
+    const b = result.records.find((r) => r.id === "b");
+    expect(b?.status).toBe("blocked");
+    expect(b?.waitingReason).toContain("dependency a ended as blocked");
+    expect(result.synthesis?.status).toBe("partial");
+    expect(result.synthesis?.text).toContain("grep tool unavailable");
+  });
+
+  it("invalid result gets one repair, then fails visibly", async () => {
+    let calls = 0;
+    const runner: SubtaskRunner = async ({ subtask }) => {
+      calls++;
+      if (subtask.id === "a") {
+        return {
+          result: { ...goodResult(), findings: [], filesRead: [] },
+          usage,
+        };
+      }
+      return { result: goodResult(), usage };
+    };
+    const result = await executeSequentialPlan({
+      enabled: true,
+      planInput: planInput(),
+      runSubtask: runner,
+    });
+    const a = result.records.find((r) => r.id === "a");
+    expect(a?.status).toBe("failed");
+    expect(a?.repairTurns).toBe(1);
+    expect(a?.result?.blockers.join(" ")).toContain("unsupported");
+    // a twice (initial plus one repair), c once, b never.
+    expect(calls).toBe(3);
+  });
+
+  it("repair can succeed on the second bounded attempt", async () => {
+    let aCalls = 0;
+    const runner: SubtaskRunner = async ({ subtask, repair }) => {
+      if (subtask.id === "a" && ++aCalls === 1) {
+        expect(repair).toBeUndefined();
+        return {
+          result: {
+            ...goodResult(),
+            findings: [
+              {
+                claim: "x",
+                evidence: [
+                  { path: "/etc/passwd", observation: "y", verified: true },
+                ],
+              },
+            ],
+            filesRead: ["/etc/passwd"],
+          },
+          usage,
+        };
+      }
+      if (subtask.id === "a") {
+        expect(repair?.errors.join(" ")).toContain("out of scope");
+      }
+      return { result: goodResult(), usage };
+    };
+    const result = await executeSequentialPlan({
+      enabled: true,
+      planInput: planInput(),
+      runSubtask: runner,
+    });
+    expect(result.synthesis?.status).toBe("completed");
+    expect(result.synthesis?.totals.repairTurns).toBe(1);
+  });
+
+  it("per-worker and aggregate budgets are enforced", async () => {
+    const runner: SubtaskRunner = async () => ({
+      result: goodResult(),
+      usage: { ...usage, toolCalls: 99 },
+    });
+    const result = await executeSequentialPlan({
+      enabled: true,
+      planInput: planInput(),
+      runSubtask: runner,
+    });
+    expect(result.records[0].status).toBe("budget_exhausted");
+    expect(result.records[0].result?.blockers.join(" ")).toContain(
+      "exceed subtask budget",
+    );
+  });
+
+  it("cancel and retry are independent per subtask", async () => {
+    const validation = validateDecompositionPlan(planInput());
+    if (!validation.ok) throw new Error("plan");
+    let aAttempts = 0;
+    const executor = new SequentialPlanExecutor({
+      plan: validation.plan,
+      order: validation.order,
+      runSubtask: async ({ subtask }) => {
+        if (subtask.id === "a" && ++aAttempts === 1) {
+          return {
+            result: {
+              schemaVersion: 1,
+              status: "failed",
+              summary: "boom",
+              findings: [],
+              filesRead: [],
+              blockers: ["boom"],
+            },
+            usage,
+          };
+        }
+        return { result: goodResult(), usage };
+      },
+    });
+    expect(executor.cancelSubtask("c")).toBe(true);
+    const first = await executor.run();
+    expect(first.status).toBe("blocked");
+    const retried = await executor.retrySubtask("a");
+    const records = executor.snapshotRecords();
+    expect(records.find((r) => r.id === "a")?.attempt).toBe(2);
+    expect(records.find((r) => r.id === "a")?.status).toBe("completed");
+    expect(records.find((r) => r.id === "b")?.status).toBe("completed");
+    expect(records.find((r) => r.id === "c")?.status).toBe("cancelled");
+    expect(retried.status).toBe("partial");
+  });
+});
+
+describe("createPhaseASubtaskRunner", () => {
+  it("reuses Phase A loop, filters tools, blocked tool is a blocker", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "seq-runs-"));
+    dirs.push(dir);
+    const offered: string[][] = [];
+    let index = 0;
+    const turns = [
+      { tool: "terminal", args: { command: "ls" } },
+      {
+        tool: "submit_result",
+        args: {
+          summary: "Blocked tool recorded",
+          findings: [
+            {
+              claim: "Terminal unavailable",
+              evidence: [
+                {
+                  path: "backend/a.ts",
+                  line: 1,
+                  observation: "blocked message",
+                },
+              ],
+            },
+          ],
+          filesRead: ["backend/a.ts"],
+          blockers: [],
+        },
+      },
+    ];
+    const llm = {
+      title: "Fake",
+      model: "fake",
+      providerName: "ollama",
+      apiBase: "http://localhost:11434",
+      contextLength: 32768,
+      countTokens: (text: string) => Math.ceil(text.length / 4),
+      async *streamChat(
+        _messages: unknown,
+        _signal: AbortSignal,
+        options?: { tools?: Array<{ function: { name: string } }> },
+      ) {
+        offered.push((options?.tools ?? []).map((tool) => tool.function.name));
+        const turn = turns[Math.min(index++, turns.length - 1)];
+        yield {
+          role: "assistant",
+          content: "",
+          toolCalls: [
+            {
+              id: `call-${index}`,
+              type: "function",
+              function: {
+                name: turn.tool,
+                arguments: JSON.stringify(turn.args),
+              },
+            },
+          ],
+        };
+        return { role: "assistant", content: "" };
+      },
+    } as never;
+    const executed: string[] = [];
+    const runner = createPhaseASubtaskRunner({
+      llm,
+      recordDir: dir,
+      executeTool: async (name) => {
+        executed.push(name);
+        return "output";
+      },
+      verifyEvidenceFile: async () => 10,
+    });
+    const validation = validateDecompositionPlan(planInput());
+    if (!validation.ok) throw new Error("plan");
+    const outcome = await runner({
+      subtask: validation.plan.subtasks[0],
+      prompt: "trace",
+      attempt: 1,
+      signal: new AbortController().signal,
+    });
+    // Terminal never reaches the executor, evidence unverified
+    // because no file was accessed, checker will reject success.
+    expect(executed).toEqual([]);
+    expect(outcome.result.findings[0].evidence[0].verified).toBe(false);
+    expect(offered[0]).toContain("grep_search");
+    expect(offered[0]).not.toContain("ls");
+    expect(offered[0]).not.toContain("terminal");
+  });
+});
