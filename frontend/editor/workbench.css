@@ -1062,7 +1062,6 @@ code {
 }
 
 #empty-editor {
-  scrollbar-width: none;
   position: absolute;
   inset: 0;
   display: grid;
@@ -1111,64 +1110,44 @@ code {
 .has-file #empty-editor {
   display: none;
 }
-#empty-editor::-webkit-scrollbar,
-#mcp-notices::-webkit-scrollbar {
-  display: none;
-}
 
 /* MCP info cards: same cards as chat, only position changed to
    center editor under the logo and Start working buttons. */
 #mcp-notices {
   position: absolute;
   left: 50%;
-  top: calc(50% + 138px);
+  top: calc(50% + 142px);
   transform: translateX(-50%);
   z-index: 5;
   display: flex;
   flex-direction: column;
-  align-items: center;
-  gap: 6px;
-  width: fit-content;
-  max-width: min(420px, calc(100% - 32px));
-  overflow: visible;
-  scrollbar-width: none;
+  gap: 10px;
+  width: min(420px, calc(100% - 32px));
+  max-height: calc(50% - 158px);
+  overflow-y: auto;
   pointer-events: none;
 }
 .mcp-notice {
-  position: relative;
-  overflow: hidden;
   pointer-events: auto;
   border: 1px solid var(--border);
-  border-radius: 10px;
+  border-radius: 12px;
   background: var(--card);
   color: var(--text);
-  min-height: 38px;
-  box-sizing: border-box;
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
-  padding: 7px 12px 9px;
+  padding: 12px;
   box-shadow: 0 8px 24px rgb(0 0 0 / 35%);
   text-align: left;
 }
 .mcp-notice-head {
   display: flex;
-  align-items: center;
-  gap: 8px;
-  white-space: nowrap;
-}
-.mcp-notice-head > div {
-  display: flex;
-  align-items: baseline;
-  gap: 6px;
-  min-width: 0;
+  align-items: flex-start;
+  gap: 10px;
 }
 .mcp-notice-icon {
   display: grid;
   flex: none;
   place-items: center;
-  width: 18px;
-  height: 18px;
+  width: 24px;
+  height: 24px;
   border-radius: 50%;
   font-size: 11px;
   font-weight: 700;
@@ -1184,12 +1163,13 @@ code {
   color: #a5b4fc;
 }
 .mcp-notice-title {
-  font-size: 12.5px;
+  font-size: 13px;
   font-weight: 600;
   line-height: 1.25;
 }
 .mcp-notice-message {
-  font-size: 11.5px;
+  margin-top: 2px;
+  font-size: 12px;
   opacity: 0.8;
   overflow-wrap: anywhere;
 }
@@ -1204,12 +1184,10 @@ code {
   cursor: pointer;
 }
 .mcp-notice-progress {
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  height: 2px;
+  margin-top: 10px;
+  height: 3px;
   overflow: hidden;
+  border-radius: 999px;
   background: var(--border);
 }
 .mcp-notice-progress > div {
@@ -1244,8 +1222,8 @@ code {
   flex-wrap: wrap;
   align-items: center;
   justify-content: flex-end;
-  gap: 6px;
-  margin-top: 4px;
+  gap: 8px;
+  margin-top: 10px;
 }
 .mcp-notice-actions button {
   border: 0;
@@ -2760,8 +2738,8 @@ html {
 .gentle-card-icon {
   display: grid;
   place-items: center;
-  width: 18px;
-  height: 18px;
+  width: 24px;
+  height: 24px;
   border-radius: 999px;
   font-size: 11px;
   font-weight: 700;
