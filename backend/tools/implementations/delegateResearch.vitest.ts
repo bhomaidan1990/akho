@@ -65,12 +65,18 @@ describe("delegate_research decomposition plan path", () => {
     ],
   };
 
-  function extras(planning: boolean, partials: unknown[] = [], toast = "Deny") {
+  function extras(
+    planning: boolean,
+    partials: unknown[] = [],
+    toast = "Deny",
+    parallel?: boolean,
+  ) {
     return {
       config: {
         experimental: {
           enableSubagentsPhaseA: true,
           enableDecompositionPlanning: planning,
+          enableParallelReadOnlyWorkers: parallel,
         },
       },
       sessionId: "s1",
@@ -150,6 +156,31 @@ describe("delegate_research decomposition plan path", () => {
     expect(b.waitingReason).toContain("dependency a ended as blocked");
     expect(JSON.stringify(partials)).toContain("Waiting for dependency a");
   });
+  it("parallel read-only is safe-default off with scheduling state visible", async () => {
+    const { delegateResearchImpl } = await import("./delegateResearch");
+    const items = await delegateResearchImpl({ plan }, extras(true));
+    const parsed = JSON.parse(items[0].content);
+    expect(parsed.capacity.capacity).toBe(1);
+    for (const worker of parsed.workers) {
+      expect(worker.scheduling.parallelEnabled).toBe(false);
+      expect(worker.scheduling.resourceLimit).toBe(1);
+      expect(worker.scheduling.origin).toBe(parsed.capacity.origin);
+      expect(worker.scheduling.poolKey).toBe(parsed.capacity.poolKey);
+      expect(worker.scheduling.usage).toBeDefined();
+    }
+  });
+
+  it("parallel flag on records parallel scheduling, local stays serial capacity", async () => {
+    const { delegateResearchImpl } = await import("./delegateResearch");
+    const items = await delegateResearchImpl(
+      { plan },
+      extras(true, [], "Deny", true),
+    );
+    const parsed = JSON.parse(items[0].content);
+    expect(parsed.workers[0].scheduling.parallelEnabled).toBe(true);
+    expect(parsed.workers[0].scheduling.resourceLimit).toBe(1);
+  });
+
   async function replanArg(requestedMode?: string) {
     const { validateDecompositionPlan } =
       await import("@continuedev/shared/subagents/decompositionPlan");

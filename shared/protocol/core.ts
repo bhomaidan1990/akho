@@ -499,6 +499,13 @@ export type ToCoreFromIdeOrWebviewProtocol = {
             title: string;
             status: string;
             applyState?: string;
+            waitingReason?: string;
+            modelTitle?: string;
+            modelLocation?: string;
+            elapsedMs?: number;
+            tokensUsed?: number;
+            contextTokens?: number;
+            scheduling?: import("../subagents/workerResult").WorkerSchedulingState;
           }[];
           settled: boolean;
           classification: string;

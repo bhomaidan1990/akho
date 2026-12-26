@@ -18,6 +18,7 @@ import {
   normalizeCheckRecord,
 } from "@continuedev/shared/subagents/verification";
 import { redactSecrets } from "@continuedev/shared/util/errorReport";
+import type { WorkerSchedulingState } from "@continuedev/shared/subagents/workerResult";
 
 import { getContinueGlobalPath } from "../util/paths";
 
@@ -50,6 +51,8 @@ const MAX_CHECK_PAYLOAD_CHARS = 8192;
 /** A validated plan (issue #20) is bounded by the plan schema caps. */
 const MAX_PLAN_PAYLOAD_CHARS = 32768;
 const MAX_REPAIR_PAYLOAD_CHARS = 4096;
+/** Worker scheduling state for a bounded plan (issue #23). */
+const MAX_WORKER_STATE_PAYLOAD_CHARS = 8192;
 
 export type WorkerEventType =
   | "run_created"
@@ -478,10 +481,12 @@ export class WorkerJournal {
             ? MAX_CHECK_PAYLOAD_CHARS
             : input.type === "plan_version"
               ? MAX_PLAN_PAYLOAD_CHARS
-              : input.type === "repair_history" ||
-                  input.type === "approval_state"
-                ? MAX_REPAIR_PAYLOAD_CHARS
-                : MAX_PAYLOAD_CHARS,
+              : input.type === "worker_state"
+                ? MAX_WORKER_STATE_PAYLOAD_CHARS
+                : input.type === "repair_history" ||
+                    input.type === "approval_state"
+                  ? MAX_REPAIR_PAYLOAD_CHARS
+                  : MAX_PAYLOAD_CHARS,
         ),
       };
       const line = Buffer.from(
@@ -1112,6 +1117,60 @@ export interface ReconciledWorker {
   title: string;
   status: string;
   applyState?: string;
+  /** Scheduling state replayed from worker_state (issue #23). */
+  waitingReason?: string;
+  modelTitle?: string;
+  modelLocation?: string;
+  elapsedMs?: number;
+  tokensUsed?: number;
+  contextTokens?: number;
+  scheduling?: WorkerSchedulingState;
+}
+
+function boundedNumber(value: unknown, max: number): number | undefined {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0
+    ? Math.min(value, max)
+    : undefined;
+}
+
+function parseScheduling(value: unknown): WorkerSchedulingState | undefined {
+  if (!value || typeof value !== "object") {
+    return undefined;
+  }
+  const raw = value as Record<string, unknown>;
+  const usage =
+    raw.usage && typeof raw.usage === "object"
+      ? (raw.usage as Record<string, unknown>)
+      : {};
+  const origin = raw.origin;
+  if (
+    typeof raw.parallelEnabled !== "boolean" ||
+    (origin !== "local" &&
+      origin !== "ssh" &&
+      origin !== "cloud" &&
+      origin !== "unknown") ||
+    typeof raw.poolKey !== "string" ||
+    typeof raw.capacityStatus !== "string"
+  ) {
+    return undefined;
+  }
+  const limit = boundedNumber(raw.resourceLimit, 64);
+  if (limit === undefined || limit < 1) {
+    return undefined;
+  }
+  return {
+    parallelEnabled: raw.parallelEnabled,
+    origin,
+    resourceLimit: Math.floor(limit),
+    poolKey: raw.poolKey.slice(0, 256),
+    capacityStatus: raw.capacityStatus.slice(0, 64),
+    usage: {
+      contextTokens: boundedNumber(usage.contextTokens, 10_000_000) ?? 0,
+      toolCalls: Math.floor(boundedNumber(usage.toolCalls, 100_000) ?? 0),
+      tokens: boundedNumber(usage.tokens, 10_000_000) ?? 0,
+      costUsd: boundedNumber(usage.costUsd, 1_000_000),
+    },
+  };
 }
 
 export interface ReconciledPlanVersion {
@@ -1253,6 +1312,27 @@ export function reconcileJournal(journal: WorkerJournal): ReconciledRun[] {
             if (typeof entry.applyState === "string") {
               existing.applyState = entry.applyState;
             }
+            if (typeof entry.waitingReason === "string") {
+              existing.waitingReason = entry.waitingReason.slice(0, 512);
+            } else if (!TERMINAL_STATUSES.has(existing.status)) {
+              existing.waitingReason = undefined;
+            }
+            if (typeof entry.modelTitle === "string") {
+              existing.modelTitle = entry.modelTitle.slice(0, 128);
+            }
+            if (typeof entry.modelLocation === "string") {
+              existing.modelLocation = entry.modelLocation.slice(0, 64);
+            }
+            existing.elapsedMs =
+              boundedNumber(entry.elapsedMs, 86_400_000) ?? existing.elapsedMs;
+            existing.tokensUsed =
+              boundedNumber(entry.tokensUsed, 10_000_000) ??
+              existing.tokensUsed;
+            existing.contextTokens =
+              boundedNumber(entry.contextTokens, 10_000_000) ??
+              existing.contextTokens;
+            existing.scheduling =
+              parseScheduling(entry.scheduling) ?? existing.scheduling;
           } else {
             run.workers.push({
               workerId: entry.workerId,
@@ -1265,6 +1345,22 @@ export function reconcileJournal(journal: WorkerJournal): ReconciledRun[] {
                 typeof entry.applyState === "string"
                   ? entry.applyState
                   : undefined,
+              waitingReason:
+                typeof entry.waitingReason === "string"
+                  ? entry.waitingReason.slice(0, 512)
+                  : undefined,
+              modelTitle:
+                typeof entry.modelTitle === "string"
+                  ? entry.modelTitle.slice(0, 128)
+                  : undefined,
+              modelLocation:
+                typeof entry.modelLocation === "string"
+                  ? entry.modelLocation.slice(0, 64)
+                  : undefined,
+              elapsedMs: boundedNumber(entry.elapsedMs, 86_400_000),
+              tokensUsed: boundedNumber(entry.tokensUsed, 10_000_000),
+              contextTokens: boundedNumber(entry.contextTokens, 10_000_000),
+              scheduling: parseScheduling(entry.scheduling),
             });
           }
         }

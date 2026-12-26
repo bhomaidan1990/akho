@@ -141,6 +141,8 @@ export const experimentalConfigYamlSchema = z.object({
   enableSubagentsPhaseA: z.boolean().optional(),
   /** Bounded decomposition planning, off by default. */
   enableDecompositionPlanning: z.boolean().optional(),
+  /** Parallel read-only plan workers, safe-default off (issue #23). */
+  enableParallelReadOnlyWorkers: z.boolean().optional(),
   /** Phase B single write worker, off by default. */
   enableSubagentsPhaseB: z.boolean().optional(),
   enableSubagentsPhaseBTestExecution: z.boolean().optional(),
