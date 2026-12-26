@@ -376,9 +376,15 @@ export function parseWorkerResult(
     Array.isArray(value)
       ? value.slice(0, maxItems).map((item) => capStr(item, maxChars))
       : [];
+  // A model may honestly declare blocked or failed, never a
+  // terminal state owned by the orchestrator such as cancelled.
+  const declaredStatus =
+    record.status === "blocked" || record.status === "failed"
+      ? record.status
+      : status;
   const normalized = {
     schemaVersion: WORKER_RESULT_SCHEMA_VERSION,
-    status,
+    status: declaredStatus,
     summary:
       typeof record.summary === "string"
         ? capStr(record.summary, RESULT_CAPS.summaryChars)
@@ -429,6 +435,10 @@ export interface WorkerSnapshot {
   attempt?: number;
   /** Owning run for this worker when a snapshot merges parallel runs. */
   runId?: string;
+  /** Decomposition subtask id when this worker runs a plan subtask. */
+  subtaskId?: string;
+  /** Explicit dependency or budget waiting reason, issue #17. */
+  waitingReason?: string;
   title: string;
   status: WorkerStatus;
   modelTitle: string;
@@ -471,6 +481,8 @@ export const workerSnapshotSchema = z.object({
   workerId: z.string(),
   attempt: z.number().int().min(1).optional(),
   runId: z.string().optional(),
+  subtaskId: z.string().optional(),
+  waitingReason: z.string().optional(),
   title: z.string(),
   status: workerStatusSchema,
   modelTitle: z.string(),

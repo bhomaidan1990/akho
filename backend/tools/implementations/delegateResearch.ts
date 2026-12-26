@@ -1,11 +1,25 @@
 import { ContextItem } from "../..";
-import { clampMaxWorkers } from "@continuedev/shared/subagents/workerResult";
+import { validateDecompositionPlan } from "@continuedev/shared/subagents/decompositionPlan";
+import type { SubtaskExecutionRecord } from "@continuedev/shared/subagents/sequentialExecution";
+import {
+  capTotalResults,
+  clampMaxWorkers,
+  emptyWorkerResult,
+  WorkerRunSnapshot,
+  WorkerSnapshot,
+  WorkerStatus,
+} from "@continuedev/shared/subagents/workerResult";
 
 import {
+  modelLocation,
   registerOrchestrator,
   SubagentOrchestrator,
   WorkerTask,
 } from "../../subagents/orchestrator";
+import {
+  createPhaseASubtaskRunner,
+  executeSequentialPlan,
+} from "../../subagents/sequentialExecutor";
 import { WorkerJournal } from "../../subagents/journal";
 import { asyncRunRegistry, AsyncRunRef } from "../../subagents/registry";
 import {
@@ -29,6 +43,15 @@ export const delegateResearchImpl: ToolImpl = async (args, extras) => {
     throw new Error(
       "Subagent Phase A is disabled. Enable experimental.enableSubagentsPhaseA to delegate research.",
     );
+  }
+  const planArg =
+    args !== null && typeof args === "object"
+      ? (args as Record<string, unknown>).plan
+      : undefined;
+  if (planArg !== undefined) {
+    const planInput =
+      typeof planArg === "string" ? safeParseJson(planArg) : planArg;
+    return delegatePlanImpl(planInput, extras);
   }
   const tasks = parseDelegateTasks(args);
   if (tasks.length === 0) {
@@ -163,6 +186,189 @@ export const delegateResearchImpl: ToolImpl = async (args, extras) => {
   const snapshot = await promise;
   return [snapshotItem(snapshot)];
 };
+
+/**
+ * Sequential decomposition plan path (issue #17, M2.S3). A plan
+ * argument runs validated subtasks one at a time through the Phase
+ * A loop. Planning flag off or an invalid plan starts zero workers
+ * and returns a visible single-agent fallback notice, so ordinary
+ * chat is never blocked. Inline rows show plan, worker, and
+ * waiting or blocked dependency state through partial snapshots.
+ */
+async function delegatePlanImpl(
+  planInput: unknown,
+  extras: Parameters<ToolImpl>[1],
+): Promise<ContextItem[]> {
+  const enabled =
+    extras.config.experimental?.enableDecompositionPlanning === true;
+  const validation = enabled ? validateDecompositionPlan(planInput) : undefined;
+  if (!enabled || !validation?.ok) {
+    const notice = !enabled
+      ? "Decomposition is disabled, using the ordinary single-agent path. No workers started."
+      : `Decomposition plan invalid (${validation && !validation.ok ? validation.errors.join("; ") : "unknown"}), falling back to the single-agent path. No workers started.`;
+    return [
+      {
+        name: "Delegate Research",
+        description:
+          "Decomposition fallback. Continue as a single agent and tell the user why no workers started.",
+        content: JSON.stringify({
+          mode: "single-agent",
+          notice,
+          workersStarted: 0,
+        }),
+      },
+    ];
+  }
+
+  const runId = `plan-${extras.toolCallId ?? Date.now()}`;
+  const createdAt = Date.now();
+  const liveWorkers = new Map<string, WorkerSnapshot>();
+  let records: SubtaskExecutionRecord[] = validation.plan.subtasks.map(
+    (task) => ({
+      id: task.id,
+      objective: task.objective,
+      status: task.dependencies.length > 0 ? "waiting" : "pending",
+      attempt: 0,
+      waitingReason:
+        task.dependencies.length > 0
+          ? `Waiting for dependency ${task.dependencies.join(", ")}.`
+          : undefined,
+      usage: { contextTokens: 0, toolCalls: 0, tokens: 0, wallMs: 0 },
+      repairTurns: 0,
+    }),
+  );
+  const buildSnapshot = (): WorkerRunSnapshot => {
+    const workers = validation.plan.subtasks.map((task) => {
+      const record = records.find((r) => r.id === task.id);
+      const live = liveWorkers.get(task.id);
+      const status: WorkerStatus =
+        record?.status === "pending" || record?.status === "waiting"
+          ? "queued"
+          : ((record?.status ?? "queued") as WorkerStatus);
+      return {
+        workerId: task.id,
+        subtaskId: task.id,
+        attempt: Math.max(1, record?.attempt ?? 1),
+        runId,
+        title: task.objective.slice(0, 80),
+        status: live && record?.status === "running" ? live.status : status,
+        modelTitle: extras.llm.title ?? extras.llm.model,
+        modelLocation: modelLocation(extras.llm),
+        elapsedMs: live?.elapsedMs ?? record?.usage.wallMs ?? 0,
+        tokensUsed: live?.tokensUsed ?? record?.usage.tokens ?? 0,
+        contextTokens: live?.contextTokens ?? record?.usage.contextTokens ?? 0,
+        toolsAllowed: [...task.requiredReadCapabilities, "submit_result"],
+        toolsCalled: live?.toolsCalled ?? [],
+        validationFailures: live?.validationFailures ?? 0,
+        waitingReason: record?.waitingReason,
+        result: record?.result ?? live?.result,
+        mode: "read" as const,
+      } satisfies WorkerSnapshot;
+    });
+    const capped = capTotalResults(
+      workers.map(
+        (worker) =>
+          worker.result ?? emptyWorkerResult("blocked", "Not finished yet."),
+      ),
+    );
+    workers.forEach((worker, index) => {
+      if (worker.result) {
+        worker.result = capped[index];
+      }
+    });
+    return {
+      runId,
+      sessionId: extras.sessionId,
+      toolCallId: extras.toolCallId,
+      createdAt,
+      workers,
+    };
+  };
+  const emit = () => {
+    if (extras.toolCallId && extras.onPartialOutput) {
+      extras.onPartialOutput({
+        toolCallId: extras.toolCallId,
+        contextItems: [snapshotItem(buildSnapshot())],
+      });
+    }
+  };
+  emit();
+
+  const runner = createPhaseASubtaskRunner({
+    llm: extras.llm,
+    executeTool: createWorkerToolExecutor(extras),
+    sessionId: extras.sessionId,
+    runId,
+    verifyEvidenceFile: async (relativePath) => {
+      try {
+        const dirs = await extras.ide.getWorkspaceDirs();
+        for (const dir of dirs) {
+          try {
+            const uri = `${dir.replace(/\/$/, "")}/${relativePath}`;
+            const content = await extras.ide.readFile(uri);
+            return content.split("\n").length;
+          } catch {
+            // Try the next workspace directory.
+          }
+        }
+      } catch {
+        return undefined;
+      }
+      return undefined;
+    },
+    onWorkerSnapshot: (worker) => {
+      liveWorkers.set(worker.workerId, worker);
+      emit();
+    },
+  });
+
+  const result = await executeSequentialPlan({
+    enabled: true,
+    planInput,
+    runSubtask: runner,
+    parentSignal: extras.abortSignal,
+    onState: (next) => {
+      records = next;
+      emit();
+    },
+  });
+  records = result.records;
+  const snapshot = buildSnapshot();
+  return [
+    {
+      name: "Delegate Research",
+      description:
+        "Sequential read-only decomposition synthesis. Synthesize your answer only from the typed findings and evidence in this snapshot, cite file and line evidence, and report blockers, waiting reasons, and non-completed subtasks as partial, never as completed work. Evidence with verified=false is unconfirmed.",
+      content: JSON.stringify({
+        ...snapshot,
+        synthesis: result.synthesis
+          ? {
+              status: result.synthesis.status,
+              objective: result.synthesis.objective,
+              totals: result.synthesis.totals,
+              subtasks: result.synthesis.subtasks.map((subtask) => ({
+                id: subtask.id,
+                status: subtask.status,
+                attempt: subtask.attempt,
+                waitingReason: subtask.waitingReason,
+                blockers: subtask.blockers,
+              })),
+            }
+          : undefined,
+        notice: result.notice,
+        workersStarted: result.workersStarted,
+      }),
+    },
+  ];
+}
+
+function safeParseJson(value: string): unknown {
+  try {
+    return JSON.parse(value);
+  } catch {
+    return value;
+  }
+}
 
 function snapshotItem(snapshot: unknown): ContextItem {
   return {

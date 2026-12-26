@@ -38,3 +38,115 @@ describe("parseDelegateTasks", () => {
     expect(parseDelegateTasks(undefined)).toEqual([]);
   });
 });
+
+describe("delegate_research decomposition plan path", () => {
+  const plan = {
+    schemaVersion: 1,
+    objective: "Trace areas",
+    subtasks: [
+      {
+        id: "a",
+        objective: "Trace a",
+        acceptanceCriteria: ["evidence"],
+        dependencies: [],
+        requiredReadCapabilities: ["read_file"],
+        risk: "low",
+        budget: { contextTokens: 8000, toolCalls: 8, timeSeconds: 300 },
+      },
+      {
+        id: "b",
+        objective: "Trace b",
+        acceptanceCriteria: ["evidence"],
+        dependencies: ["a"],
+        requiredReadCapabilities: ["read_file"],
+        risk: "low",
+        budget: { contextTokens: 8000, toolCalls: 8, timeSeconds: 300 },
+      },
+    ],
+  };
+
+  function extras(planning: boolean, partials: unknown[] = []) {
+    return {
+      config: {
+        experimental: {
+          enableSubagentsPhaseA: true,
+          enableDecompositionPlanning: planning,
+        },
+      },
+      sessionId: "s1",
+      toolCallId: "t1",
+      abortSignal: new AbortController().signal,
+      onPartialOutput: (output: unknown) => partials.push(output),
+      ide: {
+        getWorkspaceDirs: async () => ["/tmp/ws"],
+        readFile: async () => "line1\nline2",
+      },
+      llm: {
+        title: "Fake",
+        model: "fake",
+        providerName: "ollama",
+        apiBase: "http://localhost:11434",
+        contextLength: 32768,
+        countTokens: (text: string) => Math.ceil(text.length / 4),
+        async *streamChat() {
+          yield {
+            role: "assistant",
+            content: "",
+            toolCalls: [
+              {
+                id: "call-1",
+                type: "function",
+                function: {
+                  name: "submit_result",
+                  arguments: JSON.stringify({
+                    status: "blocked",
+                    summary: "",
+                    findings: [],
+                    filesRead: [],
+                    blockers: ["evidence unavailable"],
+                  }),
+                },
+              },
+            ],
+          };
+          return { role: "assistant", content: "" };
+        },
+      },
+    } as never;
+  }
+
+  it("planning flag off falls back single-agent with zero workers", async () => {
+    const { delegateResearchImpl } = await import("./delegateResearch");
+    const items = await delegateResearchImpl({ plan }, extras(false));
+    const parsed = JSON.parse(items[0].content);
+    expect(parsed.mode).toBe("single-agent");
+    expect(parsed.workersStarted).toBe(0);
+    expect(parsed.notice).toContain("disabled");
+  });
+
+  it("invalid plan falls back with zero workers", async () => {
+    const { delegateResearchImpl } = await import("./delegateResearch");
+    const items = await delegateResearchImpl(
+      { plan: { schemaVersion: 1, objective: "x", subtasks: [] } },
+      extras(true),
+    );
+    const parsed = JSON.parse(items[0].content);
+    expect(parsed.mode).toBe("single-agent");
+    expect(parsed.workersStarted).toBe(0);
+  });
+
+  it("enabled plan runs sequentially, blocker blocks dependent visibly", async () => {
+    const { delegateResearchImpl } = await import("./delegateResearch");
+    const partials: unknown[] = [];
+    const items = await delegateResearchImpl({ plan }, extras(true, partials));
+    const parsed = JSON.parse(items[0].content);
+    expect(parsed.synthesis.status).toBe("blocked");
+    expect(parsed.workersStarted).toBe(1);
+    const b = parsed.workers.find(
+      (worker: { workerId: string }) => worker.workerId === "b",
+    );
+    expect(b.status).toBe("blocked");
+    expect(b.waitingReason).toContain("dependency a ended as blocked");
+    expect(JSON.stringify(partials)).toContain("Waiting for dependency a");
+  });
+});

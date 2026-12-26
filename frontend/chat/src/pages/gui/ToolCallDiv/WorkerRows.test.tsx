@@ -327,4 +327,25 @@ describe("WorkerRows interrupted recovery (second review)", () => {
     expect(request).toHaveBeenCalledWith("subagents/recoveredWriteRuns", {});
     expect(screen.getByTestId("worker-diff-abandon")).toBeTruthy();
   });
+  it("shows explicit waiting reason for a blocked plan subtask", () => {
+    render(
+      <IdeMessengerContext.Provider value={{ request: vi.fn() } as never}>
+        <WorkerRows
+          toolCallState={stateWithSnapshot([
+            {
+              ...baseWorker,
+              workerId: "b",
+              subtaskId: "b",
+              title: "Trace workers",
+              status: "queued",
+              waitingReason:
+                "Blocked: dependency a ended as failed, so this subtask cannot start.",
+            },
+          ])}
+        />
+      </IdeMessengerContext.Provider>,
+    );
+    expect(screen.getByTestId("worker-waiting-b")).toBeTruthy();
+    expect(screen.getByText(/Blocked: dependency a/)).toBeTruthy();
+  });
 });

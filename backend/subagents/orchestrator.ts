@@ -66,6 +66,12 @@ export const submitResultTool: Tool = {
       type: "object",
       required: ["summary", "findings", "filesRead", "blockers"],
       properties: {
+        status: {
+          type: "string",
+          enum: ["completed", "blocked", "failed"],
+          description:
+            "Use blocked when a needed tool or evidence is unavailable, with the blocker named. Never guess past a blocker.",
+        },
         summary: { type: "string", description: "Short answer summary." },
         findings: {
           type: "array",
@@ -147,6 +153,8 @@ export interface OrchestratorDeps {
    */
   journal?: WorkerJournal;
   attempt?: number;
+  /** Caller-owned run id, so sequential plan rows can cancel workers. */
+  runId?: string;
 }
 
 interface WorkerState {
@@ -678,7 +686,7 @@ export class SubagentOrchestrator {
     this.markStaleRecordsInterrupted();
     const maxWorkers = clampMaxWorkers(this.deps.maxWorkers);
     const accepted = tasks.slice(0, maxWorkers);
-    const runId = randomUUID();
+    const runId = this.deps.runId ?? randomUUID();
     const maxTools =
       this.deps.maxToolsPerWorker ?? SUBAGENT_PHASE_A_LIMITS.maxToolsPerWorker;
     const toolsAllowed = [
@@ -964,11 +972,13 @@ export class SubagentOrchestrator {
             if (state.controller.signal.aborted) {
               throw new WorkerAborted();
             }
-            await this.deps.onWorkerCompleted?.(worker);
+            if (validated.status === "completed") {
+              await this.deps.onWorkerCompleted?.(worker);
+            }
             if (state.controller.signal.aborted) {
               throw new WorkerAborted();
             }
-            this.finish(state, snapshot, "completed", validated);
+            this.finish(state, snapshot, validated.status, validated);
             return;
           }
           worker.validationFailures++;
@@ -1014,11 +1024,13 @@ export class SubagentOrchestrator {
             if (state.controller.signal.aborted) {
               throw new WorkerAborted();
             }
-            await this.deps.onWorkerCompleted?.(worker);
+            if (validated.status === "completed") {
+              await this.deps.onWorkerCompleted?.(worker);
+            }
             if (state.controller.signal.aborted) {
               throw new WorkerAborted();
             }
-            this.finish(state, snapshot, "completed", validated);
+            this.finish(state, snapshot, validated.status, validated);
             return;
           }
           worker.validationFailures++;

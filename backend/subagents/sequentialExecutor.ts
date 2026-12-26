@@ -1,0 +1,593 @@
+import type { ILLM, Tool } from "@continuedev/shared";
+import {
+  DecompositionBudgetLimits,
+  DecompositionPlan,
+  DecompositionSubtask,
+  DEFAULT_DECOMPOSITION_LIMITS,
+  validateDecompositionPlan,
+} from "@continuedev/shared/subagents/decompositionPlan";
+import {
+  checkTypedWorkerResult,
+  isTerminalSubtaskStatus,
+  SequentialSynthesis,
+  SubtaskExecutionRecord,
+  SubtaskUsage,
+  synthesizeSequentialEvidence,
+  waitingReasonFor,
+  ZERO_USAGE,
+} from "@continuedev/shared/subagents/sequentialExecution";
+import {
+  emptyWorkerResult,
+  WorkerResult,
+  WorkerSnapshot,
+} from "@continuedev/shared/subagents/workerResult";
+
+import {
+  registerOrchestrator,
+  SubagentOrchestrator,
+  WorkerToolExecutor,
+} from "./orchestrator";
+import { workerToolDefinitions } from "./toolExecutor";
+
+/**
+ * Sequential read-only decomposition execution (issue #17, M2.S3).
+ *
+ * Subtasks run one at a time in validated dependency order through
+ * the existing Phase A worker loop. No parallel scheduling in M2.
+ * Each worker gets only its objective, acceptance criteria, required
+ * read capabilities, and bounded typed findings from dependencies.
+ * Invalid typed results get at most one bounded repair run, then
+ * fail visibly. Blocked tools and unavailable evidence stay blockers.
+ */
+
+export interface SubtaskRunOutcome {
+  result: WorkerResult;
+  usage: SubtaskUsage;
+  worker?: WorkerSnapshot;
+}
+
+export type SubtaskRunner = (args: {
+  subtask: DecompositionSubtask;
+  prompt: string;
+  attempt: number;
+  repair?: { errors: string[] };
+  signal: AbortSignal;
+  onWorkerSnapshot?: (worker: WorkerSnapshot) => void;
+}) => Promise<SubtaskRunOutcome>;
+
+export interface SequentialExecutionResult {
+  mode: "single-agent" | "decomposed";
+  notice: string;
+  workersStarted: number;
+  records: SubtaskExecutionRecord[];
+  synthesis?: SequentialSynthesis;
+  planHash?: string;
+}
+
+/** Bounded relevant context for one worker. No parent transcript. */
+export function buildSubtaskPrompt(
+  plan: DecompositionPlan,
+  subtask: DecompositionSubtask,
+  records: ReadonlyMap<string, SubtaskExecutionRecord>,
+): string {
+  const lines = [
+    `Overall objective: ${plan.objective}`,
+    `Subtask ${subtask.id}: ${subtask.objective}`,
+    "Acceptance criteria:",
+    ...subtask.acceptanceCriteria.map((criterion) => `- ${criterion}`),
+    `Allowed read tools only: ${subtask.requiredReadCapabilities.join(", ")}. Terminal, MCP, browser, web, screenshots, external reads, writes, and nested delegation are unavailable. If a needed tool or evidence is unavailable, submit a blocked result naming the blocker instead of guessing.`,
+  ];
+  for (const dep of subtask.dependencies) {
+    const record = records.get(dep);
+    if (record?.result) {
+      lines.push(`Dependency ${dep} typed findings:`);
+      for (const finding of record.result.findings.slice(0, 4)) {
+        const evidence = finding.evidence[0];
+        lines.push(
+          `- ${finding.claim}${evidence ? ` (${evidence.path}${evidence.line ? `:${evidence.line}` : ""})` : ""}`,
+        );
+      }
+    }
+  }
+  const prompt = lines.join("\n");
+  // Context budget is in tokens, roughly 4 chars per token. The
+  // objective and criteria come first, dependency evidence is cut.
+  const maxChars = Math.max(400, subtask.budget.contextTokens * 4);
+  return prompt.length > maxChars
+    ? prompt.slice(0, maxChars - 14) + "\n[truncated]"
+    : prompt;
+}
+
+export class SequentialPlanExecutor {
+  private readonly plan: DecompositionPlan;
+  private readonly order: string[];
+  private readonly runSubtask: SubtaskRunner;
+  private readonly limits: DecompositionBudgetLimits;
+  private readonly onState?: (records: SubtaskExecutionRecord[]) => void;
+  private readonly records = new Map<string, SubtaskExecutionRecord>();
+  private readonly controllers = new Map<string, AbortController>();
+  private aggregate: SubtaskUsage = { ...ZERO_USAGE, costUsd: 0 };
+  workersStarted = 0;
+
+  constructor(args: {
+    plan: DecompositionPlan;
+    order: string[];
+    runSubtask: SubtaskRunner;
+    limits?: DecompositionBudgetLimits;
+    onState?: (records: SubtaskExecutionRecord[]) => void;
+  }) {
+    this.plan = args.plan;
+    this.order = args.order;
+    this.runSubtask = args.runSubtask;
+    this.limits = args.limits ?? DEFAULT_DECOMPOSITION_LIMITS;
+    this.onState = args.onState;
+    for (const task of args.plan.subtasks) {
+      this.records.set(task.id, {
+        id: task.id,
+        objective: task.objective,
+        status: task.dependencies.length > 0 ? "waiting" : "pending",
+        attempt: 0,
+        waitingReason: waitingReasonFor(task, this.records),
+        usage: { ...ZERO_USAGE },
+        repairTurns: 0,
+      });
+    }
+    this.refreshWaiting();
+  }
+
+  snapshotRecords(): SubtaskExecutionRecord[] {
+    return this.order.map((id) =>
+      structuredClone(this.records.get(id) as SubtaskExecutionRecord),
+    );
+  }
+
+  synthesis(): SequentialSynthesis {
+    return synthesizeSequentialEvidence(this.plan, this.snapshotRecords());
+  }
+
+  private emit(): void {
+    this.refreshWaiting();
+    this.onState?.(this.snapshotRecords());
+  }
+
+  private refreshWaiting(): void {
+    for (const task of this.plan.subtasks) {
+      const record = this.records.get(task.id);
+      if (!record || isTerminalSubtaskStatus(record.status)) {
+        continue;
+      }
+      if (record.status === "running") {
+        record.waitingReason = undefined;
+        continue;
+      }
+      record.waitingReason = waitingReasonFor(task, this.records);
+      record.status = record.waitingReason ? "waiting" : "pending";
+    }
+  }
+
+  /** Cancel one subtask without touching independent subtasks. */
+  cancelSubtask(id: string): boolean {
+    const record = this.records.get(id);
+    if (!record || isTerminalSubtaskStatus(record.status)) {
+      return false;
+    }
+    const controller = this.controllers.get(id);
+    if (controller) {
+      controller.abort();
+      return true;
+    }
+    record.status = "cancelled";
+    record.waitingReason = undefined;
+    record.result = emptyWorkerResult(
+      "cancelled",
+      "Cancelled before it started.",
+    );
+    this.emit();
+    return true;
+  }
+
+  cancelAll(): number {
+    let count = 0;
+    for (const id of this.order) {
+      if (this.cancelSubtask(id)) count++;
+    }
+    return count;
+  }
+
+  async run(parentSignal?: AbortSignal): Promise<SequentialSynthesis> {
+    const onAbort = () => this.cancelAll();
+    if (parentSignal?.aborted) {
+      onAbort();
+    } else {
+      parentSignal?.addEventListener("abort", onAbort, { once: true });
+    }
+    try {
+      this.emit();
+      for (const id of this.order) {
+        await this.executeOne(id);
+      }
+      return this.synthesis();
+    } finally {
+      parentSignal?.removeEventListener("abort", onAbort);
+    }
+  }
+
+  /**
+   * Explicit retry of one terminal non-completed subtask as a new
+   * attempt, then blocked dependents whose dependencies now pass.
+   */
+  async retrySubtask(id: string): Promise<SequentialSynthesis> {
+    const record = this.records.get(id);
+    if (
+      !record ||
+      !isTerminalSubtaskStatus(record.status) ||
+      record.status === "completed"
+    ) {
+      return this.synthesis();
+    }
+    record.status = "pending";
+    record.result = undefined;
+    record.waitingReason = undefined;
+    await this.executeOne(id, true);
+    for (const nextId of this.order) {
+      const next = this.records.get(nextId);
+      if (next?.status === "blocked" && next.attempt === 0) {
+        next.status = "waiting";
+        next.result = undefined;
+        await this.executeOne(nextId);
+      }
+    }
+    return this.synthesis();
+  }
+
+  private budgetBlocker(
+    subtask: DecompositionSubtask,
+    usage?: SubtaskUsage,
+  ): string | undefined {
+    const budget = subtask.budget;
+    if (!usage) {
+      if (budget.contextTokens <= 0) {
+        return `Subtask ${subtask.id} has no context budget.`;
+      }
+      if (
+        this.aggregate.contextTokens + budget.contextTokens >
+        this.limits.maxContextTokens
+      ) {
+        return `Aggregate context budget would exceed limit ${this.limits.maxContextTokens}.`;
+      }
+      if (
+        this.aggregate.toolCalls + budget.toolCalls >
+        this.limits.maxToolCalls
+      ) {
+        return `Aggregate tool budget would exceed limit ${this.limits.maxToolCalls}.`;
+      }
+      if (
+        this.aggregate.wallMs / 1000 + budget.timeSeconds >
+        this.limits.maxTimeSeconds
+      ) {
+        return `Aggregate time budget would exceed limit ${this.limits.maxTimeSeconds}s.`;
+      }
+      if (
+        this.limits.maxCostUsd !== undefined &&
+        budget.costUsd === undefined
+      ) {
+        return "Subtask cost is unknown and cannot bypass the aggregate cost cap.";
+      }
+      return undefined;
+    }
+    if (usage.contextTokens > budget.contextTokens) {
+      return `Context usage ${usage.contextTokens} exceeds subtask budget ${budget.contextTokens}.`;
+    }
+    if (usage.toolCalls > budget.toolCalls) {
+      return `Tool calls ${usage.toolCalls} exceed subtask budget ${budget.toolCalls}.`;
+    }
+    if (usage.wallMs > budget.timeSeconds * 1000) {
+      return `Wall time ${usage.wallMs}ms exceeds subtask budget ${budget.timeSeconds}s.`;
+    }
+    if (budget.costUsd !== undefined) {
+      if (usage.costUsd === undefined) {
+        return "Worker cost is unknown and cannot bypass the subtask cost budget.";
+      }
+      if (usage.costUsd > budget.costUsd) {
+        return `Cost ${usage.costUsd} exceeds subtask budget ${budget.costUsd}.`;
+      }
+    }
+    if (this.aggregate.contextTokens > this.limits.maxContextTokens) {
+      return `Aggregate context usage exceeds limit ${this.limits.maxContextTokens}.`;
+    }
+    if (this.aggregate.toolCalls > this.limits.maxToolCalls) {
+      return `Aggregate tool usage exceeds limit ${this.limits.maxToolCalls}.`;
+    }
+    if (this.aggregate.wallMs / 1000 > this.limits.maxTimeSeconds) {
+      return `Aggregate time usage exceeds limit ${this.limits.maxTimeSeconds}s.`;
+    }
+    if (this.limits.maxCostUsd !== undefined) {
+      if (this.aggregate.costUsd === undefined) {
+        return "Aggregate cost is unknown and cannot bypass the cost cap.";
+      }
+      if (this.aggregate.costUsd > this.limits.maxCostUsd) {
+        return `Aggregate cost exceeds limit ${this.limits.maxCostUsd}.`;
+      }
+    }
+    return undefined;
+  }
+
+  private addUsage(usage: SubtaskUsage): void {
+    this.aggregate = {
+      contextTokens: this.aggregate.contextTokens + usage.contextTokens,
+      toolCalls: this.aggregate.toolCalls + usage.toolCalls,
+      tokens: this.aggregate.tokens + usage.tokens,
+      wallMs: this.aggregate.wallMs + usage.wallMs,
+      costUsd:
+        this.aggregate.costUsd === undefined || usage.costUsd === undefined
+          ? undefined
+          : this.aggregate.costUsd + usage.costUsd,
+    };
+  }
+
+  private async executeOne(id: string, isRetry = false): Promise<void> {
+    const subtask = this.plan.subtasks.find((task) => task.id === id);
+    const record = this.records.get(id);
+    if (!subtask || !record || isTerminalSubtaskStatus(record.status)) {
+      return;
+    }
+    const waiting = waitingReasonFor(subtask, this.records);
+    if (waiting) {
+      const depFailed = subtask.dependencies.some((dep) => {
+        const depRecord = this.records.get(dep);
+        return (
+          depRecord &&
+          isTerminalSubtaskStatus(depRecord.status) &&
+          depRecord.status !== "completed"
+        );
+      });
+      record.status = depFailed ? "blocked" : "waiting";
+      record.waitingReason = waiting;
+      if (depFailed) {
+        record.result = emptyWorkerResult("blocked", waiting, [waiting]);
+      }
+      this.emit();
+      return;
+    }
+    const preBlocker = this.budgetBlocker(subtask);
+    if (preBlocker) {
+      record.status = "budget_exhausted";
+      record.result = emptyWorkerResult("budget_exhausted", preBlocker, [
+        preBlocker,
+      ]);
+      this.emit();
+      return;
+    }
+    const prompt = buildSubtaskPrompt(this.plan, subtask, this.records);
+    if (Math.ceil(prompt.length / 4) > subtask.budget.contextTokens) {
+      const blocker = `Bounded worker context exceeds subtask context budget ${subtask.budget.contextTokens}.`;
+      record.status = "budget_exhausted";
+      record.result = emptyWorkerResult("budget_exhausted", blocker, [blocker]);
+      this.emit();
+      return;
+    }
+
+    record.attempt += 1;
+    record.status = "running";
+    record.waitingReason = undefined;
+    const controller = new AbortController();
+    this.controllers.set(id, controller);
+    this.emit();
+    try {
+      let repairErrors: string[] | undefined;
+      for (let repair = 0; repair <= 1; repair++) {
+        this.workersStarted++;
+        let outcome: SubtaskRunOutcome;
+        try {
+          outcome = await this.runSubtask({
+            subtask,
+            prompt:
+              repairErrors && repair > 0
+                ? `${prompt}\n\nYour previous typed result was rejected: ${repairErrors.join("; ")}. Submit one corrected typed result with verified file and line evidence, or a blocked result naming the blocker.`
+                : prompt,
+            attempt: record.attempt,
+            repair: repairErrors ? { errors: repairErrors } : undefined,
+            signal: controller.signal,
+          });
+        } catch (error) {
+          const message =
+            error instanceof Error ? error.message : String(error);
+          outcome = {
+            result: emptyWorkerResult(
+              controller.signal.aborted ? "cancelled" : "failed",
+              controller.signal.aborted
+                ? "Cancelled by the user."
+                : "Worker failed.",
+              [message.slice(0, 400)],
+            ),
+            usage: { ...ZERO_USAGE },
+          };
+        }
+        record.usage = {
+          contextTokens:
+            record.usage.contextTokens + outcome.usage.contextTokens,
+          toolCalls: record.usage.toolCalls + outcome.usage.toolCalls,
+          tokens: record.usage.tokens + outcome.usage.tokens,
+          wallMs: record.usage.wallMs + outcome.usage.wallMs,
+          costUsd:
+            record.usage.costUsd === undefined &&
+            outcome.usage.costUsd === undefined
+              ? undefined
+              : (record.usage.costUsd ?? 0) + (outcome.usage.costUsd ?? 0),
+        };
+        this.addUsage(outcome.usage);
+        record.result = outcome.result;
+
+        if (controller.signal.aborted) {
+          record.status = "cancelled";
+          record.result = emptyWorkerResult(
+            "cancelled",
+            "Cancelled by the user.",
+          );
+          break;
+        }
+        const budgetBlocker = this.budgetBlocker(subtask, outcome.usage);
+        if (budgetBlocker) {
+          record.status = "budget_exhausted";
+          record.result = emptyWorkerResult("budget_exhausted", budgetBlocker, [
+            budgetBlocker,
+          ]);
+          break;
+        }
+        const check = checkTypedWorkerResult(outcome.result, subtask);
+        if (check.ok) {
+          record.status =
+            outcome.result.status === "completed"
+              ? "completed"
+              : outcome.result.status;
+          break;
+        }
+        if (repair === 0) {
+          record.repairTurns += 1;
+          repairErrors = check.errors;
+          this.emit();
+          continue;
+        }
+        record.status = "failed";
+        record.result = emptyWorkerResult(
+          "failed",
+          "Typed worker result failed deterministic checking after one repair.",
+          check.errors.slice(0, 8),
+        );
+        break;
+      }
+    } finally {
+      this.controllers.delete(id);
+      if (!isRetry) {
+        // Sequential order is the caller's loop; nothing parallel here.
+      }
+      this.emit();
+    }
+  }
+}
+
+/**
+ * Flag and validation gate. Disabled or invalid starts zero workers
+ * and restores ordinary single-agent behavior with a visible notice.
+ */
+export async function executeSequentialPlan(args: {
+  enabled: boolean;
+  planInput: unknown;
+  runSubtask: SubtaskRunner;
+  limits?: DecompositionBudgetLimits;
+  onState?: (records: SubtaskExecutionRecord[]) => void;
+  parentSignal?: AbortSignal;
+  onExecutor?: (executor: SequentialPlanExecutor) => void;
+}): Promise<SequentialExecutionResult> {
+  if (!args.enabled) {
+    return {
+      mode: "single-agent",
+      notice:
+        "Decomposition is disabled, using the ordinary single-agent path. No workers started.",
+      workersStarted: 0,
+      records: [],
+    };
+  }
+  const validation = validateDecompositionPlan(args.planInput, args.limits);
+  if (!validation.ok) {
+    return {
+      mode: "single-agent",
+      notice: `Decomposition plan invalid (${validation.errors.join("; ")}), falling back to the single-agent path. No workers started.`,
+      workersStarted: 0,
+      records: [],
+    };
+  }
+  const executor = new SequentialPlanExecutor({
+    plan: validation.plan,
+    order: validation.order,
+    runSubtask: args.runSubtask,
+    limits: args.limits,
+    onState: args.onState,
+  });
+  args.onExecutor?.(executor);
+  const synthesis = await executor.run(args.parentSignal);
+  return {
+    mode: "decomposed",
+    notice: `Sequential read-only decomposition ${synthesis.status}: ${validation.order.join(", ")}.`,
+    workersStarted: executor.workersStarted,
+    records: executor.snapshotRecords(),
+    synthesis,
+    planHash: validation.planHash,
+  };
+}
+
+/**
+ * Phase A adapter: one subtask per orchestrator run, so the plan
+ * cap of 8 subtasks is not cut by the Phase A parallel worker cap,
+ * and execution stays strictly sequential. Tools are filtered to
+ * the subtask required read capabilities, which are a subset of the
+ * Phase A allowlist enforced again inside the orchestrator.
+ */
+export function createPhaseASubtaskRunner(deps: {
+  llm: ILLM;
+  executeTool: WorkerToolExecutor;
+  verifyEvidenceFile?: (path: string) => Promise<number | undefined>;
+  recordDir?: string;
+  sessionId?: string;
+  runId?: string;
+  onWorkerSnapshot?: (worker: WorkerSnapshot) => void;
+}): SubtaskRunner {
+  return async ({ subtask, prompt, attempt, signal, onWorkerSnapshot }) => {
+    const tools: Tool[] = workerToolDefinitions().filter((tool) =>
+      subtask.requiredReadCapabilities.includes(
+        tool.function.name as (typeof subtask.requiredReadCapabilities)[number],
+      ),
+    );
+    const orchestrator = new SubagentOrchestrator({
+      llm: deps.llm,
+      tools,
+      executeTool: deps.executeTool,
+      toolAllowlist: subtask.requiredReadCapabilities,
+      maxWorkers: 1,
+      maxStepsPerWorker: Math.max(2, subtask.budget.toolCalls + 3),
+      submitAfterToolSteps: Math.max(1, subtask.budget.toolCalls),
+      runTimeoutMs: Math.max(1000, subtask.budget.timeSeconds * 1000),
+      recordDir: deps.recordDir,
+      attempt,
+      runId: deps.runId,
+      verifyEvidenceFile: deps.verifyEvidenceFile,
+      onSnapshot: (snapshot) => {
+        const worker = snapshot.workers[0];
+        if (worker) {
+          onWorkerSnapshot?.(worker);
+          deps.onWorkerSnapshot?.(worker);
+        }
+      },
+    });
+    const unregister = registerOrchestrator(orchestrator);
+    try {
+      const snapshot = await orchestrator.startRun(
+        [
+          {
+            workerId: subtask.id,
+            title: subtask.objective.slice(0, 80),
+            prompt,
+          },
+        ],
+        { sessionId: deps.sessionId, parentSignal: signal },
+      );
+      const worker = snapshot.workers[0];
+      return {
+        result:
+          worker.result ??
+          emptyWorkerResult("failed", "Worker returned no result."),
+        usage: {
+          contextTokens: worker.contextTokens,
+          toolCalls: worker.toolsCalled.filter(
+            (name) => name !== "submit_result",
+          ).length,
+          tokens: worker.tokensUsed,
+          wallMs: worker.elapsedMs,
+        },
+        worker,
+      };
+    } finally {
+      unregister();
+    }
+  };
+}
