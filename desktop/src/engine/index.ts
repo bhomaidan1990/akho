@@ -41,7 +41,7 @@ if (
 
 async function startEngine(workspaceDir: string) {
   const [
-    { Core },
+    { Core, shutdownSubagents },
     { ReverseMessageIde },
     { registerApplyHandlers },
     { IpcMessenger },
@@ -116,6 +116,26 @@ async function startEngine(workspaceDir: string) {
       (await context({ kind: "terminal" })).terminal ?? "";
   }
   const core = new Core(messenger, ide);
+  // Graceful shutdown: desktop main stops the engine tree on quit.
+  // Cancel async workers first so they settle as cancelled in the
+  // journal instead of looking alive after restart, then exit
+  // before the tree kill grace expires. Restored runs stay
+  // inspectable and are never rerun automatically.
+  let shuttingDown = false;
+  const onShutdownSignal = () => {
+    if (shuttingDown) {
+      return;
+    }
+    shuttingDown = true;
+    try {
+      shutdownSubagents();
+    } catch {
+      // Shutdown must proceed even if worker cleanup fails.
+    }
+    setTimeout(() => process.exit(0), 500).unref?.();
+  };
+  process.once("SIGTERM", onShutdownSignal);
+  process.once("SIGINT", onShutdownSignal);
   new ReverseMessageIde(messenger.on.bind(messenger) as any, ide);
   // Durable edit transactions (PR-2.1): main injects the userData DB
   // path + stable workspace id + generation via env. Direct/manual

@@ -460,6 +460,18 @@ export class SubagentOrchestrator {
     return count;
   }
 
+  /** Cancel every queued or running worker in this orchestrator. */
+  cancelAllWorkers(): number {
+    let count = 0;
+    for (const worker of this.workers.values()) {
+      if (!TERMINAL_WORKER_STATUSES.has(worker.snapshot.status)) {
+        this.abortWorker(worker, "cancelled");
+        count++;
+      }
+    }
+    return count;
+  }
+
   /**
    * Application shutdown: reject new submissions and cancel every
    * queued or running worker. Cleanup is bounded because workers stop
@@ -1298,6 +1310,15 @@ export function cancelSubagentsForSession(sessionId: string): number {
   let count = 0;
   for (const orchestrator of sharedOrchestrators) {
     count += orchestrator.cancelSession(sessionId);
+  }
+  return count;
+}
+
+/** Cancel every live worker; future runs are still accepted. */
+export function cancelAllSubagents(): number {
+  let count = 0;
+  for (const orchestrator of sharedOrchestrators) {
+    count += orchestrator.cancelAllWorkers();
   }
   return count;
 }
