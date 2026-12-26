@@ -595,6 +595,56 @@ describe("WorkerJournal issue 18 durable replay", () => {
     expect(journal.canPrune()).toBe(true);
   });
 
+  test("full check records replay with outcomes preserved (issue #19)", () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "worker-journal-"));
+    const journal = new WorkerJournal(dir);
+    journal.append({
+      runId: "plan-2",
+      type: "run_created",
+      payload: { titles: ["A"], workerIds: ["a"] },
+    });
+    const outcomes = ["PASS", "FAIL", "SKIPPED", "NOT RUN"] as const;
+    outcomes.forEach((outcome, index) => {
+      journal.recordCheckProvenance({
+        runId: "plan-2",
+        attempt: 1,
+        checkId: `check-${index}`,
+        provenanceRef: `check:check-${index}:rev1`,
+        status: outcome,
+        record: {
+          schemaVersion: 1,
+          id: `check-${index}`,
+          type: "command",
+          runId: "plan-2",
+          attempt: 1,
+          revision: "rev1",
+          cwd: "/workspace",
+          procedureKind: "command",
+          procedure: "npm test",
+          startedAt: 10,
+          endedAt: 20,
+          exitStatus: outcome === "PASS" ? 0 : outcome === "FAIL" ? 1 : null,
+          outcome,
+          evidenceKind:
+            outcome === "PASS" || outcome === "FAIL"
+              ? "executed"
+              : "not-executed",
+          output: "bounded output",
+          outputTruncated: false,
+          artifactRefs: [],
+          required: true,
+        },
+      });
+    });
+    const runs = reconcileJournal(new WorkerJournal(dir));
+    expect(runs[0].checkRecords.map((record) => record.outcome)).toEqual([
+      ...outcomes,
+    ]);
+    expect(runs[0].checkRecords[0].revision).toBe("rev1");
+    expect(runs[0].checkRecords[0].exitStatus).toBe(0);
+    expect(runs[0].checkProvenanceRefs).toHaveLength(4);
+  });
+
   test("plan versions, check provenance and workspace state persist and reconcile", () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "worker-journal-"));
     const journal = new WorkerJournal(dir);

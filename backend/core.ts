@@ -1731,6 +1731,7 @@ export class Core {
                 unresolvedDiffIds: run.unresolvedDiffIds,
                 planVersions: run.planVersions,
                 checkProvenanceRefs: run.checkProvenanceRefs,
+                checkRecords: run.checkRecords,
               })),
             }
           : undefined,

@@ -5,7 +5,10 @@ import { describe, expect, it, vi } from "vitest";
 import { IdeMessengerContext } from "../../../context/IdeMessenger";
 import { WorkerRows } from "./WorkerRows";
 
-function stateWithSnapshot(workers: unknown[]): ToolCallState {
+function stateWithSnapshot(
+  workers: unknown[],
+  extras: Record<string, unknown> = {},
+): ToolCallState {
   return {
     toolCallId: "call-1",
     toolCall: {
@@ -23,6 +26,7 @@ function stateWithSnapshot(workers: unknown[]): ToolCallState {
           runId: "run-1",
           createdAt: 1,
           workers,
+          ...extras,
         }),
       },
     ],
@@ -347,5 +351,63 @@ describe("WorkerRows interrupted recovery (second review)", () => {
     );
     expect(screen.getByTestId("worker-waiting-b")).toBeTruthy();
     expect(screen.getByText(/Blocked: dependency a/)).toBeTruthy();
+  });
+});
+
+describe("WorkerRows verification checks (issue #19)", () => {
+  it("renders PASS FAIL SKIPPED NOT RUN distinctly", () => {
+    const check = (id: string, outcome: string) => ({
+      schemaVersion: 1,
+      id,
+      type: "command",
+      runId: "run-1",
+      attempt: 1,
+      revision: "rev1",
+      cwd: "/workspace",
+      procedureKind: "command",
+      procedure: "npm test",
+      startedAt: 1,
+      endedAt: 2,
+      exitStatus: outcome === "PASS" ? 0 : outcome === "FAIL" ? 1 : null,
+      outcome,
+      evidenceKind:
+        outcome === "PASS" || outcome === "FAIL" ? "executed" : "not-executed",
+      output: "",
+      outputTruncated: false,
+      artifactRefs: [],
+      required: true,
+    });
+    render(
+      <IdeMessengerContext.Provider value={{ request: vi.fn() } as never}>
+        <WorkerRows
+          toolCallState={stateWithSnapshot(
+            [{ ...baseWorker, status: "completed" }],
+            {
+              verificationOutcome: "FAIL",
+              checks: [
+                check("tests", "PASS"),
+                check("typecheck", "FAIL"),
+                check("diff-scope", "SKIPPED"),
+                check("lint", "NOT RUN"),
+              ],
+            },
+          )}
+        />
+      </IdeMessengerContext.Provider>,
+    );
+    expect(screen.getByTestId("worker-checks")).toBeTruthy();
+    expect(screen.getByTestId("worker-check-tests").dataset.outcome).toBe(
+      "PASS",
+    );
+    expect(screen.getByTestId("worker-check-typecheck").dataset.outcome).toBe(
+      "FAIL",
+    );
+    expect(screen.getByTestId("worker-check-diff-scope").dataset.outcome).toBe(
+      "SKIPPED",
+    );
+    expect(screen.getByTestId("worker-check-lint").dataset.outcome).toBe(
+      "NOT RUN",
+    );
+    expect(screen.getByText(/Verification: FAIL/)).toBeTruthy();
   });
 });

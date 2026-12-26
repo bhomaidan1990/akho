@@ -1,5 +1,7 @@
 import { z } from "zod";
 
+import { CheckOutcome, CheckRecord, parseCheckRecords } from "./verification";
+
 /**
  * Phase A subagent contracts (issue #418).
  *
@@ -475,6 +477,9 @@ export interface WorkerRunSnapshot {
     degraded: boolean;
     error?: string;
   };
+  /** Deterministic verification checks for this run (issue #19). */
+  checks?: CheckRecord[];
+  verificationOutcome?: CheckOutcome;
 }
 
 export const workerSnapshotSchema = z.object({
@@ -533,6 +538,10 @@ export const workerRunSnapshotSchema = z.object({
       error: z.string().optional(),
     })
     .optional(),
+  checks: z.array(z.record(z.string(), z.unknown())).max(64).optional(),
+  verificationOutcome: z
+    .enum(["PASS", "FAIL", "SKIPPED", "NOT RUN"])
+    .optional(),
 });
 
 /** Parse a run snapshot from tool output text, for the chat UI. */
@@ -541,7 +550,17 @@ export function parseWorkerRunSnapshot(
 ): WorkerRunSnapshot | undefined {
   const candidate = extractJsonObject(text);
   const parsed = workerRunSnapshotSchema.safeParse(candidate);
-  return parsed.success ? parsed.data : undefined;
+  if (!parsed.success) {
+    return undefined;
+  }
+  // Normalize check records on the way in: inconsistent PASS
+  // downgrades to NOT RUN before the UI can render it (issue #19).
+  return {
+    ...parsed.data,
+    checks: parsed.data.checks
+      ? parseCheckRecords(parsed.data.checks)
+      : undefined,
+  };
 }
 
 export const SUBAGENT_PHASE_A_LIMITS = {
