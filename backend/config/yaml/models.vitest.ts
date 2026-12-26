@@ -529,6 +529,24 @@ describe("llmsFromModelConfig requestOptions merging", () => {
     });
   });
 
+  it("unavailable AUTODETECT machine publishes zero placeholder models", async () => {
+    const result = await llmsFromModelConfig({
+      model: {
+        name: "Machine A",
+        provider: "ollama",
+        model: "AUTODETECT",
+        apiBase: "http://127.0.0.1:9",
+        origin: "ssh",
+        originName: "Machine A",
+        unavailable: true,
+      },
+      uniqueId: "test-id",
+      llmLogger: mockLLMLogger,
+      config: mockConfig,
+    });
+    expect(result).toEqual([]);
+  });
+
   it("uses live detected context without SSH or thinking caps", async () => {
     const result = await llmsFromModelConfig({
       model: {

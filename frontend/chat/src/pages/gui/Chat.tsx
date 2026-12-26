@@ -735,18 +735,6 @@ export function Chat() {
         // stays in chat and is sent exactly as written.
         dispatch(setMode("agent"));
       }
-      const text = JSON.stringify(editorState).toLowerCase();
-      if (
-        index === undefined &&
-        stateSnapshot.session.mode === "agent" &&
-        /plan first|make a plan|review then plan/.test(text)
-      ) {
-        dispatch(setMode("plan"));
-        ideMessenger.post("showToast", [
-          "info",
-          "Switched to Plan mode for this request. Switch back in the mode selector to undo.",
-        ]);
-      }
       const latestPendingApplyStates = selectDoneApplyStates(stateSnapshot);
       if (
         desktop &&

@@ -272,8 +272,7 @@ export function emptyOllamaResponseError(
 
 type OllamaLoadedModel = {
   context_length?: number;
-  size?: number;
-  size_vram?: number;
+  digest?: string;
 };
 
 class Ollama extends BaseLLM implements ModelInstaller {
@@ -297,18 +296,19 @@ class Ollama extends BaseLLM implements ModelInstaller {
   private readonly configuredLimit?: number;
   private readonly configuredOutput?: number;
   private trainedLimit?: number;
+  /** Modelfile num_ctx only. Trained context is not a default window. */
   private modelDefault?: number;
-  private readonly detectedLimit?: number;
+  private loadedLimit?: number;
   private readonly windows = new Map<string, ChatContextWindow>();
-  private static fittedWindows = new Map<string, Promise<number | undefined>>();
 
   constructor(options: LLMOptions) {
     super(options);
     this.configuredLimit = options.contextLength;
-    this.detectedLimit = options.detectedContextLength;
+    // Discovery reports the trained maximum. It bounds growth, it is
+    // never presented or allocated as the effective window.
+    this.trainedLimit = options.detectedContextLength;
     this.configuredOutput = options.completionOptions?.maxTokens;
-    this._contextLength =
-      options.contextLength ?? options.detectedContextLength;
+    this._contextLength = options.contextLength;
   }
 
   ensureModelInfo(force = false): Promise<void> {
@@ -354,7 +354,8 @@ class Ollama extends BaseLLM implements ModelInstaller {
         }
         Ollama.modelInfoFailures.delete(failureKey);
         const body = await response.json();
-        this.trainedLimit = this.trainedContextLength(body.model_info);
+        this.trainedLimit =
+          this.trainedContextFromInfo(body.model_info) ?? this.trainedLimit;
         this.modelDefault = this.contextLengthFromShow(body);
         if (Array.isArray(body.capabilities)) {
           const reported = body.capabilities;
@@ -539,6 +540,14 @@ class Ollama extends BaseLLM implements ModelInstaller {
       contextLength: effective,
       maxTokens,
       numCtx: explicitTarget ?? (loaded ? current : undefined),
+      source: explicitTarget
+        ? "configured"
+        : loaded
+          ? "loaded"
+          : this.modelDefault
+            ? "model-default"
+            : "unknown-default",
+      trainedContextLength: this.trainedLimit,
       ...(explicitTarget && loaded && explicitTarget > loaded
         ? { increased: true }
         : {}),
@@ -551,14 +560,11 @@ class Ollama extends BaseLLM implements ModelInstaller {
         knownContextLength: current,
         maxTokens,
       });
-    if (!loaded) {
-      const knownContext =
-        this.modelDefault ?? this.trainedLimit ?? this.detectedLimit;
+    if (!loaded && !this.trainedLimit && !this.modelDefault) {
       if (
-        !knownContext &&
-        (messages.some((message) => message.metadata?.contextRequired) ||
-          requiredTokens + maxTokens + getTokenCountingBufferSafety(current) >
-            current)
+        messages.some((message) => message.metadata?.contextRequired) ||
+        requiredTokens + maxTokens + getTokenCountingBufferSafety(current) >
+          current
       )
         throw new Error(
           `Ollama model ${this._getModel()} at ${this.apiBase} did not report its context length via /api/ps, /api/show, or /api/tags. Check the endpoint is reachable, load the model and retry, set contextLength in config, or shorten this request.`,
@@ -582,7 +588,7 @@ class Ollama extends BaseLLM implements ModelInstaller {
       ? `${this._getModel()} on ${this.originName}`
       : this._getModel();
     const counts =
-      `context ${current} tokens (loaded window from /api/ps), ` +
+      `context ${current} tokens (${loaded ? "loaded window from /api/ps" : "current window, model not loaded"}), ` +
       `trained context ${this.trainedLimit}, tools about ${toolTokens}, ` +
       `system prompt about ${systemTokens}, required input about ` +
       `${Math.ceil(required - maxTokens)}, output reserve ${maxTokens}`;
@@ -623,6 +629,8 @@ class Ollama extends BaseLLM implements ModelInstaller {
       maxTokens,
       numCtx: proposed,
       increased: true,
+      source: "approved-growth",
+      trainedContextLength: this.trainedLimit,
     };
   }
 
@@ -647,12 +655,7 @@ class Ollama extends BaseLLM implements ModelInstaller {
         })
         .catch(() => undefined);
     let [running] = await Promise.all([runningModel(), this.ensureModelInfo()]);
-    if (
-      !running &&
-      !this.modelDefault &&
-      !this.trainedLimit &&
-      !this.detectedLimit
-    ) {
+    if (!running && !this.modelDefault && !this.trainedLimit) {
       // The model object may have been created before an SSH tunnel came
       // up, so the first /api/show failure must not poison this request.
       // Retry metadata on the same endpoint, then fall back to /api/tags
@@ -679,7 +682,6 @@ class Ollama extends BaseLLM implements ModelInstaller {
             const value = entry?.details?.context_length;
             if (Number.isSafeInteger(value) && value > 0) {
               this.trainedLimit = value;
-              this.modelDefault = value;
             }
           } catch {
             signal?.throwIfAborted();
@@ -713,24 +715,6 @@ class Ollama extends BaseLLM implements ModelInstaller {
       await load.text();
       running = await runningModel();
     }
-    if (signal && running && this.trainedLimit && !this.configuredLimit) {
-      const key = `${this.getEndpoint("api/ps")}|${model}|${running.digest}`;
-      let fitted = Ollama.fittedWindows.get(key);
-      if (!fitted) {
-        fitted = this.fitWindow(
-          running,
-          this.trainedLimit,
-          signal,
-          headers,
-          runningModel,
-        );
-        Ollama.fittedWindows.set(key, fitted);
-        fitted.catch(() => Ollama.fittedWindows.delete(key));
-      }
-      const window = await fitted;
-      if (window === undefined) Ollama.fittedWindows.delete(key);
-      if (window) running = { ...running, context_length: window };
-    }
     const loaded =
       Number.isSafeInteger(running?.context_length) &&
       running.context_length > 0
@@ -740,8 +724,9 @@ class Ollama extends BaseLLM implements ModelInstaller {
       this.configuredLimit ?? Infinity,
       this.trainedLimit ?? Infinity,
     );
+    this.loadedLimit = loaded;
     const current = Math.min(
-      loaded ?? this.modelDefault ?? this.detectedLimit ?? this.contextLength,
+      loaded ?? this.modelDefault ?? this.contextLength,
       limit,
     );
     const digest =
@@ -749,64 +734,25 @@ class Ollama extends BaseLLM implements ModelInstaller {
     return { current, loaded, limit, digest };
   }
 
-  private async fitWindow(
-    baseline: OllamaLoadedModel,
-    trained: number,
-    signal: AbortSignal,
-    headers: Record<string, string>,
-    runningModel: () => Promise<OllamaLoadedModel | null | undefined>,
-  ): Promise<number | undefined> {
-    const model = this._getModel();
-    const fitsOnGpu = (entry: OllamaLoadedModel) =>
-      Number(entry.size) > 0 && Number(entry.size_vram) >= Number(entry.size);
-    const start = Number(baseline.context_length);
-    if (
-      !Number.isSafeInteger(start) ||
-      start >= trained ||
-      !fitsOnGpu(baseline)
-    )
-      return 0;
-    const load = (numCtx: number) =>
-      this.fetch(this.getEndpoint("api/chat"), {
-        signal,
-        method: "POST",
-        headers,
-        body: JSON.stringify({
-          model,
-          messages: [],
-          stream: false,
-          options: { num_ctx: numCtx },
-        }),
-      }).then(
-        async (response) => {
-          await response.text();
-          return runningModel();
-        },
-        (): OllamaLoadedModel => {
-          signal.throwIfAborted();
-          return {};
-        },
-      );
-    for (
-      let numCtx = trained;
-      numCtx > start;
-      numCtx = 2 ** Math.ceil(Math.log2(numCtx)) / 2
-    ) {
-      const entry = await load(numCtx);
-      if (!entry) return undefined;
-      if (entry.context_length === numCtx && fitsOnGpu(entry)) return numCtx;
-    }
-    await load(start);
-    return start;
+  get trainedContextLength(): number | undefined {
+    return this.trainedLimit;
   }
 
+  get loadedContextLength(): number | undefined {
+    return this.loadedLimit;
+  }
+
+  override get configuredContextLength(): number | undefined {
+    return this.configuredLimit;
+  }
+
+  /** Effective window only: configured, loaded, or Modelfile default. */
   get knownContextLength(): number | undefined {
-    return (
-      this.configuredLimit ??
-      this.detectedLimit ??
-      this.modelDefault ??
-      this.trainedLimit
-    );
+    return this.configuredLimit ?? this.loadedLimit ?? this.modelDefault;
+  }
+
+  override get effectiveContextLength(): number | undefined {
+    return this.knownContextLength;
   }
 
   get contextLength() {
@@ -1454,7 +1400,7 @@ class Ollama extends BaseLLM implements ModelInstaller {
   detectedCapabilities: Record<string, string[]> = {};
   detectedContextLengths: Record<string, number> = {};
 
-  private trainedContextLength(info?: Record<string, unknown>) {
+  private trainedContextFromInfo(info?: Record<string, unknown>) {
     const value =
       info?.[`${info["general.architecture"]}.context_length`] ??
       Object.entries(info ?? {}).find(([key]) =>
@@ -1495,13 +1441,13 @@ class Ollama extends BaseLLM implements ModelInstaller {
       if (capabilities) {
         this.detectedCapabilities[model] = capabilities;
       }
-      const contextLength = this.contextLengthFromShow(info);
-      if (contextLength) {
-        this.detectedContextLengths[model] = contextLength;
-        if (model === this._getModel()) {
-          this.trainedLimit = this.trainedContextLength(info.model_info);
-          this.modelDefault = contextLength;
-        }
+      const trained = this.trainedContextFromInfo(info.model_info);
+      if (trained) {
+        this.detectedContextLengths[model] = trained;
+      }
+      if (model === this._getModel()) {
+        this.trainedLimit = trained ?? this.trainedLimit;
+        this.modelDefault = this.contextLengthFromShow(info);
       }
       return capabilities;
     } catch {
@@ -1514,14 +1460,9 @@ class Ollama extends BaseLLM implements ModelInstaller {
     model_info?: Record<string, unknown>;
   }): number | undefined {
     const numCtx = Number(body.parameters?.match(/^num_ctx\s+(\d+)\s*$/m)?.[1]);
-    if (Number.isSafeInteger(numCtx) && numCtx > 0) {
-      return numCtx;
-    }
-    // No num_ctx override in the Modelfile: the trained context from
-    // model_info is the detected window. Without this, SSH autodetect
-    // saw no context for huge-context models and silently capped the
-    // effective budget at 32768.
-    return this.trainedContextLength(body.model_info);
+    // Modelfile num_ctx is a model default window. Trained context
+    // from model_info is only a maximum, handled separately.
+    return Number.isSafeInteger(numCtx) && numCtx > 0 ? numCtx : undefined;
   }
 
   async listModels(): Promise<string[]> {
@@ -1567,11 +1508,11 @@ class Ollama extends BaseLLM implements ModelInstaller {
             if (capabilities) {
               this.detectedCapabilities[name] = capabilities;
             }
-            const contextLength =
-              (info && this.contextLengthFromShow(info)) ??
+            const trained =
+              (info && this.trainedContextFromInfo(info.model_info)) ??
               tagsContext.get(name);
-            if (contextLength) {
-              this.detectedContextLengths[name] = contextLength;
+            if (trained) {
+              this.detectedContextLengths[name] = trained;
             }
             return !capabilities || capabilities.includes("completion");
           } catch {

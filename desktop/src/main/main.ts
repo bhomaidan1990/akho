@@ -1836,12 +1836,52 @@ function createWindow() {
       const provider = settings.providers.find((p) => p.id === id);
       if (!provider?.ssh) throw new Error("SSH connection not found");
       await stopSsh(id);
+      saveSettings();
       if (connected) connectSsh(provider);
+      else refreshSshModels();
     },
   );
 
   const projectFor = (event: IpcMainEvent | IpcMainInvokeEvent) =>
     projects.find((p) => isTrustedSender(event, p.view.webContents, chatPage));
+
+  const sshMachineRows = () =>
+    settings.providers
+      .filter((provider) => provider.ssh)
+      .map((provider) => {
+        const status = tunnels.get(provider.id)?.status;
+        return {
+          id: provider.id,
+          label: deriveSshLabel(provider),
+          state: status?.state ?? "disconnected",
+          detail: status?.detail,
+        };
+      });
+  const handleChat = (
+    channel: string,
+    listener: (event: IpcMainInvokeEvent, ...args: any[]) => unknown,
+  ) =>
+    ipcMain.handle(channel, (event, ...args) => {
+      if (!projectFor(event)) throw new Error("Not allowed from this window");
+      return listener(event, ...args);
+    });
+  handleChat("sshMachines:list", () => sshMachineRows());
+  handleChat(
+    "sshMachines:setConnected",
+    async (_event, id: string, connected: boolean) => {
+      if (typeof connected !== "boolean")
+        throw new Error("Invalid SSH request");
+      const provider = settings.providers.find((p) => p.id === id);
+      if (!provider?.ssh) throw new Error("SSH connection not found");
+      await stopSsh(id);
+      // Disconnect clears persisted discovered names and republishes
+      // zero models for this machine before any reconnect discovery.
+      saveSettings();
+      if (connected) connectSsh(provider);
+      else refreshSshModels();
+      return sshMachineRows();
+    },
+  );
 
   const requireActive = () => {
     if (!active) {

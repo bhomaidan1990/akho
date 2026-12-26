@@ -32,6 +32,93 @@ interface ModelOptionProps {
   isSelected?: boolean;
 }
 
+export interface SshMachineRow {
+  id: string;
+  label: string;
+  state: "connecting" | "connected" | "offline" | "failed" | "disconnected";
+  detail?: string;
+}
+
+interface SshMachineBridge {
+  list(): Promise<SshMachineRow[]>;
+  setConnected(id: string, connected: boolean): Promise<SshMachineRow[]>;
+}
+
+function sshMachineBridge(): SshMachineBridge | undefined {
+  return (window as unknown as { desktopSshMachines?: SshMachineBridge })
+    .desktopSshMachines;
+}
+
+export function SshMachineRows({
+  machines,
+  busyId,
+  error,
+  onToggle,
+}: {
+  machines: SshMachineRow[];
+  busyId?: string;
+  error?: string;
+  onToggle: (machine: SshMachineRow) => void;
+}) {
+  if (!machines.length) return null;
+  return (
+    <div
+      className="border-b border-border px-1.5 py-1"
+      aria-label="SSH machines"
+    >
+      {machines.map((machine) => {
+        const connected = machine.state === "connected";
+        const connecting =
+          machine.state === "connecting" || busyId === machine.id;
+        return (
+          <div
+            key={machine.id}
+            className="flex items-center justify-between gap-2 py-1"
+            data-testid={`ssh-machine-${machine.id}`}
+          >
+            <div className="flex min-w-0 items-center gap-2">
+              <ModelLocationBadge
+                provider="ollama"
+                modelTitle={machine.label}
+                origin="ssh"
+                originName={machine.label}
+              />
+              <span className="min-w-0">
+                <span className="block truncate">{machine.label}</span>
+                <span className="block text-[10px] text-description">
+                  {connecting
+                    ? "Connecting..."
+                    : connected
+                      ? "Connected"
+                      : machine.detail || "Disconnected"}
+                </span>
+              </span>
+            </div>
+            <Button
+              variant="ghost"
+              size="sm"
+              disabled={connecting}
+              aria-label={`${connected ? "Disconnect" : "Connect"} ${machine.label}`}
+              onClick={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                onToggle(machine);
+              }}
+            >
+              {connecting ? "Connecting" : connected ? "Disconnect" : "Connect"}
+            </Button>
+          </div>
+        );
+      })}
+      {error && (
+        <div role="alert" className="py-1 text-[10px] text-error">
+          {error}
+        </div>
+      )}
+    </div>
+  );
+}
+
 interface Option {
   value: string;
   title: string;
@@ -134,6 +221,9 @@ function ModelSelect() {
   const isConfigLoading = useAppSelector((state) => state.config.loading);
   const buttonRef = useRef<HTMLButtonElement>(null);
   const [options, setOptions] = useState<Option[]>([]);
+  const [machines, setMachines] = useState<SshMachineRow[]>([]);
+  const [machineBusyId, setMachineBusyId] = useState<string>();
+  const [machineError, setMachineError] = useState<string>();
   const [sortedOptions, setSortedOptions] = useState<Option[]>([]);
   const { selectedProfile } = useAuth();
   const tinyFont = useFontSize(-4);
@@ -169,19 +259,62 @@ function ModelSelect() {
   }, [options]);
 
   useEffect(() => {
+    const bridge = sshMachineBridge();
+    if (!bridge) return;
+    let alive = true;
+    const refresh = () =>
+      bridge
+        .list()
+        .then((rows) => {
+          if (alive) setMachines(rows);
+        })
+        .catch(() => undefined);
+    void refresh();
+    const timer = setInterval(refresh, 2000);
+    return () => {
+      alive = false;
+      clearInterval(timer);
+    };
+  }, []);
+
+  async function onToggleMachine(machine: SshMachineRow) {
+    const bridge = sshMachineBridge();
+    if (!bridge) return;
+    setMachineBusyId(machine.id);
+    setMachineError(undefined);
+    try {
+      const rows = await bridge.setConnected(
+        machine.id,
+        machine.state !== "connected",
+      );
+      setMachines(rows);
+    } catch (e) {
+      setMachineError(
+        `Could not ${machine.state === "connected" ? "disconnect" : "connect"} ${machine.label}: ${e instanceof Error ? e.message : String(e)}`,
+      );
+    } finally {
+      setMachineBusyId(undefined);
+    }
+  }
+
+  useEffect(() => {
     setOptions(
-      allModels.map((model) => {
-        return {
-          value: modelSelectionKey(model),
-          title: modelSelectTitle(model),
-          provider: model.provider ?? model.underlyingProviderName,
-          apiBase: model.apiBase,
-          origin: model.origin,
-          originName: model.originName,
-          hasKey: model.hasKey,
-          sourceFile: model.sourceFile,
-        };
-      }),
+      allModels
+        .filter(
+          (model: any) => !model.unavailable && model.model !== "AUTODETECT",
+        )
+        .map((model) => {
+          return {
+            value: modelSelectionKey(model),
+            title: modelSelectTitle(model),
+            provider: model.provider ?? model.underlyingProviderName,
+            apiBase: model.apiBase,
+            origin: model.origin,
+            originName: model.originName,
+            hasKey: model.hasKey,
+            sourceFile: model.sourceFile,
+          };
+        }),
     );
   }, [allModels]);
 
@@ -309,6 +442,12 @@ function ModelSelect() {
             </div>
           </div>
 
+          <SshMachineRows
+            machines={machines}
+            busyId={machineBusyId}
+            error={machineError}
+            onToggle={onToggleMachine}
+          />
           <div className="no-scrollbar max-h-[300px] overflow-y-auto">
             {isConfigLoading ? (
               <div className="flex items-center gap-2 px-2 pb-2 pt-1 text-xs text-description">

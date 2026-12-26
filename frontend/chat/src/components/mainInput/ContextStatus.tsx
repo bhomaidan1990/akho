@@ -174,9 +174,24 @@ const ContextMeter = ({ showLabel }: { showLabel: boolean }) => {
     ? (breakdown.demandTokens ?? breakdown.totalTokens) +
       (breakdown.outputReserve ?? 0)
     : 0;
-  const windowName = provider === "ollama" ? "Ollama ctx" : "model ctx";
+  const sourceName =
+    breakdown?.contextLengthSource === "loaded"
+      ? "Ollama loaded ctx"
+      : breakdown?.contextLengthSource === "configured"
+        ? "configured ctx"
+        : breakdown?.contextLengthSource === "approved-growth"
+          ? "approved growth ctx"
+          : breakdown?.contextLengthSource === "model-default"
+            ? "model default ctx"
+            : provider === "ollama"
+              ? "Ollama ctx"
+              : "model ctx";
+  const trained = breakdown?.trainedContextLength;
   const capacity = windowTokens
-    ? `Current session only: required ctx ${requiredTokens.toLocaleString("en")} / ${windowName} ${windowTokens.toLocaleString("en")}`
+    ? `Current session only: required ctx ${requiredTokens.toLocaleString("en")} / ${sourceName} ${windowTokens.toLocaleString("en")}` +
+      (trained && trained !== windowTokens
+        ? ` (trained max ${trained.toLocaleString("en")})`
+        : "")
     : undefined;
   const overWindow = !!windowTokens && requiredTokens > windowTokens;
 

@@ -72,7 +72,11 @@ describe("Ollama context resolution before failing", () => {
       };
     });
     const window = await llm.resolveChatWindow(required, options, signal);
-    expect(window.contextLength).toBe(131072);
+    // Trained maximum is evidence for growth bounds, not the window.
+    expect(window.contextLength).toBe(8192);
+    expect(window.source).toBe("unknown-default");
+    expect(window.trainedContextLength).toBe(131072);
+    expect(llm.knownContextLength).toBeUndefined();
     expect(showCalls).toBeGreaterThan(1);
   });
 
@@ -108,7 +112,8 @@ describe("Ollama context resolution before failing", () => {
       };
     });
     const window = await llm.resolveChatWindow(required, options, signal);
-    expect(window.contextLength).toBe(65536);
+    expect(window.contextLength).toBe(8192);
+    expect(window.trainedContextLength).toBe(65536);
   });
 
   it("names the model when context is truly unknown", async () => {
@@ -148,14 +153,16 @@ describe("Ollama context resolution before failing", () => {
 });
 
 describe("Ollama known context length", () => {
-  it("uses detected 131072, loaded ps wins, override wins, unknown stays unknown", async () => {
+  it("trained is not effective, loaded ps wins, override wins, unknown stays unknown", async () => {
     const detected = new Ollama({
       apiBase: "http://127.0.0.1:11435/",
       model: "remote-model",
       detectedContextLength: 131072,
     } as any);
-    expect((detected as any).knownContextLength).toBe(131072);
-    expect(detected.contextLength).toBe(131072);
+    expect(detected.trainedContextLength).toBe(131072);
+    expect(detected.knownContextLength).toBeUndefined();
+    expect(detected.effectiveContextLength).toBeUndefined();
+    expect(detected.contextLength).toBe(8192);
 
     const unknown = new Ollama({
       apiBase: "http://127.0.0.1:11435/",
@@ -199,6 +206,10 @@ describe("Ollama known context length", () => {
       new AbortController().signal,
     );
     expect(window.contextLength).toBe(65536);
+    expect(window.numCtx).toBe(65536);
+    expect(window.source).toBe("loaded");
+    expect(loaded.loadedContextLength).toBe(65536);
+    expect(loaded.trainedContextLength).toBe(131072);
 
     const override = new Ollama({
       apiBase: "http://127.0.0.1:11435/",
@@ -206,8 +217,105 @@ describe("Ollama known context length", () => {
       contextLength: 98304,
       detectedContextLength: 131072,
     } as any);
-    expect((override as any).knownContextLength).toBe(98304);
+    expect(override.configuredContextLength).toBe(98304);
+    expect(override.knownContextLength).toBe(98304);
     expect(override.contextLength).toBe(98304);
+  });
+
+  it("local trained 262144 loaded 32768 never probes or forces 131072", async () => {
+    const calls: string[] = [];
+    const llm = new Ollama({
+      apiBase: "http://127.0.0.1:11434/",
+      model: "local-model",
+      detectedContextLength: 262144,
+    } as any);
+    (llm as any).fetch = vi.fn(async (url: string) => {
+      calls.push(String(url));
+      return {
+        ok: true,
+        status: 200,
+        json: async () =>
+          String(url).includes("api/ps")
+            ? {
+                models: [
+                  {
+                    name: "local-model:latest",
+                    context_length: 32768,
+                    digest: "d1",
+                    size: 100,
+                    size_vram: 100,
+                  },
+                ],
+              }
+            : {
+                capabilities: ["completion"],
+                model_info: {
+                  "general.architecture": "fixture",
+                  "fixture.context_length": 262144,
+                },
+              },
+        text: async () => "{}",
+      };
+    });
+    const window = await llm.resolveChatWindow(
+      [{ role: "user", content: "hi" }],
+      { maxTokens: 256, stream: true },
+      new AbortController().signal,
+    );
+    expect(window).toMatchObject({
+      contextLength: 32768,
+      numCtx: 32768,
+      source: "loaded",
+      trainedContextLength: 262144,
+    });
+    expect(calls.some((url) => url.includes("api/chat"))).toBe(false);
+  });
+
+  it("same model name on local and SSH endpoints stays isolated", async () => {
+    const make = (apiBase: string, loadedCtx: number, trained: number) => {
+      const llm = new Ollama({
+        apiBase,
+        model: "same-model",
+        detectedContextLength: trained,
+      } as any);
+      (llm as any).fetch = vi.fn(async (url: string) => ({
+        ok: true,
+        status: 200,
+        json: async () =>
+          String(url).includes("api/ps")
+            ? {
+                models: [
+                  {
+                    name: "same-model:latest",
+                    context_length: loadedCtx,
+                    digest: apiBase,
+                  },
+                ],
+              }
+            : {
+                capabilities: ["completion"],
+                model_info: {
+                  "general.architecture": "fixture",
+                  "fixture.context_length": trained,
+                },
+              },
+        text: async () => "{}",
+      }));
+      return llm;
+    };
+    const local = make("http://127.0.0.1:11434/", 32768, 262144);
+    const ssh = make("http://127.0.0.1:11435/", 4096, 131072);
+    const opts = { maxTokens: 256, stream: true };
+    const sig = new AbortController().signal;
+    const msg = [{ role: "user" as const, content: "hi" }];
+    expect((await local.resolveChatWindow(msg, opts, sig)).contextLength).toBe(
+      32768,
+    );
+    expect((await ssh.resolveChatWindow(msg, opts, sig)).contextLength).toBe(
+      4096,
+    );
+    expect(local.trainedContextLength).toBe(262144);
+    expect(ssh.trainedContextLength).toBe(131072);
   });
 
   it("rediscovery replaces stale names and changed context metadata", async () => {

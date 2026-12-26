@@ -235,7 +235,7 @@ async function intermediateToFinalConfig({
         llmLogger,
         config.completionOptions,
       );
-      if (!llm) {
+      if (!llm || llm.unavailable) {
         return;
       }
 
@@ -538,7 +538,11 @@ function llmToSerializedModelDescription(llm: ILLM): ModelDescription {
     origin: llm.origin,
     originName: llm.originName,
     unavailable: llm.unavailable,
-    contextLength: llm.knownContextLength,
+    contextLength: llm.effectiveContextLength,
+    trainedContextLength: llm.trainedContextLength,
+    loadedContextLength: llm.loadedContextLength,
+    configuredContextLength: llm.configuredContextLength,
+    effectiveContextLength: llm.effectiveContextLength,
     template: llm.template,
     completionOptions: llm.completionOptions,
     baseAgentSystemMessage: llm.baseAgentSystemMessage,

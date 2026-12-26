@@ -18,5 +18,10 @@ contextBridge.exposeInMainWorld("isDesktopShell", true);
 contextBridge.exposeInMainWorld("desktopShowLogs", () =>
   ipcRenderer.invoke("logs:show"),
 );
+contextBridge.exposeInMainWorld("desktopSshMachines", {
+  list: () => ipcRenderer.invoke("sshMachines:list"),
+  setConnected: (id: string, connected: boolean) =>
+    ipcRenderer.invoke("sshMachines:setConnected", id, connected),
+});
 
 ipcRenderer.on("to-gui", (_event, message) => window.postMessage(message, "*"));

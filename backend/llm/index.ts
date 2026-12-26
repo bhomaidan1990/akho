@@ -339,6 +339,22 @@ export abstract class BaseLLM implements ILLM {
     return this._contextLength;
   }
 
+  get trainedContextLength(): number | undefined {
+    return undefined;
+  }
+
+  get loadedContextLength(): number | undefined {
+    return undefined;
+  }
+
+  get configuredContextLength(): number | undefined {
+    return this._contextLength;
+  }
+
+  get effectiveContextLength(): number | undefined {
+    return this.knownContextLength;
+  }
+
   getConfigurationStatus() {
     return LLMConfigurationStatuses.VALID;
   }
@@ -1071,6 +1087,9 @@ export abstract class BaseLLM implements ILLM {
       modelName: completionOptions.model,
       msgs: messages,
       knownContextLength: window?.contextLength ?? this.knownContextLength,
+      contextLengthSource: window?.source,
+      trainedContextLength:
+        window?.trainedContextLength ?? this.trainedContextLength,
       maxTokens:
         window?.maxTokens ?? completionOptions.maxTokens ?? DEFAULT_MAX_TOKENS,
       supportsImages: this.supportsImages(),
