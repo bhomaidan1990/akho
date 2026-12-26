@@ -47,7 +47,6 @@ contextBridge.exposeInMainWorld("desktop", {
     ipcRenderer.invoke("settings:ssh", id, connected),
   onSshStatus: on("ssh:status"),
   toggleTheme: () => ipcRenderer.invoke("theme:toggle"),
-  openConfig: () => ipcRenderer.invoke("settings:openConfig"),
   readLogs: () => ipcRenderer.invoke("logs:read"),
   copyLogs: () => ipcRenderer.invoke("logs:copy"),
   saveLogs: () => ipcRenderer.invoke("logs:save"),
@@ -79,8 +78,6 @@ contextBridge.exposeInMainWorld("desktop", {
   onApplyState: on("apply-state"),
   onModelState: on("model-state"),
   onPlanState: on("plan-state"),
-  readConfig: () => ipcRenderer.invoke("config:read"),
-  writeConfig: (text: string) => ipcRenderer.invoke("config:write", text),
   platform: process.platform,
   popupMenu: (label: string, x: number, y: number) =>
     ipcRenderer.send("menu:popup", label, x, y),

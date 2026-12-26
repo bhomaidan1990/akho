@@ -29,7 +29,6 @@ import {
   errorNotice,
   redactSecrets,
 } from "@continuedev/shared/util/errorReport";
-import { parse as parseYaml } from "yaml";
 import { safeSend } from "./safeSend";
 
 import {
@@ -85,11 +84,6 @@ import {
   createContextApprovals,
   forgetContextApprovals,
 } from "./contextApprovals";
-import {
-  hideConfigSecrets,
-  saveConfigText,
-  type HiddenConfig,
-} from "./configSecrets";
 import { contextMenuTemplate } from "./contextMenu";
 import {
   buildEngineEnv,
@@ -120,20 +114,24 @@ import {
   toUiPlaintextItems,
   type InterceptedSecret,
   type PlaintextContents,
-  type PlaintextSource,
 } from "./secretStore";
 import {
-  managedConfigYaml,
-  preservedManagedModels,
+  appConfigYaml,
+  harvestCustomModels,
+  providerModelIdentities,
   providerSecretName,
-  sshModelsOverlayYaml,
   deriveSshLabel,
   removeProviderSettings,
   saveProviderSettings,
   toUiProviders,
+  type AppConfigSettings,
   type ProviderSettingsEntry,
   type SaveProviderInput,
 } from "./providerSettings";
+import {
+  migrateLegacyConfig,
+  type LegacyMigrationMarker,
+} from "./legacyConfigMigration";
 import { stampEnvelope, validateEnvelope } from "../ipc/envelope";
 import { workspaceIdForPath } from "../ipc/workspaceId";
 import {
@@ -191,9 +189,10 @@ interface Settings {
   providers: Provider[];
   contextApprovals?: Record<string, number>;
   theme?: "dark" | "light";
-  /** Set when config.yaml was hand-edited in Settings > Edit as YAML:
-   *  managed regeneration must never overwrite those edits. */
-  configHandEdited?: boolean;
+  /** Migrated non-provider config blocks; app settings are truth. */
+  appConfig?: AppConfigSettings;
+  /** Set after the one-time legacy config import; never re-read. */
+  legacyConfigMigration?: LegacyMigrationMarker;
 }
 
 interface Project {
@@ -212,7 +211,6 @@ interface Project {
 const outDir = __dirname;
 const workbenchPage = join(outDir, "workbench", "index.html");
 const chatPage = join(outDir, "gui", "index.html");
-const managedConfigName = "Continue Desktop";
 
 const projects: Project[] = [];
 /** One engine per canonical workspace path (PR-2.2). */
@@ -309,39 +307,29 @@ function saveProviders(providers: Provider[]) {
   }
 }
 
-function readConfigText() {
-  return existsSync(configPath()) ? readFileSync(configPath(), "utf8") : "";
-}
-
 function globalDir() {
   return process.env.CONTINUE_GLOBAL_DIR ?? join(homedir(), ".continue");
 }
 
-function configPath() {
+/** Legacy global config path: read once by the importer, then ignored. */
+function legacyConfigPath() {
   return join(globalDir(), "config.yaml");
 }
 
+/** App-owned runtime config generated from app settings (userData). */
+function appConfigPath() {
+  return join(app.getPath("userData"), "app-config.yaml");
+}
+
 function plaintextContents(): PlaintextContents {
-  const read = (name: string) => {
-    const path = join(globalDir(), name);
-    return existsSync(path) ? readFileSync(path, "utf8") : undefined;
-  };
+  const path = join(globalDir(), ".env");
   return {
-    dotEnv: read(".env"),
-    configYaml: read("config.yaml"),
-    configJson: read("config.json"),
+    dotEnv: existsSync(path) ? readFileSync(path, "utf8") : undefined,
   };
 }
 
-function plaintextFile(source: PlaintextSource) {
-  return join(
-    globalDir(),
-    source === "dotEnv"
-      ? ".env"
-      : source === "configYaml"
-        ? "config.yaml"
-        : "config.json",
-  );
+function secretName(provider: Provider) {
+  return providerSecretName(provider);
 }
 
 function listPlaintextSecrets() {
@@ -350,103 +338,74 @@ function listPlaintextSecrets() {
   );
 }
 
-function isUntouchedDefaultConfig(text: string) {
-  try {
-    const config = parseYaml(text);
-    return (
-      config?.name === "Main Config" &&
-      Object.entries(config).every(
-        ([key, value]) =>
-          ["name", "version", "schema"].includes(key) ||
-          (["models", "context"].includes(key) &&
-            Array.isArray(value) &&
-            !value.length),
-      )
+/**
+ * One-time legacy import. Runs only until the marker is stored in
+ * settings; afterwards the legacy file is never read or written, so
+ * malformed or later changed legacy content is ignored and the file
+ * stays untouched. The real file is only read when present.
+ */
+async function migrateLegacyConfigOnce() {
+  if (settings.legacyConfigMigration) return;
+  const path = legacyConfigPath();
+  const text = existsSync(path) ? readFileSync(path, "utf8") : undefined;
+  const result = await migrateLegacyConfig({
+    text,
+    providers: settings.providers,
+    appConfig: settings.appConfig,
+    store: secretStore,
+    makeId: () => randomUUID(),
+  });
+  settings.providers = result.providers;
+  settings.appConfig = result.appConfig;
+  settings.legacyConfigMigration = result.marker;
+  saveSettings();
+  for (const warning of result.marker.warnings) {
+    console.warn(`Legacy config migration: ${warning}`);
+  }
+  if (result.marker.status === "done") {
+    console.info(
+      "Legacy global config migrated into app settings; the legacy file is now ignored and left untouched.",
     );
-  } catch {
-    return false;
   }
 }
 
-function managesConfig() {
-  if (settings?.configHandEdited) {
-    return false;
-  }
-  const path = configPath();
-  if (!existsSync(path)) {
-    return true;
-  }
-  const text = readFileSync(path, "utf8");
-  return (
-    text.startsWith(`name: ${managedConfigName}\n`) ||
-    isUntouchedDefaultConfig(text)
-  );
-}
+const harvestExclusions = new Set<string>();
 
-function secretName(provider: Provider) {
-  return providerSecretName(provider);
-}
-
-function managedConfigKept(): {
-  experimental?: Record<string, unknown>;
-  preservedModels?: Record<string, unknown>[];
-} {
-  try {
-    const text = readFileSync(configPath(), "utf8");
-    const { experimental } = parseYaml(text) ?? {};
-    return {
-      // Existing models no GUI provider generates (for example cloud
-      // models with legacy secret references) survive regeneration.
-      preservedModels: preservedManagedModels(text, currentProviders()),
-      experimental:
-        experimental &&
-        typeof experimental === "object" &&
-        !Array.isArray(experimental)
-          ? experimental
-          : undefined,
-    };
-  } catch {
-    return {};
+/**
+ * Publish app settings to the app-owned runtime config the engine
+ * loads (CONTINUE_APP_CONFIG_PATH). Custom-provider edits made
+ * through the engine are harvested back into settings first.
+ */
+function writeAppConfig() {
+  const path = appConfigPath();
+  if (existsSync(path)) {
+    const harvested = harvestCustomModels(
+      readFileSync(path, "utf8"),
+      currentProviders(),
+      settings.appConfig,
+      secretStore,
+      settings.ollamaUrl,
+      harvestExclusions,
+    );
+    if (harvested !== settings.appConfig) {
+      settings.appConfig = harvested;
+      saveSettings();
+    }
   }
-}
-
-function writeManagedConfig() {
-  if (!managesConfig()) {
-    return;
-  }
-  mkdirSync(dirname(configPath()), { recursive: true });
-  const { experimental, preservedModels } = managedConfigKept();
+  harvestExclusions.clear();
+  mkdirSync(dirname(path), { recursive: true });
+  const tmp = `${path}.tmp-${process.pid}`;
   writeFileSync(
-    configPath(),
-    managedConfigYaml(
+    tmp,
+    appConfigYaml(
       currentProviders(),
       secretStore,
-      managedConfigName,
       settings.ollamaUrl,
-      experimental,
-      preservedModels,
+      settings.appConfig,
     ),
     { mode: 0o600 },
   );
-}
-
-function sshModelsOverlayPath() {
-  return join(app.getPath("userData"), "ssh-models-overlay.yaml");
-}
-
-/**
- * Publish connected SSH servers to the engine without touching a
- * hand-maintained config.yaml. With a managed config the generated
- * config.yaml already carries these models, so the overlay is emptied
- * to avoid duplicates. The engine merges the overlay in memory on
- * every config load (CONTINUE_DESKTOP_MODELS_OVERLAY).
- */
-function writeSshModelsOverlay() {
-  const body = managesConfig()
-    ? "models: []\n"
-    : sshModelsOverlayYaml(currentProviders());
-  mkdirSync(dirname(sshModelsOverlayPath()), { recursive: true });
-  writeFileSync(sshModelsOverlayPath(), body, { mode: 0o600 });
+  renameSync(tmp, path);
 }
 
 const withheldEnvLog = new WithheldEnvLog();
@@ -457,7 +416,9 @@ function engineEnv(workspacePath: string) {
   const { env, withheld } = buildEngineEnv(
     process.env,
     (name) => secretStore.get(name),
-    referencedNames(globalDir(), workspacePath).add(CRAWL4AI_SECRET_NAME),
+    referencedNames(globalDir(), workspacePath, appConfigPath()).add(
+      CRAWL4AI_SECRET_NAME,
+    ),
   );
   const withheldNotice = withheldEnvLog.message(
     withheld,
@@ -1215,7 +1176,7 @@ function createEngineManager(
       env: {
         ...engineEnv(workspacePath),
         CONTINUE_USER_DATA_DIR: app.getPath("userData"),
-        CONTINUE_DESKTOP_MODELS_OVERLAY: sshModelsOverlayPath(),
+        CONTINUE_APP_CONFIG_PATH: appConfigPath(),
         CONTINUE_EDIT_TX_DB: editTxDbPath(),
       },
     }),
@@ -1790,8 +1751,7 @@ function createWindow() {
    */
   const restartEngines = async () => {
     revokeComputerControl("engine-restart");
-    writeManagedConfig();
-    writeSshModelsOverlay();
+    writeAppConfig();
     for (const project of projects) {
       noticeManager.settleScopeSafe(project.id);
     }
@@ -1813,10 +1773,25 @@ function createWindow() {
   };
 
   function refreshSshModels() {
-    // Hand-maintained config.yaml is never rewritten; connected SSH
-    // models reach the engine through the overlay file instead.
-    writeManagedConfig();
-    writeSshModelsOverlay();
+    for (const provider of settings.providers) {
+      if (!provider.ssh) continue;
+      const status = tunnels.get(provider.id)?.status;
+      if (status?.state !== "connected" || !status.port) continue;
+      void ollamaModels(sshEndpoint(status.port)).then((models) => {
+        if (!models) return;
+        const current = settings.providers.find((p) => p.id === provider.id);
+        if (
+          current &&
+          JSON.stringify(current.discoveredModels ?? []) !==
+            JSON.stringify(models)
+        ) {
+          current.discoveredModels = models;
+          saveSettings();
+        }
+      });
+    }
+    // App settings publish to the app-owned runtime config.
+    writeAppConfig();
     for (const project of projects) {
       sendEngine(project, {
         messageType: "config/refreshProfiles",
@@ -2585,10 +2560,21 @@ function createWindow() {
     const path = requireActive();
     return { path, name: basename(path), branch: await gitBranch(path) };
   });
-  handleWorkbench("ollama:status", async (_event, url?: string) => ({
-    url: url ? normalizeUrl(url) : settings.ollamaUrl,
-    models: await ollamaModels(url ?? settings.ollamaUrl),
-  }));
+  handleWorkbench("ollama:status", async (_event, url?: string) => {
+    const models = await ollamaModels(url ?? settings.ollamaUrl);
+    if (models && !url) {
+      // Discovered local names are stored as data in app settings.
+      settings.appConfig = {
+        ...(settings.appConfig ?? {}),
+        discoveredLocalModels: models,
+      };
+      saveSettings();
+    }
+    return {
+      url: url ? normalizeUrl(url) : settings.ollamaUrl,
+      models,
+    };
+  });
 
   handleWorkbench("theme:toggle", () => {
     settings.theme = nativeTheme.shouldUseDarkColors ? "light" : "dark";
@@ -2608,8 +2594,7 @@ function createWindow() {
   });
   handleWorkbench("settings:get", () => ({
     ollamaUrl: settings.ollamaUrl,
-    managesConfig: managesConfig(),
-    configPath: configPath(),
+    configPath: settingsPath(),
     canStoreKeys: secretStore.canPersist,
     // hasKey only in UI payloads: no value, no secretRef.
     providers: toUiProviders(currentProviders(), secretStore),
@@ -2624,15 +2609,6 @@ function createWindow() {
   handleWorkbench(
     "settings:saveProvider",
     async (event, input: SaveProviderInput) => {
-      if (!managesConfig() && !input.ssh) {
-        // Non-SSH providers only take effect through a managed
-        // config.yaml. SSH servers persist in app settings and reach
-        // the engine via the models overlay, so they stay allowed.
-        throw new Error(
-          "config.yaml is hand-maintained; edit it to add or change " +
-            "non-SSH providers. SSH servers can be added here.",
-        );
-      }
       if (input.apiBase) checkSshPort(normalizeUrl(input.apiBase), input.id);
       const local = input.ssh?.localPort;
       if (local && reservedPorts(input.id).has(local)) {
@@ -2653,7 +2629,7 @@ function createWindow() {
       const closed = stopSsh(result.provider.id);
       if (result.provider.ssh) {
         await closed;
-        writeSshModelsOverlay();
+        writeAppConfig();
         if (result.provider.ssh.mode === "existing" || input.connect !== false)
           connectSsh(result.provider);
       } else {
@@ -2667,7 +2643,16 @@ function createWindow() {
     },
   );
   handleWorkbench("settings:removeProvider", async (event, id: string) => {
-    const ssh = settings.providers.find((p) => p.id === id)?.ssh;
+    const existing = settings.providers.find((p) => p.id === id);
+    const ssh = existing?.ssh;
+    if (existing) {
+      for (const identity of providerModelIdentities(
+        currentProviders().find((p) => p.id === id) ?? existing,
+        secretStore,
+      )) {
+        harvestExclusions.add(identity);
+      }
+    }
     const result = removeProviderSettings(
       settings.providers,
       id,
@@ -2681,8 +2666,7 @@ function createWindow() {
     } else await restartEngines();
     return { removed: result.removed, hasKey: result.hasKey };
   });
-  // Explicit per-item migration of legacy plaintext (.env / preset
-  // config apiKey). Listing never returns values; migrating one item
+  // Explicit per-item migration of legacy plaintext (.env). Listing never returns values; migrating one item
   // requires a keychain and leaves plaintext untouched on failure.
   handleWorkbench("secrets:listPlaintext", () => listPlaintextSecrets());
   handleWorkbench("secrets:migratePlaintext", async (_event, id: string) => {
@@ -2691,12 +2675,7 @@ function createWindow() {
       const item = scanPlaintextSecrets(contents, secretStore).find(
         (candidate) => candidate.id === id,
       );
-      const before =
-        item?.source === "dotEnv"
-          ? contents.dotEnv
-          : item?.source === "configYaml"
-            ? contents.configYaml
-            : contents.configJson;
+      const before = contents.dotEnv;
       // Structured result, never a handler throw: when OS encryption is
       // unavailable the UI shows one clear message and the plaintext
       // file is left untouched. The rewrite is atomic (tmp + rename)
@@ -2706,7 +2685,7 @@ function createWindow() {
         item,
         before ?? "",
         (next) => {
-          const path = plaintextFile(item!.source);
+          const path = join(globalDir(), ".env");
           const tmp = `${path}.tmp`;
           writeFileSync(tmp, next, { mode: 0o600 });
           renameSync(tmp, path);
@@ -2752,62 +2731,6 @@ function createWindow() {
     if (result.canceled || !result.filePath) return { ok: false };
     writeFileSync(result.filePath, readLogTail(5_000_000), { mode: 0o600 });
     return { ok: true, path: result.filePath };
-  });
-  handleWorkbench("settings:openConfig", () => shell.openPath(configPath()));
-  let hiddenConfigKeys = new Map<string, string>();
-  handleWorkbench("config:read", () => {
-    const { text, hidden } = hideConfigSecrets(readConfigText());
-    hiddenConfigKeys = hidden;
-    return { path: configPath(), text };
-  });
-  handleWorkbench("config:write", async (event, text: unknown) => {
-    if (typeof text !== "string" || text.length > 1_000_000) {
-      return { ok: false, error: "Config is too large" };
-    }
-    let parsed: unknown;
-    try {
-      parsed = parseYaml(text);
-    } catch (error) {
-      return { ok: false, error: (error as Error).message };
-    }
-    if (
-      !parsed ||
-      typeof parsed !== "object" ||
-      Array.isArray(parsed) ||
-      typeof (parsed as { name?: unknown }).name !== "string"
-    ) {
-      return {
-        ok: false,
-        error: "Config must be a YAML mapping with a name",
-      };
-    }
-    let moved: number;
-    let shown: HiddenConfig;
-    try {
-      const saved = await saveConfigText({
-        text,
-        hidden: hiddenConfigKeys,
-        current: readConfigText(),
-        store: secretStore,
-        write: (next) => {
-          mkdirSync(dirname(configPath()), { recursive: true });
-          const tmp = `${configPath()}.tmp-${process.pid}`;
-          writeFileSync(tmp, next, { mode: 0o600 });
-          renameSync(tmp, configPath());
-        },
-      });
-      moved = saved.moved;
-      shown = hideConfigSecrets(saved.text);
-      hiddenConfigKeys = shown.hidden;
-    } catch (error) {
-      return { ok: false, error: (error as Error).message };
-    }
-    // Hand edits win: managed regeneration must not clobber them on the
-    // next provider save or app start.
-    settings.configHandEdited = true;
-    saveSettings();
-    await restartEngines();
-    return { ok: true, text: shown.text, moved };
   });
   handleWorkbench("settings:testProvider", async (event, id: unknown) => {
     if (typeof id !== "string") {
@@ -2989,8 +2912,7 @@ function createWindow() {
     if (tunnels.size) {
       for (const tunnel of tunnels.values()) tunnel.stop();
       tunnels.clear();
-      writeManagedConfig();
-      writeSshModelsOverlay();
+      writeAppConfig();
     }
     // Tree cleanup for every engine; before-quit awaits the same
     // registry stop, so this is belt-and-braces for window-only close.
@@ -3191,13 +3113,13 @@ async function main() {
         `unlock the keychain and restart, or save the key again.`,
     );
   }
-  writeManagedConfig();
+  await migrateLegacyConfigOnce();
+  writeAppConfig();
   try {
     installBundledSkills(join(outDir, "skills"), join(globalDir(), "skills"));
   } catch (error) {
     console.warn(`Installing bundled skills failed: ${error}`);
   }
-  writeSshModelsOverlay();
   const { window, openProject } = createWindow();
   browserBroker = new BrowserBroker({
     installationId: getOrCreateInstallationId(app.getPath("userData")),

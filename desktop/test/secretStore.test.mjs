@@ -253,25 +253,8 @@ test("migration scan is per-item, hasKey-only for UI, rewrite removes plaintext"
     "OPENAI_API_KEY=${{ secrets.OPENAI_API_KEY }}",
     "",
   ].join("\n");
-  const configYaml = [
-    "name: test",
-    "models:",
-    "  - name: GPT",
-    "    provider: openai",
-    "    model: gpt-test",
-    `    apiKey: ${DUMMY}`,
-    "  - name: Claude",
-    "    provider: anthropic",
-    "    model: claude-test",
-    "    apiKey: ${{ secrets.ANTHROPIC_API_KEY }}",
-    "  - name: Placeholder",
-    "    provider: openai",
-    "    model: gpt-test-2",
-    "    apiKey: YOUR_OPENAI_API_KEY_HERE",
-    "",
-  ].join("\n");
-  const items = scanPlaintextSecrets({ dotEnv, configYaml });
-  assert.equal(items.length, 2);
+  const items = scanPlaintextSecrets({ dotEnv });
+  assert.equal(items.length, 1);
   const ui = toUiPlaintextItems(items);
   assert.ok(
     !JSON.stringify(ui).includes(DUMMY),
@@ -285,29 +268,6 @@ test("migration scan is per-item, hasKey-only for UI, rewrite removes plaintext"
   const newEnv = applyPlaintextMigration(envItem, dotEnv);
   assert.ok(!newEnv.includes(DUMMY));
   assert.ok(newEnv.includes("# keep me") && newEnv.includes("OTHER=1"));
-
-  const yamlItem = items.find((i) => i.source === "configYaml");
-  const newYaml = applyPlaintextMigration(yamlItem, configYaml);
-  assert.ok(!newYaml.includes(DUMMY));
-  assert.ok(newYaml.includes(`apiKey: ${yamlItem.secretRef}`));
-  assert.ok(newYaml.includes("apiKey: ${{ secrets.ANTHROPIC_API_KEY }}"));
-});
-
-test("migration scan covers config.json literal apiKey", async () => {
-  const configJson = JSON.stringify(
-    {
-      models: [
-        { title: "GPT", provider: "openai", model: "gpt-test", apiKey: DUMMY },
-      ],
-    },
-    null,
-    2,
-  );
-  const items = scanPlaintextSecrets({ configJson });
-  assert.equal(items.length, 1);
-  const next = applyPlaintextMigration(items[0], configJson);
-  assert.ok(!next.includes(DUMMY));
-  assert.ok(next.includes(items[0].secretRef));
 });
 
 test("3A intercept: edit rotates via SecretStore, remove/list/deleteModel deny tokens", async () => {
@@ -556,20 +516,14 @@ test("migrate: success stores verified secret, removes plaintext, retry is a no-
   }
 });
 
-test("scan: secret-reference config produces no plaintext warning items", () => {
-  const configYaml = [
-    "name: Main Config",
-    "models:",
-    "  - name: OpenAI",
-    "    provider: openai",
-    "    apiKey: ${{ secrets.OPENAI_API_KEY }}",
-    "",
-  ].join("\n");
-  assert.deepEqual(scanPlaintextSecrets({ configYaml }), []);
-  const literal = configYaml.replace("${{ secrets.OPENAI_API_KEY }}", DUMMY);
-  const items = scanPlaintextSecrets({ configYaml: literal });
-  assert.equal(items.length, 1, "literal config apiKey still warns");
-  assert.ok(!JSON.stringify(toUiPlaintextItems(items)).includes(DUMMY));
+test("scan: legacy config content is never scanned for plaintext", () => {
+  // The legacy global config is imported once by the migration and
+  // then ignored; the plaintext scan only covers .env.
+  assert.deepEqual(scanPlaintextSecrets({}), []);
+  assert.deepEqual(
+    scanPlaintextSecrets({ dotEnv: "OPENAI_API_KEY=${{ secrets.X }}\n" }),
+    [],
+  );
 });
 
 test("the Crawl4AI key is stored in main and never forwarded", async () => {

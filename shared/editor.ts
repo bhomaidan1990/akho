@@ -127,7 +127,6 @@ export interface PlaintextSecretInfo {
 
 export interface SettingsInfo {
   ollamaUrl: string;
-  managesConfig: boolean;
   configPath: string;
   canStoreKeys: boolean;
   providers: ProviderInfo[];
@@ -225,7 +224,6 @@ export interface Desktop {
   readLogs(): Promise<string>;
   copyLogs(): Promise<{ ok: boolean }>;
   saveLogs(): Promise<{ ok: boolean; path?: string }>;
-  openConfig(): Promise<void>;
   listPlaintextSecrets(): Promise<PlaintextSecretInfo[]>;
   migratePlaintextSecret(id: string): Promise<
     | { ok: true; migrated: string; remaining: PlaintextSecretInfo[] }
@@ -255,10 +253,6 @@ export interface Desktop {
   onApplyState(handler: (state: ApplyState) => void): void;
   onModelState(handler: (state: ModelState) => void): void;
   onPlanState(handler: (state: PlanPanelState) => void): void;
-  readConfig(): Promise<{ path: string; text: string }>;
-  writeConfig(
-    text: string,
-  ): Promise<{ ok: boolean; error?: string; text?: string; moved?: number }>;
   platform: string;
   popupMenu(label: string, x: number, y: number): void;
 }

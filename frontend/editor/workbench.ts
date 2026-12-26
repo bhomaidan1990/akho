@@ -42,7 +42,7 @@ import {
 import { filterSettings } from "./searchSettings";
 import { parseArgvInput } from "./shellPanelInput";
 import { mountWorkspaceSplit, type WorkspaceSplit } from "./workspaceSplit";
-import { loadYaml, savedLine } from "./settingsStatus";
+import { savedLine } from "./settingsStatus";
 
 const desktop = (window as unknown as { desktop: Desktop }).desktop;
 const byId = <T extends HTMLElement>(id: string) =>
@@ -1227,30 +1227,6 @@ function applySettingsSearch(query: string) {
   byId("settings-main").scrollTop = 0;
 }
 
-async function showYaml(on: boolean) {
-  byId("settings-yaml").hidden = !on;
-  byId("settings-form").hidden = on;
-  byId("settings-saved").hidden = on;
-  const toggle = byId("settings-yaml-toggle");
-  toggle.setAttribute("aria-pressed", String(on));
-  toggle.textContent = on ? "Edit as form" : "Edit as YAML";
-  if (on) {
-    await loadYaml(() => desktop.readConfig(), {
-      path: byId("yaml-path"),
-      text: byId<HTMLTextAreaElement>("yaml-text"),
-      status: byId("yaml-status"),
-      save: byId<HTMLButtonElement>("yaml-save"),
-    });
-  }
-}
-
-function setYamlStatus(ok: boolean, error = "") {
-  const status = byId("yaml-status");
-  status.className = `pill ${ok ? "" : "bad"}`;
-  status.textContent = ok ? "Valid" : "Invalid";
-  status.title = error;
-}
-
 function leaveConfigTab() {
   if (!settingsMain.dataset.tab) return;
   desktop.setChatVisible(false);
@@ -1266,14 +1242,12 @@ function showSettingsSection(button: HTMLButtonElement, fromChat = false) {
   }
   button.setAttribute("aria-current", "true");
   button.scrollIntoView({ block: "nearest" });
-  void showYaml(false);
   const search = byId<HTMLInputElement>("settings-search");
   if (search.value) {
     search.value = "";
     applySettingsSearch("");
   }
   search.disabled = !!configTab;
-  byId<HTMLButtonElement>("settings-yaml-toggle").disabled = !!configTab;
   settingsMain.scrollTop = 0;
   if (configTab) {
     settingsMain.dataset.tab = configTab;
@@ -1384,7 +1358,7 @@ function wireSettingsPage() {
     const add = byId<HTMLDetailsElement>("provider-add");
     resetProviderForm();
     add.open = true;
-    if (event.currentTarget === byId("server-ssh") || !managesConfigState) {
+    if (event.currentTarget === byId("server-ssh")) {
       add.querySelector<HTMLButtonElement>('[data-connection="ssh"]')!.click();
       byId("ssh-host").focus();
     }
@@ -1415,32 +1389,9 @@ function wireSettingsPage() {
   };
   byId<HTMLInputElement>("settings-search").oninput = (event) =>
     applySettingsSearch((event.target as HTMLInputElement).value);
-  byId("settings-yaml-toggle").onclick = () =>
-    void showYaml(byId("settings-yaml").hidden === true);
-  byId<HTMLTextAreaElement>("yaml-text").oninput = () =>
-    byId("yaml-status").classList.add("subtle");
-  byId("yaml-save").onclick = async () => {
-    try {
-      const yamlText = byId<HTMLTextAreaElement>("yaml-text");
-      const result = await desktop.writeConfig(yamlText.value);
-      setYamlStatus(result.ok, result.error);
-      if (result.text !== undefined) yamlText.value = result.text;
-      if (result.moved) {
-        byId("yaml-status").textContent =
-          `Saved, ${result.moved} ${result.moved === 1 ? "key" : "keys"} moved to the system keychain`;
-      }
-      if (!result.ok && result.error) {
-        byId("yaml-status").textContent = result.error;
-      }
-    } catch (error) {
-      setYamlStatus(false, String(error));
-      byId("yaml-status").textContent = String(error);
-    }
-  };
   byId("settings-show-logs").onclick = showLogs;
   byId("settings-copy-logs").onclick = () => void desktop.copyLogs();
   byId("settings-save-logs").onclick = () => void desktop.saveLogs();
-  byId("settings-open-config").onclick = () => void desktop.openConfig();
 }
 
 const modelIcons = {
@@ -1732,9 +1683,6 @@ async function switchProject(state: ProjectState) {
 // The form is write-only for keys: blank keeps, a value rotates,
 // "Remove stored key" deletes. UI payloads carry hasKey only.
 let editingProvider: ProviderInfo | null = null;
-// False when config.yaml is hand-maintained: non-SSH providers are
-// read-only here, SSH servers persist in app settings instead.
-let managesConfigState = true;
 
 // Per-model context/output override rows, one per listed model.
 // Blank means engine defaults. Values round-trip through
@@ -2033,31 +1981,10 @@ async function renderProviders() {
     }),
   );
   const note = byId("config-note");
-  note.hidden = info.managesConfig && info.canStoreKeys;
-  // Hand-maintained config is a normal state, not a fault, so that
-  // message gets the calm info treatment. The no-keychain message
-  // below is a real limitation and keeps the warning styling.
-  note.classList.toggle("note-info", !info.managesConfig);
+  note.hidden = info.canStoreKeys;
+  note.classList.remove("note-info");
   note.replaceChildren();
-  if (!info.managesConfig) {
-    note.append(
-      element("span", "note-info-marker", "i"),
-      element(
-        "span",
-        "",
-        `Your config.yaml (${info.configPath}) is hand-maintained, so ` +
-          "providers from it are read-only here. SSH servers added " +
-          "here are stored in app settings. Edit config.yaml to add " +
-          "or change other providers.",
-      ),
-      Object.assign(
-        element("button", "button secondary small", "Open config.yaml"),
-        {
-          onclick: () => void desktop.openConfig(),
-        },
-      ),
-    );
-  } else if (!info.canStoreKeys) {
+  if (!info.canStoreKeys) {
     note.append(
       element(
         "span",
@@ -2069,9 +1996,7 @@ async function renderProviders() {
     );
   }
   await renderPlaintextSecrets(info.canStoreKeys);
-  managesConfigState = info.managesConfig;
-  // The form stays available: SSH servers can be added and edited
-  // with a hand-maintained config (they persist in app settings).
+  // Providers persist in app settings, the source of truth.
   byId<HTMLDetailsElement>("provider-add").hidden = false;
   byId("ollama-row").hidden = info.providers.some(
     (provider) =>
@@ -2081,34 +2006,16 @@ async function renderProviders() {
         info.ollamaUrl.replace(/\/+$/, "").toLowerCase(),
   );
   const addServer = byId<HTMLButtonElement>("server-add");
-  // Never a dead button: the form opens even with a hand-maintained
-  // config.yaml (SSH servers persist in app settings; non-SSH saves
-  // explain that config.yaml must be edited instead).
   addServer.disabled = false;
-  addServer.title = info.managesConfig
-    ? ""
-    : "Add an SSH server here; non-SSH providers are edited in hand-maintained config.yaml";
+  addServer.title = "";
   const addSsh = byId<HTMLButtonElement>("server-ssh");
   addSsh.disabled = false;
-  addSsh.title = info.managesConfig
-    ? ""
-    : "SSH servers are stored in app settings, config.yaml is not changed";
-  // Local/cloud connection types only take effect through a managed
-  // config.yaml, so they stay unavailable with a hand-maintained one.
-  for (const button of document.querySelectorAll<HTMLButtonElement>(
-    "[data-connection]",
-  )) {
-    if (button.dataset.connection !== "ssh" && !info.managesConfig) {
-      button.disabled = true;
-      button.title =
-        "config.yaml is hand-maintained; edit it to add non-SSH providers";
-    }
-  }
+  addSsh.title = "SSH servers are stored in app settings";
   return info;
 }
 
 /**
- * Legacy plaintext secrets (.env / preset config apiKey), listed per
+ * Legacy plaintext secrets (.env), listed per
  * item with hasKey only. Migration is explicit per item and never
  * automatic; declining leaves the item listed with this warning.
  */
@@ -2131,7 +2038,7 @@ async function renderPlaintextSecrets(canStoreKeys: boolean) {
       "span",
       "note-body",
       canStoreKeys
-        ? "Migrate each one into the system keychain; config will keep " +
+        ? "Migrate each one into the system keychain; app settings keep " +
             "only a secret reference and the plaintext will be removed. " +
             "Nothing is migrated automatically."
         : "OS encryption is unavailable, so migration is disabled and " +
@@ -2347,9 +2254,7 @@ function wireSettings() {
     for (const button of buttons) {
       const selected = button.dataset.connection === connection;
       button.setAttribute("aria-pressed", String(selected));
-      button.disabled =
-        (Boolean(editingProvider) && !selected) ||
-        (!managesConfigState && button.dataset.connection !== "ssh");
+      button.disabled = Boolean(editingProvider) && !selected;
     }
     byId("provider-kind-label").hidden = ollama;
     byId("provider-key-label").hidden = byId("provider-base-label").hidden =
@@ -2411,12 +2316,6 @@ function wireSettings() {
     const error = byId("provider-error");
     error.textContent = "";
     let saveResult: { warning?: string } = {};
-    if (!managesConfigState && kind.value !== "ssh") {
-      error.textContent =
-        "config.yaml is hand-maintained; edit it to add or change " +
-        "non-SSH providers. SSH servers can be added here.";
-      return;
-    }
     try {
       const ssh = kind.value === "ssh" ? readSsh() : undefined;
       saveResult = await desktop.saveProvider({

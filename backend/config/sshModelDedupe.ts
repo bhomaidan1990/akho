@@ -1,7 +1,7 @@
 import type { BaseLLM } from "../llm";
 
 /**
- * A hand-maintained config.yaml entry pointing at the same loopback
+ * A manual app-settings entry pointing at the same loopback
  * endpoint as a managed SSH tunnel (e.g. localhost:11435) is the same
  * remote model, not a local one. When both exist, keep the SSH-origin
  * model (yellow, correctly classified) and fold the duplicate's
@@ -25,7 +25,7 @@ export function dedupeSshDuplicates(models: BaseLLM[]): BaseLLM[] {
     if (m.origin !== "ssh") continue;
     sshByKey.set(endpointKey(m), m);
     // Managed tunnels get a random local port each launch, so a
-    // hand-maintained manual-tunnel entry (localhost:11435) rarely
+    // manual-tunnel entry (localhost:11435) rarely
     // shares the endpoint. Its title names the same host, e.g.
     // "Bonsai 2 (ai-pc)" for originName "ai-pc": same remote model.
     if (m.originName) {

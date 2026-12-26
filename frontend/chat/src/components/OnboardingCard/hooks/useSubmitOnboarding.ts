@@ -11,7 +11,7 @@ export function useSubmitOnboarding(mode: OnboardingModes, isDialog = false) {
   function submitOnboarding(provider?: string, apiKey?: string) {
     const onboardingStatus = getLocalStorage("onboardingStatus");
 
-    // Always close the onboarding card and update config.yaml
+    // Always close the onboarding card and update app settings
     closeOnboardingCard(isDialog);
 
     ideMessenger.post("onboarding/complete", {
