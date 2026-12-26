@@ -18,7 +18,7 @@
     "dist": "node scripts/desktop-version.mjs --write && npm run build && electron-builder --publish never",
     "test:security": "node --test test/workspaceFsPolicy.test.ts test/safeFs.test.ts test/contextApprovals.test.ts test/processExecution.test.ts test/webContentsPolicy.test.ts",
     "test:main-helpers": "node --test test/contextMenu.test.ts test/logThrottle.test.ts test/cappedLog.test.ts test/settingsFile.test.ts test/screenCapture.test.ts test/computerControlLease.test.ts test/computerControlX11.test.ts test/computerControlPolicyGrant.test.ts test/computerControlExecute.test.ts test/toastMessage.test.ts test/safeSend.test.ts test/noticeManager.test.ts",
-    "test:secrets": "node --test test/secretStore.test.mjs test/configSecrets.test.ts test/engineEnv.test.ts",
+    "test:secrets": "node --test test/secretStore.test.mjs test/engineEnv.test.ts test/legacyConfigMigration.test.mjs",
     "test:ipc": "node --test test/ipcEnvelope.test.ts",
     "test:engine-lifecycle": "node --test test/engineManager.test.ts",
     "test:edit-transactions": "node --test test/editTransactions.test.ts",

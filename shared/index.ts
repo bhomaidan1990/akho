@@ -690,6 +690,7 @@ export interface LLMOptions {
   /** Display-only origin, e.g. an SSH tunnel to another machine. */
   origin?: "ssh";
   originName?: string;
+  unavailable?: boolean;
 
   onPremProxyUrl?: string | null;
 
@@ -1224,6 +1225,7 @@ export interface ModelDescription {
   apiBase?: string;
   origin?: "ssh";
   originName?: string;
+  unavailable?: boolean;
   apiKeyLocation?: string;
   envSecretLocations?: Record<string, string>;
 

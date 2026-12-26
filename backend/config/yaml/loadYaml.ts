@@ -41,7 +41,6 @@ import {
 import { getAllDotContinueDefinitionFiles } from "../loadLocalAssistants";
 import { unrollLocalYamlBlocks } from "./loadLocalYamlBlocks";
 import { LocalPlatformClient } from "./LocalPlatformClient";
-import { mergeModelsOverlay, readModelsOverlay } from "./modelsOverlay";
 import { llmsFromModelConfig } from "./models";
 import {
   convertYamlMcpConfigToInternalMcpOptions,
@@ -124,16 +123,6 @@ async function loadConfigYaml(options: {
   }
 
   if (config) {
-    // Desktop SSH servers saved in app settings merge in memory when
-    // config.yaml is hand-maintained and must not be rewritten. The
-    // overlay only carries loopback Ollama models (see modelsOverlay).
-    const overlay = readModelsOverlay();
-    if (overlay.length) {
-      config.models = mergeModelsOverlay(
-        config.models,
-        overlay,
-      ) as typeof config.models;
-    }
     errors.push(...validateConfigYaml(nonNullifyConfigYaml(config)));
   }
 
@@ -298,7 +287,7 @@ export async function configYamlToContinueConfig(options: {
     }
   }
 
-  // A config.yaml entry on the same loopback endpoint as a managed
+  // An app-settings entry on the same loopback endpoint as a managed
   // SSH tunnel is the same remote model, not a local one: drop the
   // config copy from every role so pickers never show it as Local.
   for (const role of Object.keys(

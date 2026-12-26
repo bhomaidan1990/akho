@@ -171,6 +171,7 @@ export abstract class BaseLLM implements ILLM {
   apiBase?: string;
   origin?: "ssh";
   originName?: string;
+  unavailable?: boolean;
   onPremProxyUrl?: string | null;
 
   cacheBehavior?: CacheBehavior;
@@ -272,6 +273,7 @@ export abstract class BaseLLM implements ILLM {
     this.apiBase = options.apiBase;
     this.origin = options.origin;
     this.originName = options.originName;
+    this.unavailable = options.unavailable;
 
     this.onPremProxyUrl = options.onPremProxyUrl;
 

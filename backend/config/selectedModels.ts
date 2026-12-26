@@ -57,7 +57,9 @@ export function rectifySelectedModelsFromGlobalContext(
     }
 
     if (!newModel && continueConfig.modelsByRole[role].length > 0) {
-      newModel = continueConfig.modelsByRole[role][0];
+      newModel =
+        continueConfig.modelsByRole[role].find((m) => !m.unavailable) ??
+        continueConfig.modelsByRole[role][0];
     }
 
     if (

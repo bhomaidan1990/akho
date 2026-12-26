@@ -164,6 +164,7 @@ async function modelConfigToBaseLLM({
   ).detectModelCapabilities;
   if (
     model.provider === "ollama" &&
+    !model.unavailable &&
     model.model !== AUTODETECT &&
     typeof detect === "function"
   ) {
@@ -320,7 +321,7 @@ export async function llmsFromModelConfig({
     return [];
   }
 
-  if (model.model === AUTODETECT) {
+  if (model.model === AUTODETECT && !model.unavailable) {
     const models = await autodetectModels({
       llm: baseLlm,
       model,

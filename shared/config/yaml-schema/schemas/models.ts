@@ -185,6 +185,9 @@ const baseModelFields = {
   // loopback tunnel endpoint is not misclassified as a local model.
   origin: z.enum(["ssh"]).optional(),
   originName: z.string().max(120).optional(),
+  // Listed but not usable (for example a disconnected SSH server).
+  // Never probed or autodetected while unavailable.
+  unavailable: z.boolean().optional(),
   contextLength: z.number().optional(),
   // Per-discovered-model limits carried on an AUTODETECT entry, keyed
   // by the discovered model name. Applied during autodetect expansion

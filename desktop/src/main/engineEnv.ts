@@ -199,9 +199,10 @@ export function secretReferenceNames(text: string): Set<string> {
 export function referencedNames(
   globalDir: string,
   workspace: string,
+  appConfigPath?: string,
 ): Set<string> {
   const queue = [
-    ...["config.yaml", "config.json"].map((name) => join(globalDir, name)),
+    ...(appConfigPath ? [appConfigPath] : []),
     ...configFiles(globalDir),
     ...configFiles(join(workspace, ".continue")),
     ...[".continuerc.json", ".mcp.json", join(".cursor", "mcp.json")].map(

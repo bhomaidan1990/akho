@@ -19,7 +19,7 @@ import { IdeMessengerContext } from "../../../context/IdeMessenger";
  * "Remove stored key" / removing the provider deletes it from the
  * system keychain via desktop main. Desktop main strips tokens into
  * the SecretStore (safeStorage, no plaintext fallback; session-only
- * with a warning when no keychain is available) and config.yaml only
+ * with a warning when no keychain is available) and app settings only
  * gets a `${{ secrets.NAME }}` reference. A legacy plaintext key is
  * flagged here and migrated explicitly in desktop Settings, never
  * automatically.
@@ -228,7 +228,7 @@ export function CustomProviderSection() {
       setStatus({
         kind: "success",
         message:
-          `Added "${result.name}" to config.yaml.` +
+          `Added "${result.name}" to app settings.` +
           (result.hasKey
             ? " Token stored in the system keychain (session-only if no keychain is available); config holds only a secret reference."
             : " No token was stored."),
@@ -284,8 +284,8 @@ export function CustomProviderSection() {
           <p className="m-0 mt-1 text-xs text-description-muted">
             Point Continue at any OpenAI-compatible endpoint (local server,
             gateway, hosted API). The token is stored in your system keychain —
-            config.yaml only gets a secret reference, never the plaintext token.
-            Without a keychain it is kept for this session only.
+            app settings only gets a secret reference, never the plaintext
+            token. Without a keychain it is kept for this session only.
           </p>
         </div>
 
@@ -399,8 +399,8 @@ export function CustomProviderSection() {
           </div>
           {apiKey && (
             <span className="mt-1 block text-xs text-description-muted">
-              Will be stored in the system keychain, referenced from config.yaml
-              as a secret.
+              Will be stored in the system keychain, referenced from app
+              settings as a secret.
             </span>
           )}
         </label>

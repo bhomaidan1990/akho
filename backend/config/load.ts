@@ -279,7 +279,7 @@ async function intermediateToFinalConfig({
     "edit",
     "summarize",
   ]); // Default to chat role if not specified
-  // Same endpoint + model via config.yaml and a managed SSH tunnel is
+  // Same endpoint + model via app settings and a managed SSH tunnel is
   // one remote model; never list the config copy as Local.
   models = dedupeSshDuplicates(models);
 
@@ -536,6 +536,7 @@ function llmToSerializedModelDescription(llm: ILLM): ModelDescription {
     apiBase: llm.apiBase,
     origin: llm.origin,
     originName: llm.originName,
+    unavailable: llm.unavailable,
     contextLength: llm.contextLength,
     template: llm.template,
     completionOptions: llm.completionOptions,
@@ -600,7 +601,7 @@ function getUnusedConfigTsErrors(): ConfigValidationError[] {
   return [
     {
       fatal: false,
-      message: `${configTsPath} is no longer used. Move its settings to config.yaml, then delete the file.`,
+      message: `${configTsPath} is no longer used. Move its settings to app settings, then delete the file.`,
     },
   ];
 }

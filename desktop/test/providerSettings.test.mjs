@@ -7,19 +7,39 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 
-import { parse as parseYaml } from "yaml";
+import { parse as parseYaml, stringify as stringifyYaml } from "yaml";
 
 import { sshEndpoint, watchOllamaSsh } from "../src/main/ollamaSsh.ts";
 import {
-  managedConfigYaml,
-  preservedManagedModels,
+  appConfigYaml,
+  harvestCustomModels,
+  providerModelIdentities,
   providerSecretName,
-  sshModelsOverlayYaml,
   deriveSshLabel,
   removeProviderSettings,
   saveProviderSettings,
   toUiProviders,
 } from "../src/main/providerSettings.ts";
+
+// App config generated from settings; the name argument of the old
+// managed generator is gone, experimental/imported ride in appConfig.
+const managedConfigYaml = (
+  providers,
+  store,
+  _name,
+  ollamaUrl,
+  experimental,
+  importedModels,
+) =>
+  appConfigYaml(providers, store, ollamaUrl, { experimental, importedModels });
+// SSH routes as published in the app config (origin ssh entries only).
+const sshModelsOverlayYaml = (providers) => {
+  const { store } = tempStore();
+  const models = parseYaml(appConfigYaml(providers, store)).models.filter(
+    (m) => m.origin === "ssh" && !m.unavailable,
+  );
+  return stringifyYaml({ models });
+};
 import { SecretStore } from "../src/main/secretStore.ts";
 
 const DUMMY = "sk-dummy-secret-value-12345";
@@ -72,7 +92,7 @@ test("existing SSH tunnels do not require managed host details", () => {
   };
   assert.equal(deriveSshLabel(provider), "Existing tunnel");
 });
-test("Ollama keeps the default server and only publishes connected SSH routes", async (t) => {
+test("Ollama keeps the default server, SSH listed unavailable until connected", async (t) => {
   const { dir, store } = tempStore(true);
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const input = { provider: "ollama", title: "GPU", models: [], ssh: gpu };
@@ -124,10 +144,10 @@ test("Ollama keeps the default server and only publishes connected SSH routes", 
   );
   const yaml = (p) =>
     managedConfigYaml([p], store, "Continue Desktop", "http://localhost:11434");
-  assert.doesNotMatch(yaml(provider), /GPU/);
+  assert.match(yaml(provider), /unavailable: true/);
   const active = yaml({ ...provider, apiBase: sshEndpoint(11435) });
   assert.equal(active.match(/AUTODETECT/g).length, 2);
-  assert.match(active, /name: "GPU"/);
+  assert.match(active, /name: GPU/);
   assert.match(active, /127\.0\.0\.1:11435/);
   assert.doesNotMatch(active, /alice|gpu-box|2222/);
 });
@@ -616,7 +636,7 @@ test("remote http endpoints and credential URLs are denied", async () => {
   }
 });
 
-test("managed config generates no context or docs entries", async () => {
+test("app config generates no context or docs entries", async () => {
   const { dir, store } = tempStore();
   try {
     const yaml = managedConfigYaml(
@@ -636,7 +656,7 @@ test("managed config generates no context or docs entries", async () => {
   }
 });
 
-test("managed config keeps experimental settings", async () => {
+test("app config keeps experimental settings", async () => {
   const { dir, store } = tempStore();
   try {
     const experimental = {
@@ -666,7 +686,7 @@ test("managed config keeps experimental settings", async () => {
   }
 });
 
-test("SSH overlay publishes connected routes for hand-maintained config", async () => {
+test("app config publishes connected SSH routes, disconnected listed unavailable", async () => {
   const { dir, store } = tempStore();
   try {
     // Saving an SSH provider never depends on config ownership: it
@@ -679,7 +699,13 @@ test("SSH overlay publishes connected routes for hand-maintained config", async 
       () => {},
     );
     assert.equal(saved.providers.length, 1);
-    // Disconnected: nothing is published to the engine.
+    // Disconnected: listed unavailable in the app config, never
+    // autodetected against a local server.
+    const disconnected = parseYaml(
+      appConfigYaml(saved.providers, store),
+    ).models.filter((m) => m.origin === "ssh");
+    assert.equal(disconnected.length, 1);
+    assert.equal(disconnected[0].unavailable, true);
     assert.deepEqual(parseYaml(sshModelsOverlayYaml(saved.providers)), {
       models: [],
     });
@@ -725,7 +751,7 @@ test("SSH overlay publishes connected routes for hand-maintained config", async 
   }
 });
 
-test("per-model overrides reach SSH overlay and managed config", async () => {
+test("per-model overrides reach app config SSH routes", async () => {
   const { dir, store } = tempStore();
   try {
     const saved = await saveProviderSettings(
@@ -771,7 +797,7 @@ test("per-model overrides reach SSH overlay and managed config", async () => {
   }
 });
 
-test("discovered-model overrides reach both generators, empty and non-empty", async () => {
+test("discovered-model overrides reach app config, empty and non-empty", async () => {
   const { dir, store } = tempStore();
   try {
     const base = {
@@ -926,58 +952,39 @@ test("a failed settings save leaves the stored keys as they were", async (t) => 
   assert.equal(reopened.get(name), DUMMY);
 });
 
-test("managed regeneration preserves existing cloud models with legacy secret refs", async () => {
+test("imported cloud models with secret refs survive app config generation", async () => {
   const { dir, store } = tempStore();
   try {
-    const existing = [
-      "name: Continue Desktop",
-      "version: 1.0.0",
-      "schema: v1",
-      "models:",
-      "  - name: Ollama",
-      "    provider: ollama",
-      "    model: AUTODETECT",
-      "  - name: Gemini Flash Lite",
-      "    provider: gemini",
-      "    model: gemini-flash-lite",
-      "    apiKey: ${{ secrets.GEMINI_API_KEY }}",
-      "    contextLength: 1048576",
-      "  - name: mistral-5-nano:latest",
-      "    provider: ollama",
-      "    model: mistral-5-nano:latest",
-      "    apiBase: http://127.0.0.1:11435",
-      "    origin: ssh",
-      "    originName: Jetson Mistral",
-      "context:",
-      "  - provider: folder",
-      "",
-    ].join("\n");
     const sshProvider = {
       id: "jetson1",
       provider: "ollama",
-      title: "Jetson Mistral",
-      models: ["mistral-5-nano:latest"],
+      title: "Jetson",
+      models: [],
+      discoveredModels: ["remote-model:latest"],
       ssh: gpu,
     };
-    const preserved = preservedManagedModels(existing, [sshProvider]);
-    const yaml = managedConfigYaml(
-      [sshProvider],
-      store,
-      "Continue Desktop",
-      "http://localhost:11434",
-      undefined,
-      preserved,
-    );
+    const yaml = appConfigYaml([sshProvider], store, "http://localhost:11434", {
+      importedModels: [
+        {
+          name: "Cloud Model",
+          provider: "gemini",
+          model: "cloud-model",
+          apiKey: "${{ secrets.GEMINI_API_KEY }}",
+          contextLength: 1048576,
+        },
+      ],
+    });
     const models = parseYaml(yaml).models;
-    const gemini = models.find((m) => m.provider === "gemini");
-    assert.ok(gemini, "cloud model must survive managed regeneration");
-    assert.equal(gemini.apiKey, "${{ secrets.GEMINI_API_KEY }}");
-    assert.equal(gemini.contextLength, 1048576);
-    assert.ok(
-      models.some(
-        (m) => m.origin === "ssh" && m.originName === "Jetson Mistral",
-      ),
-      "disconnected SSH model must not vanish",
+    const cloud = models.find((m) => m.provider === "gemini");
+    assert.ok(cloud, "imported cloud model must survive generation");
+    assert.equal(cloud.apiKey, "${{ secrets.GEMINI_API_KEY }}");
+    assert.equal(cloud.contextLength, 1048576);
+    const ssh = models.find((m) => m.origin === "ssh");
+    assert.equal(ssh.model, "remote-model:latest");
+    assert.equal(
+      ssh.unavailable,
+      true,
+      "disconnected SSH stays listed unavailable",
     );
     assert.ok(!yaml.includes(DUMMY));
   } finally {
@@ -985,109 +992,69 @@ test("managed regeneration preserves existing cloud models with legacy secret re
   }
 });
 
-test("preservation does not resurrect removed GUI or SSH providers", async () => {
+test("custom harvest keeps engine edits, removal does not resurrect", async () => {
   const { dir, store } = tempStore();
   try {
-    const added = await saveProviderSettings(
-      [],
-      { provider: "groq", title: "Groq", models: ["m1"], apiKey: DUMMY },
-      store,
-      () => "groq0001",
-      () => {},
-    );
-    const generated = managedConfigYaml(
-      added.providers,
-      store,
-      "Continue Desktop",
-      "http://localhost:11434",
-    );
-    assert.match(generated, /continue-desktop:managed/);
-    // Provider removed: its marked model and DESKTOP_ ref are dropped,
-    // while a hand-added legacy cloud model in the same file survives.
-    const withLegacy =
-      generated +
-      [
-        "  - name: Gemini Flash Lite",
-        "    provider: gemini",
-        "    model: gemini-flash-lite",
-        "    apiKey: ${{ secrets.GEMINI_API_KEY }}",
-        "",
-      ].join("\n");
-    const preserved = preservedManagedModels(withLegacy, []);
-    assert.deepEqual(
-      preserved.map((m) => m.name),
-      ["Gemini Flash Lite"],
-    );
-    const afterRemoval = managedConfigYaml(
-      [],
-      store,
-      "Continue Desktop",
-      "http://localhost:11434",
-      undefined,
-      preserved,
-    );
-    assert.ok(!afterRemoval.includes("m1 (Groq)"));
-    assert.ok(afterRemoval.includes("Gemini Flash Lite"));
-    // Idempotent: regenerating from the regenerated file keeps the
-    // preserved model exactly once.
-    const again = managedConfigYaml(
-      [],
-      store,
-      "Continue Desktop",
-      "http://localhost:11434",
-      undefined,
-      preservedManagedModels(afterRemoval, []),
-    );
-    assert.equal(again.match(/Gemini Flash Lite/g).length, 1);
-    // Removed SSH provider: its origin model is dropped, not kept.
-    const sshExisting = [
-      "name: Continue Desktop",
-      "models:",
-      "  - name: mistral-5-nano:latest",
-      "    provider: ollama",
-      "    model: mistral-5-nano:latest",
-      "    apiBase: http://127.0.0.1:11435",
-      "    origin: ssh",
-      "    originName: Jetson Mistral",
-      "",
-    ].join("\n");
-    assert.deepEqual(preservedManagedModels(sshExisting, []), []);
-    // Connected SSH provider: generated entry replaces the preserved
-    // one, so no duplicate with a stale port.
-    const connected = {
-      id: "jetson1",
-      provider: "ollama",
-      title: "Jetson Mistral",
-      models: ["mistral-5-nano:latest"],
-      ssh: gpu,
-      apiBase: sshEndpoint(11436),
+    const custom = {
+      name: "Custom",
+      provider: "openai",
+      model: "custom-model",
+      apiBase: "https://custom.example/v1",
+      apiKey: "${{ secrets.CUSTOM_API_KEY }}",
+      roles: ["chat", "edit", "apply"],
     };
-    assert.deepEqual(preservedManagedModels(sshExisting, [connected]), []);
-    const connectedYaml = managedConfigYaml(
-      [connected],
-      store,
-      "Continue Desktop",
-      "http://localhost:11434",
+    const fileText = stringifyYaml({
+      name: "Continue Desktop",
+      version: "1.0.0",
+      schema: "v1",
+      models: [
+        { name: "Ollama", provider: "ollama", model: "AUTODETECT" },
+        custom,
+        { ...custom, name: "Plain", model: "plain", apiKey: DUMMY },
+      ],
+    });
+    const harvested = harvestCustomModels(fileText, [], undefined, store);
+    assert.deepEqual(
+      harvested.importedModels.map((m) => m.name),
+      ["Custom", "Plain"],
+    );
+    assert.equal(harvested.importedModels[1].apiKey, undefined);
+    // Regeneration keeps each harvested model exactly once.
+    const yaml = appConfigYaml([], store, undefined, harvested);
+    assert.equal(yaml.match(/custom-model/g).length, 1);
+    // A just-removed provider is excluded from harvest.
+    const provider = {
+      id: "c1",
+      provider: "openai",
+      title: "Custom",
+      models: ["custom-model"],
+      apiBase: "https://custom.example/v1",
+    };
+    const excluded = harvestCustomModels(
+      appConfigYaml([provider], store),
+      [],
       undefined,
-      preservedManagedModels(sshExisting, [connected]),
+      store,
+      undefined,
+      providerModelIdentities(provider, store),
     );
-    assert.equal(connectedYaml.match(/mistral-5-nano/g).length, 2);
-    assert.ok(!connectedYaml.includes("11435"));
-    // Plaintext keys in an existing entry are never carried over.
-    const plaintext = sshExisting.replace(
-      "    origin: ssh",
-      `    apiKey: ${DUMMY}\n    origin: ssh`,
+    assert.deepEqual(excluded.importedModels, []);
+    // Deleting a harvested entry in the file deletes it from settings.
+    const afterDelete = harvestCustomModels(
+      stringifyYaml({
+        models: [{ name: "Ollama", provider: "ollama", model: "AUTODETECT" }],
+      }),
+      [],
+      harvested,
+      store,
     );
-    const disconnected = { ...connected, apiBase: undefined };
-    const kept = preservedManagedModels(plaintext, [disconnected]);
-    assert.equal(kept.length, 1);
-    assert.equal(kept[0].apiKey, undefined);
+    assert.deepEqual(afterDelete.importedModels, []);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
 });
 
-test("managed config honors an existing legacy secretRef on a provider", async () => {
+test("app config honors a migrated secretRef on a provider", async () => {
   const { dir, store } = tempStore();
   try {
     await store.set("GEMINI_API_KEY", DUMMY);

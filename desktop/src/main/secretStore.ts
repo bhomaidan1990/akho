@@ -693,7 +693,7 @@ export async function interceptSecretMessage(
 /* Explicit per-item migration of legacy plaintext                      */
 /* ------------------------------------------------------------------ */
 
-export type PlaintextSource = "dotEnv" | "configYaml" | "configJson";
+export type PlaintextSource = "dotEnv";
 
 /** UI-safe description of one plaintext secret: hasKey only, no value. */
 export interface PlaintextSecretItem {
@@ -717,8 +717,6 @@ export interface ScannedPlaintextSecret extends PlaintextSecretItem {
 
 export interface PlaintextContents {
   dotEnv?: string;
-  configYaml?: string;
-  configJson?: string;
 }
 
 const PLACEHOLDER_RE =
@@ -757,24 +755,16 @@ function unquote(value: string): string {
 }
 
 /**
- * Scan legacy plaintext locations. Only `~/.continue/.env` entries that
- * look like provider secrets (PR-A `CUSTOM_*_API_KEY`, other
- * `*_API_KEY`/`*_TOKEN`/`*_SECRET`) or are referenced from config, plus
- * literal `apiKey:` values in config.yaml/config.json. Scanning never
- * modifies anything and never returns values to the UI layer (strip
- * `value`/`occurrence` before sending items to a renderer).
+ * Scan legacy plaintext in ~/.continue/.env. The legacy global
+ * config is imported once by legacyConfigMigration and is never
+ * scanned again. Scanning never modifies anything and never
+ * returns values to the UI layer.
  */
 export function scanPlaintextSecrets(
   contents: PlaintextContents,
   store?: SecretStore,
 ): ScannedPlaintextSecret[] {
   const items: ScannedPlaintextSecret[] = [];
-  const referenced = new Set<string>();
-  for (const text of [contents.configYaml, contents.configJson]) {
-    for (const match of (text ?? "").matchAll(/secrets\.([A-Z][A-Z0-9_]*)/g)) {
-      referenced.add(match[1]);
-    }
-  }
   const push = (
     source: PlaintextSource,
     label: string,
@@ -802,59 +792,13 @@ export function scanPlaintextSecrets(
       if (!match) continue;
       const [, name, raw] = match;
       const value = unquote(raw.replace(/\s+#.*$/, ""));
-      const looksLikeProviderSecret =
-        /(_API_KEY|_TOKEN|_SECRET)$/.test(name) || referenced.has(name);
+      const looksLikeProviderSecret = /(_API_KEY|_TOKEN|_SECRET)$/.test(name);
       if (looksLikeProviderSecret && isMigratableValue(value)) {
         push("dotEnv", `.env ${name}`, name, value, occurrence);
       }
       occurrence++;
     }
   }
-
-  const scanConfig = (
-    source: "configYaml" | "configJson",
-    text: string | undefined,
-    pattern: RegExp,
-  ) => {
-    if (text === undefined) return;
-    const lines = text.split(/\r?\n/);
-    let occurrence = 0;
-    lines.forEach((line, index) => {
-      const match = pattern.exec(line);
-      if (!match) return;
-      const value = unquote(match[1].replace(/,\s*$/, ""));
-      if (isMigratableValue(value)) {
-        const context = lines
-          .slice(Math.max(0, index - 8), index + 1)
-          .join("\n");
-        const provider =
-          /(?:provider|\"provider\")\s*[:=]\s*"?([\w.-]+)/.exec(context)?.[1] ??
-          "provider";
-        const model =
-          /(?:model|\"model\")\s*[:=]\s*"?([\w./:-]+)/.exec(context)?.[1] ?? "";
-        const name =
-          /(?:name|title|\"name\"|\"title\")\s*[:=]\s*"?([^"\n]+)/
-            .exec(context)?.[1]
-            ?.trim() ?? provider;
-        const secretName = secretNameForPreset(provider, model || name);
-        push(
-          source,
-          `${source === "configYaml" ? "config.yaml" : "config.json"} ${name} apiKey`,
-          secretName,
-          value,
-          occurrence,
-        );
-      }
-      occurrence++;
-    });
-  };
-
-  scanConfig("configYaml", contents.configYaml, /^\s*apiKey:\s*(.+?)\s*$/);
-  scanConfig(
-    "configJson",
-    contents.configJson,
-    /"apiKey"\s*:\s*("(?:[^"\\]|\\.)*")/,
-  );
 
   return items;
 }
@@ -869,9 +813,8 @@ export function toUiPlaintextItems(
 }
 
 /**
- * Rewrite one source file after its secret has been stored: remove the
- * `.env` line, or replace the literal config `apiKey` with its secret
- * reference. Pure content transform; the caller writes the file (0600).
+ * Rewrite .env after its secret has been stored: remove the line.
+ * Pure content transform; the caller writes the file (0600).
  * Throws if the item no longer matches, leaving content untouched.
  */
 export function applyPlaintextMigration(
@@ -879,49 +822,21 @@ export function applyPlaintextMigration(
   content: string,
 ): string {
   const lines = content.split("\n");
-  if (item.source === "dotEnv") {
-    let occurrence = 0;
-    const kept = lines.filter((line) => {
-      const match = /^\s*(?:export\s+)?([A-Z][A-Z0-9_]*)\s*=/.exec(line);
-      if (!match) return true;
-      const isTarget =
-        occurrence === item.occurrence && match[1] === item.secretName;
-      occurrence++;
-      return !isTarget;
-    });
-    if (kept.length === lines.length) {
-      throw new Error(
-        `Plaintext secret ${item.secretName} no longer found in .env`,
-      );
-    }
-    return kept.join("\n");
-  }
-
-  const pattern =
-    item.source === "configYaml"
-      ? /^(\s*apiKey:\s*)(.+?)(\s*)$/
-      : /^(\s*"apiKey"\s*:\s*)("(?:[^"\\]|\\.)*")(\s*,?\s*)$/;
   let occurrence = 0;
-  let replaced = false;
-  const next = lines.map((line) => {
-    const match = pattern.exec(line.replace(/\r$/, ""));
-    if (!match) return line;
-    const isTarget = occurrence === item.occurrence;
+  const kept = lines.filter((line) => {
+    const match = /^\s*(?:export\s+)?([A-Z][A-Z0-9_]*)\s*=/.exec(line);
+    if (!match) return true;
+    const isTarget =
+      occurrence === item.occurrence && match[1] === item.secretName;
     occurrence++;
-    if (!isTarget) return line;
-    replaced = true;
-    const rendered =
-      item.source === "configYaml"
-        ? item.secretRef
-        : JSON.stringify(item.secretRef);
-    return `${match[1]}${rendered}${match[3]}`;
+    return !isTarget;
   });
-  if (!replaced) {
+  if (kept.length === lines.length) {
     throw new Error(
-      `Plaintext apiKey for ${item.label} no longer found; nothing changed`,
+      `Plaintext secret ${item.secretName} no longer found in .env`,
     );
   }
-  return next.join("\n");
+  return kept.join("\n");
 }
 
 export type MigratePlaintextResult =

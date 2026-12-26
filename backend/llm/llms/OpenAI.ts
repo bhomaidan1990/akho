@@ -401,7 +401,7 @@ class OpenAI extends BaseLLM {
   ) {
     if (!this.apiBase) {
       throw new Error(
-        "No API base URL provided. Please set the 'apiBase' option in config.yaml",
+        "No API base URL provided. Please set the 'apiBase' option in app settings",
       );
     }
 
@@ -710,7 +710,7 @@ class OpenAI extends BaseLLM {
   private _getEmbedEndpoint() {
     if (!this.apiBase) {
       throw new Error(
-        "No API base URL provided. Please set the 'apiBase' option in config.yaml",
+        "No API base URL provided. Please set the 'apiBase' option in app settings",
       );
     }
 

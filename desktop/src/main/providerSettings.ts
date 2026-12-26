@@ -23,12 +23,42 @@ export interface ModelOverride {
   maxTokens?: number;
 }
 
+export interface ModelDetail {
+  name?: string;
+  roles?: string[];
+  capabilities?: string[];
+  contextLength?: number;
+  maxTokens?: number;
+  /** Remaining sanitized model fields from migration (no plaintext secrets). */
+  extra?: Record<string, unknown>;
+}
+
+export interface AppConfigSettings {
+  name?: string;
+  experimental?: Record<string, unknown>;
+  requestOptions?: Record<string, unknown>;
+  env?: Record<string, unknown>;
+  metadata?: Record<string, unknown>;
+  context?: unknown[];
+  data?: unknown[];
+  mcpServers?: unknown[];
+  rules?: unknown[];
+  prompts?: unknown[];
+  docs?: unknown[];
+  importedModels?: Record<string, unknown>[];
+  localModelDetail?: ModelDetail;
+  discoveredLocalModels?: string[];
+}
+
 export interface ProviderSettingsEntry {
   id: string;
   provider: string;
   title: string;
   models: string[];
   modelOverrides?: Record<string, ModelOverride>;
+  modelDetails?: Record<string, ModelDetail>;
+  /** Names returned by server discovery (api/tags), stored as data. */
+  discoveredModels?: string[];
   apiBase?: string;
   ssh?: SshConnection;
   /** Only a `${{ secrets.NAME }}` reference; value lives in SecretStore. */
@@ -238,6 +268,10 @@ export async function saveProviderSettings(
         }
       : {}),
     apiBase,
+    ...(existing?.modelDetails ? { modelDetails: existing.modelDetails } : {}),
+    ...(existing?.discoveredModels
+      ? { discoveredModels: existing.discoveredModels }
+      : {}),
     ...(ssh ? { ssh } : {}),
     secretRef: existing?.secretRef,
   };
@@ -373,7 +407,6 @@ export function deriveSshLabel(provider: ProviderSettingsEntry): string {
   return cleaned || "SSH";
 }
 
-/** Overrides keyed by discovered model names (not the AUTODETECT blanket). */
 function discoveredOverrides(
   overrides: Record<string, ModelOverride> | undefined,
 ): Record<string, ModelOverride> | undefined {
@@ -384,166 +417,32 @@ function discoveredOverrides(
   return entries.length ? Object.fromEntries(entries) : undefined;
 }
 
-export function sshModelsOverlayYaml(
-  providers: ProviderSettingsEntry[],
-): string {
-  const models: Record<string, unknown>[] = [];
-  for (const provider of providers) {
-    if (!provider.ssh || !provider.apiBase) continue;
-    const originName = deriveSshLabel(provider);
-    const label = originName;
-    const overrides = sanitizeModelOverrides(provider.modelOverrides);
-    const withOverride = (model: string) => {
-      const override = overrides?.[model] ?? overrides?.["AUTODETECT"];
-      return {
-        ...(override?.contextLength
-          ? { contextLength: override.contextLength }
-          : {}),
-        ...(override?.maxTokens
-          ? { defaultCompletionOptions: { maxTokens: override.maxTokens } }
-          : {}),
-      };
-    };
-    if (!provider.models.length) {
-      // No blanket contextLength here: the engine caps SSH autodetect
-      // per detected model (32768 generally, 131072 for huge-context
-      // thinking models), and per-model overrides below win over both.
-      models.push({
-        name: label,
-        provider: "ollama",
-        model: "AUTODETECT",
-        apiBase: provider.apiBase,
-        origin: "ssh",
-        originName,
-        ...withOverride("AUTODETECT"),
-        // Discovered-model limits ride on the AUTODETECT entry; the
-        // engine applies them per discovered name, so routing stays
-        // AUTODETECT with no duplicate explicit entries.
-        ...(discoveredOverrides(overrides)
-          ? { modelOverrides: discoveredOverrides(overrides) }
-          : {}),
-      });
-      continue;
-    }
-    const sshModels = [
-      ...provider.models,
-      ...Object.keys(discoveredOverrides(overrides) ?? {}).filter(
-        (model) => !provider.models.includes(model),
-      ),
-    ];
-    for (const model of sshModels) {
-      models.push({
-        name: model,
-        provider: "ollama",
-        model,
-        apiBase: provider.apiBase,
-        origin: "ssh",
-        originName,
-        ...withOverride(model),
-      });
-    }
-  }
-  return stringifyYaml({ models });
-}
-
-const MANAGED_MODEL_MARKER = "# continue-desktop:managed";
-const SECRET_REF_PATTERN = /^\$\{\{ secrets\.([A-Z0-9_]+) \}\}$/;
-
-/**
- * Models already in a managed config.yaml that regeneration must not
- * silently drop: entries that no current GUI provider generates, such
- * as cloud models added by hand with legacy secret references
- * (`${{ secrets.GEMINI_API_KEY }}`) before providers lived in app
- * settings. Generated entries are recognised by the marker comment
- * written above them, by a DESKTOP_ secret reference, or by matching
- * a current provider, so removing a GUI provider still removes its
- * model. An SSH model is kept only while its provider still exists
- * but is temporarily disconnected (no apiBase yet); once connected
- * the generated entry replaces it, and once removed it is dropped.
- * Plaintext apiKey values are never carried over.
- */
-export function preservedManagedModels(
-  existingText: string,
-  providers: ProviderSettingsEntry[],
-): Record<string, unknown>[] {
-  let parsed: unknown;
-  try {
-    parsed = parseYaml(existingText);
-  } catch {
-    return [];
-  }
-  const models = (parsed as { models?: unknown } | null)?.models;
-  if (!Array.isArray(models)) return [];
-  const marked = new Set<string>();
-  const lines = existingText.split("\n");
-  for (let i = 0; i < lines.length; i++) {
-    if (lines[i].trim() !== MANAGED_MODEL_MARKER) continue;
-    const next = lines.slice(i + 1).find((line) => line.trim());
-    const match = next?.match(/-\s+name:\s*(.+)$/);
-    if (!match) continue;
-    const raw = match[1].trim();
-    try {
-      marked.add(raw.startsWith('"') ? JSON.parse(raw) : raw);
-    } catch {
-      marked.add(raw);
-    }
-  }
-  const generated = new Set<string>();
-  for (const provider of providers) {
-    for (const model of provider.models) {
-      const name = provider.ssh ? model : `${model} (${provider.title})`;
-      generated.add(`${provider.provider}|${model}|${name}`);
-    }
-  }
-  const sshByTitle = new Map<string, ProviderSettingsEntry>();
-  for (const provider of providers.filter((p) => p.ssh)) {
-    // Old overlays carry the pre-migration combined label; accept both.
-    sshByTitle.set(deriveSshLabel(provider), provider);
-    sshByTitle.set(provider.title.trim(), provider);
-    sshByTitle.set(cleanSshTitle(provider.title), provider);
-  }
-  const kept: Record<string, unknown>[] = [];
-  const seen = new Set<string>();
-  for (const entry of models) {
-    if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue;
-    const model = entry as Record<string, unknown>;
-    const { name, provider, model: modelName } = model;
-    if (
-      typeof name !== "string" ||
-      typeof provider !== "string" ||
-      typeof modelName !== "string"
-    ) {
-      continue;
-    }
-    const identity = `${provider}|${modelName}|${name}`;
-    if (seen.has(identity) || marked.has(name)) continue;
-    if (
-      name === "Ollama" &&
-      provider === "ollama" &&
-      modelName === "AUTODETECT" &&
-      !model.apiBase
-    ) {
-      continue;
-    }
-    const apiKey = typeof model.apiKey === "string" ? model.apiKey : undefined;
-    const refName = apiKey?.match(SECRET_REF_PATTERN)?.[1];
-    if (refName?.startsWith("DESKTOP_")) continue;
-    if (model.origin === "ssh") {
-      const sshProvider =
-        typeof model.originName === "string"
-          ? sshByTitle.get(model.originName)
-          : undefined;
-      if (!sshProvider || sshProvider.apiBase) continue;
-    } else if (generated.has(identity)) {
-      continue;
-    }
-    const clean = { ...model };
-    delete clean.key;
-    if (apiKey && !refName) delete clean.apiKey;
-    seen.add(identity);
-    kept.push(clean);
-  }
-  return kept;
+function detailLines(
+  detail: ModelDetail | undefined,
+  override: ModelOverride | undefined,
+): Record<string, unknown> {
+  if (!detail && !override) return {};
+  const extra = { ...(detail?.extra ?? {}) };
+  const defaultCompletionOptions = {
+    ...((extra.defaultCompletionOptions as
+      Record<string, unknown> | undefined) ?? {}),
+    ...(detail?.maxTokens ? { maxTokens: detail.maxTokens } : {}),
+    ...(override?.maxTokens ? { maxTokens: override.maxTokens } : {}),
+  };
+  delete extra.defaultCompletionOptions;
+  return {
+    ...extra,
+    ...(detail?.roles?.length ? { roles: detail.roles } : {}),
+    ...(detail?.capabilities?.length
+      ? { capabilities: detail.capabilities }
+      : {}),
+    ...((override?.contextLength ?? detail?.contextLength)
+      ? { contextLength: override?.contextLength ?? detail?.contextLength }
+      : {}),
+    ...(Object.keys(defaultCompletionOptions).length
+      ? { defaultCompletionOptions }
+      : {}),
+  };
 }
 
 function providerApiKeyRef(
@@ -552,138 +451,243 @@ function providerApiKeyRef(
 ): string | undefined {
   const name = providerSecretName(provider);
   if (store.hasKey(name)) return secretRef(name);
-  const existing = provider.secretRef?.match(SECRET_REF_PATTERN)?.[1];
-  if (existing && store.hasKey(existing)) return provider.secretRef;
+  // A migrated secret reference is preserved by name even when the
+  // value is supplied by the environment at engine start.
+  if (provider.secretRef && SECRET_REF_PATTERN.test(provider.secretRef)) {
+    return provider.secretRef;
+  }
   return undefined;
 }
 
+const SECRET_REF_PATTERN = /^\$\{\{ secrets\.([A-Z0-9_]+) \}\}$/;
+
+function modelIdentity(entry: Record<string, unknown>): string {
+  return [
+    entry.provider,
+    entry.model,
+    entry.name,
+    entry.apiBase ?? "",
+    entry.originName ?? "",
+  ].join("|");
+}
+
 /**
- * Managed config.yaml body. Only secret references are written, and
- * only for providers that currently have a key.
+ * App-owned runtime config body, generated from app settings into
+ * userData (never the legacy global config). Only secret references
+ * are written. Local Ollama uses AUTODETECT (engine lists api/tags);
+ * SSH providers use AUTODETECT when connected and are listed with
+ * unavailable: true when disconnected, using discovered names stored
+ * in settings. Cloud and custom providers list explicit models.
  */
-export function managedConfigYaml(
+export function appConfigYaml(
   providers: ProviderSettingsEntry[],
   store: SecretStore,
-  managedConfigName: string,
   ollamaUrl?: string,
-  experimental?: Record<string, unknown>,
-  preservedModels?: Record<string, unknown>[],
+  appConfig?: AppConfigSettings,
 ): string {
   const normalize = (url?: string) =>
     url?.trim().replace(/\/+$/, "").toLowerCase();
-  // An added Ollama server pointing at the default address replaces the
-  // default AUTODETECT entry instead of duplicating every model.
   const hasDefaultOllama = providers.some(
     (provider) =>
       provider.provider === "ollama" &&
       !provider.ssh &&
       normalize(provider.apiBase) === normalize(ollamaUrl),
   );
-  const lines = [
-    `name: ${managedConfigName}`,
-    "version: 1.0.0",
-    "schema: v1",
-    "models:",
-    ...(hasDefaultOllama
-      ? []
-      : [
-          `  ${MANAGED_MODEL_MARKER}`,
-          "  - name: Ollama",
-          "    provider: ollama",
-          "    model: AUTODETECT",
-        ]),
-  ];
+  const models: Record<string, unknown>[] = [];
+  if (!hasDefaultOllama) {
+    models.push({
+      name: "Ollama",
+      provider: "ollama",
+      model: "AUTODETECT",
+      ...(ollamaUrl ? { apiBase: ollamaUrl } : {}),
+      ...detailLines(appConfig?.localModelDetail, undefined),
+    });
+  }
   for (const provider of providers) {
-    if (provider.ssh && !provider.apiBase) continue;
     const label = provider.ssh ? deriveSshLabel(provider) : provider.title;
     const overrides = sanitizeModelOverrides(provider.modelOverrides);
-    const overrideLines = (model: string) => {
-      const override = overrides?.[model] ?? overrides?.["AUTODETECT"];
-      return [
-        ...(override?.contextLength
-          ? [`    contextLength: ${override.contextLength}`]
-          : []),
-        ...(override?.maxTokens
-          ? [
-              "    defaultCompletionOptions:",
-              `      maxTokens: ${override.maxTokens}`,
-            ]
-          : []),
-      ];
+    const apiKeyRef = providerApiKeyRef(provider, store);
+    const disconnected = Boolean(provider.ssh && !provider.apiBase);
+    const apiBase =
+      provider.apiBase ??
+      (disconnected
+        ? `http://127.0.0.1:${provider.ssh?.localPort ?? 9}`
+        : undefined);
+    const common = {
+      provider: provider.provider,
+      ...(apiBase ? { apiBase } : {}),
+      ...(provider.ssh
+        ? { origin: "ssh", originName: deriveSshLabel(provider) }
+        : {}),
+      ...(disconnected ? { unavailable: true } : {}),
+      ...(apiKeyRef ? { apiKey: apiKeyRef } : {}),
     };
-    if (provider.provider === "ollama" && !provider.models.length) {
-      lines.push(
-        `  ${MANAGED_MODEL_MARKER}`,
-        `  - name: ${JSON.stringify(provider.ssh ? label : `${label} (${new URL(provider.apiBase!).host})`)}`,
-        "    provider: ollama",
-        "    model: AUTODETECT",
-        `    apiBase: ${JSON.stringify(provider.apiBase)}`,
-      );
-      if (provider.ssh) {
-        lines.push(
-          "    origin: ssh",
-          `    originName: ${JSON.stringify(deriveSshLabel(provider))}`,
-        );
-      }
-      lines.push(...overrideLines("AUTODETECT"));
-      const discovered = discoveredOverrides(overrides);
-      if (discovered) {
-        lines.push("    modelOverrides:");
-        for (const [model, override] of Object.entries(discovered)) {
-          lines.push(`      ${JSON.stringify(model)}:`);
-          if (override.contextLength) {
-            lines.push(`        contextLength: ${override.contextLength}`);
-          }
-          if (override.maxTokens) {
-            lines.push(`        maxTokens: ${override.maxTokens}`);
-          }
-        }
-      }
-      const apiKeyRef = providerApiKeyRef(provider, store);
-      if (apiKeyRef) {
-        lines.push(`    apiKey: ${apiKeyRef}`);
-      }
+    const discovered = discoveredOverrides(overrides);
+    if (
+      provider.provider === "ollama" &&
+      !provider.models.length &&
+      !disconnected
+    ) {
+      models.push({
+        name: provider.ssh
+          ? label
+          : `${label} (${new URL(provider.apiBase!).host})`,
+        model: "AUTODETECT",
+        ...common,
+        ...detailLines(
+          provider.modelDetails?.AUTODETECT,
+          overrides?.AUTODETECT,
+        ),
+        ...(discovered ? { modelOverrides: discovered } : {}),
+      });
       continue;
     }
-    const managedModels = [
+    const names = [
       ...provider.models,
-      ...Object.keys(discoveredOverrides(overrides) ?? {}).filter(
-        (model) => !provider.models.includes(model),
-      ),
-    ];
-    for (const model of managedModels) {
-      lines.push(
-        `  ${MANAGED_MODEL_MARKER}`,
-        `  - name: ${JSON.stringify(provider.ssh ? model : `${model} (${label})`)}`,
-        `    provider: ${provider.provider}`,
-        `    model: ${JSON.stringify(model)}`,
-      );
-      if (provider.apiBase) {
-        lines.push(`    apiBase: ${JSON.stringify(provider.apiBase)}`);
-      }
-      if (provider.ssh) {
-        lines.push(
-          "    origin: ssh",
-          `    originName: ${JSON.stringify(deriveSshLabel(provider))}`,
-        );
-      }
-      lines.push(...overrideLines(model));
-      const apiKeyRef = providerApiKeyRef(provider, store);
-      if (apiKeyRef) {
-        lines.push(`    apiKey: ${apiKeyRef}`);
-      }
+      ...(disconnected ? (provider.discoveredModels ?? []) : []),
+      ...Object.keys(discovered ?? {}),
+    ].filter(
+      (model, i, all) => model !== "AUTODETECT" && all.indexOf(model) === i,
+    );
+    if (!names.length) {
+      // Disconnected SSH with no discovered names yet: still listed,
+      // unavailable, and never autodetected against a local server.
+      models.push({ name: label, model: "AUTODETECT", ...common });
+      continue;
+    }
+    for (const model of names) {
+      const detail = provider.modelDetails?.[model];
+      models.push({
+        name: detail?.name ?? (provider.ssh ? model : `${model} (${label})`),
+        model,
+        ...common,
+        ...detailLines(detail, overrides?.[model] ?? overrides?.AUTODETECT),
+      });
     }
   }
-  for (const preserved of preservedModels ?? []) {
-    lines.push(
-      ...stringifyYaml([preserved])
-        .trimEnd()
-        .split("\n")
-        .map((line) => `  ${line}`),
-    );
+  const seen = new Set(models.map(modelIdentity));
+  for (const imported of appConfig?.importedModels ?? []) {
+    const clean = { ...imported };
+    if (
+      typeof clean.apiKey === "string" &&
+      !SECRET_REF_PATTERN.test(clean.apiKey)
+    ) {
+      delete clean.apiKey;
+    }
+    const identity = modelIdentity(clean);
+    if (seen.has(identity)) continue;
+    seen.add(identity);
+    models.push(clean);
   }
-  if (experimental) {
-    lines.push(stringifyYaml({ experimental }).trimEnd());
+  const body: Record<string, unknown> = {
+    name: appConfig?.name ?? "Continue Desktop",
+    version: "1.0.0",
+    schema: "v1",
+    models,
+  };
+  for (const key of [
+    "experimental",
+    "requestOptions",
+    "env",
+    "metadata",
+    "context",
+    "data",
+    "mcpServers",
+    "rules",
+    "prompts",
+    "docs",
+  ] as const) {
+    const value = appConfig?.[key];
+    if (value !== undefined && (!Array.isArray(value) || value.length)) {
+      body[key] = value;
+    }
   }
-  return lines.join("\n") + "\n";
+  return stringifyYaml(body);
+}
+
+/**
+ * Harvest custom-provider edits made through the engine (which writes
+ * the app-owned runtime file) back into app settings, so regeneration
+ * from settings never loses them. Only custom-like entries (openai
+ * provider with an apiBase) that no settings provider generates are
+ * harvested; deletions and edits of previously harvested entries are
+ * reflected because the harvested set replaces the old custom subset.
+ * Identities in `exclude` (just-removed providers) are not revived.
+ */
+export function harvestCustomModels(
+  existingText: string,
+  providers: ProviderSettingsEntry[],
+  appConfig: AppConfigSettings | undefined,
+  store: SecretStore,
+  ollamaUrl?: string,
+  exclude: Set<string> = new Set(),
+): AppConfigSettings | undefined {
+  let parsed: unknown;
+  try {
+    parsed = parseYaml(existingText);
+  } catch {
+    return appConfig;
+  }
+  const fileModels = (parsed as { models?: unknown } | null)?.models;
+  if (!Array.isArray(fileModels)) return appConfig;
+  const generated = new Set(
+    (
+      parseYaml(
+        appConfigYaml(providers, store, ollamaUrl, {
+          ...appConfig,
+          importedModels: [],
+        }),
+      ) as { models: Record<string, unknown>[] }
+    ).models.map(modelIdentity),
+  );
+  const isCustom = (entry: Record<string, unknown>) =>
+    entry.provider === "openai" &&
+    typeof entry.apiBase === "string" &&
+    entry.apiBase.trim() !== "" &&
+    typeof entry.model === "string" &&
+    entry.origin !== "ssh";
+  const keptImported = (appConfig?.importedModels ?? []).filter(
+    (entry) => !isCustom(entry),
+  );
+  const harvested: Record<string, unknown>[] = [];
+  const seen = new Set<string>();
+  for (const raw of fileModels) {
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) continue;
+    const entry = { ...(raw as Record<string, unknown>) };
+    if (!isCustom(entry)) continue;
+    const identity = modelIdentity(entry);
+    if (
+      generated.has(identity) ||
+      exclude.has(identity) ||
+      seen.has(identity)
+    ) {
+      continue;
+    }
+    if (
+      typeof entry.apiKey === "string" &&
+      !SECRET_REF_PATTERN.test(entry.apiKey)
+    ) {
+      delete entry.apiKey;
+    }
+    seen.add(identity);
+    harvested.push(entry);
+  }
+  const importedModels = [...keptImported, ...harvested];
+  const next = { ...(appConfig ?? {}), importedModels };
+  return JSON.stringify(next) === JSON.stringify(appConfig ?? {})
+    ? appConfig
+    : next;
+}
+
+/** Identities a provider generates, for harvest exclusion on removal. */
+export function providerModelIdentities(
+  provider: ProviderSettingsEntry,
+  store: SecretStore,
+): Set<string> {
+  const text = appConfigYaml([provider], store, undefined, {
+    importedModels: [],
+  });
+  const models = (parseYaml(text) as { models: Record<string, unknown>[] })
+    .models;
+  return new Set(models.map(modelIdentity));
 }

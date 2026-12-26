@@ -427,14 +427,6 @@
             placeholder="Search settings"
             spellcheck="false"
           />
-          <button
-            type="button"
-            id="settings-yaml-toggle"
-            class="button secondary"
-            aria-pressed="false"
-          >
-            Edit as YAML
-          </button>
         </header>
         <div class="settings-body">
           <nav id="settings-nav" aria-label="Settings sections">
@@ -911,34 +903,8 @@
                     ><span>Config file</span
                     ><span class="muted" id="settings-config-path"></span
                   ></span>
-                  <button
-                    type="button"
-                    id="settings-open-config"
-                    class="button secondary small"
-                  >
-                    Open in editor
-                  </button>
                 </div>
               </section>
-            </div>
-            <div id="settings-yaml" hidden>
-              <div class="yaml-head">
-                <span id="yaml-path"></span>
-                <div class="spacer"></div>
-                <span id="yaml-status" class="pill"></span>
-                <button
-                  type="button"
-                  id="yaml-save"
-                  class="button primary small"
-                >
-                  Save
-                </button>
-              </div>
-              <textarea
-                id="yaml-text"
-                spellcheck="false"
-                aria-label="config.yaml"
-              ></textarea>
             </div>
             <p id="settings-saved" class="settings-saved">
               <span class="dot ok"></span

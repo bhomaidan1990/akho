@@ -25,7 +25,7 @@ export interface ConfigResult<T> {
   config: T | undefined;
   errors: ConfigValidationError[] | undefined;
   configLoadInterrupted: boolean;
-  /** Optional display name from config.yaml `name` field */
+  /** Optional display name from the app config `name` field */
   configName?: string;
 }
 

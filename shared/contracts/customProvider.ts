@@ -21,7 +21,7 @@ export interface CustomProviderTestResult {
 }
 
 export interface AddCustomProviderModelInput {
-  /** Display name for the model entry in config.yaml. */
+  /** Display name for the model entry in app settings. */
   name: string;
   apiBase: string;
   /**

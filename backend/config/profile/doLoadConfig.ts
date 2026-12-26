@@ -36,7 +36,7 @@ import { resolveMcpToolModalities } from "@continuedev/shared/context/mcp/mcpToo
 import { GlobalContext } from "../../util/GlobalContext";
 import { readDisabledMcpServers } from "../../context/mcp/mcpDisabledStore";
 import { getMcpTrustState } from "../../context/mcp/workspaceTrust";
-import { getConfigJsonPath, getConfigYamlPath } from "../../util/paths";
+import { getAppConfigPath } from "../../util/paths";
 import { localPathOrUriToPath } from "../../util/pathToUri";
 import { IdeInfoService } from "../../util/IdeInfoService";
 import { TTS } from "../../util/tts";
@@ -44,7 +44,6 @@ import { getWorkspaceContinueRuleDotFiles } from "../getWorkspaceContinueRuleDot
 import { loadContinueConfigFromJson } from "../load";
 import { CodebaseRulesCache } from "../markdown/loadCodebaseRules";
 import { loadMarkdownRules } from "../markdown/loadMarkdownRules";
-import { migrateJsonSharedConfig } from "../migrateSharedConfig";
 import { rectifySelectedModelsFromGlobalContext } from "../selectedModels";
 import { loadContinueConfigFromYaml } from "../yaml/loadYaml";
 import { resolveToolOutputCompressionSettings } from "../../compression/settings";
@@ -96,15 +95,11 @@ export default async function doLoadConfig(options: {
   const uniqueId = await ide.getUniqueId();
   const ideSettings = await ide.getIdeSettings();
 
-  // Migrations for old config files
-  // Removes
-  const configJsonPath = getConfigJsonPath();
-  if (fs.existsSync(configJsonPath)) {
-    migrateJsonSharedConfig(configJsonPath, ide);
-  }
-
+  // App settings are the source of truth; the engine loads the
+  // app-owned runtime config generated from them. The legacy global
+  // config was imported once into settings and is never read here.
   const configYamlPath = localPathOrUriToPath(
-    overrideConfigYamlByPath || getConfigYamlPath(),
+    overrideConfigYamlByPath || getAppConfigPath(),
   );
 
   let newConfig: ContinueConfig | undefined;
