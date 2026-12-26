@@ -119,9 +119,18 @@ export const IGNORE_PATH_PATTERNS: Partial<Record<LanguageName, RegExp[]>> = {
   [LanguageName.JAVASCRIPT]: [/.*node_modules/],
 };
 
+let parserInit: Promise<void> | undefined;
+
+/** Parser.init reinitializes the wasm runtime; calling it again
+ * invalidates Language objects loaded earlier (version 0). Init once. */
+function initParser(): Promise<void> {
+  parserInit ??= Parser.init();
+  return parserInit;
+}
+
 export async function getParserForFile(filepath: string) {
   try {
-    await Parser.init();
+    await initParser();
     const parser = new Parser();
 
     const language = await getLanguageForFile(filepath);
@@ -147,7 +156,7 @@ export async function getLanguageForFile(
   filepath: string,
 ): Promise<Language | undefined> {
   try {
-    await Parser.init();
+    await initParser();
     const extension = getUriFileExtension(filepath);
 
     const languageName = supportedLanguages[extension];
