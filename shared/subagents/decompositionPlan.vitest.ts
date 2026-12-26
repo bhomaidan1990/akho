@@ -105,6 +105,22 @@ describe("validateDecompositionPlan", () => {
     ).toBe(false);
   });
 
+  it("rejects nested subtasks and unknown fields (issue #8)", () => {
+    const nested = validateDecompositionPlan(
+      plan([task("a", [], { subtasks: [task("inner")] }), task("b")]),
+    );
+    expect(nested.ok).toBe(false);
+    const smuggled = validateDecompositionPlan(
+      plan([task("a", [], { terminal: true }), task("b")]),
+    );
+    expect(smuggled.ok).toBe(false);
+    const planLevel = validateDecompositionPlan({
+      ...plan([task("a"), task("b")]),
+      workers: 4,
+    });
+    expect(planLevel.ok).toBe(false);
+  });
+
   it("rejects duplicate ids and unknown dependencies", () => {
     const dup = validateDecompositionPlan(plan([task("a"), task("a")]));
     expect(dup.ok).toBe(false);
