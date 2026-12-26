@@ -26,6 +26,7 @@ export const sharedConfigSchema = z
     enableModelRouting: z.boolean(),
     enableModelRoutingTrace: z.boolean(),
     enableSubagentsPhaseA: z.boolean(),
+    enableDecompositionPlanning: z.boolean(),
     enableSubagentsPhaseB: z.boolean(),
     enableSubagentsPhaseBTestExecution: z.boolean(),
     enableSubagentsPhaseC: z.boolean(),
@@ -230,6 +231,11 @@ export function modifyAnyConfigWithSharedConfig<
   if (sharedConfig.enableModelRoutingTrace !== undefined) {
     configCopy.experimental.enableModelRoutingTrace =
       sharedConfig.enableModelRoutingTrace;
+  }
+
+  if (sharedConfig.enableDecompositionPlanning !== undefined) {
+    configCopy.experimental.enableDecompositionPlanning =
+      sharedConfig.enableDecompositionPlanning;
   }
 
   if (sharedConfig.enableSubagentsPhaseA !== undefined) {
