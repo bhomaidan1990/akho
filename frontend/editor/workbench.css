@@ -1116,12 +1116,12 @@ code {
   display: none;
 }
 
-/* MCP info cards: same cards as chat, only position changed to
-   center editor under the logo and Start working buttons. */
+/* MCP info cards: compact stack at bottom of center editor,
+   centered above the footer tabs, outside the chat section. */
 #mcp-notices {
   position: absolute;
   left: 50%;
-  top: calc(50% + 138px);
+  bottom: 12px;
   transform: translateX(-50%);
   z-index: 5;
   display: grid;

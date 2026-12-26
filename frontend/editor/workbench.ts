@@ -1320,7 +1320,7 @@ function connectSettings(projectId: string) {
   return channel;
 }
 
-// MCP info cards live here, centered under Start working, outside
+// MCP info cards live here, centered at center bottom, outside
 // the chat section. Chat forwards them over BroadcastChannel, the
 // same mechanism as settings. Cards and behavior are unchanged.
 const mcpNoticeStore = new McpNoticeStore();

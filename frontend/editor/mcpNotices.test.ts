@@ -48,7 +48,7 @@ test("auto-dismiss matches chat card timing", () => {
   );
 });
 
-test("cards render under Start working, outside chat section", () => {
+test("cards render at center bottom above footer, outside chat section", () => {
   const html = readFileSync(new URL("./index.html", import.meta.url), "utf8");
   const css = readFileSync(new URL("./workbench.css", import.meta.url), "utf8");
   assert.ok(
@@ -61,4 +61,5 @@ test("cards render under Start working, outside chat section", () => {
   assert.match(css, /#empty-editor \{[^}]*scrollbar-width: none/s);
   assert.match(css, /\.mcp-notice \{[^}]*min-height: 38px/s);
   assert.match(css, /#mcp-notices \{[^}]*justify-items: stretch/s);
+  assert.match(css, /#mcp-notices \{[^}]*bottom: 12px/s);
 });
