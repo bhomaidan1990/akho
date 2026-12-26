@@ -11,6 +11,8 @@ function setup(
     demandTokens: number;
     outputReserve: number;
     contextLength: number;
+    contextLengthSource: "loaded";
+    trainedContextLength: number;
   }>,
 ) {
   const empty = getEmptyRootState();
@@ -53,11 +55,13 @@ describe("ContextStatus capacity label", () => {
       demandTokens: 6112,
       outputReserve: 1750,
       contextLength: 32768,
+      contextLengthSource: "loaded",
+      trainedContextLength: 262144,
     });
     const label = screen.getByTestId("context-capacity");
     expect(label).toHaveTextContent("7.9K / 32.8K ctx");
     expect(label.getAttribute("title")).toBe(
-      "Current session only: required ctx 7,862 / Ollama ctx 32,768",
+      "Current session only: required ctx 7,862 / Ollama loaded ctx 32,768 (trained max 262,144)",
     );
     expect(label.className).not.toContain("text-error");
   });

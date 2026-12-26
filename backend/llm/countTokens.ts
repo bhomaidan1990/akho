@@ -342,6 +342,8 @@ interface ChatRequest {
   modelName: string;
   msgs: ChatMessage[];
   knownContextLength: number | undefined;
+  contextLengthSource?: import("../index.js").ContextLengthSource;
+  trainedContextLength?: number;
   maxTokens: number;
   supportsImages: boolean;
   tools?: Tool[];
@@ -352,6 +354,8 @@ function prepareChatRequest({
   msgs,
   modelName,
   knownContextLength,
+  contextLengthSource,
+  trainedContextLength,
   maxTokens,
   supportsImages,
   tools,
@@ -421,6 +425,8 @@ function prepareChatRequest({
     // Breakdown/display keeps unknown unknown; DEFAULT_PRUNING_LENGTH
     // above is only an internal pruning bound.
     contextLength: knownContextLength,
+    contextLengthSource,
+    trainedContextLength,
     availableTokens,
   };
   const original = computeContextTokenBreakdown({

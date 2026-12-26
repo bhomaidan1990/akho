@@ -79,6 +79,14 @@ export interface ILLM
 
   autocompleteOptions?: Partial<TabAutocompleteOptions>;
   knownContextLength?: number;
+  /** Trained maximum only, never the effective window. */
+  trainedContextLength?: number;
+  /** Window Ollama currently has loaded, when observed via /api/ps. */
+  loadedContextLength?: number;
+  /** Explicit user configured window. */
+  configuredContextLength?: number;
+  /** Window a request will actually use, when known. */
+  effectiveContextLength?: number;
 
   lastRequestId?: string;
 
@@ -1255,6 +1263,10 @@ export interface ModelDescription {
   onPremProxyUrl?: string | null;
 
   contextLength?: number;
+  trainedContextLength?: number;
+  loadedContextLength?: number;
+  configuredContextLength?: number;
+  effectiveContextLength?: number;
   maxStopWords?: number;
   template?: TemplateType;
   completionOptions?: BaseCompletionOptions;
@@ -2252,8 +2264,10 @@ export interface ContextTokenBreakdown {
   categories: Record<ContextTokenCategory, number>;
   recalledMemory?: string[];
   totalTokens: number;
-  /** Model context length used for the capacity meter, if known. */
+  /** Effective context length used for the capacity meter, if known. */
   contextLength?: number;
+  contextLengthSource?: ContextLengthSource;
+  trainedContextLength?: number;
   /** Tokens available for input after output/safety reservations. */
   availableTokens: number;
   /** totalTokens / availableTokens */
@@ -2272,11 +2286,20 @@ export interface CompiledMessagesResult {
   breakdown?: ContextTokenBreakdown;
 }
 
+export type ContextLengthSource =
+  | "configured"
+  | "loaded"
+  | "model-default"
+  | "approved-growth"
+  | "unknown-default";
+
 export interface ChatContextWindow {
   contextLength: number;
   maxTokens: number;
   numCtx?: number;
   increased?: boolean;
+  source?: ContextLengthSource;
+  trainedContextLength?: number;
 }
 
 export interface MessageOption {
