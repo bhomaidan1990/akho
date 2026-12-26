@@ -1686,13 +1686,15 @@ export class Core {
       cancelled: cancelWorkerById(data.runId, data.workerId),
     }));
     on("subagents/applyWorkerDiff", async ({ data }) =>
-      applyPendingDiff(data.runId),
+      applyPendingDiff(data.runId, undefined, {
+        journal: new WorkerJournal(),
+      }),
     );
     on("subagents/rejectWorkerDiff", async ({ data }) =>
-      rejectPendingDiff(data.runId),
+      rejectPendingDiff(data.runId, undefined, new WorkerJournal()),
     );
     on("subagents/abandonWorkerRun", async ({ data }) =>
-      abandonPendingDiff(data.runId),
+      abandonPendingDiff(data.runId, undefined, new WorkerJournal()),
     );
     on("subagents/recoveredWriteRuns", async () => ({
       runs: await listRecoveredWriteRuns(),

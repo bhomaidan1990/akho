@@ -783,3 +783,144 @@ describe("writer slot session scope (review fix 7)", () => {
     __resetWriteLifecycleForTests();
   });
 });
+
+describe("issue 24 write isolation and Apply safety", () => {
+  test("ownership identity is unique and repository identity is rechecked", async () => {
+    const record = await createWriteWorktree(repo, root, "run24-id", {
+      runId: "run-24",
+      workerId: "w1",
+      attempt: 2,
+    });
+    expect(record.workerId).toBe("w1");
+    expect(record.attempt).toBe(2);
+    expect(record.managedRoot).toBe(fs.realpathSync(root));
+    expect(record.repoCommonDir).toBeTruthy();
+    await expect(createWriteWorktree(repo, root, "run24-id")).rejects.toThrow(
+      /already exists/,
+    );
+    await expect(createWriteWorktree(repo, root, "../escape")).rejects.toThrow(
+      /invalid worktree id/,
+    );
+    await expect(
+      createWriteWorktree(repo, path.join(repo, "inside")),
+    ).rejects.toThrow(/outside the repository/);
+    const forged = { ...record, repoCommonDir: tmp };
+    await expect(diffSummary(forged)).rejects.toThrow(/repository identity/);
+    await removeWorktree(record, { root });
+  });
+
+  test("windows colon, reserved, and trailing shapes are rejected", async () => {
+    const record = await createWriteWorktree(repo, root);
+    for (const bad of [
+      "a.txt:stream",
+      "C:relative.txt",
+      "CON.txt",
+      "dir/NUL",
+      "trailing. /x.txt",
+      "file://server/share/x.txt",
+    ]) {
+      expect(resolveContainedPath(record.worktreeDir, bad)).toBeUndefined();
+    }
+    await removeWorktree(record, { root });
+  });
+
+  test("worker tools never follow a symlink component", async () => {
+    const record = await createWriteWorktree(repo, root);
+    fs.symlinkSync("a.txt", path.join(record.worktreeDir, "link.txt"));
+    fs.mkdirSync(path.join(record.worktreeDir, "real"));
+    fs.symlinkSync("real", path.join(record.worktreeDir, "linkdir"));
+    const exec = createWriteWorkerToolExecutor(record.worktreeDir);
+    const signal = new AbortController().signal;
+    expect(
+      await exec(
+        "write_file",
+        { filepath: "link.txt", content: "evil\n" },
+        signal,
+      ),
+    ).toContain("Blocked");
+    expect(
+      await exec(
+        "write_file",
+        { filepath: "linkdir/evil.txt", content: "evil\n" },
+        signal,
+      ),
+    ).toContain("Blocked");
+    expect(
+      fs.readFileSync(path.join(record.worktreeDir, "a.txt"), "utf8"),
+    ).toBe("alpha\n");
+    expect(
+      fs.existsSync(path.join(record.worktreeDir, "real", "evil.txt")),
+    ).toBe(false);
+    await removeWorktree(record, { root });
+  });
+
+  test("apply refuses a diff changed after review and preserves pending", async () => {
+    const record = await createWriteWorktree(repo, root);
+    fs.writeFileSync(path.join(record.worktreeDir, "a.txt"), "reviewed\n");
+    const diff = await diffSummary(record);
+    expect(diff.contentHash).toBeTruthy();
+    registerPendingDiff("run-stale", { record, diff });
+    fs.writeFileSync(path.join(record.worktreeDir, "a.txt"), "unreviewed\n");
+    fs.writeFileSync(path.join(record.worktreeDir, "extra.txt"), "extra\n");
+    const outcomes: string[] = [];
+    const result = await applyPendingDiff("run-stale", root, {
+      journal: {
+        recordWorkspaceState: (input) =>
+          outcomes.push(`workspace:${input.pendingApproval}`),
+        recordApplyOutcome: (input) => outcomes.push(input.outcome),
+      },
+    });
+    expect(result.applied).toBe(false);
+    expect(result.error).toContain("changed after review");
+    expect(fs.readFileSync(path.join(repo, "a.txt"), "utf8")).toBe("alpha\n");
+    expect(fs.existsSync(path.join(repo, "extra.txt"))).toBe(false);
+    expect(fs.existsSync(record.worktreeDir)).toBe(true);
+    expect(outcomes).toEqual(["conflict", "workspace:true"]);
+    const rejected = await rejectPendingDiff("run-stale", root, {
+      recordWorkspaceState: (input) =>
+        outcomes.push(`workspace:${input.pendingApproval}`),
+      recordApplyOutcome: (input) => outcomes.push(input.outcome),
+    });
+    expect(rejected.rejected).toBe(true);
+    expect(outcomes).toContain("rejected");
+  });
+
+  test("empty diff and source symlink apply are refused", async () => {
+    const record = await createWriteWorktree(repo, root);
+    const empty = await diffSummary(record);
+    await expect(applyWorktreeDiff(record, empty)).rejects.toThrow(
+      /empty diff/,
+    );
+    fs.symlinkSync("a.txt", path.join(record.worktreeDir, "link.txt"));
+    const diff = await diffSummary(record);
+    await expect(applyWorktreeDiff(record, diff)).rejects.toThrow(
+      /symlink source/,
+    );
+    expect(fs.existsSync(path.join(repo, "link.txt"))).toBe(false);
+    await removeWorktree(record, { root });
+  });
+
+  test("ordinary cleanup preserves a dirty terminal worktree", async () => {
+    const record = await createWriteWorktree(repo, root);
+    fs.writeFileSync(path.join(record.worktreeDir, "keep.txt"), "keep\n");
+    setWriteRunState(record, "failed");
+    expect(await cleanupStaleWorktrees(root, 1000, Date.now() + 100000)).toBe(
+      0,
+    );
+    expect(fs.existsSync(path.join(record.worktreeDir, "keep.txt"))).toBe(true);
+    await removeWorktree(record, { root });
+  });
+
+  test("staged overlapping index change conflicts before mutation", async () => {
+    const record = await createWriteWorktree(repo, root);
+    fs.writeFileSync(path.join(record.worktreeDir, "a.txt"), "worker\n");
+    const diff = await diffSummary(record);
+    fs.writeFileSync(path.join(repo, "a.txt"), "staged\n");
+    git(repo, "add", "a.txt");
+    await expect(applyWorktreeDiff(record, diff)).rejects.toThrow(
+      /local changes/,
+    );
+    expect(fs.readFileSync(path.join(repo, "a.txt"), "utf8")).toBe("staged\n");
+    await removeWorktree(record, { root });
+  });
+});

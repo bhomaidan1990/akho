@@ -847,6 +847,50 @@ export class WorkerJournal {
     });
   }
 
+  /** Persist a pending write diff registration, issue #24. */
+  recordDiffRegistered(input: {
+    runId: string;
+    attempt?: number;
+    diffId: string;
+    baseCommit: string;
+    filePaths: string[];
+  }): WorkerEvent {
+    return this.append({
+      runId: input.runId,
+      attempt: input.attempt,
+      type: "diff_registered",
+      payload: {
+        diffId: input.diffId,
+        baseCommit: input.baseCommit,
+        filePaths: input.filePaths.slice(0, 64),
+      },
+    });
+  }
+
+  /** Persist a human Apply, Reject, Abandon, or conflict outcome. */
+  recordApplyOutcome(input: {
+    runId: string;
+    attempt?: number;
+    diffId: string;
+    outcome: "applied" | "rejected" | "abandoned" | "conflict";
+    appliedFiles?: string[];
+    error?: string;
+  }): WorkerEvent {
+    return this.append({
+      runId: input.runId,
+      attempt: input.attempt,
+      type: "apply_outcome",
+      payload: {
+        diffId: input.diffId,
+        outcome: input.outcome,
+        ...(input.appliedFiles
+          ? { appliedFiles: input.appliedFiles.slice(0, 64) }
+          : {}),
+        ...(input.error ? { error: input.error.slice(0, 512) } : {}),
+      },
+    });
+  }
+
   /**
    * Retention guard: never prune while unresolved operations,
    * pending approvals, or unresolved diffs exist, because the

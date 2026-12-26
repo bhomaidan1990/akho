@@ -431,6 +431,21 @@ export interface WorkerDiffSummary {
   files: WorkerDiffFile[];
   patchPreview: string;
   truncated?: boolean;
+  /** Complete-diff content hash rechecked at Apply, issue #24. */
+  contentHash?: string;
+}
+
+/**
+ * Truthful isolation state for a write worker, issue #24. A git
+ * worktree is workspace isolation only, never an OS sandbox.
+ * Repository test execution is either blocked or explicitly
+ * approved host execution; there is no implicit sandbox claim.
+ */
+export interface WorkerIsolationState {
+  workspace: "git-worktree";
+  process: "host";
+  testExecution: "blocked" | "host-approved";
+  description: string;
 }
 
 /** Bounded scheduling explanation for one worker, issue #23. */
@@ -479,6 +494,7 @@ export interface WorkerSnapshot {
   error?: string;
   result?: WorkerResult;
   mode?: "read" | "write";
+  isolation?: WorkerIsolationState;
   diff?: WorkerDiffSummary;
   applyState?:
     "pending" | "applied" | "rejected" | "conflict" | "abandoned" | "none";
@@ -547,6 +563,14 @@ export const workerSnapshotSchema = z.object({
   error: z.string().optional(),
   result: workerResultSchema.optional(),
   mode: z.enum(["read", "write"]).optional(),
+  isolation: z
+    .object({
+      workspace: z.literal("git-worktree"),
+      process: z.literal("host"),
+      testExecution: z.enum(["blocked", "host-approved"]),
+      description: z.string().max(512),
+    })
+    .optional(),
   diff: z
     .object({
       baseCommit: z.string(),
@@ -562,6 +586,7 @@ export const workerSnapshotSchema = z.object({
       ),
       patchPreview: z.string(),
       truncated: z.boolean().optional(),
+      contentHash: z.string().max(128).optional(),
     })
     .optional(),
   applyState: z

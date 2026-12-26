@@ -184,6 +184,15 @@ function WorkerRow({
               {file.renamedFrom ? ` (from ${file.renamedFrom})` : ""}
             </div>
           ))}
+          {worker.isolation && (
+            <div data-testid="worker-isolation">
+              Isolation: {worker.isolation.description} Test execution:{" "}
+              {worker.isolation.testExecution === "host-approved"
+                ? "host-approved, not sandboxed"
+                : "blocked"}
+              .
+            </div>
+          )}
           {worker.diff?.patchPreview && (
             <details>
               <summary className="cursor-pointer text-description">
