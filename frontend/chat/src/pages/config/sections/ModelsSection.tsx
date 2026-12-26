@@ -9,6 +9,7 @@ import { IdeMessengerContext } from "../../../context/IdeMessenger";
 import { AddModelForm } from "../../../forms/AddModelForm";
 import { useAppDispatch, useAppSelector } from "../../../redux/hooks";
 import { setDialogMessage, setShowDialog } from "../../../redux/slices/uiSlice";
+import { modelSelectionKey } from "@continuedev/shared/llm/modelSelection";
 import { updateSelectedModelByRole } from "../../../redux/thunks/updateSelectedModelByRole";
 import { getMetaKeyLabel } from "../../../util";
 import { ConfigHeader } from "../components/ConfigHeader";
@@ -49,7 +50,7 @@ export function ModelsSection() {
       updateSelectedModelByRole({
         role,
         selectedProfile,
-        modelTitle: model.title,
+        modelTitle: modelSelectionKey(model),
       }),
     );
   }

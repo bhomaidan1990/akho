@@ -43,7 +43,7 @@ test("search_web uses the persisted preset, never workspace commands", async ({
     return resolveWebSearchConfig(n, { ...options, env });
   }
   expect(await run({})).toMatchObject({
-    provider: "ddgs",
+    provider: "ddgs-duckduckgo",
     engines: ["duckduckgo"],
     command: "ddgs",
   });

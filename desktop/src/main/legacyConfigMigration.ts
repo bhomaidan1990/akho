@@ -293,13 +293,7 @@ export async function migrateLegacyConfig(options: {
           (deriveSshLabel(p) === originName || p.title.trim() === originName),
       );
       if (sshProvider) {
-        if (model !== "AUTODETECT" && !sshProvider.models.includes(model)) {
-          // Discovered names are data; keep them for disconnected listing
-          // without pinning the route to explicit models.
-          sshProvider.discoveredModels = [
-            ...new Set([...(sshProvider.discoveredModels ?? []), model]),
-          ];
-        }
+        sshProvider.models = [];
         if (model !== "AUTODETECT") {
           sshProvider.modelDetails = {
             ...(sshProvider.modelDetails ?? {}),
@@ -313,12 +307,12 @@ export async function migrateLegacyConfig(options: {
         }
         continue;
       }
-      // No matching SSH server in settings: preserve the entry as
-      // unavailable imported data instead of guessing a connection.
-      addImported({
-        ...(sanitizeBlock(raw, warnings, "model") as Record<string, unknown>),
-        unavailable: true,
-      });
+      // No matching SSH server in settings: do not store the model
+      // name or create a placeholder. The machine must be added and
+      // connected, then models are discovered live.
+      warnings.push(
+        `Skipped legacy SSH model for ${originName || "unknown machine"}: add and connect that SSH machine in Settings to discover its models.`,
+      );
       continue;
     }
 

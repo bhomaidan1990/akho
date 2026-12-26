@@ -178,32 +178,54 @@ describe("Tools settings", () => {
 });
 
 describe("Web search settings", () => {
-  it("shows each engine as a card, discloses DDGS engine switching and saves the choice", async () => {
+  it("shows generic engines, order, Connect panel and reader modes", async () => {
     const { user, store, ideMessenger } = await renderWithProviders(
       <WebSearchSection />,
     );
     const post = vi.spyOn(ideMessenger, "post");
     const engines = screen.getByRole("radiogroup", { name: "Search engine" });
     expect(engines).toHaveAccessibleDescription(
-      /send your query to other engines/,
+      /automatically tries the next engine/,
     );
     expect(within(engines).getByRole("radio", { name: "Exa" })).toBeChecked();
-    expect(within(engines).getByText("Brave")).toBeInTheDocument();
-    for (const [label, preset] of [
-      ["DDGS", "ddgs"],
-      ["DuckDuckGo only", "ddgs-duckduckgo"],
-      ["Exa", "exa"],
-    ]) {
-      const radio = within(engines).getByRole("radio", { name: label });
-      await user.click(radio);
-      expect(radio).toBeChecked();
-      expect(store.getState().config.config.experimental?.webSearchPreset).toBe(
-        preset,
-      );
-      expect(post).toHaveBeenLastCalledWith("config/updateSharedConfig", {
-        webSearchPreset: preset,
-      });
+    for (const label of ["DDGS", "DuckDuckGo only", "Crawl4AI"]) {
+      expect(
+        within(engines).getByRole("radio", { name: label }),
+      ).toBeInTheDocument();
     }
+    const order = screen.getByRole("region", { name: "Engine order" });
+    expect(within(order).getByText("01")).toBeInTheDocument();
+    expect(within(order).getByText("04")).toBeInTheDocument();
+    expect(
+      screen.getByRole("region", { name: "Connect Exa" }),
+    ).toBeInTheDocument();
+    expect(screen.getByLabelText("Exa API key (optional)")).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: /Retry/ }),
+    ).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: /Connect/ }));
+    const disconnect = await screen.findByRole("button", {
+      name: /Disconnect/,
+    });
+    expect(disconnect.className).toContain("border-warning");
+    expect(disconnect.className).toContain("text-warning");
+    expect(disconnect.className).not.toContain("text-error");
+    for (const label of ["Automatic", "Free only", "Crawl4AI only"]) {
+      expect(
+        screen.getByRole("radio", { name: new RegExp(label) }),
+      ).toBeInTheDocument();
+    }
+    await user.click(within(engines).getByRole("radio", { name: "Crawl4AI" }));
+    expect(store.getState().config.config.experimental?.webSearchPreset).toBe(
+      "crawl4ai",
+    );
+    expect(post).toHaveBeenLastCalledWith(
+      "config/updateSharedConfig",
+      expect.objectContaining({ webSearchPreset: "crawl4ai" }),
+    );
+    expect(
+      screen.getByRole("region", { name: "Connect Crawl4AI" }),
+    ).toBeInTheDocument();
   });
 });
 

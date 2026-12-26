@@ -344,3 +344,50 @@ describe("compileChatMessages breakdown", () => {
     ).toThrow(/no tool call/);
   });
 });
+
+describe("adaptive system trim and small loaded window", () => {
+  it("trims system tail to fit, preserving head and user request", () => {
+    const system = "CORE MODE RULES. " + "workspace rule detail. ".repeat(3000);
+    const result = compileChatMessages({
+      modelName: "gpt-4",
+      knownContextLength: 8192,
+      maxTokens: 1024,
+      supportsImages: false,
+      tools: [],
+      msgs: [
+        { role: "system", content: system },
+        {
+          role: "user",
+          content: "who won basketball matches in Germany last week",
+        },
+      ],
+    });
+    const compiledSystem = String(result.compiledChatMessages[0].content);
+    expect(compiledSystem.startsWith("CORE MODE RULES.")).toBe(true);
+    expect(compiledSystem).toContain("trimmed to fit");
+    expect(result.compiledChatMessages[1].content).toContain("basketball");
+    expect(result.breakdown?.prunedTokens).toBeGreaterThan(0);
+  });
+
+  it("4096 window with large tools and system throws named integer counts", () => {
+    const system = "rule ".repeat(6000);
+    expect(() =>
+      compileChatMessages({
+        modelName: "fixture:latest",
+        knownContextLength: 4096,
+        maxTokens: 1024,
+        supportsImages: false,
+        tools: Array.from({ length: 60 }, () => lsTool),
+        msgs: [
+          { role: "system", content: system },
+          {
+            role: "user",
+            content: "who won basketball matches in Germany last week",
+          },
+        ],
+      }),
+    ).toThrow(
+      /Model: fixture:latest[\s\S]*contextLength: 4096[\s\S]*required input: ~\d+\n/,
+    );
+  });
+});

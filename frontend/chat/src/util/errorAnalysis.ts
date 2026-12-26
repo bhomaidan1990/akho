@@ -20,6 +20,13 @@ export function describeCompileContextError(errorText: string): string | null {
   if (!errorText.includes("Not enough context")) {
     return null;
   }
+  const model = errorText.match(/Not enough context for ([^:]+):/)?.[1];
+  if (model) {
+    return (
+      `${errorText.split("\n")[0]} ` +
+      "The request was not sent with a truncated prompt."
+    );
+  }
   const count = (label: string) =>
     errorText.match(new RegExp(label + ": ~?(\\d+)"))?.[1];
   const context = count("contextLength");
@@ -37,7 +44,7 @@ export function describeCompileContextError(errorText: string): string | null {
   const counts = parts.length ? ` (${parts.join(", ")})` : "";
   return (
     `This model context is too small for the tools and system prompt${counts}. ` +
-    "Increase contextLength for this model in your config, choose a model with a larger context, or reduce attached context, then resubmit."
+    "Approve context growth if prompted, increase contextLength for this model in your config, choose a model with a larger loaded context, or reduce attached context, then resubmit."
   );
 }
 

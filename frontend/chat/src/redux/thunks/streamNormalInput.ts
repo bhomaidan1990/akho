@@ -138,6 +138,30 @@ function buildReasoningCompletionOptions(
   return reasoningOptions;
 }
 
+export function resolveWebSearchQuery(
+  question: string,
+  now = new Date(),
+): string {
+  const fmt = (d: Date) => d.toISOString().slice(0, 10);
+  const day = 24 * 60 * 60 * 1000;
+  let range = "";
+  if (/\blast week\b/i.test(question)) {
+    range = `date range ${fmt(new Date(now.getTime() - 7 * day))} to ${fmt(new Date(now.getTime() - day))}`;
+  } else if (/\byesterday\b/i.test(question)) {
+    range = `date ${fmt(new Date(now.getTime() - day))}`;
+  } else if (/\blast month\b/i.test(question)) {
+    range = `date range ${fmt(new Date(now.getTime() - 30 * day))} to ${fmt(new Date(now.getTime() - day))}`;
+  }
+  return `${question} (${range ? `${range}; ` : ""}today ${fmt(now)}; results with exact names, dates and source URLs)`;
+}
+
+export const WEB_SEARCH_GROUNDING_INSTRUCTION =
+  "Answer the original question using only facts explicitly stated in the web search results above. " +
+  "Cite exact URLs copied from those results for every factual claim. Never invent or infer names, scores, dates, or outcomes. " +
+  "Never use placeholders, sample results, or bracketed stand-ins. If the results do not contain enough specific evidence to answer, " +
+  "say the search results are insufficient, name what they do show, and cite the relevant source URLs instead of guessing. " +
+  "Preserve names and numbers exactly as written in the results.";
+
 export const streamNormalInput = createAsyncThunk<
   void,
   {
@@ -461,7 +485,7 @@ export const streamNormalInput = createAsyncThunk<
       }
     }
     if (
-      /\b(today|yesterday|tonight|tomorrow|last night|latest|currently|recent|right now|search the web)\b/i.test(
+      /\b(today|yesterday|tonight|tomorrow|last night|last week|last month|last year|this week|this month|this year|past week|past month|past year|latest|currently|recent|right now|search the web)\b/i.test(
         question,
       ) &&
       !/\b(offline|without|do not|don't|no web|local|workspace|repo|codebase|files?|folders?|commits?)\b/i.test(
@@ -472,7 +496,16 @@ export const streamNormalInput = createAsyncThunk<
       )
     ) {
       const latest = messages.at(-1);
-      if (depth === 0 && latest?.role === "user") {
+      if (depth === 0 && latest?.role === "user" && !directCall) {
+        // Do not rely on a small model choosing the tool for clearly
+        // time-sensitive public facts. Search first, then let the
+        // model answer from the results on the next turn.
+        directCall = {
+          name: BuiltInToolNames.SearchWeb,
+          arguments: JSON.stringify({
+            query: resolveWebSearchQuery(question),
+          }),
+        };
         latest.content = [
           ...normalizeToMessageParts(latest),
           {
@@ -490,8 +523,7 @@ export const streamNormalInput = createAsyncThunk<
       ) {
         messages.push({
           role: "user",
-          content:
-            "Answer the original question using the web results. For a broad request, give a short sample of distinct examples from a single relevant source. Cite its URL. Preserve names exactly and omit unrequested details and categories.",
+          content: WEB_SEARCH_GROUNDING_INSTRUCTION,
         });
       }
     }

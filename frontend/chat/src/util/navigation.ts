@@ -4,6 +4,7 @@ export type ConfigTab =
   | "providers"
   | "rules"
   | "tools"
+  | "websearch"
   | "configs"
   | "diagnostics"
   | "indexing"
@@ -31,6 +32,7 @@ export const CONFIG_ROUTES = {
   PROVIDERS: buildConfigRoute("providers"),
   RULES: buildConfigRoute("rules"),
   TOOLS: buildConfigRoute("tools"),
+  WEBSEARCH: buildConfigRoute("websearch"),
   CONFIGS: buildConfigRoute("configs"),
   DIAGNOSTICS: buildConfigRoute("diagnostics"),
   INDEXING: buildConfigRoute("indexing"),

@@ -260,3 +260,69 @@ describe("Ollama empty response", () => {
     ).rejects.toThrow(/^model not found$/);
   });
 });
+
+describe("Ollama empty length retry", () => {
+  it("retries once with doubled budget and think off, then replies", async () => {
+    const ollama = makeOllama([]);
+    ollama.originName = "Manha";
+    const bodies: any[] = [];
+    let call = 0;
+    ollama.fetch = vi.fn(async (_url: string, init: any) => {
+      bodies.push(JSON.parse(init.body));
+      call += 1;
+      const chunk =
+        call === 1
+          ? JSON.stringify({
+              message: { role: "assistant", content: "" },
+              done: true,
+              done_reason: "length",
+            }) + "\n"
+          : JSON.stringify({
+              message: { role: "assistant", content: "Alba Berlin won." },
+              done: true,
+              done_reason: "stop",
+            }) + "\n";
+      return {
+        status: 200,
+        body: (async function* () {
+          yield new TextEncoder().encode(chunk);
+        })(),
+      };
+    });
+    // _getModelFileParams stub drops options; use real param shaping
+    ollama._getModelFileParams = (options: any, window: any) => ({
+      num_predict: options.maxTokens,
+      num_ctx: window?.numCtx,
+    });
+    const msgs = await collect(
+      ollama._streamChat(
+        [{ role: "user", content: "who won" }],
+        new AbortController().signal,
+        { stream: true, maxTokens: 4096, reasoning: true },
+        { contextLength: 16384, maxTokens: 4096, numCtx: 16384 },
+      ),
+    );
+    expect(msgs.filter((m: any) => m.content)).toEqual([
+      { role: "assistant", content: "Alba Berlin won." },
+    ]);
+    expect(bodies).toHaveLength(2);
+    expect(bodies[1].options.num_predict).toBe(8192);
+    expect(bodies[1].options.num_ctx).toBe(16384);
+    expect(bodies[1].think).toBe(false);
+    expect(JSON.stringify(bodies[1].messages)).toContain("concisely");
+  });
+
+  it("error names machine, context, budget and think state", () => {
+    const message = emptyOllamaResponseError("length", false, {
+      model: "muse-glimmer:latest",
+      originName: "Manha",
+      contextLength: 16384,
+      maxTokens: 4096,
+      reasoning: false,
+    }).message;
+    expect(message).toContain("on Manha");
+    expect(message).toContain("4096 tokens");
+    expect(message).toContain("16384 token context");
+    expect(message).toContain("thinking off");
+  });
+});

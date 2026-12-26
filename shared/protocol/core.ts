@@ -25,6 +25,7 @@ import type {
 } from "../contracts/customProvider";
 import type { ProviderModelUsage } from "../contracts/providerUsage";
 import type { WebReaderStatus } from "../contracts/webReader";
+import type { WebSearchEngineId, WebSearchStatus } from "../webSearch/engines";
 import type { SharedConfigSchema } from "../config/sharedConfig";
 import type {
   GlobalContextModelSelections,
@@ -390,6 +391,15 @@ export type ToCoreFromIdeOrWebviewProtocol = {
   "stats/getProviderUsage": [undefined, ProviderModelUsage[]];
   "webReader/getStatus": [undefined, WebReaderStatus];
   "webReader/setKey": [{ apiKey: string }, WebReaderStatus];
+  "webSearch/getStatus": [undefined, WebSearchStatus];
+  "webSearch/connect": [
+    { engine: WebSearchEngineId },
+    { engine: WebSearchEngineId; message: string },
+  ];
+  "webSearch/setKey": [
+    { engine: WebSearchEngineId; apiKey: string },
+    WebSearchStatus,
+  ];
   "tts/kill": [undefined, void];
 
   // Codebase indexing

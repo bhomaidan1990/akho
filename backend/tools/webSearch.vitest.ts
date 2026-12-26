@@ -149,7 +149,7 @@ describe("DDGS adapter (text only, no books)", () => {
     expect(results).toHaveLength(2);
     expect(results[0].content).toContain("Source: DDGS (duckduckgo)");
     expect(results[1].content.length).toBeLessThan(2_200);
-    expect(audits).toHaveLength(1);
+    expect(audits).toHaveLength(2);
     expect(audits[0].argSummary).toContain("provider=ddgs");
     expect(audits[0].argSummary).toContain(
       "engines=duckduckgo,brave,wikipedia",
@@ -162,8 +162,8 @@ describe("DDGS adapter (text only, no books)", () => {
     const fetchFn = vi.fn();
     await expect(
       fetchWebSearchResults("public query", 5, fetchFn, {
-        preset: "ddgs-duckduckgo",
-        env: { CONTINUE_DDGS_FALLBACK: "exa" },
+        searchProvider: "ddgs-duckduckgo",
+        env: {},
         runner: async (_, args) => {
           writeFileSync(
             args[args.indexOf("-o") + 1],
@@ -217,8 +217,8 @@ describe("DDGS adapter (text only, no books)", () => {
       const fetchFn = vi.fn();
       await expect(
         fetchWebSearchResults("public query", 5, fetchFn, {
-          preset: "ddgs-duckduckgo",
-          env: { CONTINUE_DDGS_FALLBACK: "exa" },
+          searchProvider: "ddgs-duckduckgo",
+          env: {},
           runner: async () => ({ stdout, stderr }),
           auditSink: () => {},
         }),
@@ -280,7 +280,7 @@ describe("DDGS adapter (text only, no books)", () => {
           runner: async () => ({ stdout, stderr: "" }),
           auditSink: () => {},
         }),
-      ).rejects.toThrow(/CAPTCHA.*default Exa provider/s);
+      ).rejects.toThrow(/CAPTCHA.*reorder engines/s);
       expect(fetchFn).not.toHaveBeenCalled();
     },
   );
@@ -360,11 +360,13 @@ describe("Exa stays available (default), hardened", () => {
     const items = await fetchWebSearchResults("q", 5, fetchFn, options);
     expect(audits.map((entry) => entry.argSummary.split(" ")[0])).toEqual([
       "provider=ddgs",
+      "provider=ddgs",
+      "provider=exa",
       "provider=exa",
     ]);
-    expect(items[0].description).toBe("https://example.com");
-    expect(items[0].content).toContain("Source: Exa");
-    expect(items.at(-1)?.content).toContain("Exa fallback");
+    expect(items[1].description).toBe("https://example.com");
+    expect(items[1].content).toContain("Source: Exa");
+    expect(items[0].content).toContain("Web search fallback");
     await expect(
       fetchWebSearchResults("q", 5, fetchFn, {
         ...options,
@@ -441,5 +443,205 @@ describe("Exa stays available (default), hardened", () => {
       }),
     ).rejects.toThrow(/audit log unavailable/);
     expect(fetchFn).not.toHaveBeenCalled();
+  });
+});
+
+describe("generic ordered fallback and managed MCP engines", () => {
+  test("Exa is pinned and sends optional key only as x-api-key", async () => {
+    const calls: any[] = [];
+    const fetchFn = vi.fn(async (url: any, init: any) => {
+      calls.push({ url: String(url), init });
+      return {
+        ok: true,
+        status: 200,
+        text: async () =>
+          JSON.stringify({
+            result: {
+              content: [{ text: "Title: A\nURL: https://example.com/a\nbody" }],
+            },
+          }),
+      };
+    }) as any;
+    const results = await fetchWebSearchResults("secret query", 5, fetchFn, {
+      env: { EXA_API_KEY: "test-exa-key" },
+      auditSink: () => {},
+    });
+    expect(results[0].content).toContain("Source: Exa");
+    expect(calls[0].url).toContain("tools=web_search_exa");
+    expect(calls[0].init.headers["x-api-key"]).toBe("test-exa-key");
+    expect(JSON.parse(calls[0].init.body).params.name).toBe("web_search_exa");
+  });
+
+  test("failure informs and switches to next engine in order", async () => {
+    const notices: string[] = [];
+    const fetchFn = vi.fn(async () => ({
+      ok: false,
+      status: 429,
+      text: async () => "slow down",
+    })) as any;
+    const runner = vi.fn(async () => ({
+      stdout: JSON.stringify([
+        { title: "DDG hit", href: "https://example.com/ddg", body: "body" },
+      ]),
+      stderr: "",
+    }));
+    const results = await fetchWebSearchResults("q", 5, fetchFn, {
+      preset: "exa",
+      order: ["exa", "ddgs-duckduckgo", "ddgs", "crawl4ai"],
+      env: {},
+      runner,
+      auditSink: () => {},
+      onFallback: (message) => notices.push(message),
+    });
+    expect(results[0].name).toBe("Web search warning");
+    expect(results[0].content).toContain("Exa failed");
+    expect(results[0].content).toContain("DuckDuckGo only");
+    expect(notices).toHaveLength(1);
+    expect(results[1].content).toContain("Source: DDGS");
+  });
+
+  test("Crawl4AI validates credits and calls only search", async () => {
+    const calls: any[] = [];
+    const fetchFn = vi.fn(async (url: any, init: any) => {
+      calls.push({ url: String(url), init });
+      if (String(url).includes("/tools/balance")) {
+        return {
+          ok: true,
+          status: 200,
+          text: async () => JSON.stringify({ credits_left: 42 }),
+        };
+      }
+      return {
+        ok: true,
+        status: 200,
+        text: async () =>
+          JSON.stringify({
+            result: {
+              content: [
+                {
+                  text: JSON.stringify({
+                    balance: "999",
+                    rows: [
+                      {
+                        title: "Team A 2-1 Team B",
+                        url: "https://example.com/c",
+                        snippet: "Team A beat Team B 2-1 on 2026-12-20.",
+                      },
+                    ],
+                  }),
+                },
+              ],
+            },
+          }),
+      };
+    }) as any;
+    const results = await fetchWebSearchResults("q", 5, fetchFn, {
+      preset: "crawl4ai",
+      order: ["crawl4ai", "exa", "ddgs", "ddgs-duckduckgo"],
+      env: { CRAWL4AI_API_KEY: "test-crawl-key" },
+      auditSink: () => {},
+    });
+    expect(results[0].content).toContain("Source: Crawl4AI (MCP search)");
+    expect(results[0].content).toContain("Title: Team A 2-1 Team B");
+    expect(results[0].content).toContain("URL: https://example.com/c");
+    expect(results[0].content).toContain("Snippet: Team A beat Team B 2-1");
+    expect(results[0].content).not.toContain("balance");
+    expect(results[0].description).toBe("https://example.com/c");
+    expect(calls.map((c) => c.url)).toEqual([
+      "https://api.crawl4ai.com/tools/balance",
+      "https://api.crawl4ai.com/mcp",
+    ]);
+    expect(JSON.parse(calls[1].init.body).params.name).toBe("search");
+    expect(JSON.parse(calls[1].init.body).params.arguments).toEqual({
+      q: "q",
+      rich: true,
+    });
+  });
+
+  test("all engines fail gives one clear error listing attempts", async () => {
+    const fetchFn = vi.fn(async () => {
+      throw new Error("offline");
+    }) as any;
+    await expect(
+      fetchWebSearchResults("q", 5, fetchFn, {
+        env: {},
+        runner: async () => {
+          throw Object.assign(new Error("missing"), { code: "ENOENT" });
+        },
+        auditSink: () => {},
+      }),
+    ).rejects.toThrow(/failed on every engine.*Exa failed.*DDGS failed/s);
+  });
+});
+
+describe("web search evidence fallback", () => {
+  test("insufficient dated Crawl4AI results fall back to Exa", async () => {
+    const notices: string[] = [];
+    const fetchFn = vi.fn(async (url: any) => {
+      const u = String(url);
+      if (u.includes("/tools/balance")) {
+        return {
+          ok: true,
+          status: 200,
+          text: async () => JSON.stringify({ credits_left: 42 }),
+        };
+      }
+      if (u.includes("crawl4ai")) {
+        return {
+          ok: true,
+          status: 200,
+          text: async () =>
+            JSON.stringify({
+              result: {
+                content: [
+                  {
+                    text: JSON.stringify({
+                      rows: [
+                        {
+                          title: "Germany 2026 Results",
+                          url: "https://example.com/germany",
+                          snippet:
+                            "Germany results from June 2026 and November 2026, generic landing page text with no December match evidence at all here.",
+                        },
+                      ],
+                    }),
+                  },
+                ],
+              },
+            }),
+        };
+      }
+      return {
+        ok: true,
+        status: 200,
+        text: async () =>
+          JSON.stringify({
+            result: {
+              content: [
+                {
+                  text: "Title: Bundesliga results\nURL: https://example.com/bundesliga\nPublished: 2026-12-20\nHighlights:\nSaturday, 19 December 2026 Leverkusen 4-1 Frankfurt. Sunday, 20 December 2026 Freiburg 2-1 Stuttgart.",
+                },
+              ],
+            },
+          }),
+      };
+    }) as any;
+    const results = await fetchWebSearchResults(
+      "who won football matches in Germany last week (date range 2026-12-19 to 2026-12-25; today 2026-12-26)",
+      5,
+      fetchFn,
+      {
+        preset: "crawl4ai",
+        order: ["crawl4ai", "exa", "ddgs", "ddgs-duckduckgo"],
+        env: { CRAWL4AI_API_KEY: "test-crawl-key" },
+        auditSink: () => {},
+        onFallback: (m) => notices.push(m),
+      },
+    );
+    expect(notices[0]).toContain("Crawl4AI insufficient");
+    expect(notices[0]).toContain("Results below are from Exa");
+    expect(results.some((r) => r.content.includes("Leverkusen 4-1"))).toBe(
+      true,
+    );
   });
 });

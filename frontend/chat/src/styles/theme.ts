@@ -1,7 +1,7 @@
 // All vscode variables https://gist.github.com/estruyf/ba49203e1a7d6868e9320a4ea480c27a
 // Examples for vscode https://github.com/githubocto/tailwind-vscode/blob/main/index.js
 
-// The current default theme is dark with blue accents
+// The current default theme is dark with deep teal primary actions
 export const THEME_COLORS = {
   background: {
     vars: [
@@ -29,7 +29,7 @@ export const THEME_COLORS = {
   },
   "primary-background": {
     vars: ["--vscode-button-background"],
-    default: "#2c5aa0", // medium blue
+    default: "#159a72", // deep teal primary
   },
   "primary-foreground": {
     vars: ["--vscode-button-foreground"],
@@ -37,7 +37,7 @@ export const THEME_COLORS = {
   },
   "primary-hover": {
     vars: ["--vscode-button-hoverBackground"],
-    default: "#3a6db3", // lighter blue
+    default: "#0f7a5a", // deep teal hover
   },
   "secondary-background": {
     vars: ["--vscode-button-secondaryBackground"],
@@ -57,7 +57,7 @@ export const THEME_COLORS = {
   },
   "border-focus": {
     vars: ["--vscode-focusBorder"],
-    default: "#3a6db3", // lighter blue
+    default: "#0f7a5a", // deep teal hover
   },
   // Command styles are used for tip-tap editor
   "command-background": {
@@ -74,7 +74,7 @@ export const THEME_COLORS = {
   },
   "command-border-focus": {
     vars: ["--vscode-commandCenter-activeBorder"],
-    default: "#4d8bf0", // bright blue
+    default: "#2fbf8f", // teal accent
   },
   description: {
     vars: ["--vscode-descriptionForeground"],
@@ -157,7 +157,7 @@ export const THEME_COLORS = {
   },
   accent: {
     vars: ["--vscode-tab-activeBorderTop", "--vscode-focusBorder"],
-    default: "#4d8bf0", // bright blue
+    default: "#2fbf8f", // teal accent
   },
   "find-match": {
     vars: ["--vscode-editor-findMatchBackground"], // Can't get "var(--vscode-editor-findMatchBackground, rgba(237, 18, 146, 0.5))" to work
@@ -174,7 +174,7 @@ export const THEME_COLORS = {
   },
   "list-active": {
     vars: ["--vscode-list-activeSelectionBackground"],
-    default: "#2c5aa050", // translucent medium blue
+    default: "#159a7250", // translucent deep teal
   },
   "list-active-foreground": {
     vars: ["--vscode-list-activeSelectionForeground"],

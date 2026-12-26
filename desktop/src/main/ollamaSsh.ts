@@ -95,13 +95,81 @@ function listening(localPort: number) {
   });
 }
 
+export interface WatchOllamaSshOptions {
+  /** User-configured machine label for actionable status text. */
+  label?: string;
+  /** Bounded time to establish the SSH forwarding listener. */
+  connectTimeoutMs?: number;
+  /** Bounded Ollama probe after SSH forwarding is up. */
+  probeTimeoutMs?: number;
+}
+
+function sshFailureDetail(
+  label: string,
+  error: string,
+  elapsedMs: number,
+  timeoutMs: number,
+  timedOut = false,
+): string {
+  const text = error.toLowerCase();
+  const seconds = Math.max(1, Math.round(timeoutMs / 1000));
+  if (
+    /tailscale|authenticate|authentication required|check required|approval|permission denied|publickey|host key verification/.test(
+      text,
+    )
+  ) {
+    return (
+      `SSH authentication required for ${label}. Approve the ` +
+      `Tailscale authentication/check request or fix SSH credentials, ` +
+      `then click Connect again.`
+    );
+  }
+  if (
+    timedOut ||
+    /timed out|timeout|banner exchange|operation timed/.test(text)
+  ) {
+    return (
+      `SSH connection to ${label} timed out after ${seconds}s. ` +
+      `Check Tailscale authentication and host reachability, then ` +
+      `click Connect again.`
+    );
+  }
+  if (
+    /connection refused|no route to host|network is unreachable|could not resolve|name or service not known|host is down/.test(
+      text,
+    )
+  ) {
+    return (
+      `SSH connection to ${label} failed: host unreachable. ` +
+      `Check the machine is online and Tailscale is connected, then ` +
+      `click Connect again.`
+    );
+  }
+  void elapsedMs;
+  return (
+    `SSH connection to ${label} failed. Check the host, SSH agent ` +
+    `and known hosts, then click Connect again.`
+  );
+}
+
+function isAuthWait(error: string): boolean {
+  return /tailscale|authenticate|authentication required|check required|approval/i.test(
+    error,
+  );
+}
+
 export function watchOllamaSsh(
   input: SshConnection,
   reserved: Set<number>,
   models: (url: string) => Promise<string[] | null>,
   changed: (status: SshStatus) => void,
   launch = spawn,
+  options: WatchOllamaSshOptions = {},
 ) {
+  const label = options.label ?? "SSH machine";
+  const connectTimeoutMs = options.connectTimeoutMs ?? 60000;
+  const probeTimeoutMs = options.probeTimeoutMs ?? 5000;
+  let reconnectAttempts = 0;
   let child: ChildProcess | undefined;
   let timer: NodeJS.Timeout | undefined;
   let stopped = false;
@@ -131,7 +199,8 @@ export function watchOllamaSsh(
         : await availablePort(ssh.localPort, reserved);
     if (stopped) return;
     update({ state: "connecting", port: local, detail: "Connecting..." });
-    const deadline = Date.now() + 60000; // Tailscale SSH check approval can take a while
+    const startedAt = Date.now();
+    const deadline = startedAt + connectTimeoutMs;
     if (ssh.mode === "managed") {
       const process = launch(
         "ssh",
@@ -168,8 +237,18 @@ export function watchOllamaSsh(
       );
       child = process;
       let error = "";
+      let timedOut = false;
       const capture = (data: Buffer) => {
         error = (error + data).slice(-1024);
+        if (!stopped && status.state === "connecting" && isAuthWait(error)) {
+          update({
+            state: "connecting",
+            port: local,
+            detail:
+              `Waiting for Tailscale authentication approval for ${label}. ` +
+              `Approve it, or wait for the connection timeout and click Connect again.`,
+          });
+        }
       };
       process.stderr.on("data", capture);
       if (ssh.startOllama) process.stdout.on("data", capture);
@@ -181,32 +260,55 @@ export function watchOllamaSsh(
         test = undefined;
         child = undefined;
         if (stopped) return;
+        const wasEstablished =
+          status.state === "connected" || status.state === "offline";
         if (
-          (status.state === "connected" || status.state === "offline") &&
+          wasEstablished &&
+          reconnectAttempts < 1 &&
           (!ssh.startOllama || code === 255)
         ) {
+          reconnectAttempts += 1;
           update({
             state: "connecting",
-            detail: "SSH dropped. Reconnecting...",
+            detail: `SSH connection to ${label} dropped. Reconnecting...`,
           });
           timer = setTimeout(connect, 1000);
-        } else {
-          // Retry instead of giving up permanently: a Tailscale SSH
-          // check approval, host waking, or transient network drop
-          // must not leave SSH dead until manual re-toggle.
-          update({
-            state: "connecting",
-            detail:
-              (error.trim() || "SSH closed before connecting.") +
-              " Retrying...",
-          });
-          timer = setTimeout(connect, 5000);
+          return;
         }
+        // Initial auth, permission, unreachable, and timeout failures
+        // are terminal and visible. Retrying forever in Connecting
+        // hid Tailscale check approval and leaked raw ssh stderr.
+        update({
+          state: "failed",
+          detail: sshFailureDetail(
+            label,
+            error,
+            Date.now() - startedAt,
+            connectTimeoutMs,
+            timedOut,
+          ),
+        });
       });
       while (child === process && !stopped && !(await listening(local))) {
         if (Date.now() >= deadline) {
-          error = "SSH timed out. Check the host, SSH agent and known hosts.";
+          timedOut = true;
           process.kill();
+          // Fake or wedged children may not emit close promptly.
+          setTimeout(() => {
+            if (!stopped && child === process) {
+              child = undefined;
+              update({
+                state: "failed",
+                detail: sshFailureDetail(
+                  label,
+                  error,
+                  Date.now() - startedAt,
+                  connectTimeoutMs,
+                  true,
+                ),
+              });
+            }
+          }, 1000).unref?.();
           return;
         }
         await new Promise((resolve) => setTimeout(resolve, 200));
@@ -216,7 +318,13 @@ export function watchOllamaSsh(
     const current = child;
     let lastModels: string[] | null = null;
     async function check() {
-      const names = await models(sshEndpoint(local));
+      const names = await Promise.race([
+        models(sshEndpoint(local)),
+        new Promise<null>((resolve) => {
+          const probeTimer = setTimeout(() => resolve(null), probeTimeoutMs);
+          probeTimer.unref?.();
+        }),
+      ]);
       if (stopped || current !== child) return;
       clearTimeout(timer);
       if (
@@ -242,6 +350,7 @@ export function watchOllamaSsh(
         changed(status);
       }
       lastModels = names;
+      reconnectAttempts = 0;
       update({
         state: names ? "connected" : "offline",
         port: local,

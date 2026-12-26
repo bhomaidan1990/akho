@@ -78,6 +78,7 @@ export interface ILLM
   get underlyingProviderName(): string;
 
   autocompleteOptions?: Partial<TabAutocompleteOptions>;
+  knownContextLength?: number;
 
   lastRequestId?: string;
 
@@ -673,6 +674,7 @@ export interface LLMOptions {
   baseChatSystemMessage?: string;
   autocompleteOptions?: Partial<TabAutocompleteOptions>;
   contextLength?: number;
+  knownContextLength?: number;
   maxStopWords?: number;
   completionOptions?: Partial<CompletionOptions>;
   requestOptions?: RequestOptions;
@@ -1812,6 +1814,9 @@ export interface ExperimentalConfig {
   modelRoles?: ExperimentalModelRoles;
   promptPath?: string;
   webSearchPreset?: SharedConfigSchema["webSearchPreset"];
+  webSearchOrder?: SharedConfigSchema["webSearchOrder"];
+  webSearchConnectedEngines?: SharedConfigSchema["webSearchConnectedEngines"];
+  webReaderMode?: SharedConfigSchema["webReaderMode"];
   enableExperimentalTools?: boolean;
   enableSkillCatalog?: boolean;
   /** Capability-based model routing for chat selection (issue #12), off by default. Off preserves existing selection exactly. */

@@ -39,6 +39,38 @@ const DEFAULT_MOCK_CORE_RESPONSES: MockResponses = {
   "history/list": [],
   "stats/getProviderUsage": [],
   "webReader/getStatus": { hasKey: false, mode: "free" },
+  "webSearch/getStatus": {
+    engines: [
+      {
+        id: "exa",
+        state: "ready",
+        message: "Keyless MCP, rate limited. Optional API key.",
+        hasKey: false,
+        connected: false,
+      },
+      {
+        id: "ddgs",
+        state: "needs-setup",
+        message: "Needs setup: install ddgs.",
+        connected: false,
+      },
+      {
+        id: "ddgs-duckduckgo",
+        state: "needs-setup",
+        message: "Needs setup: install ddgs.",
+        connected: false,
+      },
+      {
+        id: "crawl4ai",
+        state: "needs-setup",
+        message: "Needs setup: add a Crawl4AI API key.",
+        hasKey: false,
+        connected: false,
+      },
+    ],
+    effectiveOrder: ["exa", "ddgs", "ddgs-duckduckgo", "crawl4ai"],
+  },
+  "webSearch/connect": { engine: "exa", message: "Connected." },
   "history/search": [],
   "history/export": { filename: "session.md", content: "# Session\n" },
   "memory/list": [],

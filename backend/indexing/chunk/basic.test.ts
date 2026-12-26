@@ -41,6 +41,14 @@ describe("basicChunker", () => {
     ]);
   });
 
+  it("should chunk literal special-token text without altering it", async () => {
+    const content =
+      "before <|endoftext|>\n<|fim_prefix|> middle <|endofprompt|> after";
+    expect(await chunk(content, 100)).toEqual([
+      { content: `${content}\n`, startLine: 0, endLine: 1 },
+    ]);
+  });
+
   it("should yield multiple chunks when content exceeds the max size", async () => {
     expect(
       await chunk("line1\nline2\nline3\nline4\nline5", twoLineLimit),

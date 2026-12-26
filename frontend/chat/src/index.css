@@ -1081,6 +1081,22 @@ body {
   height: 14px;
 }
 
+.task-tools .web-engine-chip {
+  height: 24px;
+  border-radius: 6px;
+  overflow: hidden;
+}
+
+.task-tools .web-engine-chip button {
+  height: 24px;
+  border-radius: 0;
+}
+
+.task-tools .web-engine-chip button[aria-pressed="true"] {
+  background: transparent;
+  border-color: transparent;
+}
+
 .toggle-switch {
   --tone: color-mix(
     in srgb,

@@ -18,7 +18,14 @@ export const sharedConfigSchema = z
     useChromiumForDocsCrawling: z.boolean(),
     readResponseTTS: z.boolean(),
     promptPath: z.string(),
-    webSearchPreset: z.enum(["exa", "ddgs", "ddgs-duckduckgo"]),
+    webSearchPreset: z.enum(["exa", "ddgs", "ddgs-duckduckgo", "crawl4ai"]),
+    webSearchOrder: z.array(
+      z.enum(["exa", "ddgs", "ddgs-duckduckgo", "crawl4ai"]),
+    ),
+    webSearchConnectedEngines: z.array(
+      z.enum(["exa", "ddgs", "ddgs-duckduckgo", "crawl4ai"]),
+    ),
+    webReaderMode: z.enum(["automatic", "free", "crawl4ai"]),
     enableExperimentalTools: z.boolean(),
     enableToolOutputCompression: z.boolean(),
     enableSkillCatalog: z.boolean(),
@@ -211,6 +218,16 @@ export function modifyAnyConfigWithSharedConfig<
 
   if (sharedConfig.webSearchPreset !== undefined) {
     configCopy.experimental.webSearchPreset = sharedConfig.webSearchPreset;
+  }
+  if (sharedConfig.webSearchOrder !== undefined) {
+    configCopy.experimental.webSearchOrder = sharedConfig.webSearchOrder;
+  }
+  if (sharedConfig.webSearchConnectedEngines !== undefined) {
+    configCopy.experimental.webSearchConnectedEngines =
+      sharedConfig.webSearchConnectedEngines;
+  }
+  if (sharedConfig.webReaderMode !== undefined) {
+    configCopy.experimental.webReaderMode = sharedConfig.webReaderMode;
   }
 
   if (sharedConfig.enableExperimentalTools !== undefined) {

@@ -3,7 +3,13 @@ import { JSDOM } from "jsdom";
 import { NodeHtmlMarkdown } from "node-html-markdown";
 
 import { ContextItem, FetchFunction } from "../index.js";
-import { crawl4aiScrape, getWebReaderStatus } from "../util/crawl4ai";
+import {
+  crawl4aiScrape,
+  getWebReaderMode,
+  getWebReaderStatus,
+  setWebReaderMode,
+} from "../util/crawl4ai";
+import type { WebReaderMode } from "@continuedev/shared/webSearch/engines";
 import { fetchFavicon } from "../util/fetchFavicon";
 import { firecrawlScrape, getFirecrawlConfig } from "../util/firecrawl";
 import { isPrivateHost, safeFetch } from "../util/safeFetch";
@@ -80,7 +86,12 @@ export async function getUrlContextItems(
   query: string,
   fetchFn: FetchFunction,
   allowPrivate = false,
+  readerMode?: WebReaderMode,
 ): Promise<ContextItem[]> {
+  if (readerMode) {
+    setWebReaderMode(readerMode);
+  }
+  const preference = getWebReaderMode();
   const url = new URL(query);
   let firecrawl = getFirecrawlConfig();
   if (firecrawl && (await isPrivateHost(url))) {
@@ -101,11 +112,21 @@ export async function getUrlContextItems(
         maxBytes: 1_000_000,
       }),
     ),
-    firecrawl
+    firecrawl && preference !== "crawl4ai"
       ? firecrawlScrape(url.toString(), firecrawl, fetchFn)
-      : readPaidPage(url, fetchFn).then(
-          (page) => page ?? readPage(url, fetchFn, allowPrivate),
-        ),
+      : preference === "free"
+        ? readPage(url, fetchFn, allowPrivate)
+        : readPaidPage(url, fetchFn).then((page) => {
+            if (page) {
+              return page;
+            }
+            if (preference === "crawl4ai") {
+              throw new Error(
+                "Crawl4AI reader is selected but could not read this page. Check the key and credits under Settings > Web search > Web page reader, or choose Automatic.",
+              );
+            }
+            return readPage(url, fetchFn, allowPrivate);
+          }),
   ]);
   const markdown = page.markdown;
   const title = page.title || url.pathname;

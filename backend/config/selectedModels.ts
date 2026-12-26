@@ -39,12 +39,18 @@ export function rectifySelectedModelsFromGlobalContext(
     if (currentSelection) {
       // Legacy titles carried "(SSH: host)"; names are clean now.
       const cleanedSelection = currentSelection.replace(/ \(SSH: .+\)$/, "");
-      const match = continueConfig.modelsByRole[role].find(
-        (m) =>
-          modelSelectionKey(m) === currentSelection ||
-          m.title === currentSelection ||
-          m.title === cleanedSelection,
+      const models = continueConfig.modelsByRole[role];
+      const titleMatches = models.filter(
+        (m) => m.title === currentSelection || m.title === cleanedSelection,
       );
+      const match =
+        models.find((m) => modelSelectionKey(m) === currentSelection) ??
+        // Legacy selections stored only a display title. When local
+        // and SSH copies share that title, never bind the ambiguous
+        // title to an unavailable copy while an available copy exists.
+        // Explicit ssh: keys above keep pinned SSH semantics.
+        titleMatches.find((m) => !m.unavailable) ??
+        titleMatches[0];
       if (match) {
         newModel = match;
       } else if (

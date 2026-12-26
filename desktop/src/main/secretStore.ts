@@ -54,6 +54,11 @@ export class SecretStoreUnavailableError extends Error {
 }
 
 export const CRAWL4AI_SECRET_NAME = "CRAWL4AI_API_KEY";
+export const EXA_SECRET_NAME = "EXA_API_KEY";
+export const WEB_SEARCH_SECRET_NAMES: Record<string, string> = {
+  exa: EXA_SECRET_NAME,
+  crawl4ai: CRAWL4AI_SECRET_NAME,
+};
 /** Must match GITHUB_MCP_SECRET_NAME in shared/context/mcp/mcpPresets. */
 export const GITHUB_MCP_SECRET_NAME = "GITHUB_MCP_TOKEN";
 /** Must match PENPOT_MCP_SECRET_NAME in shared/context/mcp/mcpPresets. */
@@ -611,6 +616,26 @@ export async function interceptSecretMessage(
         return forward({ ...data, apiKey: await put(name, data.apiKey) });
       }
       return forward(data);
+    }
+    case "webSearch/setKey": {
+      const name = WEB_SEARCH_SECRET_NAMES[String(data?.engine ?? "")];
+      if (!name) {
+        return {
+          action: "drop",
+          reason: "webSearch/setKey engine has no credential",
+          stored,
+          warnings,
+        };
+      }
+      if (isPlaintextSecret(data?.apiKey)) {
+        return forward({
+          engine: data.engine,
+          apiKey: await put(name, data.apiKey),
+        });
+      }
+      store.delete(name);
+      stored.push({ name, value: "", persisted: true });
+      return forward({ engine: data.engine, apiKey: "" });
     }
     case "webReader/setKey": {
       if (isPlaintextSecret(data?.apiKey)) {

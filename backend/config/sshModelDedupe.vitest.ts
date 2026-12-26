@@ -24,6 +24,7 @@ describe("dedupeSshDuplicates", () => {
     const local = model({
       title: "Bonsai 2 (ai-pc)",
       contextLength: 32768,
+      knownContextLength: 32768,
       capabilities: { tools: true },
     });
     const other = model({ model: "lfm3-vl:latest", title: "LFM3 VL (ai-pc)" });
@@ -79,5 +80,37 @@ describe("dedupeSshDuplicates", () => {
   it("keeps genuinely local models", () => {
     const local = model({ apiBase: "http://localhost:11434" });
     expect(dedupeSshDuplicates([local] as never[])).toHaveLength(1);
+  });
+});
+
+describe("duplicate model name across local and SSH", () => {
+  it("keeps both, contexts isolated, no cross-contamination either direction", () => {
+    const local = model({
+      model: "same:latest",
+      title: "same:latest",
+      apiBase: "http://localhost:11434",
+      knownContextLength: 4096,
+      completionOptions: { maxTokens: 1024 },
+    });
+    const ssh = model({
+      model: "same:latest",
+      title: "same:latest",
+      apiBase: "http://127.0.0.1:36489",
+      origin: "ssh",
+      originName: "Manha",
+      knownContextLength: 131072,
+      completionOptions: { maxTokens: 4096 },
+    });
+    const result = dedupeSshDuplicates([local, ssh] as never[]) as unknown as {
+      origin?: string;
+      knownContextLength?: number;
+      completionOptions?: { maxTokens?: number };
+    }[];
+    expect(result).toHaveLength(2);
+    expect(result[0].knownContextLength).toBe(4096);
+    expect(result[0].completionOptions?.maxTokens).toBe(1024);
+    expect(result[1].origin).toBe("ssh");
+    expect(result[1].knownContextLength).toBe(131072);
+    expect(result[1].completionOptions?.maxTokens).toBe(4096);
   });
 });

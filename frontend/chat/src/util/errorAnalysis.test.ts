@@ -20,6 +20,12 @@ describe("errorAnalysis", () => {
     expect(plain).toContain("required input about 4443");
     expect(plain).toContain("output reserve 1024");
     expect(describeCompileContextError("some other error")).toBeNull();
+    const named = describeCompileContextError(
+      "Not enough context for muse-glimmer:latest on Manha: context 4096 tokens (loaded window from /api/ps), trained context 131072, tools about 2910, system prompt about 7477, required input about 11141, output reserve 1024. Context growth to 16384 tokens was not approved, so the request was not sent. Resubmit and choose Allow once or Remember up to this size.",
+    );
+    expect(named).toContain("muse-glimmer:latest on Manha");
+    expect(named).toContain("trained context 131072");
+    expect(named).toContain("Allow once");
   });
 
   it("explains an output limit empty reply in plain words", () => {

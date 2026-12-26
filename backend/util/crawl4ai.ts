@@ -1,6 +1,7 @@
 import { EventEmitter } from "node:events";
 
 import type { WebReaderStatus } from "@continuedev/shared/contracts/webReader";
+import type { WebReaderMode } from "@continuedev/shared/webSearch/engines";
 
 import { FetchFunction } from "../index.js";
 import { readBounded } from "./safeFetch";
@@ -13,6 +14,19 @@ export const webReaderEvents = new EventEmitter<{
 }>();
 
 let state: Partial<Omit<WebReaderStatus, "hasKey">> = {};
+let preference: WebReaderMode = "automatic";
+
+export function setWebReaderMode(mode: WebReaderMode | undefined): void {
+  preference = mode ?? "automatic";
+  if (preference === "free") {
+    state.mode = "free";
+  } else if (preference === "crawl4ai" && apiKey()) {
+    state.mode = "paid";
+  }
+}
+export function getWebReaderMode(): WebReaderMode {
+  return preference;
+}
 
 function apiKey(): string | undefined {
   return process.env.CRAWL4AI_API_KEY?.trim() || undefined;
@@ -20,8 +34,13 @@ function apiKey(): string | undefined {
 
 export function getWebReaderStatus(): WebReaderStatus {
   return apiKey()
-    ? { ...state, hasKey: true, mode: state.mode ?? "paid" }
-    : { hasKey: false, mode: "free", error: state.error };
+    ? {
+        ...state,
+        hasKey: true,
+        preference,
+        mode: preference === "free" ? "free" : (state.mode ?? "paid"),
+      }
+    : { hasKey: false, mode: "free", preference, error: state.error };
 }
 
 /**
@@ -42,6 +61,7 @@ export function noteWebReaderKeySaved(expected: boolean): void {
 
 export function resetWebReader(): void {
   state = {};
+  preference = "automatic";
 }
 
 function publishStatus(): void {
@@ -101,9 +121,11 @@ export async function refreshWebReader(
         json.monthly_allowance_left,
       );
       const usedUp = state.creditsLeft === 0;
-      if (state.mode === undefined) {
-        state.mode = usedUp ? "free" : "paid";
-      } else if (usedUp) {
+      if (preference === "free") {
+        state.mode = "free";
+      } else if (state.mode === undefined) {
+        state.mode = usedUp && preference === "automatic" ? "free" : "paid";
+      } else if (usedUp && preference === "automatic") {
         switchTo("free", CREDITS_USED_UP);
       }
     } catch (error) {
