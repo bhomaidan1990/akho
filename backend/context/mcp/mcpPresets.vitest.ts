@@ -158,6 +158,33 @@ describe("MCP presets", () => {
     ).toBeUndefined();
   });
 
+  it("FFmpeg preset pins ffmpeg-skill and names the doctor check", () => {
+    const preset = findMcpPreset("ffmpeg")!;
+    expect(preset.startDisabled).toBe(true);
+    expect(preset.scope).toBe("workspace");
+    expect(preset.homepage).toBe("https://github.com/kajisho5/ffmpeg-skill");
+    expect(preset.server).toEqual({
+      name: "ffmpeg",
+      type: "stdio",
+      command: "npx",
+      args: ["-y", "ffmpeg-skill@5.5.0", "mcp"],
+    });
+    expect(preset.setupNote).toMatch(/FFmpeg 6\.1 or newer/);
+    expect(preset.setupNote).toMatch(/libx264/);
+    expect(preset.setupNote).toMatch(/ffmpeg-skill@5\.5\.0 doctor/);
+    expect(preset.setupNote).toMatch(/nothing is installed/);
+    expect(preset.setupNote).toMatch(/workspace trust/);
+    expect(preset.description).toMatch(/bundled ffmpeg skill/);
+    // No Akho-side allowlist: trust and per-call approval are the boundary.
+    expect(mcpPresetToolPolicy(preset.server)).toBeUndefined();
+    expect(isMcpPresetAdded(preset, [{ name: "other" }])).toBe(false);
+    expect(
+      isMcpPresetAdded(preset, [
+        { name: "mine", command: "npx", args: preset.server.args },
+      ]),
+    ).toBe(true);
+  });
+
   it("isMcpPresetAdded matches by name or by command+args", () => {
     const blender = findMcpPreset("blender-lab")!;
     expect(isMcpPresetAdded(blender, [])).toBe(false);

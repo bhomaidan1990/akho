@@ -19,6 +19,7 @@ test("installs every shipped skill into an empty skills folder", () => {
   installBundledSkills(shippedSkills, target);
   assert.deepEqual(readdirSync(target).sort(), [
     "chrome-devtools",
+    "ffmpeg",
     "hit-miss-pick",
     "lfm3",
     "multi-step-plan",
@@ -44,6 +45,7 @@ test("never overwrites a skill the user already has", () => {
   );
   assert.deepEqual(readdirSync(target).sort(), [
     "chrome-devtools",
+    "ffmpeg",
     "hit-miss-pick",
     "lfm3",
     "multi-step-plan",
