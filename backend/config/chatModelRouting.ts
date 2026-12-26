@@ -1,4 +1,5 @@
 import {
+  CloudApprovalRequest,
   routeModel,
   RoutableModel,
   RoutingDecision,
@@ -60,9 +61,9 @@ function modelHealthy(model: ILLM): boolean | undefined {
  * capabilities, known context length, configuration health, and
  * origin. Capability support is never inferred from the model name,
  * so missing tool or vision metadata stays undefined and fails
- * closed when a request requires it. Tier and pricing have no
- * existing metadata source yet, so they stay undefined rather than
- * being invented.
+ * closed when a request requires it. Tier and pricing come only
+ * from explicit routing metadata in model config, never from model
+ * or provider names, and stay undefined when not supplied.
  */
 export function toRoutableModel(model: ILLM): RoutableModel {
   return {
@@ -73,6 +74,8 @@ export function toRoutableModel(model: ILLM): RoutableModel {
       toolUse: model.capabilities?.tools,
       imageInput: model.capabilities?.uploadImage,
     },
+    tier: model.routing?.tier,
+    pricing: model.routing?.pricing,
     healthy: modelHealthy(model),
   };
 }
@@ -90,6 +93,10 @@ export function routingRequirementsForChat(input: {
   messages: ChatMessage[];
   tools?: unknown[];
   maxTokens?: number;
+  taskType?: RoutingRequirements["taskType"];
+  risk?: RoutingRequirements["risk"];
+  advisoryTier?: RoutingRequirements["advisoryTier"];
+  advisoryScore?: number;
 }): RoutingRequirements {
   const textChars = input.messages.reduce(
     (sum, message) => sum + messageText(message).length,
@@ -114,12 +121,38 @@ export function routingRequirementsForChat(input: {
     estimatedInputTokens:
       Math.ceil((textChars + toolChars) / 4) + imageCount * 1024,
     outputReserveTokens: input.maxTokens ?? 4096,
+    taskType: input.taskType,
+    risk: input.risk,
+    advisoryTier: input.advisoryTier,
+    advisoryScore: input.advisoryScore,
   };
 }
 
 export interface RoutedChatSelection {
   config: ContinueConfig;
   decision?: RoutingDecision;
+}
+
+function mergedRequirementsFor(
+  config: ContinueConfig,
+  requirements: RoutingRequirements,
+): RoutingRequirements {
+  const policy = config.experimental?.modelRouting ?? {};
+  return {
+    ...requirements,
+    preferredTier: requirements.preferredTier ?? policy.preferredTier,
+    taskType: requirements.taskType ?? policy.taskType,
+    risk: requirements.risk ?? policy.risk,
+    allowedOrigins: requirements.allowedOrigins ?? policy.allowedOrigins,
+    maxCost: requirements.maxCost ?? policy.maxCost,
+    maxPricingAgeDays:
+      requirements.maxPricingAgeDays ?? policy.maxPricingAgeDays,
+    pricingReferenceTime:
+      requirements.pricingReferenceTime ??
+      (policy.maxPricingAgeDays !== undefined
+        ? new Date().toISOString()
+        : undefined),
+  };
 }
 
 /**
@@ -147,6 +180,7 @@ export function selectRoutedChatConfig(
   }
 
   const models = config.modelsByRole.chat;
+  const mergedRequirements = mergedRequirementsFor(config, requirements);
   const decision = routeModel({
     enabled: true,
     models: models.map(toRoutableModel),
@@ -154,7 +188,7 @@ export function selectRoutedChatConfig(
     defaultModelId: config.selectedModelByRole.chat
       ? modelSelectionKey(config.selectedModelByRole.chat)
       : undefined,
-    requirements,
+    requirements: mergedRequirements,
   });
 
   if (decision.status !== "selected" || !decision.modelId) {
@@ -176,4 +210,86 @@ export function selectRoutedChatConfig(
     },
     decision,
   };
+}
+
+export type CloudApprovalHandler = (
+  request: CloudApprovalRequest,
+) => Promise<boolean>;
+
+/**
+ * Approval-aware selection. When routing picks a paid or
+ * unknown-origin model, the handler is asked with the model, origin,
+ * reason, and cost class. Approval reroutes with approval recorded
+ * and must select the same model, never a different paid model.
+ * Denial, timeout, or handler failure reroutes as denied, which
+ * falls back to an eligible local or SSH model or blocks with the
+ * denial reason. No silent cloud or paid escalation.
+ */
+export async function selectRoutedChatConfigWithApproval(
+  config: ContinueConfig,
+  pinnedModelKey: string | undefined,
+  requirements: RoutingRequirements,
+  requestApproval: CloudApprovalHandler,
+): Promise<RoutedChatSelection> {
+  if (!config.experimental?.enableModelRouting) {
+    return selectRoutedChatConfig(config, pinnedModelKey, requirements);
+  }
+  let first: RoutedChatSelection;
+  try {
+    first = selectRoutedChatConfig(config, pinnedModelKey, requirements);
+    return first;
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    if (
+      !message.includes("approval required before use") &&
+      !message.includes("requires approval before use")
+    ) {
+      throw error;
+    }
+  }
+  // Recompute the decision to recover the typed approval request.
+  const models = config.modelsByRole.chat;
+  const decision = routeModel({
+    enabled: true,
+    models: models.map(toRoutableModel),
+    pinnedModelId: pinnedModelKey,
+    requirements: mergedRequirementsFor(config, requirements),
+  });
+  if (decision.status !== "approval-required" || !decision.approvalRequest) {
+    throw new Error(`Model routing: ${decision.reason}`);
+  }
+  let approved = false;
+  try {
+    approved = await requestApproval(decision.approvalRequest);
+  } catch {
+    approved = false;
+  }
+  const settled = selectRoutedChatConfig(config, pinnedModelKey, {
+    ...requirements,
+    cloudApproval: approved ? "approved" : "denied",
+  });
+  if (approved && settled.decision?.modelId !== decision.modelId) {
+    throw new Error(
+      "Model routing: approved model changed after approval, no substitute was selected.",
+    );
+  }
+  return settled;
+}
+
+/** Human-readable approval prompt naming model, origin, reason, cost. */
+export function cloudApprovalPrompt(request: CloudApprovalRequest): string {
+  const cost =
+    request.estimatedCost !== undefined
+      ? ` Estimated cost ${request.estimatedCost.toFixed(4)}` +
+        (request.pricingSource
+          ? ` from ${request.pricingSource}` +
+            (request.pricingAsOf ? ` as of ${request.pricingAsOf}` : "")
+          : "") +
+        "."
+      : " Cost is unknown, no pricing metadata was supplied.";
+  return (
+    `Model routing wants to use ${request.modelId} ` +
+    `(origin ${request.origin}, cost class ${request.costClass}). ` +
+    `${request.reason}.${cost} Allow this cloud or paid model for this request?`
+  );
 }

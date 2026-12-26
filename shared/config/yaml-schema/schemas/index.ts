@@ -121,6 +121,18 @@ export const experimentalConfigYamlSchema = z.object({
   directMcpToolsMaxTokens: z.number().int().min(0).optional(),
   /** Capability-based model routing for chat selection, off by default. */
   enableModelRouting: z.boolean().optional(),
+  modelRouting: z
+    .object({
+      preferredTier: z.enum(["fast", "balanced", "strong"]).optional(),
+      taskType: z.enum(["simple", "standard", "complex"]).optional(),
+      risk: z.enum(["low", "normal", "high"]).optional(),
+      allowedOrigins: z
+        .array(z.enum(["local", "ssh", "cloud", "unknown"]))
+        .optional(),
+      maxCost: z.number().nonnegative().optional(),
+      maxPricingAgeDays: z.number().nonnegative().optional(),
+    })
+    .optional(),
   /** Phase A read-only subagent workers (issue #418), off by default. */
   enableSubagentsPhaseA: z.boolean().optional(),
   /** Phase B single write worker, off by default. */

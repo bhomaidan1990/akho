@@ -785,6 +785,7 @@ export interface LLMOptions {
   aiGatewaySlug?: string;
   cacheBehavior?: CacheBehavior;
   capabilities?: ModelCapability;
+  routing?: ModelRoutingMetadata;
   roles?: ModelRole[];
 
   useLegacyCompletionsEndpoint?: boolean;
@@ -1332,6 +1333,17 @@ export interface BaseCompletionOptions {
   promptCaching?: boolean;
 }
 
+/** Generic routing metadata supplied in model config, never inferred from names. */
+export interface ModelRoutingMetadata {
+  tier?: "fast" | "balanced" | "strong";
+  pricing?: {
+    inputPerMillion?: number;
+    outputPerMillion?: number;
+    source?: string;
+    asOf?: string;
+  };
+}
+
 export interface ModelCapability {
   uploadImage?: boolean;
   tools?: boolean;
@@ -1367,6 +1379,7 @@ export interface ModelDescription {
   promptTemplates?: { [key: string]: string };
   cacheBehavior?: CacheBehavior;
   capabilities?: ModelCapability;
+  routing?: ModelRoutingMetadata;
   roles?: ModelRole[];
   configurationStatus?: LLMConfigurationStatuses;
 
@@ -1914,6 +1927,15 @@ export interface ExperimentalConfig {
   enableSkillCatalog?: boolean;
   /** Capability-based model routing for chat selection (issue #12), off by default. Off preserves existing selection exactly. */
   enableModelRouting?: boolean;
+  /** Deterministic routing policy and budget, used only when routing is enabled. */
+  modelRouting?: {
+    preferredTier?: "fast" | "balanced" | "strong";
+    taskType?: "simple" | "standard" | "complex";
+    risk?: "low" | "normal" | "high";
+    allowedOrigins?: Array<"local" | "ssh" | "cloud" | "unknown">;
+    maxCost?: number;
+    maxPricingAgeDays?: number;
+  };
   /** Phase A read-only subagent workers (issue #418), off by default. */
   enableSubagentsPhaseA?: boolean;
   /** Phase B single write worker in isolated worktree, off by default. */

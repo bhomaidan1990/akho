@@ -112,6 +112,7 @@ async function modelConfigToBaseLLM({
         : undefined,
       nextEdit: model.capabilities?.includes("next_edit") ? true : undefined,
     },
+    routing: model.routing,
     autocompleteOptions: model.autocompleteOptions,
     isFromAutoDetect,
     requestOptions: mergedRequestOptions,
