@@ -208,6 +208,19 @@ export interface SequentialSynthesis {
     blockers: string[];
   }>;
   totals: SubtaskUsage & { repairTurns: number };
+  /**
+   * Contradictory findings on the same evidence location, kept
+   * attributed to their subtasks and never silently merged
+   * (issue #22).
+   */
+  conflicts: Array<{
+    location: string;
+    entries: Array<{
+      subtaskId: string;
+      claim: string;
+      observation: string;
+    }>;
+  }>;
   /** Bounded parent-facing text. Typed findings only, no transcripts. */
   text: string;
   truncated?: boolean;
@@ -281,6 +294,7 @@ export function synthesizeSequentialEvidence(
     blockers: capped[index].blockers,
   }));
 
+  const conflicts = detectFindingConflicts(subtasks);
   const lines: string[] = [
     `Sequential read-only decomposition (${status}): ${plan.objective}`,
   ];
@@ -306,6 +320,14 @@ export function synthesizeSequentialEvidence(
       lines.push(`  Blocker: ${blocker}`);
     }
   }
+  for (const conflict of conflicts) {
+    lines.push(
+      `Conflict at ${conflict.location} (attributed, not merged): ` +
+        conflict.entries
+          .map((entry) => `[${entry.subtaskId}] ${entry.claim}`)
+          .join(" vs "),
+    );
+  }
   let text = lines.join("\n");
   let truncated = capped.some((result) => result.truncated);
   if (text.length > RESULT_CAPS.totalResultChars) {
@@ -318,7 +340,63 @@ export function synthesizeSequentialEvidence(
     status,
     subtasks,
     totals,
+    conflicts,
     text,
     ...(truncated ? { truncated: true } : {}),
   };
+}
+
+/**
+ * Deterministic conflict detection: findings from different
+ * subtasks citing the same evidence location with different
+ * observations or claims are contradictory read evidence. They
+ * stay attributed per subtask in the synthesis; nothing is
+ * merged, averaged, or dropped. Bounded output.
+ */
+export function detectFindingConflicts(
+  subtasks: SequentialSynthesis["subtasks"],
+): SequentialSynthesis["conflicts"] {
+  const byLocation = new Map<
+    string,
+    Array<{ subtaskId: string; claim: string; observation: string }>
+  >();
+  for (const subtask of subtasks) {
+    for (const finding of subtask.findings) {
+      for (const evidence of finding.evidence) {
+        const location = evidence.line
+          ? `${evidence.path}:${evidence.line}`
+          : evidence.path;
+        const list = byLocation.get(location) ?? [];
+        list.push({
+          subtaskId: subtask.id,
+          claim: finding.claim.slice(0, 256),
+          observation: evidence.observation.slice(0, 256),
+        });
+        byLocation.set(location, list);
+      }
+    }
+  }
+  const conflicts: SequentialSynthesis["conflicts"] = [];
+  for (const [location, entries] of [...byLocation.entries()].sort(([a], [b]) =>
+    a.localeCompare(b),
+  )) {
+    const subtaskIds = new Set(entries.map((entry) => entry.subtaskId));
+    if (subtaskIds.size < 2) {
+      continue;
+    }
+    const observations = new Set(
+      entries.map((entry) => entry.observation.trim().toLowerCase()),
+    );
+    const claims = new Set(
+      entries.map((entry) => entry.claim.trim().toLowerCase()),
+    );
+    if (observations.size < 2 && claims.size < 2) {
+      continue;
+    }
+    conflicts.push({ location, entries: entries.slice(0, 8) });
+    if (conflicts.length >= 16) {
+      break;
+    }
+  }
+  return conflicts;
 }

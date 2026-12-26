@@ -394,3 +394,326 @@ describe("createPhaseASubtaskRunner", () => {
     expect(offered[0]).not.toContain("terminal");
   });
 });
+
+// Admission and reservations (issue #22, M4.S2).
+import { ReservationManager } from "@continuedev/shared/subagents/admission";
+import { resolveCapacity } from "@continuedev/shared/subagents/capacityTelemetry";
+
+function cloudPool(capacity: number) {
+  return resolveCapacity({
+    kind: "model-host",
+    origin: "cloud",
+    providerId: "p",
+    observedAt: new Date().toISOString(),
+    providerLimit: capacity,
+  });
+}
+
+function independentPlan(count: number) {
+  return {
+    schemaVersion: 1,
+    objective: "Parallel read-only",
+    subtasks: Array.from({ length: count }, (_, index) => ({
+      id: `t${index}`,
+      objective: `Trace area ${index}`,
+      acceptanceCriteria: ["evidence"],
+      dependencies: [],
+      requiredReadCapabilities: ["read_file"],
+      risk: "low",
+      budget: { contextTokens: 8000, toolCalls: 8, timeSeconds: 300 },
+    })),
+  };
+}
+
+describe("admission scheduling", () => {
+  it("known independent cloud capacity runs in parallel within the pool", async () => {
+    let active = 0;
+    let maxActive = 0;
+    const runner: SubtaskRunner = async () => {
+      active++;
+      maxActive = Math.max(maxActive, active);
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      active--;
+      return { result: goodResult(), usage };
+    };
+    const result = await executeSequentialPlan({
+      enabled: true,
+      planInput: independentPlan(6),
+      runSubtask: runner,
+      admission: { pools: [cloudPool(3)] },
+    });
+    expect(result.synthesis?.status).toBe("completed");
+    expect(maxActive).toBe(3);
+  });
+
+  it("unknown capacity stays serial and queued work shows a wait reason", async () => {
+    let active = 0;
+    let maxActive = 0;
+    const waitReasons: string[] = [];
+    const runner: SubtaskRunner = async () => {
+      active++;
+      maxActive = Math.max(maxActive, active);
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      active--;
+      return { result: goodResult(), usage };
+    };
+    const result = await executeSequentialPlan({
+      enabled: true,
+      planInput: independentPlan(3),
+      runSubtask: runner,
+      admission: { pools: [resolveCapacity(undefined)] },
+      onState: (records) => {
+        for (const record of records) {
+          if (record.waitingReason?.includes("Waiting for capacity")) {
+            waitReasons.push(record.waitingReason);
+          }
+        }
+      },
+    });
+    expect(result.synthesis?.status).toBe("completed");
+    expect(maxActive).toBe(1);
+    expect(waitReasons.length).toBeGreaterThan(0);
+    expect(waitReasons[0]).toContain("Queued, not started");
+  });
+
+  it("MCP pool constrains admission even when model capacity remains", async () => {
+    let active = 0;
+    let maxActive = 0;
+    const runner: SubtaskRunner = async () => {
+      active++;
+      maxActive = Math.max(maxActive, active);
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      active--;
+      return { result: goodResult(), usage };
+    };
+    const result = await executeSequentialPlan({
+      enabled: true,
+      planInput: independentPlan(4),
+      runSubtask: runner,
+      admission: {
+        pools: [cloudPool(4)],
+        requirementsFor: () => [
+          { poolKey: "mcp-tool-server:shared", capacity: 1 },
+        ],
+      },
+    });
+    expect(result.synthesis?.status).toBe("completed");
+    expect(maxActive).toBe(1);
+  });
+
+  it("per-run and global limits hold across concurrent plan runs", async () => {
+    const globalManager = new ReservationManager();
+    let active = 0;
+    let maxActive = 0;
+    const runner: SubtaskRunner = async () => {
+      active++;
+      maxActive = Math.max(maxActive, active);
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      active--;
+      return { result: goodResult(), usage };
+    };
+    const admission = {
+      pools: [cloudPool(8)],
+      perRunLimit: 2,
+      globalLimit: 3,
+      globalManager,
+    };
+    const [one, two] = await Promise.all([
+      executeSequentialPlan({
+        enabled: true,
+        planInput: independentPlan(4),
+        runSubtask: runner,
+        admission,
+      }),
+      executeSequentialPlan({
+        enabled: true,
+        planInput: independentPlan(4),
+        runSubtask: runner,
+        admission,
+      }),
+    ]);
+    expect(one.synthesis?.status).toBe("completed");
+    expect(two.synthesis?.status).toBe("completed");
+    expect(maxActive).toBeLessThanOrEqual(3);
+    expect(globalManager.activeCount()).toBe(0);
+  });
+
+  it("failed dependencies prevent downstream, siblings still complete", async () => {
+    const started: string[] = [];
+    const runner: SubtaskRunner = async ({ subtask }) => {
+      started.push(subtask.id);
+      if (subtask.id === "a") {
+        return {
+          result: {
+            schemaVersion: 1,
+            status: "failed",
+            summary: "boom",
+            findings: [],
+            filesRead: [],
+            blockers: ["boom"],
+          } as WorkerResult,
+          usage,
+        };
+      }
+      return { result: goodResult(), usage };
+    };
+    const result = await executeSequentialPlan({
+      enabled: true,
+      planInput: planInput(),
+      runSubtask: runner,
+      admission: { pools: [cloudPool(3)] },
+    });
+    expect(started).not.toContain("b");
+    expect(started).toContain("c");
+    const byId = new Map(result.records.map((r) => [r.id, r.status]));
+    expect(byId.get("b")).toBe("blocked");
+    expect(byId.get("c")).toBe("completed");
+  });
+
+  it("reservations release on failure, timeout, exception, and cancel", async () => {
+    const globalManager = new ReservationManager();
+    const runner: SubtaskRunner = async ({ subtask, signal }) => {
+      if (subtask.id === "t0") {
+        throw new Error("startup exploded");
+      }
+      if (subtask.id === "t1") {
+        return {
+          result: {
+            schemaVersion: 1,
+            status: "timed_out",
+            summary: "timed out",
+            findings: [],
+            filesRead: [],
+            blockers: ["timeout"],
+          } as WorkerResult,
+          usage,
+        };
+      }
+      if (subtask.id === "t2") {
+        await new Promise((resolve) => {
+          signal.addEventListener("abort", resolve, { once: true });
+          setTimeout(resolve, 200);
+        });
+        return { result: goodResult(), usage };
+      }
+      return { result: goodResult(), usage };
+    };
+    let executor: SequentialPlanExecutor | undefined;
+    const running = executeSequentialPlan({
+      enabled: true,
+      planInput: independentPlan(4),
+      runSubtask: runner,
+      admission: {
+        pools: [cloudPool(4)],
+        globalManager,
+      },
+      onExecutor: (created) => {
+        executor = created;
+      },
+    });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(executor?.cancelSubtask("t2")).toBe(true);
+    const result = await running;
+    const byId = new Map(result.records.map((r) => [r.id, r.status]));
+    expect(byId.get("t0")).toBe("failed");
+    expect(byId.get("t1")).toBe("timed_out");
+    expect(byId.get("t2")).toBe("cancelled");
+    expect(byId.get("t3")).toBe("completed");
+    expect(globalManager.activeCount()).toBe(0);
+  });
+
+  it("cancelling a queued subtask never starts it and frees the queue", async () => {
+    const started: string[] = [];
+    const runner: SubtaskRunner = async ({ subtask }) => {
+      started.push(subtask.id);
+      await new Promise((resolve) => setTimeout(resolve, 15));
+      return { result: goodResult(), usage };
+    };
+    let executor: SequentialPlanExecutor | undefined;
+    const running = executeSequentialPlan({
+      enabled: true,
+      planInput: independentPlan(3),
+      runSubtask: runner,
+      admission: { pools: [cloudPool(1)] },
+      onExecutor: (created) => {
+        executor = created;
+      },
+    });
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    expect(executor?.cancelSubtask("t1")).toBe(true);
+    const result = await running;
+    expect(started).toEqual(["t0", "t2"]);
+    const byId = new Map(result.records.map((r) => [r.id, r.status]));
+    expect(byId.get("t1")).toBe("cancelled");
+    expect(byId.get("t2")).toBe("completed");
+  });
+
+  it("retry goes through admission and releases afterwards", async () => {
+    const globalManager = new ReservationManager();
+    let calls = 0;
+    const runner: SubtaskRunner = async () => {
+      calls++;
+      if (calls === 1) {
+        return {
+          result: {
+            schemaVersion: 1,
+            status: "failed",
+            summary: "first attempt failed",
+            findings: [],
+            filesRead: [],
+            blockers: ["transient"],
+          } as WorkerResult,
+          usage,
+        };
+      }
+      return { result: goodResult(), usage };
+    };
+    let executor: SequentialPlanExecutor | undefined;
+    const result = await executeSequentialPlan({
+      enabled: true,
+      planInput: independentPlan(2),
+      runSubtask: runner,
+      admission: { pools: [cloudPool(1)], globalManager },
+      onExecutor: (created) => {
+        executor = created;
+      },
+    });
+    expect(result.records[0].status).toBe("failed");
+    expect(globalManager.activeCount()).toBe(0);
+    const synthesis = await executor?.retrySubtask("t0");
+    expect(synthesis?.status).toBe("completed");
+    expect(globalManager.activeCount()).toBe(0);
+  });
+
+  it("stress: races across many launches never oversubscribe", async () => {
+    const globalManager = new ReservationManager();
+    let active = 0;
+    let maxActive = 0;
+    const runner: SubtaskRunner = async ({ subtask }) => {
+      active++;
+      maxActive = Math.max(maxActive, active);
+      await new Promise((resolve) =>
+        setTimeout(resolve, (subtask.id.charCodeAt(1) % 3) + 1),
+      );
+      active--;
+      return { result: goodResult(), usage };
+    };
+    const result = await executeSequentialPlan({
+      enabled: true,
+      planInput: independentPlan(6),
+      runSubtask: runner,
+      admission: {
+        pools: [cloudPool(2)],
+        perRunLimit: 2,
+        globalLimit: 2,
+        globalManager,
+        requirementsFor: () => [
+          { poolKey: "mcp-tool-server:shared", capacity: 2 },
+        ],
+      },
+    });
+    expect(result.synthesis?.status).toBe("completed");
+    expect(maxActive).toBeLessThanOrEqual(2);
+    expect(globalManager.activeCount()).toBe(0);
+  });
+});
