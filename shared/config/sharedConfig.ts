@@ -23,6 +23,7 @@ export const sharedConfigSchema = z
     enableExperimentalTools: z.boolean(),
     enableToolOutputCompression: z.boolean(),
     enableSkillCatalog: z.boolean(),
+    enableModelRouting: z.boolean(),
     enableSubagentsPhaseA: z.boolean(),
     enableSubagentsPhaseB: z.boolean(),
     enableSubagentsPhaseBTestExecution: z.boolean(),
@@ -218,6 +219,11 @@ export function modifyAnyConfigWithSharedConfig<
   if (sharedConfig.enableSkillCatalog !== undefined) {
     configCopy.experimental.enableSkillCatalog =
       sharedConfig.enableSkillCatalog;
+  }
+
+  if (sharedConfig.enableModelRouting !== undefined) {
+    configCopy.experimental.enableModelRouting =
+      sharedConfig.enableModelRouting;
   }
 
   if (sharedConfig.enableSubagentsPhaseA !== undefined) {

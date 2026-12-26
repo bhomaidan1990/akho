@@ -1912,6 +1912,8 @@ export interface ExperimentalConfig {
   webSearchPreset?: SharedConfigSchema["webSearchPreset"];
   enableExperimentalTools?: boolean;
   enableSkillCatalog?: boolean;
+  /** Capability-based model routing for chat selection (issue #12), off by default. Off preserves existing selection exactly. */
+  enableModelRouting?: boolean;
   /** Phase A read-only subagent workers (issue #418), off by default. */
   enableSubagentsPhaseA?: boolean;
   /** Phase B single write worker in isolated worktree, off by default. */
