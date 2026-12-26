@@ -127,7 +127,11 @@ async function constructSession(
       executionProviders,
     });
   } catch (err) {
-    // If the execution provided was only wasm, throw the error
+    // Wasm fallback only exists in the browser. In node (cpu only)
+    // surface the real session error instead of retrying wasm.
+    if (!executionProviders.includes("wasm")) {
+      throw err;
+    }
     if (executionProviders.length === 1 && executionProviders[0] === "wasm") {
       throw err;
     }

@@ -34,6 +34,27 @@ describe("Tool Definitions", () => {
     expect(searchSkills.function.description).not.toContain("SKILL.md");
   });
 
+  it("registers Agent tools replacing the removed providers", async () => {
+    const names = new Set<string>();
+    for (const toolDefinition of Object.values(toolDefinitions)) {
+      names.add((await getToolObject(toolDefinition)).function.name);
+    }
+    for (const name of [
+      "ls",
+      "grep_search",
+      "view_diff",
+      "search_web",
+      "read_file",
+      "codebase",
+      "fetch_url_content",
+      "read_currently_open_file",
+      "view_repo_map",
+      "view_subdirectory",
+    ]) {
+      expect(names.has(name)).toBe(true);
+    }
+  });
+
   it("should have all required parameters defined in properties for each tool", async () => {
     const exportedTools = Object.values(toolDefinitions);
 

@@ -17,13 +17,13 @@ export async function renderTemplatedString(
     ? registerHelpers(handlebars, availableHelpers)
     : {};
 
-  const ctxProviderNames = availableHelpers?.map((h) => h[0]) ?? [];
+  const helperNames = availableHelpers?.map((h) => h[0]) ?? [];
 
   const { withLetterKeys, templateData } = await prepareTemplatedFilepaths(
     handlebars,
     template,
     inputData,
-    ctxProviderNames,
+    helperNames,
     readFile,
     getUriFromPath,
   );

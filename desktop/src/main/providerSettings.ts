@@ -566,7 +566,6 @@ export function managedConfigYaml(
   store: SecretStore,
   managedConfigName: string,
   ollamaUrl?: string,
-  docs?: unknown[],
   experimental?: Record<string, unknown>,
   preservedModels?: Record<string, unknown>[],
 ): string {
@@ -682,16 +681,6 @@ export function managedConfigYaml(
         .split("\n")
         .map((line) => `  ${line}`),
     );
-  }
-  lines.push(
-    "context:",
-    "  - provider: folder",
-    "  - provider: tree",
-    "  - provider: web",
-    "  - provider: docs",
-  );
-  if (docs?.length) {
-    lines.push(stringifyYaml({ docs }).trimEnd());
   }
   if (experimental) {
     lines.push(stringifyYaml({ experimental }).trimEnd());

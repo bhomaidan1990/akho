@@ -18,7 +18,6 @@ export const sharedConfigSchema = z
     useChromiumForDocsCrawling: z.boolean(),
     readResponseTTS: z.boolean(),
     promptPath: z.string(),
-    useCurrentFileAsContext: z.boolean(),
     webSearchPreset: z.enum(["exa", "ddgs", "ddgs-duckduckgo"]),
     enableExperimentalTools: z.boolean(),
     enableToolOutputCompression: z.boolean(),
@@ -260,10 +259,6 @@ export function modifyAnyConfigWithSharedConfig<
   }
   if (sharedConfig.readResponseTTS !== undefined) {
     configCopy.experimental.readResponseTTS = sharedConfig.readResponseTTS;
-  }
-  if (sharedConfig.useCurrentFileAsContext !== undefined) {
-    configCopy.experimental.useCurrentFileAsContext =
-      sharedConfig.useCurrentFileAsContext;
   }
 
   if (sharedConfig.onlyUseSystemMessageTools !== undefined) {

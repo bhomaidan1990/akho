@@ -36,7 +36,13 @@ export function ConfigsSection() {
             const errors = isSelected ? configError : profile.errors;
             const hasFatalErrors =
               errors && errors.some((error) => error.fatal);
-            const hasErrors = errors && errors.length > 0;
+            const hasWarnings =
+              errors &&
+              errors.some(
+                (error) =>
+                  (error.severity ?? (error.fatal ? "error" : "warning")) ===
+                  "warning",
+              );
             return (
               <div key={profile.id}>
                 <div className="flex items-center justify-between gap-3">
@@ -49,7 +55,7 @@ export function ConfigsSection() {
                         className={`my-2 text-sm font-medium ${
                           hasFatalErrors
                             ? "text-error"
-                            : hasErrors
+                            : hasWarnings
                               ? "text-yellow-500"
                               : ""
                         }`}
@@ -72,8 +78,10 @@ export function ConfigsSection() {
                               className={`${
                                 error.fatal
                                   ? "bg-error/10 text-error"
-                                  : "bg-yellow-500/10 text-yellow-500"
-                              } break-all rounded border border-solid border-transparent px-2 py-1 text-xs ${error.uri ? "cursor-pointer " + (error.fatal ? "hover:border-error" : "hover:border-yellow-500") : ""}`}
+                                  : error.severity === "info"
+                                    ? "bg-info/10 text-description"
+                                    : "bg-yellow-500/10 text-yellow-500"
+                              } break-all rounded border border-solid border-transparent px-2 py-1 text-xs ${error.uri ? "cursor-pointer " + (error.fatal ? "hover:border-error" : error.severity === "info" ? "hover:border-info" : "hover:border-yellow-500") : ""}`}
                             >
                               {error.message.split("\n")[0]}
                             </div>

@@ -79,8 +79,6 @@ export function UserSettingsSection() {
     autoCompactOptions.push({ label: `${percent}%`, value: String(percent) });
   }
   const enableSkillCatalog = config.experimental?.enableSkillCatalog ?? false;
-  const useCurrentFileAsContext =
-    config.experimental?.useCurrentFileAsContext ?? false;
   const enableExperimentalTools =
     config.experimental?.enableExperimentalTools ?? false;
   const enableSubagentsPhaseA =
@@ -308,15 +306,6 @@ export function UserSettingsSection() {
                 <div className="flex flex-col gap-x-1 gap-y-4">
                   <UserSetting
                     type="toggle"
-                    title="Add Current File by Default"
-                    description=" the currently open file is added as context in every new conversation."
-                    value={useCurrentFileAsContext}
-                    onChange={(value) =>
-                      handleUpdate({ useCurrentFileAsContext: value })
-                    }
-                  />
-                  <UserSetting
-                    type="toggle"
                     title="Enable experimental tools"
                     description=" enables access to experimental tools that are still in development."
                     value={enableExperimentalTools}
@@ -373,8 +362,8 @@ export function UserSettingsSection() {
                   />
                   <UserSetting
                     type="toggle"
-                    title="@Codebase: use tool calling only"
-                    description=" @codebase context provider will only use tool calling for code retrieval."
+                    title="Codebase tool: tool-based retrieval only"
+                    description=" the codebase Agent tool uses tool-based retrieval instead of embeddings and full-text search."
                     value={codebaseToolCallingOnly}
                     onChange={(value) =>
                       handleUpdate({ codebaseToolCallingOnly: value })

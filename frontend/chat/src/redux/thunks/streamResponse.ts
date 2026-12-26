@@ -88,19 +88,11 @@ export const streamResponseThunk = pinnedThunk(
 
           dispatch(resetNextCodeBlockToApplyIndex());
 
-          const defaultContextProviders =
-            state.config.config.experimental?.defaultContext ?? [];
-
-          // Resolve context providers and construct new history
           const { selectedContextItems, selectedCode, content } =
             await resolveEditorContent({
               editorState,
-              modifiers,
               ideMessenger: extra.ideMessenger,
-              defaultContextProviders,
               availableSlashCommands: state.config.config.slashCommands,
-              dispatch,
-              getState,
             });
 
           // symbols for both context items AND selected codeblocks

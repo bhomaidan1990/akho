@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { getUrlContextItems } from "../context/providers/URLContextProvider";
+import { getUrlContextItems } from "../tools/urlContent";
 import {
   getWebReaderStatus,
   noteWebReaderKeySaved,

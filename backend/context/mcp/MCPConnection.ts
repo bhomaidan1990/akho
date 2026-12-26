@@ -506,7 +506,7 @@ Alternatively set them in ~/.continue/.env or the process environment.`,
 
               const capabilities = this.client.getServerCapabilities();
 
-              // Resources <—> Context Provider
+              // MCP resources (read via getResource for MCP UI resources)
               if (capabilities?.resources) {
                 try {
                   const resources = await this.listAllResources(listSignal);

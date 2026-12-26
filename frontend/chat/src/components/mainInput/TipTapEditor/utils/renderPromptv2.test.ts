@@ -1,7 +1,7 @@
 import { SlashCommandDescWithSource } from "@continuedev/shared";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { MockIdeMessenger } from "../../../../context/MockIdeMessenger";
-import { getPromptV2ContextRequests } from "./renderPromptv2";
+import { renderPromptV2 } from "./renderPromptv2";
 
 function getTestPromptV2Command(body: string): SlashCommandDescWithSource {
   return {
@@ -11,69 +11,58 @@ function getTestPromptV2Command(body: string): SlashCommandDescWithSource {
     source: "prompt-file-v2",
   };
 }
-describe("getPromptV2ContextRequests", () => {
+
+describe("renderPromptV2", () => {
   const ideMessenger = new MockIdeMessenger();
-  const firstDir = ideMessenger.responses["getWorkspaceDirs"]?.[0] ?? "";
   beforeEach(async () => {
     vi.clearAllMocks();
     ideMessenger.resetMocks();
   });
 
-  it("should render a prompt file with no attachments", async () => {
-    const rawContent = "Simple prompt with no attachments";
-    const command = getTestPromptV2Command(rawContent);
-    const requests = await getPromptV2ContextRequests(ideMessenger, command);
-    expect(requests).toHaveLength(0);
+  it("renders a prompt file with no attachments unchanged", async () => {
+    const rendered = await renderPromptV2(
+      ideMessenger,
+      getTestPromptV2Command("Simple prompt with no attachments"),
+    );
+    expect(rendered).toBe("Simple prompt with no attachments");
   });
 
-  it("should handle URL attachments", async () => {
-    const rawContent = "Content with URL @https://example.com";
-    const command = getTestPromptV2Command(rawContent);
-    const requests = await getPromptV2ContextRequests(ideMessenger, command);
-    expect(requests).toHaveLength(1);
-    expect(requests[0].provider).toBe("url");
-    expect(requests[0].query).toBe("https://example.com");
+  it("leaves URL attachments as plain text for Agent tools", async () => {
+    const rendered = await renderPromptV2(
+      ideMessenger,
+      getTestPromptV2Command("Content with URL @https://example.com"),
+    );
+    expect(rendered).toBe("Content with URL @https://example.com");
   });
 
-  it("should resolve file attachments", async () => {
-    const rawContent = "Content with file attachment @test.txt";
-    const command = getTestPromptV2Command(rawContent);
-    const requests = await getPromptV2ContextRequests(ideMessenger, command);
-
-    expect(requests).toHaveLength(1);
-    expect(requests[0].provider).toBe("file");
-    expect(requests[0].query).toBe(`${firstDir}/test.txt`);
+  it("inlines plain file attachments", async () => {
+    ideMessenger.responses["readFile"] = "Attached contents";
+    const rendered = await renderPromptV2(
+      ideMessenger,
+      getTestPromptV2Command("Content with file attachment @test.txt"),
+    );
+    expect(rendered).toContain("[Attached file: test.txt]");
+    expect(rendered).toContain("Attached contents");
+    expect(rendered).not.toContain("@test.txt");
   });
 
-  it("should handle nested prompt files", async () => {
+  it("inlines nested prompt files and their attachments", async () => {
     ideMessenger.responses["readFile"] = "Contents @myfile.txt";
-    const rawContent = "Main prompt with nested @test.prompt";
-    const command = getTestPromptV2Command(rawContent);
-    const requests = await getPromptV2ContextRequests(ideMessenger, command);
-    expect(requests).toHaveLength(2);
-    expect(requests[0].provider).toBe("file");
-    expect(requests[0].query).toBe(`${firstDir}/myfile.txt`);
-    expect(requests[1].provider).toBe("file");
-    expect(requests[1].query).toBe(`${firstDir}/test.prompt`);
+    const rendered = await renderPromptV2(
+      ideMessenger,
+      getTestPromptV2Command("Main prompt with nested @test.prompt"),
+    );
+    expect(rendered).toContain("[Attached file: test.prompt]");
+    expect(rendered).toContain("Contents");
+    expect(rendered).toContain("[Attached file: myfile.txt]");
   });
 
-  it("should ignore unsupported providers", async () => {
+  it("leaves unknown names as plain text", async () => {
     ideMessenger.responses["fileExists"] = false;
-    const rawContent = "Content with custom provider @unsupported";
-    const command = getTestPromptV2Command(rawContent);
-    const requests = await getPromptV2ContextRequests(ideMessenger, command);
-    expect(requests).toHaveLength(0);
-  });
-
-  it("should handle multiple attachments", async () => {
-    const rawContent = "Content with @file1.txt and @file2.txt";
-    const command = getTestPromptV2Command(rawContent);
-    const requests = await getPromptV2ContextRequests(ideMessenger, command);
-
-    expect(requests).toHaveLength(2);
-    expect(requests[0].provider).toBe("file");
-    expect(requests[0].query).toBe(`${firstDir}/file1.txt`);
-    expect(requests[1].provider).toBe("file");
-    expect(requests[1].query).toBe(`${firstDir}/file2.txt`);
+    const rendered = await renderPromptV2(
+      ideMessenger,
+      getTestPromptV2Command("Content with legacy name @unsupported"),
+    );
+    expect(rendered).toBe("Content with legacy name @unsupported");
   });
 });

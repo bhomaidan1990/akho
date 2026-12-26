@@ -205,7 +205,9 @@ describe("startPlanImplementation", () => {
     expect(sent).not.toContain("LATER ANSWER");
     expect(sent).not.toContain("PLAN SAVED");
     expect(
-      request.mock.calls.some(([type]) => type === "context/getContextItems"),
+      request.mock.calls.some(
+        ([type]) => (type as string) === "context/getContextItems",
+      ),
     ).toBe(false);
     expect(session().mode).toBe("agent");
     expect(session().title).toBe("Planning");

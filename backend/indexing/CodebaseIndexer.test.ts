@@ -17,7 +17,6 @@ import {
 import { getIndexSqlitePath } from "../util/paths.js";
 
 import { ConfigResult } from "../config/yaml-schema";
-import CodebaseContextProvider from "../context/providers/CodebaseContextProvider.js";
 import { ContinueConfig } from "../index.js";
 import { localPathToUri } from "../util/pathToUri.js";
 import { CodebaseIndexer } from "./CodebaseIndexer.js";
@@ -63,11 +62,6 @@ struct Foo {
 class TestCodebaseIndexer extends CodebaseIndexer {
   protected async getIndexesToBuild(): Promise<CodebaseIndex[]> {
     return [new TestCodebaseIndex()];
-  }
-
-  // Add public methods to test private methods
-  public testHasIndexingProvider() {
-    return (this as any).hasIndexingContextProvider();
   }
 
   public async testHandleConfigUpdate(
@@ -316,9 +310,6 @@ describe("CodebaseIndexer", () => {
         "indexProgress",
         expect.anything(),
       );
-      expect(mockMessenger.send).toHaveBeenCalledWith("refreshSubmenuItems", {
-        providers: "all",
-      });
     });
 
     test("should call messenger with progress updates when refreshing specific files", async () => {
@@ -334,9 +325,6 @@ describe("CodebaseIndexer", () => {
         "indexProgress",
         expect.anything(),
       );
-      expect(mockMessenger.send).toHaveBeenCalledWith("refreshSubmenuItems", {
-        providers: "all",
-      });
     });
 
     test("should abort previous indexing when starting a new one", async () => {
@@ -513,51 +501,6 @@ describe("CodebaseIndexer", () => {
       jest.clearAllMocks();
     });
 
-    describe("hasIndexingProvider", () => {
-      test("should return true when codebase context provider is present", () => {
-        // Set up config with codebase context provider
-        (testIndexer as any).config = {
-          contextProviders: [new CodebaseContextProvider({})],
-        };
-
-        const result = testIndexer.testHasIndexingProvider();
-        expect(result).toBe(true);
-      });
-
-      test("should return false when no context providers are configured", () => {
-        (testIndexer as any).config = {
-          contextProviders: undefined,
-        };
-
-        const result = testIndexer.testHasIndexingProvider();
-        expect(result).toBe(false);
-      });
-
-      test("should return false when context providers exist but no codebase provider", () => {
-        (testIndexer as any).config = {
-          contextProviders: [
-            {
-              description: {
-                title: "SomeOtherProvider",
-              },
-            },
-          ],
-        };
-
-        const result = testIndexer.testHasIndexingProvider();
-        expect(result).toBe(false);
-      });
-
-      test("should return false when context providers is empty array", () => {
-        (testIndexer as any).config = {
-          contextProviders: [],
-        };
-
-        const result = testIndexer.testHasIndexingProvider();
-        expect(result).toBe(false);
-      });
-    });
-
     describe("handleConfigUpdate", () => {
       test("should return early when newConfig is null", async () => {
         const configResult: ConfigResult<ContinueConfig> = {
@@ -589,16 +532,10 @@ describe("CodebaseIndexer", () => {
         expect(mockGetWorkspaceDirs).toHaveBeenCalledTimes(0);
       });
 
-      test("should return early when no codebase context provider is present", async () => {
+      test("should return early when indexing is disabled", async () => {
         const configResult: ConfigResult<ContinueConfig> = {
           config: {
-            contextProviders: [
-              {
-                description: {
-                  title: "SomeOtherProvider",
-                },
-              },
-            ],
+            disableIndexing: true,
             selectedModelByRole: {
               embed: {
                 model: "test-model",
@@ -625,7 +562,6 @@ describe("CodebaseIndexer", () => {
         (testIndexer as any).config = undefined;
         const configResult: ConfigResult<ContinueConfig> = {
           config: {
-            contextProviders: [new CodebaseContextProvider({})],
             selectedModelByRole: {
               embed: undefined,
             },
@@ -648,7 +584,6 @@ describe("CodebaseIndexer", () => {
       test("should call refreshCodebaseIndex when all conditions are met", async () => {
         const configResult: ConfigResult<ContinueConfig> = {
           config: {
-            contextProviders: [new CodebaseContextProvider({})],
             selectedModelByRole: {
               embed: {
                 model: "test-model",
@@ -673,7 +608,6 @@ describe("CodebaseIndexer", () => {
 
       test("should set config property before checking conditions", async () => {
         const testConfig = {
-          contextProviders: [new CodebaseContextProvider({})],
           selectedModelByRole: {
             embed: {
               model: "test-model",
@@ -698,22 +632,9 @@ describe("CodebaseIndexer", () => {
         expect(mockRefreshCodebaseIndex).toHaveBeenCalledTimes(1);
       });
 
-      test("should handle multiple context providers correctly", async () => {
+      test("should index for the codebase tool without provider config", async () => {
         const configResult: ConfigResult<ContinueConfig> = {
           config: {
-            contextProviders: [
-              {
-                description: {
-                  title: "SomeOtherProvider",
-                },
-              },
-              new CodebaseContextProvider({}),
-              {
-                description: {
-                  title: "AnotherProvider",
-                },
-              },
-            ],
             selectedModelByRole: {
               embed: {
                 model: "test-model",
@@ -765,7 +686,6 @@ describe("CodebaseIndexer", () => {
           selectedModelByRole: {
             embed: mockEmbeddingsModel,
           },
-          contextProviders: [],
         };
 
         jest
@@ -777,15 +697,7 @@ describe("CodebaseIndexer", () => {
         jest.clearAllMocks();
       });
 
-      test("should create specific indexTypes for the requested context providers", async () => {
-        mockConfig.contextProviders = [
-          {
-            description: {
-              dependsOnIndexing: ["chunk", "codeSnippets"],
-            },
-          },
-        ];
-
+      test("builds every codebase tool index in dependency order", async () => {
         jest.spyOn(testConfigHandler, "loadConfig").mockResolvedValue({
           config: mockConfig,
           errors: [],
@@ -796,74 +708,20 @@ describe("CodebaseIndexer", () => {
           indexer as any
         ).getIndexesToBuild()) as CodebaseIndex[];
 
-        expect(indexes).toHaveLength(2);
-        expect(indexes[0].artifactId).toBe("chunks");
-        expect(indexes[1].artifactId).toBe("codeSnippets");
-      });
-
-      test("creates chunks before full text even when declared last or omitted", async () => {
-        for (const dependsOnIndexing of [
-          ["fullTextSearch", "chunk"],
-          ["fullTextSearch"],
-        ]) {
-          mockConfig.contextProviders = [
-            { description: { dependsOnIndexing } },
-          ];
-          jest.spyOn(testConfigHandler, "loadConfig").mockResolvedValue({
-            config: mockConfig,
-            errors: [],
-            configLoadInterrupted: false,
-          });
-          const indexes: CodebaseIndex[] = await (
-            indexer as any
-          ).getIndexesToBuild();
-          expect(indexes.map((index) => index.artifactId)).toEqual([
-            "chunks",
-            FullTextSearchCodebaseIndex.artifactId,
-          ]);
+        const artifactIds = indexes.map((index) => index.artifactId);
+        expect(artifactIds.slice(0, 3)).toEqual([
+          "chunks",
+          "codeSnippets",
+          FullTextSearchCodebaseIndex.artifactId,
+        ]);
+        // Embeddings index is present when LanceDB can load here.
+        if (artifactIds.length > 3) {
+          expect(artifactIds[3]).toMatch(/^vectordb::/);
         }
-      });
-
-      test("should handle duplicate contexts", async () => {
-        mockConfig.contextProviders = [
-          {
-            description: {
-              dependsOnIndexing: ["codeSnippets"],
-            },
-          },
-          {
-            description: {
-              dependsOnIndexing: ["codeSnippets"],
-            },
-          },
-        ];
-
-        jest.spyOn(testConfigHandler, "loadConfig").mockResolvedValue({
-          config: mockConfig,
-          errors: [],
-          configLoadInterrupted: false,
-        });
-
-        const indexes = await (indexer as any).getIndexesToBuild();
-
-        expect(indexes).toHaveLength(1);
-        expect(indexes[0].artifactId).toBe("codeSnippets");
       });
 
       test("without an embed model builds chunk/FTS/code-snippet but no embeddings index", async () => {
         mockConfig.selectedModelByRole.embed = undefined;
-        mockConfig.contextProviders = [
-          {
-            description: {
-              dependsOnIndexing: [
-                "embeddings",
-                "fullTextSearch",
-                "chunk",
-                "codeSnippets",
-              ],
-            },
-          },
-        ];
 
         jest.spyOn(testConfigHandler, "loadConfig").mockResolvedValue({
           config: mockConfig,

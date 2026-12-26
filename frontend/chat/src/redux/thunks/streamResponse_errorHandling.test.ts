@@ -50,10 +50,7 @@ const mockEditorState: JSONContent = {
 };
 
 // Mock input modifiers (codebase context, etc.)
-const mockModifiers: InputModifiers = {
-  useCodebase: true,
-  noContext: false,
-};
+const mockModifiers: InputModifiers = {};
 
 beforeEach(() => {
   vi.clearAllMocks();

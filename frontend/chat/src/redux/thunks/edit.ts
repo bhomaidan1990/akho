@@ -42,15 +42,8 @@ export const streamEditThunk = createAsyncThunk<
 
         const { selectedContextItems, content } = await resolveEditorContent({
           editorState,
-          modifiers: {
-            noContext: true,
-            useCodebase: false,
-          },
           ideMessenger: extra.ideMessenger,
-          defaultContextProviders: [],
           availableSlashCommands: [],
-          dispatch,
-          getState,
         });
 
         const prompt = [

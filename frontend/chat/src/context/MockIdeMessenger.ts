@@ -50,7 +50,6 @@ const DEFAULT_MOCK_CORE_RESPONSES: MockResponses = {
     total: 0,
     verification: { ok: true, checked: 0 },
   },
-  "docs/getIndexedPages": [],
   "history/save": undefined,
   "config/getSerializedProfileInfo": {
     profileId: "local",
@@ -59,7 +58,6 @@ const DEFAULT_MOCK_CORE_RESPONSES: MockResponses = {
       config: {
         tools: [],
         slashCommands: [],
-        contextProviders: [],
         mcpServerStatuses: [],
         modelsByRole: {
           chat: [],
@@ -110,21 +108,6 @@ const DEFAULT_MOCK_CORE_RESPONSES: MockResponses = {
     didPrune: false,
     contextPercentage: 0.5,
   },
-  "context/getContextItems": [
-    {
-      id: {
-        providerTitle: "mock",
-        itemId: "mock",
-      },
-      content: "Mock current file content",
-      name: "Mock File",
-      description: "Mock file for testing",
-      uri: {
-        type: "file",
-        value: "file:///Users/test/mock-file.ts",
-      },
-    },
-  ],
 };
 
 const DEFAULT_MOCK_CORE_RESPONSE_HANDLERS: MockResponseHandlers = {

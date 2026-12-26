@@ -1,5 +1,5 @@
 import { ToolImpl } from ".";
-import { getUrlContextItems } from "../../context/providers/URLContextProvider";
+import { getUrlContextItems } from "../urlContent";
 import { getNumberArg, getStringArg } from "../parseArgs";
 
 const DEFAULT_FETCH_URL_CHAR_LIMIT = 20000;

@@ -2,10 +2,10 @@ import * as fs from "fs/promises";
 
 import { ConfigHandler } from "../config/ConfigHandler.js";
 import {
-  ContextIndexingType,
   ContinueConfig,
   IDE,
   IndexingProgressUpdate,
+  ILLM,
   IndexTag,
 } from "../index.js";
 import type { FromCoreProtocol, ToCoreProtocol } from "../protocol";
@@ -30,7 +30,6 @@ import {
 import { sleepAbortable, waitWhilePaused } from "./cancelTimers.js";
 import { ChunkCodebaseIndex } from "./chunk/ChunkCodebaseIndex.js";
 import { CodeSnippetsCodebaseIndex } from "./CodeSnippetsIndex.js";
-import { embedModelsAreEqual } from "./docs/DocsService.js";
 import { FullTextSearchCodebaseIndex } from "./FullTextSearchCodebaseIndex.js";
 import { LanceDbIndex } from "./LanceDbIndex.js";
 import {
@@ -56,7 +55,7 @@ import { walkDirAsync } from "./walkDir.js";
 export const NO_EMBEDDINGS_MODEL_MESSAGE =
   "Vector indexing skipped: no embeddings model configured. " +
   "Chunk, full-text search and code-snippet indexing still run; " +
-  "add a model with the embed role to enable semantic @codebase search.";
+  "add a model with the embed role to enable semantic codebase search.";
 
 export class PauseToken {
   constructor(private _paused: boolean) {}
@@ -68,6 +67,20 @@ export class PauseToken {
   get paused(): boolean {
     return this._paused;
   }
+}
+
+type CodebaseIndexType =
+  "chunk" | "embeddings" | "fullTextSearch" | "codeSnippets";
+
+function embedModelsAreEqual(
+  llm1: ILLM | null | undefined,
+  llm2: ILLM | null | undefined,
+): boolean {
+  return (
+    llm1?.underlyingProviderName === llm2?.underlyingProviderName &&
+    llm1?.title === llm2?.title &&
+    llm1?.maxEmbeddingChunkSize === llm2?.maxEmbeddingChunkSize
+  );
 }
 
 export class CodebaseIndexer {
@@ -266,16 +279,17 @@ export class CodebaseIndexer {
       return [];
     }
 
-    const indexTypesToBuild = new Set(
-      // use set to remove duplicates
-      config.contextProviders
-        .map((provider) => provider.description.dependsOnIndexing)
-        .filter((indexType) => Array.isArray(indexType)) // remove undefined indexTypes
-        .flat(),
-    );
+    // The codebase Agent tool always uses these indexes when
+    // indexing is enabled; there is no provider opt-in anymore.
+    const indexTypesToBuild = new Set<CodebaseIndexType>([
+      "embeddings",
+      "fullTextSearch",
+      "chunk",
+      "codeSnippets",
+    ]);
 
     const indexTypeToIndexerMapping: Record<
-      ContextIndexingType,
+      CodebaseIndexType,
       () => Promise<CodebaseIndex | null>
     > = {
       chunk: async () =>
@@ -299,14 +313,11 @@ export class CodebaseIndexer {
       },
     };
 
-    // FTS reads the chunk rows created during this same refresh. Provider
-    // declaration order is not dependency order (even on a cold database).
+    // FTS reads the chunk rows created during this same refresh.
     if (indexTypesToBuild.has("fullTextSearch")) indexTypesToBuild.add("chunk");
     const indexes: CodebaseIndex[] = [];
-    // Dependency order, not provider-declaration order: FTS reads the
-    // `chunks` table the chunk index creates, so chunk must run first
-    // (providers declare ["embeddings", "fullTextSearch", "chunk"],
-    // which on a fresh DB made FTS fail with "no such table: chunks").
+    // Dependency order: FTS reads the `chunks` table the chunk index
+    // creates, so chunk must run first.
     const orderedIndexTypes = (
       ["chunk", "codeSnippets", "fullTextSearch", "embeddings"] as const
     ).filter((indexType) => indexTypesToBuild.has(indexType));
@@ -1060,13 +1071,6 @@ export class CodebaseIndexer {
       clearInterval(heartbeat);
       await IndexLock.unlock(owner).catch(() => undefined);
     }
-
-    // Directly refresh submenu items
-    if (this.messenger) {
-      this.messenger.send("refreshSubmenuItems", {
-        providers: "all",
-      });
-    }
   }
 
   public async refreshCodebaseIndexFiles(files: string[]): Promise<void> {
@@ -1089,13 +1093,6 @@ export class CodebaseIndexer {
         console.log(`Failed refreshing codebase index files: ${e}`);
         await this.handleIndexingError(e);
       }
-
-      // Directly refresh submenu items
-      if (this.messenger) {
-        this.messenger.send("refreshSubmenuItems", {
-          providers: "all",
-        });
-      }
     });
   }
 
@@ -1113,12 +1110,6 @@ export class CodebaseIndexer {
 
   public get currentIndexingState(): IndexingProgressUpdate {
     return this.codebaseIndexingState;
-  }
-
-  private hasIndexingContextProvider() {
-    return !!this.config.contextProviders?.some(
-      ({ description: { dependsOnIndexing } }) => dependsOnIndexing,
-    );
   }
 
   private isIndexingConfigSame(
@@ -1166,12 +1157,6 @@ export class CodebaseIndexer {
         this.queuedRefresh?.resolve();
         this.queuedRefresh = null;
         this.activeRun?.controller.abort();
-        return;
-      }
-
-      // No point in indexing if no codebase context provider
-      const hasIndexingProviders = this.hasIndexingContextProvider();
-      if (!hasIndexingProviders) {
         return;
       }
 

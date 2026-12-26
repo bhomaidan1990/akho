@@ -35,7 +35,7 @@ export async function prepareTemplatedFilepaths(
   handlebars: HandlebarsType,
   template: string,
   inputData: Record<string, string>,
-  ctxProviderNames: string[],
+  reservedNames: string[],
   readFile: (filepath: string) => Promise<string>,
   getUriFromPath: (path: string) => Promise<string | undefined>,
 ) {
@@ -43,7 +43,6 @@ export async function prepareTemplatedFilepaths(
   const ast = handlebars.parse(template);
 
   const filepathLetters: Map<string, string> = new Map();
-  const requiredContextProviders: Set<string> = new Set();
   let withLetterKeys = template;
 
   let letterIndex = 1;
@@ -56,7 +55,7 @@ export async function prepareTemplatedFilepaths(
       if (originalNodeVal.toLowerCase() === "input") {
         continue;
       }
-      const isFilepath = !ctxProviderNames.includes(originalNodeVal);
+      const isFilepath = !reservedNames.includes(originalNodeVal);
 
       if (isFilepath) {
         const letter = convertToLetter(letterIndex);
@@ -69,8 +68,6 @@ export async function prepareTemplatedFilepaths(
         );
 
         letterIndex++;
-      } else {
-        requiredContextProviders.add(originalNodeVal);
       }
     }
   }
@@ -94,7 +91,7 @@ export async function prepareTemplatedFilepaths(
     }
   }
 
-  return { withLetterKeys, templateData, requiredContextProviders };
+  return { withLetterKeys, templateData };
 }
 
 export async function resolveHelperPromises(

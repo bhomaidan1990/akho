@@ -2,8 +2,11 @@ import { rmSync } from "node:fs";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
 
 import { openedFilesLruCache } from "../../autocomplete/util/openedFilesLruCache";
-import type { ContextProviderExtras, ILLM } from "../..";
-import { loadConfigContextProviders } from "../../config/loadContextProviders";
+import type { ILLM } from "../..";
+import {
+  CodebaseRetrievalExtras,
+  retrieveContextItemsFromEmbeddings,
+} from "./retrieval";
 import { isSupportedLanceDbCpuTargetForLinux } from "../../config/util";
 import type { IContinueServerClient } from "../../continueServer/interface";
 import { ChunkCodebaseIndex } from "../../indexing/chunk/ChunkCodebaseIndex";
@@ -98,7 +101,7 @@ it("applies folder and exact path filters before limiting FTS results", async ()
   ).toEqual([]);
 });
 
-function extras(rerank: ILLM | null): ContextProviderExtras {
+function extras(rerank: ILLM | null): CodebaseRetrievalExtras {
   const ide = new FileSystemIde(tag.directory);
   vi.spyOn(ide, "getBranch").mockResolvedValue(tag.branch);
   vi.spyOn(ide, "getOpenFiles").mockResolvedValue([]);
@@ -108,27 +111,25 @@ function extras(rerank: ILLM | null): ContextProviderExtras {
     fullInput: search.text,
     config: {
       selectedModelByRole: { embed: null, rerank },
-    } as ContextProviderExtras["config"],
+    } as CodebaseRetrievalExtras["config"],
     reranker: rerank,
     embeddingsProvider: null,
     fetch: vi.fn(),
-    isInAgentMode: false,
-    selectedCode: [],
   };
 }
 
-it("selects the reranked file through the configured codebase provider", async () => {
+it("selects the reranked file through codebase retrieval", async () => {
   const reranker = new LLMReranker({ model: "local" });
   const complete = vi
     .spyOn(reranker, "complete")
     .mockImplementation(async (prompt) =>
       prompt.includes("current parser") ? "Yes" : "No",
     );
-  const { providers } = loadConfigContextProviders(
-    [{ provider: "codebase", params: { nRetrieve: 2, nFinal: 1 } }],
-    false,
+  const result = await retrieveContextItemsFromEmbeddings(
+    extras(reranker),
+    { nRetrieve: 2, nFinal: 1 },
+    undefined,
   );
-  const result = await providers[0].getContextItems("", extras(reranker));
   expect(complete).toHaveBeenCalledTimes(2);
   expect(result.map((item) => item.uri?.value).filter(Boolean)).toEqual([
     inside,
@@ -136,11 +137,11 @@ it("selects the reranked file through the configured codebase provider", async (
 });
 
 it("keeps folder results when reranking is requested without a model", async () => {
-  const { providers } = loadConfigContextProviders(
-    [{ provider: "folder", params: { useReranking: true, nFinal: 4 } }],
-    false,
+  const result = await retrieveContextItemsFromEmbeddings(
+    extras(null),
+    { useReranking: true, nFinal: 4 },
+    folder,
   );
-  const result = await providers[0].getContextItems(folder, extras(null));
   expect(result.map((item) => item.uri?.value).filter(Boolean)).toEqual([
     inside,
   ]);
@@ -149,11 +150,11 @@ it("keeps folder results when reranking is requested without a model", async () 
 it("can retrieve one lexical result with reranking disabled", async () => {
   const reranker = new MockLLM({ model: "local" });
   const rerank = vi.spyOn(reranker, "rerank");
-  const { providers } = loadConfigContextProviders(
-    [{ provider: "codebase", params: { useReranking: false, nFinal: 1 } }],
-    false,
+  const result = await retrieveContextItemsFromEmbeddings(
+    extras(reranker),
+    { useReranking: false, nFinal: 1 },
+    undefined,
   );
-  const result = await providers[0].getContextItems("", extras(reranker));
   expect(rerank).not.toHaveBeenCalled();
   expect(result.map((item) => item.uri?.value).filter(Boolean)).toEqual([
     outside,
@@ -167,12 +168,12 @@ it("adds the most recently opened file, not the oldest", async () => {
   openedFilesLruCache.set(newest, newest);
   const options = extras(null);
   vi.spyOn(options.ide, "readFile").mockImplementation(readFile);
-  const { providers } = loadConfigContextProviders(
-    [{ provider: "codebase", params: { useReranking: false, nFinal: 4 } }],
-    false,
-  );
   try {
-    const result = await providers[0].getContextItems("", options);
+    const result = await retrieveContextItemsFromEmbeddings(
+      options,
+      { useReranking: false, nFinal: 4 },
+      undefined,
+    );
     const uris = result.map((item) => item.uri?.value);
     expect(uris).toContain(newest);
     expect(uris).not.toContain(older);

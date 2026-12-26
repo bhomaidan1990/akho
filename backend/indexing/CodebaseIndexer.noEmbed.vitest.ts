@@ -13,18 +13,6 @@ describe("no embed model", () => {
     const config = {
       disableIndexing: false,
       selectedModelByRole: { embed: undefined },
-      contextProviders: [
-        {
-          description: {
-            dependsOnIndexing: [
-              "embeddings",
-              "fullTextSearch",
-              "chunk",
-              "codeSnippets",
-            ],
-          },
-        },
-      ],
     };
     const configHandler = {
       loadConfig: async () => ({ config, errors: [] }),

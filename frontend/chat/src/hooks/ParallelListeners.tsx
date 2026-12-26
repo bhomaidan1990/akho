@@ -21,7 +21,6 @@ import {
   updateConfig,
 } from "../redux/slices/configSlice";
 import { setLastNonEditSessionEmpty } from "../redux/slices/editState";
-import { updateIndexingStatus } from "../redux/slices/indexingSlice";
 import {
   initializeProfilePreferences,
   setProfiles,
@@ -238,7 +237,6 @@ function ParallelListeners() {
     const interval = setInterval(() => {
       if (hasDoneInitialConfigLoad.current) {
         // Init to run on initial config load
-        ideMessenger.post("docs/initStatuses", undefined);
         void dispatch(updateFileSymbolsFromHistory());
         void dispatch(refreshSessionMetadata({}));
 
@@ -366,10 +364,6 @@ function ParallelListeners() {
       }
     }
   }, [dispatch, mcpStatuses]);
-
-  useWebviewListener("indexing/statusUpdate", async (data) => {
-    dispatch(updateIndexingStatus(data));
-  });
 
   useWebviewListener(
     "updateApplyState",

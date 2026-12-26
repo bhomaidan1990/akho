@@ -101,24 +101,8 @@ export function validateConfig(config: SerializedContinueConfig) {
     }
   }
 
-  // Validate contextProviders
-  if (config.contextProviders) {
-    if (!Array.isArray(config.contextProviders)) {
-      errors.push({
-        fatal: true,
-        message: "The 'contextProviders' field should be an array if defined.",
-      });
-    } else {
-      config.contextProviders.forEach((provider, index) => {
-        if (typeof provider.name !== "string" || provider.name.trim() === "") {
-          errors.push({
-            fatal: true,
-            message: `Context provider at index ${index} has an invalid or missing 'name'.`,
-          });
-        }
-      });
-    }
-  }
+  // Legacy contextProviders entries are ignored with a migration
+  // warning during load; malformed legacy entries never block startup.
 
   // Validate embeddingsProvider
   if (

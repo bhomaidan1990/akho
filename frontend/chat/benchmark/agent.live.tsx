@@ -311,7 +311,7 @@ async function runTask(
                   : []),
               ],
             },
-            modifiers: { useCodebase: false, noContext: true },
+            modifiers: {},
           }),
         )
         .finally(() => (sending = false));

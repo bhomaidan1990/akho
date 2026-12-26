@@ -216,7 +216,7 @@ export function McpAppRenderer({
       void dispatch(
         streamResponseThunk({
           editorState,
-          modifiers: { noContext: true, useCodebase: false },
+          modifiers: {},
         }),
       );
 

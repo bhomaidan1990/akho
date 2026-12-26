@@ -18,14 +18,12 @@ import {
 import type {
   ChunkWithoutID,
   ContextItem,
-  ContextSubmenuItem,
   IDE,
   IndexTag,
   IndexingProgressUpdate,
 } from "../";
 import {
   findUriInDirs,
-  getLastNPathParts,
   getLastNUriRelativePathParts,
   getUriPathBasename,
 } from "@continuedev/shared/util/uri";
@@ -369,30 +367,6 @@ export class CodeSnippetsCodebaseIndex implements CodebaseIndex {
         value: row.path,
       },
     };
-  }
-
-  static async getAll(tag: IndexTag): Promise<ContextSubmenuItem[]> {
-    const db = await SqliteDb.get();
-    await CodeSnippetsCodebaseIndex._createTables(db);
-    try {
-      const rows = await db.all(
-        `SELECT cs.id, cs.path, cs.title
-        FROM code_snippets cs
-        JOIN code_snippets_tags cst ON cs.id = cst.snippetId
-        WHERE cst.tag = ?;
-        `,
-        [tagToString(tag)],
-      );
-
-      return rows.map((row) => ({
-        title: row.title,
-        description: getLastNPathParts(row.path, 2),
-        id: row.id.toString(),
-      }));
-    } catch (e) {
-      console.warn("Error getting all code snippets: ", e);
-      return [];
-    }
   }
 
   static async getPathsAndSignatures(

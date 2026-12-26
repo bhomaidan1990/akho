@@ -63,3 +63,94 @@ test("a workspace .continuerc.json overrides config.json on reload", async () =>
   const { config } = await handler.reloadConfig("test");
   expect(systemRules(config)).toEqual(["WORKSPACE"]);
 });
+
+test("legacy codebase entry is an info notice, not an error log", async () => {
+  fs.writeFileSync(
+    path.join(globalDir, "config.yaml"),
+    [
+      "name: Legacy Test",
+      "version: 1.0.0",
+      "models:",
+      "  - name: Local Model",
+      "    provider: ollama",
+      "    model: local-model:latest",
+      "context:",
+      "  - provider: codebase",
+      "",
+    ].join("\n"),
+  );
+  const { Logger } = await import("../util/Logger");
+  const errorSpy = vi.spyOn(Logger, "error").mockImplementation(() => {});
+  const infoSpy = vi.spyOn(Logger, "info").mockImplementation(() => {});
+  try {
+    const handler = await createHandler();
+    const { config, errors } = await handler.loadConfig();
+    expect(config?.modelsByRole.chat.map((m) => m.title)).toContain(
+      "Local Model",
+    );
+    const notices = (errors ?? []).filter((e) =>
+      e.message.includes("codebase"),
+    );
+    expect(notices).toHaveLength(1);
+    expect(notices[0].fatal).toBe(false);
+    expect(notices[0].severity).toBe("info");
+    expect(notices[0].message).toContain("config.yaml");
+    expect(errorSpy).not.toHaveBeenCalled();
+    expect(
+      infoSpy.mock.calls.filter(([msg]) => String(msg).includes("codebase")),
+    ).toHaveLength(1);
+
+    // Repeat reload: no repeat notice, still no error log.
+    infoSpy.mockClear();
+    const again = await handler.reloadConfig("test again");
+    expect(
+      (again.errors ?? []).filter((e) => e.message.includes("codebase")),
+    ).toEqual([]);
+    expect(errorSpy).not.toHaveBeenCalled();
+    expect(
+      infoSpy.mock.calls.filter(([msg]) => String(msg).includes("codebase")),
+    ).toHaveLength(0);
+
+    // Fatal errors still log as errors, plain text.
+    await handler.reloadConfig("test fatal", [
+      { fatal: true, message: "boom fatal" },
+    ]);
+    expect(errorSpy).toHaveBeenCalledWith("Error loading config: boom fatal");
+  } finally {
+    errorSpy.mockRestore();
+    infoSpy.mockRestore();
+  }
+});
+
+test("generated managed config without context loads with zero migration notices", async () => {
+  fs.writeFileSync(
+    path.join(globalDir, "config.yaml"),
+    [
+      "name: Continue Desktop",
+      "version: 1.0.0",
+      "schema: v1",
+      "models:",
+      "  - name: Ollama",
+      "    provider: ollama",
+      "    model: AUTODETECT",
+      "",
+    ].join("\n"),
+  );
+  const { Logger } = await import("../util/Logger");
+  const infoSpy = vi.spyOn(Logger, "info").mockImplementation(() => {});
+  const errorSpy = vi.spyOn(Logger, "error").mockImplementation(() => {});
+  try {
+    const handler = await createHandler();
+    const { errors } = await handler.loadConfig();
+    expect((errors ?? []).filter((e) => e.severity === "info")).toEqual([]);
+    expect(
+      infoSpy.mock.calls.filter(([msg]) =>
+        String(msg).includes("Context provider"),
+      ),
+    ).toHaveLength(0);
+    expect(errorSpy).not.toHaveBeenCalled();
+  } finally {
+    infoSpy.mockRestore();
+    errorSpy.mockRestore();
+  }
+});

@@ -51,7 +51,10 @@ import { filterUntrustedWorkspaceServers } from "../context/mcp/workspaceTrust";
 import { getBaseToolDefinitions, serializeTool } from "../tools";
 import { resolveRelativePathInDir } from "@continuedev/shared/util/ideUtils";
 import { getWorkspaceRcConfigs } from "./json/loadRcConfigs";
-import { loadConfigContextProviders } from "./loadContextProviders";
+import {
+  legacyContextEntryErrors,
+  legacyDocsEntryErrors,
+} from "./legacyContextEntries";
 import { modifyAnyConfigWithSharedConfig } from "@continuedev/shared/config/sharedConfig";
 import {
   getModelByRole,
@@ -86,14 +89,6 @@ export function resolveSerializedConfig(
 
 const configMergeKeys = {
   models: (a: any, b: any) => a.title === b.title,
-  contextProviders: (a: any, b: any) => {
-    // If not HTTP providers, use the name only
-    if (a.name !== "http" || b.name !== "http") {
-      return a.name === b.name;
-    }
-    // For HTTP providers, consider them different if they have different URLs
-    return a.name === b.name && a.params?.url === b.params?.url;
-  },
   slashCommands: (a: any, b: any) => a.name === b.name,
   customCommands: (a: any, b: any) => a.name === b.name,
 };
@@ -182,7 +177,6 @@ async function serializedToIntermediateConfig(
   const config: Config = {
     ...initial,
     slashCommands,
-    contextProviders: initial.contextProviders || [],
   };
 
   return config;
@@ -316,17 +310,18 @@ async function intermediateToFinalConfig({
 
   applyRequestOptionsToModels(tabAutocompleteModels, config);
 
-  // Load context providers
-  const { providers: contextProviders, errors: contextErrors } =
-    loadConfigContextProviders(
-      config.contextProviders?.map((cp) => ({
-        provider: cp.name,
-        params: cp.params,
-      })),
-      !!config.docs?.length,
-    );
-
-  errors.push(...contextErrors);
+  // Legacy context/docs entries are ignored, never rewritten.
+  const legacyEntries = Array.isArray(config.contextProviders)
+    ? config.contextProviders
+    : [];
+  errors.push(
+    ...legacyContextEntryErrors(
+      legacyEntries.map((entry: any) => entry?.name ?? entry?.provider),
+    ),
+    ...legacyDocsEntryErrors(
+      Array.isArray(config.docs) ? config.docs : undefined,
+    ),
+  );
 
   // Embeddings Provider
   function getEmbeddingsILLM(
@@ -394,9 +389,13 @@ async function intermediateToFinalConfig({
   }
   const newReranker = getRerankingILLM(config.reranker);
 
+  const {
+    contextProviders: _legacyContextProviders,
+    docs: _legacyDocs,
+    ...configWithoutLegacy
+  } = config;
   const continueConfig: ContinueConfig = {
-    ...config,
-    contextProviders,
+    ...configWithoutLegacy,
     tools: getBaseToolDefinitions(),
     mcpServerStatuses: [],
     slashCommands: config.slashCommands ?? [],
@@ -564,14 +563,12 @@ async function finalToBrowserConfig(
     allowAnonymousTelemetry: final.allowAnonymousTelemetry,
     completionOptions: final.completionOptions,
     slashCommands: final.slashCommands,
-    contextProviders: final.contextProviders?.map((c) => c.description),
     disableIndexing: final.disableIndexing,
     disableSessionTitles: final.disableSessionTitles,
     // userToken intentionally omitted: UI payloads carry no secrets.
     ui: final.ui,
     experimental: final.experimental,
     rules: final.rules,
-    docs: final.docs,
     tools: final.tools.map(serializeTool),
     mcpServerStatuses: final.mcpServerStatuses,
     tabAutocompleteOptions: final.tabAutocompleteOptions,

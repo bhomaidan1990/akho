@@ -60,8 +60,18 @@ await esbuild.build({
   logLevel: "warning",
 });
 
+// Runtime wasm must match the bundled web-tree-sitter JS version:
+// a stale vendored copy fails instantiation (missing env.abort import)
+// and crashes the engine during indexing.
 cpSync(
-  join(backendDir, "vendor", "tree-sitter.wasm"),
+  join(
+    dirname(
+      createRequire(join(backendDir, "package.json")).resolve(
+        "web-tree-sitter",
+      ),
+    ),
+    "tree-sitter.wasm",
+  ),
   join(outDir, "tree-sitter.wasm"),
 );
 cpSync(

@@ -472,7 +472,7 @@ async function runPlanImplementation(
               type: "doc",
               content: [textParagraph(text)],
             },
-            modifiers: { useCodebase: false, noContext: true },
+            modifiers: {},
             hiddenFromDisplay: true,
           }),
         ).unwrap();
@@ -613,7 +613,7 @@ async function runPlanImplementation(
             textParagraph(formatValidationForImplementation(validationPlan)),
           ],
         },
-        modifiers: { useCodebase: false, noContext: true },
+        modifiers: {},
         hiddenFromDisplay: true,
       }),
     ).unwrap();

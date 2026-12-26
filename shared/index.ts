@@ -55,21 +55,6 @@ export interface IndexingProgressUpdate {
   warnings?: string[];
 }
 
-// This is more or less a V2 of IndexingProgressUpdate for docs etc.
-export interface IndexingStatus {
-  id: string;
-  type: "docs";
-  progress: number;
-  description: string;
-  status: "indexing" | "complete" | "paused" | "failed" | "aborted" | "pending";
-  embeddingsProviderId?: string;
-  isReindexing?: boolean;
-  debugInfo?: string;
-  title: string;
-  icon?: string;
-  url?: string;
-}
-
 export type PromptTemplateFunction = (
   history: ChatMessage[],
   otherData: Record<string, string>,
@@ -173,79 +158,7 @@ export interface ModelInstaller {
   isInstallingModel(modelName: string): Promise<boolean>;
 }
 
-export type ContextProviderType = "normal" | "query" | "submenu";
-export type ContextIndexingType =
-  "chunk" | "embeddings" | "fullTextSearch" | "codeSnippets";
-
-export interface ContextProviderDescription {
-  title: ContextProviderName;
-  displayTitle: string;
-  description: string;
-  renderInlineAs?: string;
-  type: ContextProviderType;
-  dependsOnIndexing?: ContextIndexingType[];
-}
-
 export type FetchFunction = (url: string | URL, init?: any) => Promise<any>;
-
-export interface ContextProviderExtras {
-  config: ContinueConfig;
-  fullInput: string;
-  embeddingsProvider: ILLM | null;
-  reranker: ILLM | null;
-  llm: ILLM;
-  ide: IDE;
-  selectedCode: RangeInFile[];
-  fetch: FetchFunction;
-  isInAgentMode: boolean;
-}
-
-export interface LoadSubmenuItemsArgs {
-  config: ContinueConfig;
-  ide: IDE;
-  fetch: FetchFunction;
-}
-
-export interface ContextSubmenuItem {
-  id: string;
-  title: string;
-  description: string;
-  icon?: string;
-  metadata?: any;
-}
-
-export interface ContextSubmenuItemWithProvider extends ContextSubmenuItem {
-  providerTitle: string;
-}
-
-export interface SiteIndexingConfig {
-  title: string;
-  startUrl: string;
-  maxDepth?: number;
-  faviconUrl?: string;
-  useLocalCrawling?: boolean;
-  sourceFile?: string;
-}
-
-export interface DocsIndexingDetails {
-  startUrl: string;
-  config: SiteIndexingConfig;
-  indexingStatus: IndexingStatus | undefined;
-  chunks: Chunk[];
-}
-
-export interface IContextProvider {
-  get description(): ContextProviderDescription;
-
-  getContextItems(
-    query: string,
-    extras: ContextProviderExtras,
-  ): Promise<ContextItem[]>;
-
-  loadSubmenuItems(args: LoadSubmenuItemsArgs): Promise<ContextSubmenuItem[]>;
-
-  get deprecationMessage(): string | null;
-}
 
 export interface SessionUsage extends Usage {
   /** Total cumulative cost in USD for all LLM API calls in this session */
@@ -344,7 +257,7 @@ export interface Session {
   chatModelTitle?: string | null;
   /** Optional structured plan for Plan → Review → Implement workflows. */
   plan?: PlanDocument;
-  /** Optional: unsent composer content, including attached context mentions and images. */
+  /** Optional: unsent composer content, including plain attachments and images. */
   composerState?: any;
   /** Optional: cumulative usage and cost for all LLM API calls in this session */
   usage?: SessionUsage;
@@ -551,8 +464,6 @@ export interface ContextItemWithId extends ContextItem {
 }
 
 export interface InputModifiers {
-  useCodebase: boolean;
-  noContext: boolean;
   fromComposer?: boolean;
 }
 
@@ -1111,39 +1022,6 @@ export type StepName =
   | "GenerateShellCommandStep"
   | "DraftIssueStep";
 
-export type ContextProviderName =
-  | "diff"
-  | "terminal"
-  | "debugger"
-  | "open"
-  | "google"
-  | "search"
-  | "tree"
-  | "http"
-  | "codebase"
-  | "problems"
-  | "folder"
-  | "jira"
-  | "postgres"
-  | "database"
-  | "code"
-  | "docs"
-  | "gitlab-mr"
-  | "os"
-  | "currentFile"
-  | "greptile"
-  | "outline"
-  | "highlights"
-  | "file"
-  | "issue"
-  | "repo-map"
-  | "url"
-  | "commit"
-  | "web"
-  | "discord"
-  | "clipboard"
-  | string;
-
 export type TemplateType =
   | "llama2"
   | "alpaca"
@@ -1188,11 +1066,6 @@ export interface ClientCertificateOptions {
 
 export interface StepWithParams {
   name: StepName;
-  params: { [key: string]: any };
-}
-
-export interface ContextProviderWithParams {
-  name: ContextProviderName;
   params: { [key: string]: any };
 }
 
@@ -1900,14 +1773,9 @@ export interface QuickActionConfig {
   sendToChat: boolean;
 }
 
-export type DefaultContextProvider = ContextProviderWithParams & {
-  query?: string;
-};
-
 export interface ExperimentalConfig {
   contextMenuPrompts?: ContextMenuConfig;
   modelRoles?: ExperimentalModelRoles;
-  defaultContext?: DefaultContextProvider[];
   promptPath?: string;
   webSearchPreset?: SharedConfigSchema["webSearchPreset"];
   enableExperimentalTools?: boolean;
@@ -1953,12 +1821,7 @@ export interface ExperimentalConfig {
   modelContextProtocolServers?: ExperimentalMCPOptions[];
 
   /**
-   * If enabled, will add the current file as context.
-   */
-  useCurrentFileAsContext?: boolean;
-
-  /**
-   * If enabled, @codebase will only use tool calling
+   * If enabled, the codebase Agent tool uses tool-based retrieval
    * instead of embeddings, FTS, recently edited files, etc.
    */
   codebaseToolCallingOnly?: boolean;
@@ -2062,7 +1925,8 @@ export interface SerializedContinueConfig {
   requestOptions?: RequestOptions;
   slashCommands?: SlashCommandDescription[];
   customCommands?: CustomCommand[];
-  contextProviders?: ContextProviderWithParams[];
+  /** Legacy, ignored with a migration warning. Never rewritten. */
+  contextProviders?: unknown;
   disableIndexing?: boolean;
   disableSessionTitles?: boolean;
   userToken?: string;
@@ -2073,7 +1937,8 @@ export interface SerializedContinueConfig {
   reranker?: RerankerDescription;
   experimental?: ExperimentalConfig;
   analytics?: AnalyticsConfig;
-  docs?: SiteIndexingConfig[];
+  /** Legacy indexed-docs entries, ignored with a migration warning. */
+  docs?: unknown;
   data?: DataDestination[];
 }
 
@@ -2094,13 +1959,12 @@ export interface Config {
   systemMessage?: string;
   /** The default completion options for all models */
   completionOptions?: BaseCompletionOptions;
-  /** Request options that will be applied to all models and context providers */
+  /** Request options that will be applied to all models */
   requestOptions?: RequestOptions;
   /** The list of slash commands that will be available in the sidebar */
   slashCommands?: SlashCommandWithSource[];
-  /** Each entry in this array will originally be a ContextProviderWithParams, the same object from your config.json.
-   */
-  contextProviders?: ContextProviderWithParams[];
+  /** Legacy, ignored with a migration warning. Never rewritten. */
+  contextProviders?: unknown;
   /** If set to true, Continue will not index your codebase for retrieval */
   disableIndexing?: boolean;
   /** If set to true, Continue will not make extra requests to the LLM to generate a summary title of each session. */
@@ -2121,7 +1985,8 @@ export interface Config {
   experimental?: ExperimentalConfig;
   /** Analytics configuration */
   analytics?: AnalyticsConfig;
-  docs?: SiteIndexingConfig[];
+  /** Legacy indexed-docs entries, ignored with a migration warning. */
+  docs?: unknown;
   data?: DataDestination[];
 }
 
@@ -2132,7 +1997,6 @@ export interface ContinueConfig {
   completionOptions?: BaseCompletionOptions;
   requestOptions?: RequestOptions;
   slashCommands: SlashCommandWithSource[];
-  contextProviders: IContextProvider[];
   disableSessionTitles?: boolean;
   disableIndexing?: boolean;
   userToken?: string;
@@ -2140,7 +2004,6 @@ export interface ContinueConfig {
   ui?: ContinueUIConfig;
   experimental?: ExperimentalConfig;
   analytics?: AnalyticsConfig;
-  docs?: SiteIndexingConfig[];
   tools: Tool[];
   mcpServerStatuses: MCPServerStatus[];
   rules: RuleWithSource[];
@@ -2155,14 +2018,12 @@ export interface BrowserSerializedContinueConfig {
   completionOptions?: BaseCompletionOptions;
   requestOptions?: RequestOptions;
   slashCommands: SlashCommandDescWithSource[];
-  contextProviders: ContextProviderDescription[];
   disableIndexing?: boolean;
   disableSessionTitles?: boolean;
   userToken?: string;
   ui?: ContinueUIConfig;
   experimental?: ExperimentalConfig;
   analytics?: AnalyticsConfig;
-  docs?: SiteIndexingConfig[];
   tools: Omit<Tool, "preprocessArgs" | "evaluateToolCallPolicy">[];
   mcpServerStatuses: MCPServerStatus[];
   rules: RuleWithSource[];

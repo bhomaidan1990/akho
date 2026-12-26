@@ -1,9 +1,6 @@
 import { EditorContent } from "@tiptap/react";
 import type { Editor, JSONContent } from "@tiptap/react";
-import {
-  ContextProviderDescription,
-  InputModifiers,
-} from "@continuedev/shared";
+import { InputModifiers } from "@continuedev/shared";
 import {
   memo,
   useCallback,
@@ -35,7 +32,6 @@ import { insertImageFiles } from "./utils/insertImageFiles";
 import { useEditorEventHandlers } from "./utils/keyHandlers";
 
 export interface TipTapEditorProps {
-  availableContextProviders: ContextProviderDescription[];
   availableSlashCommands: ComboBoxItem[];
   isMainInput: boolean;
   onEnter: (
@@ -216,23 +212,6 @@ function TipTapEditorInner(props: TipTapEditorProps) {
 
   const [activeKey, setActiveKey] = useState<string | null>(null);
 
-  const insertCharacterWithWhitespace = useCallback(
-    (char: string) => {
-      if (!editor) {
-        return;
-      }
-      const text = editor.getText();
-      if (!text.endsWith(char)) {
-        if (text.length > 0 && !text.endsWith(" ")) {
-          editor.commands.insertContent(` ${char}`);
-        } else {
-          editor.commands.insertContent(char);
-        }
-      }
-    },
-    [editor],
-  );
-
   const { handleKeyUp, handleKeyDown } = useEditorEventHandlers({
     editor,
     editorFocusedRef,
@@ -356,7 +335,6 @@ function TipTapEditorInner(props: TipTapEditorProps) {
           toolbarOptions={props.toolbarOptions}
           activeKey={activeKey}
           hidden={shouldHideToolbar && !props.isMainInput}
-          onAddContextItem={() => insertCharacterWithWhitespace("@")}
           onEnter={onEnter}
           onImageFilesSelected={(files) => {
             if (
@@ -404,9 +382,7 @@ function toolbarOptionsEqual(a?: ToolbarOptions, b?: ToolbarOptions) {
   if (a === b) return true;
   if (!a || !b) return false;
   return (
-    a.hideAddContext === b.hideAddContext &&
     a.hideImageUpload === b.hideImageUpload &&
-    a.hideUseCodebase === b.hideUseCodebase &&
     a.hideSelectModel === b.hideSelectModel &&
     a.enterText === b.enterText
   );
@@ -420,8 +396,6 @@ const MemoInner = memo(
     prev.historyKey === next.historyKey &&
     prev.inputId === next.inputId &&
     toolbarOptionsEqual(prev.toolbarOptions, next.toolbarOptions) &&
-    (prev.availableContextProviders?.length || 0) ===
-      (next.availableContextProviders?.length || 0) &&
     (prev.availableSlashCommands?.length || 0) ===
       (next.availableSlashCommands?.length || 0),
 );

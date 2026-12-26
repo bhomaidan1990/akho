@@ -33,8 +33,10 @@ if (typeof process !== "undefined" && process?.release?.name === "node") {
   // Running in a node-like environment.
   ONNX = ONNX_NODE.default ?? ONNX_NODE;
 
-  // Add `cpu` execution provider, with higher precedence that `wasm`.
-  executionProviders.unshift("cpu");
+  // onnxruntime-node has no wasm backend: requesting it prints a
+  // removal notice on every session. Node is cpu only; browser keeps wasm.
+  executionProviders.length = 0;
+  executionProviders.push("cpu");
 } else {
   // Running in a browser-environment
   ONNX = ONNX_WEB.default ?? ONNX_WEB;

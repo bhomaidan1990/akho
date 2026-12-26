@@ -188,7 +188,7 @@ export function ModelsSection() {
             <ModelRoleRow
               role="embed"
               displayName="Embed"
-              description="Used to generate and query embeddings for the @codebase and @docs context providers"
+              description="Used to generate and query embeddings for the codebase Agent tool"
               models={config.modelsByRole.embed}
               selectedModel={config.selectedModelByRole.embed ?? undefined}
               onSelect={(model) => handleRoleUpdate("embed", model)}
@@ -201,7 +201,7 @@ export function ModelsSection() {
             <ModelRoleRow
               role="rerank"
               displayName="Rerank"
-              description="Used for reranking results from the @codebase and @docs context providers"
+              description="Used for reranking codebase Agent tool results"
               models={config.modelsByRole.rerank}
               selectedModel={config.selectedModelByRole.rerank ?? undefined}
               onSelect={(model) => handleRoleUpdate("rerank", model)}

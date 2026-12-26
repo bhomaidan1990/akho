@@ -54,7 +54,6 @@ test.beforeEach(async ({ page }) => {
     ];
     const config = {
       slashCommands: [],
-      contextProviders: [],
       tools,
       mcpServerStatuses: [],
       modelsByRole: Object.fromEntries(
@@ -150,9 +149,6 @@ test.beforeEach(async ({ page }) => {
             break;
           case "context/getSymbolsForFiles":
             content = {};
-            break;
-          case "context/getContextItems":
-            content = [];
             break;
           case "llm/compileChat":
             content = {

@@ -388,18 +388,16 @@ function secretName(provider: Provider) {
 }
 
 function managedConfigKept(): {
-  docs?: unknown[];
   experimental?: Record<string, unknown>;
   preservedModels?: Record<string, unknown>[];
 } {
   try {
     const text = readFileSync(configPath(), "utf8");
-    const { docs, experimental } = parseYaml(text) ?? {};
+    const { experimental } = parseYaml(text) ?? {};
     return {
       // Existing models no GUI provider generates (for example cloud
       // models with legacy secret references) survive regeneration.
       preservedModels: preservedManagedModels(text, currentProviders()),
-      docs: Array.isArray(docs) ? docs : undefined,
       experimental:
         experimental &&
         typeof experimental === "object" &&
@@ -417,7 +415,7 @@ function writeManagedConfig() {
     return;
   }
   mkdirSync(dirname(configPath()), { recursive: true });
-  const { docs, experimental, preservedModels } = managedConfigKept();
+  const { experimental, preservedModels } = managedConfigKept();
   writeFileSync(
     configPath(),
     managedConfigYaml(
@@ -425,7 +423,6 @@ function writeManagedConfig() {
       secretStore,
       managedConfigName,
       settings.ollamaUrl,
-      docs,
       experimental,
       preservedModels,
     ),

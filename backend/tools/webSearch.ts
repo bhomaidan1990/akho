@@ -4,8 +4,8 @@ import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
 
-import { getDurableAuditLog } from "../../audit/durableAuditLog";
-import { ContextItem, ExperimentalConfig, FetchFunction } from "../..";
+import { getDurableAuditLog } from "../audit/durableAuditLog";
+import { ContextItem, ExperimentalConfig, FetchFunction } from "..";
 
 /**
  * Web search providers.

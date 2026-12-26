@@ -14,7 +14,6 @@ export type ConfigState = {
 
 export const EMPTY_CONFIG: BrowserSerializedContinueConfig = {
   slashCommands: [],
-  contextProviders: [],
   tools: [],
   mcpServerStatuses: [],
   modelsByRole: {
