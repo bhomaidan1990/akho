@@ -235,7 +235,7 @@ async function intermediateToFinalConfig({
         llmLogger,
         config.completionOptions,
       );
-      if (!llm) {
+      if (!llm || llm.unavailable) {
         return;
       }
 

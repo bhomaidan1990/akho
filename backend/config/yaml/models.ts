@@ -338,7 +338,12 @@ export async function llmsFromModelConfig({
     return [];
   }
 
-  if (model.model === AUTODETECT && !model.unavailable) {
+  if (model.unavailable) {
+    // A disconnected machine is not a model. Publish zero models;
+    // the picker renders the machine with a Connect action instead.
+    return [];
+  }
+  if (model.model === AUTODETECT) {
     const models = await autodetectModels({
       llm: baseLlm,
       model,
