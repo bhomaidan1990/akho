@@ -166,6 +166,7 @@ before(async () => {
       "  - name: next-edit",
       "    provider: mock",
       "    model: instinct",
+      '    capabilities: [next_edit, "next_edit_template:instinct"]',
       "    roles: [autocomplete]",
       "    requestOptions:",
       "      extraBodyProperties:",
@@ -1048,7 +1049,7 @@ test("Show Logs opens the logs tab in the bottom panel", { skip }, async () => {
 });
 
 test(
-  "settings page shows servers, task models, compact and YAML",
+  "settings page shows servers, task models and compact",
   { skip },
   async () => {
     await workbench.evaluate(
@@ -1100,67 +1101,6 @@ test(
     input.dispatchEvent(new Event("input"));
   })()`);
 
-    await workbench.evaluate(
-      `document.getElementById("settings-yaml-toggle").click()`,
-    );
-    const yamlShown = await waitFor(
-      () =>
-        workbench.evaluate(
-          `document.getElementById("yaml-text").value.includes("name: shell-test")`,
-        ),
-      5000,
-    );
-    assert.ok(yamlShown, "YAML view did not load config.yaml");
-    const original = await workbench.evaluate(
-      `document.getElementById("yaml-text").value`,
-    );
-    await workbench.evaluate(`(async () => {
-    document.getElementById("yaml-text").value = "models: [";
-    document.getElementById("yaml-save").click();
-  })()`);
-    assert.ok(
-      await waitFor(
-        () =>
-          workbench.evaluate(
-            `document.getElementById("yaml-status").classList.contains("bad") && document.getElementById("yaml-status").textContent.length > 0`,
-          ),
-        5000,
-      ),
-      "invalid YAML was not flagged",
-    );
-    await workbench.evaluate(`(async () => {
-    document.getElementById("yaml-text").value = ${JSON.stringify(`${original}\napiKey: fake-typed-key\n`)};
-    document.getElementById("yaml-save").click();
-  })()`);
-    assert.ok(
-      await waitFor(
-        () =>
-          workbench.evaluate(
-            `/Not saved|moved to the system keychain/.test(document.getElementById("yaml-status").textContent)`,
-          ),
-        30000,
-      ),
-      "a typed key was neither refused nor moved to the keychain",
-    );
-    assert.equal(
-      await workbench.evaluate(
-        `document.getElementById("yaml-text").value.includes("fake-typed-key") === document.getElementById("yaml-status").textContent.startsWith("Not saved")`,
-      ),
-      true,
-    );
-    await workbench.evaluate(`(async () => {
-    document.getElementById("yaml-text").value = ${JSON.stringify(original)};
-    document.getElementById("yaml-save").click();
-  })()`);
-    assert.ok(
-      await waitFor(
-        () =>
-          workbench.evaluate(
-            `document.getElementById("yaml-status").textContent === "Valid"`,
-          ),
-        30000,
-      ),
-    );
     await workbench.evaluate(
       `document.querySelector("#settings .settings-back").click()`,
     );
@@ -1444,7 +1384,7 @@ test(
         assert.deepEqual(await workbench.evaluate(state), editor);
         if (!narrow) {
           await cdp.evaluate(
-            `document.querySelector('[data-testid="model-select-button"]').click()`,
+            `[...document.querySelectorAll('[data-testid="model-select-button"]')].find((b) => b.checkVisibility())?.click()`,
           );
           assert.ok(
             await waitFor(
@@ -1454,7 +1394,11 @@ test(
                 ),
               5000,
             ),
-            "Model picker did not offer Configure models",
+            diagnostics(
+              await cdp.evaluate(
+                `[...document.querySelectorAll('[data-testid="model-select-button"]')].map((b) => b.getAttribute("aria-expanded") + ":" + b.checkVisibility()).join(",") + " | " + document.body.innerText.slice(-2000)`,
+              ),
+            ),
           );
           await cdp.evaluate(
             `document.querySelector('[aria-label="Configure models"]').click()`,

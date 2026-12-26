@@ -135,6 +135,7 @@ export function defaultContinueReadRoots(): string[] {
 }
 
 const PRIVATE_GLOBAL_ENTRIES: ReadonlySet<string> = new Set([
+  "app-config.yaml",
   "config.yaml",
   "config.json",
   "config.ts",
