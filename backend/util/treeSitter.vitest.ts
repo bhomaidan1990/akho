@@ -11,4 +11,21 @@ describe("treeSitter parser", () => {
       expect(tree?.rootNode.hasError).toBe(false);
     }
   });
+
+  it.each([
+    ["app.ts", "export const x: number = 1;"],
+    ["app.tsx", "export const el = <div>{1}</div>;"],
+    ["app.js", "const x = 1;"],
+    ["app.py", "x = 1\n"],
+    ["app.rs", "fn main() {}"],
+    ["app.go", "package main\nfunc main() {}"],
+    ["App.java", "class App {}"],
+    ["app.c", "int main() { return 0; }"],
+    ["app.cpp", "int main() { return 0; }"],
+  ])("loads grammar and parses sample for %s", async (file, sample) => {
+    const parser = await getParserForFile(`file:///ws/${file}`);
+    expect(parser, file).toBeDefined();
+    const tree = parser!.parse(sample);
+    expect(tree?.rootNode.hasError, file).toBe(false);
+  });
 });

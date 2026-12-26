@@ -142,7 +142,7 @@ export async function getParserForFile(filepath: string) {
 
     return parser;
   } catch (e) {
-    console.debug("Unable to load language for file", filepath, e);
+    warnLanguageFailureOnce(filepath, e);
     return undefined;
   }
 }
@@ -151,6 +151,23 @@ export async function getParserForFile(filepath: string) {
 // sufficient number of files can result in errors, instead keep a map of language name
 // to Language object
 const nameToLanguage = new Map<string, Language>();
+const failedLanguages = new Set<string>();
+
+/** One plain warning per language, no per-file stack spam. The
+ * chunker falls back to text chunking for that language only. */
+function warnLanguageFailureOnce(filepath: string, error: unknown): void {
+  const languageName =
+    supportedLanguages[getUriFileExtension(filepath)] ?? filepath;
+  if (failedLanguages.has(languageName)) {
+    return;
+  }
+  failedLanguages.add(languageName);
+  console.warn(
+    `Tree-sitter language "${languageName}" unavailable, indexing falls back to text chunking for it: ${
+      error instanceof Error ? error.message : String(error)
+    }`,
+  );
+}
 
 export async function getLanguageForFile(
   filepath: string,
@@ -160,7 +177,7 @@ export async function getLanguageForFile(
     const extension = getUriFileExtension(filepath);
 
     const languageName = supportedLanguages[extension];
-    if (!languageName) {
+    if (!languageName || failedLanguages.has(languageName)) {
       return undefined;
     }
     let language = nameToLanguage.get(languageName);
@@ -171,7 +188,7 @@ export async function getLanguageForFile(
     }
     return language;
   } catch (e) {
-    console.debug("Unable to load language for file", filepath, e);
+    warnLanguageFailureOnce(filepath, e);
     return undefined;
   }
 }
