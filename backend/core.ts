@@ -1815,6 +1815,9 @@ export class Core {
                 planVersions: run.planVersions,
                 checkProvenanceRefs: run.checkProvenanceRefs,
                 checkRecords: run.checkRecords,
+                repairHistory: run.repairHistory,
+                approvalState: run.approvalState,
+                replanCount: run.replanCount,
               })),
             }
           : undefined,

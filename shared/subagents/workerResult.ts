@@ -1,5 +1,6 @@
 import { z } from "zod";
 
+import { parseRepairReplanState, RepairReplanState } from "./repairReplan";
 import { CheckOutcome, CheckRecord, parseCheckRecords } from "./verification";
 
 /**
@@ -441,6 +442,8 @@ export interface WorkerSnapshot {
   subtaskId?: string;
   /** Explicit dependency or budget waiting reason, issue #17. */
   waitingReason?: string;
+  repairAttempts?: number;
+  decisionReason?: string;
   title: string;
   status: WorkerStatus;
   modelTitle: string;
@@ -480,6 +483,8 @@ export interface WorkerRunSnapshot {
   /** Deterministic verification checks for this run (issue #19). */
   checks?: CheckRecord[];
   verificationOutcome?: CheckOutcome;
+  /** Repair, replan, approval, and blocker state, issue #20. */
+  repairReplan?: RepairReplanState;
 }
 
 export const workerSnapshotSchema = z.object({
@@ -488,6 +493,8 @@ export const workerSnapshotSchema = z.object({
   runId: z.string().optional(),
   subtaskId: z.string().optional(),
   waitingReason: z.string().optional(),
+  repairAttempts: z.number().int().min(0).max(32).optional(),
+  decisionReason: z.string().max(512).optional(),
   title: z.string(),
   status: workerStatusSchema,
   modelTitle: z.string(),
@@ -542,6 +549,7 @@ export const workerRunSnapshotSchema = z.object({
   verificationOutcome: z
     .enum(["PASS", "FAIL", "SKIPPED", "NOT RUN"])
     .optional(),
+  repairReplan: z.record(z.string(), z.unknown()).optional(),
 });
 
 /** Parse a run snapshot from tool output text, for the chat UI. */
@@ -559,6 +567,9 @@ export function parseWorkerRunSnapshot(
     ...parsed.data,
     checks: parsed.data.checks
       ? parseCheckRecords(parsed.data.checks)
+      : undefined,
+    repairReplan: parsed.data.repairReplan
+      ? parseRepairReplanState(parsed.data.repairReplan)
       : undefined,
   };
 }

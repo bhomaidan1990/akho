@@ -17,6 +17,12 @@ import {
   ZERO_USAGE,
 } from "@continuedev/shared/subagents/sequentialExecution";
 import {
+  FailureCategory,
+  MAX_REPAIR_ATTEMPTS,
+  RepairHistoryEntry,
+  RepairOutcome,
+} from "@continuedev/shared/subagents/repairReplan";
+import {
   emptyWorkerResult,
   WorkerResult,
   WorkerSnapshot,
@@ -36,8 +42,11 @@ import { workerToolDefinitions } from "./toolExecutor";
  * the existing Phase A worker loop. No parallel scheduling in M2.
  * Each worker gets only its objective, acceptance criteria, required
  * read capabilities, and bounded typed findings from dependencies.
- * Invalid typed results get at most one bounded repair run, then
- * fail visibly. Blocked tools and unavailable evidence stay blockers.
+ * Invalid typed results get at most two bounded repair runs per
+ * subtask across all retries (issue #20), then BLOCKED with the
+ * evidence and next action. Repair history is provenance only and
+ * never feeds adaptive routing. Blocked tools and unavailable
+ * evidence stay blockers.
  */
 
 export interface SubtaskRunOutcome {
@@ -60,6 +69,7 @@ export interface SequentialExecutionResult {
   notice: string;
   workersStarted: number;
   records: SubtaskExecutionRecord[];
+  repairHistory: RepairHistoryEntry[];
   synthesis?: SequentialSynthesis;
   planHash?: string;
 }
@@ -104,6 +114,8 @@ export class SequentialPlanExecutor {
   private readonly runSubtask: SubtaskRunner;
   private readonly limits: DecompositionBudgetLimits;
   private readonly onState?: (records: SubtaskExecutionRecord[]) => void;
+  private readonly modelId?: string;
+  private readonly onRepairHistory?: (entry: RepairHistoryEntry) => void;
   private readonly records = new Map<string, SubtaskExecutionRecord>();
   private readonly controllers = new Map<string, AbortController>();
   private aggregate: SubtaskUsage = { ...ZERO_USAGE, costUsd: 0 };
@@ -115,13 +127,22 @@ export class SequentialPlanExecutor {
     runSubtask: SubtaskRunner;
     limits?: DecompositionBudgetLimits;
     onState?: (records: SubtaskExecutionRecord[]) => void;
+    modelId?: string;
+    /** Prior repair history for this run, so retries and restarts cannot reset the cap. */
+    initialRepairHistory?: RepairHistoryEntry[];
+    onRepairHistory?: (entry: RepairHistoryEntry) => void;
   }) {
     this.plan = args.plan;
     this.order = args.order;
     this.runSubtask = args.runSubtask;
     this.limits = args.limits ?? DEFAULT_DECOMPOSITION_LIMITS;
     this.onState = args.onState;
+    this.modelId = args.modelId;
+    this.onRepairHistory = args.onRepairHistory;
     for (const task of args.plan.subtasks) {
+      const history = (args.initialRepairHistory ?? []).filter(
+        (entry) => entry.subtaskId === task.id,
+      );
       this.records.set(task.id, {
         id: task.id,
         objective: task.objective,
@@ -129,7 +150,8 @@ export class SequentialPlanExecutor {
         attempt: 0,
         waitingReason: waitingReasonFor(task, this.records),
         usage: { ...ZERO_USAGE },
-        repairTurns: 0,
+        repairTurns: history.length,
+        repairHistory: history,
       });
     }
     this.refreshWaiting();
@@ -223,6 +245,20 @@ export class SequentialPlanExecutor {
       !isTerminalSubtaskStatus(record.status) ||
       record.status === "completed"
     ) {
+      return this.synthesis();
+    }
+    if (record.repairTurns >= MAX_REPAIR_ATTEMPTS || record.attempt >= 3) {
+      // Bounded repair: explicit worker retries cannot loop past
+      // the two-repair cap or three total attempts per subtask.
+      record.status = "blocked";
+      record.decisionReason =
+        record.decisionReason ??
+        `Repair limit reached (${MAX_REPAIR_ATTEMPTS} attempts). The subtask is BLOCKED and retries cannot reset the count.`;
+      record.result = emptyWorkerResult("blocked", record.decisionReason, [
+        record.decisionReason,
+        "Next action: review the repair evidence manually or propose an evidence-linked replan.",
+      ]);
+      this.emit();
       return this.synthesis();
     }
     record.status = "pending";
@@ -358,6 +394,16 @@ export class SequentialPlanExecutor {
       this.emit();
       return;
     }
+    if (record.repairTurns >= MAX_REPAIR_ATTEMPTS) {
+      record.status = "blocked";
+      record.decisionReason = `Repair limit reached (${MAX_REPAIR_ATTEMPTS} attempts) for subtask ${id}. The subtask is BLOCKED and retries cannot reset the count.`;
+      record.result = emptyWorkerResult("blocked", record.decisionReason, [
+        record.decisionReason,
+        "Next action: review the repair evidence manually or propose an evidence-linked replan.",
+      ]);
+      this.emit();
+      return;
+    }
     const prompt = buildSubtaskPrompt(this.plan, subtask, this.records);
     if (Math.ceil(prompt.length / 4) > subtask.budget.contextTokens) {
       const blocker = `Bounded worker context exceeds subtask context budget ${subtask.budget.contextTokens}.`;
@@ -375,16 +421,62 @@ export class SequentialPlanExecutor {
     this.emit();
     try {
       let repairErrors: string[] | undefined;
-      for (let repair = 0; repair <= 1; repair++) {
+      let pendingRepair:
+        | {
+            repairAttempt: number;
+            failureCategory: FailureCategory;
+            startedAt: number;
+            errors: string[];
+          }
+        | undefined;
+      const categoryFor = (errors: string[]): FailureCategory => {
+        const text = errors.join(" ").toLowerCase();
+        if (text.includes("out of scope")) return "scope-mismatch";
+        if (text.includes("no evidence") || text.includes("unverified")) {
+          return "missing-evidence";
+        }
+        return "unsupported-claim";
+      };
+      const finishRepair = (
+        outcomeKind: RepairOutcome,
+        outcome: SubtaskRunOutcome,
+      ) => {
+        if (!pendingRepair) {
+          return;
+        }
+        const entry: RepairHistoryEntry = {
+          schemaVersion: 1,
+          id: `repair:${id}:${record.attempt}:${pendingRepair.repairAttempt}`,
+          subtaskId: id,
+          attempt: record.attempt,
+          repairAttempt: pendingRepair.repairAttempt,
+          failureCategory: pendingRepair.failureCategory,
+          modelId: this.modelId ?? outcome.worker?.modelTitle,
+          outcome: outcomeKind,
+          tokens: outcome.usage.tokens,
+          latencyMs: outcome.usage.wallMs,
+          ...(outcome.usage.costUsd !== undefined
+            ? { costUsd: outcome.usage.costUsd }
+            : {}),
+          checkIds: ["typed-result-check"],
+          provenanceRef: `repair:${id}:attempt-${record.attempt}:repair-${pendingRepair.repairAttempt}`,
+          startedAt: pendingRepair.startedAt,
+          endedAt: Date.now(),
+          reason: pendingRepair.errors.slice(0, 4).join("; ").slice(0, 512),
+        };
+        record.repairHistory = [...(record.repairHistory ?? []), entry];
+        this.onRepairHistory?.(entry);
+        pendingRepair = undefined;
+      };
+      for (;;) {
         this.workersStarted++;
         let outcome: SubtaskRunOutcome;
         try {
           outcome = await this.runSubtask({
             subtask,
-            prompt:
-              repairErrors && repair > 0
-                ? `${prompt}\n\nYour previous typed result was rejected: ${repairErrors.join("; ")}. Submit one corrected typed result with verified file and line evidence, or a blocked result naming the blocker.`
-                : prompt,
+            prompt: repairErrors
+              ? `${prompt}\n\nYour previous typed result was rejected: ${repairErrors.join("; ")}. Submit one corrected typed result with verified file and line evidence, or a blocked result naming the blocker.`
+              : prompt,
             attempt: record.attempt,
             repair: repairErrors ? { errors: repairErrors } : undefined,
             signal: controller.signal,
@@ -419,6 +511,7 @@ export class SequentialPlanExecutor {
         record.result = outcome.result;
 
         if (controller.signal.aborted) {
+          finishRepair("blocked", outcome);
           record.status = "cancelled";
           record.result = emptyWorkerResult(
             "cancelled",
@@ -428,32 +521,50 @@ export class SequentialPlanExecutor {
         }
         const budgetBlocker = this.budgetBlocker(subtask, outcome.usage);
         if (budgetBlocker) {
+          finishRepair("blocked", outcome);
           record.status = "budget_exhausted";
+          record.decisionReason = budgetBlocker;
           record.result = emptyWorkerResult("budget_exhausted", budgetBlocker, [
             budgetBlocker,
+            "Next action: approve a larger budget explicitly or continue as a single agent.",
           ]);
           break;
         }
         const check = checkTypedWorkerResult(outcome.result, subtask);
         if (check.ok) {
+          finishRepair(
+            outcome.result.status === "completed" ? "repaired" : "blocked",
+            outcome,
+          );
           record.status =
             outcome.result.status === "completed"
               ? "completed"
               : outcome.result.status;
+          if (record.repairTurns > 0 && record.status === "completed") {
+            record.decisionReason = `Repaired after ${record.repairTurns} repair attempt(s).`;
+          }
           break;
         }
-        if (repair === 0) {
+        finishRepair("still-failing", outcome);
+        if (record.repairTurns < MAX_REPAIR_ATTEMPTS) {
           record.repairTurns += 1;
           repairErrors = check.errors;
+          pendingRepair = {
+            repairAttempt: record.repairTurns,
+            failureCategory: categoryFor(check.errors),
+            startedAt: Date.now(),
+            errors: check.errors,
+          };
+          record.decisionReason = `Typed result failed deterministic checking. Repair attempt ${record.repairTurns} of ${MAX_REPAIR_ATTEMPTS}.`;
           this.emit();
           continue;
         }
-        record.status = "failed";
-        record.result = emptyWorkerResult(
-          "failed",
-          "Typed worker result failed deterministic checking after one repair.",
-          check.errors.slice(0, 8),
-        );
+        record.status = "blocked";
+        record.decisionReason = `Typed worker result still fails deterministic checking after ${MAX_REPAIR_ATTEMPTS} repair attempts. The subtask is BLOCKED.`;
+        record.result = emptyWorkerResult("blocked", record.decisionReason, [
+          ...check.errors.slice(0, 8),
+          "Next action: review the check evidence manually or propose an evidence-linked replan if an assumption or dependency is wrong.",
+        ]);
         break;
       }
     } finally {
@@ -478,6 +589,9 @@ export async function executeSequentialPlan(args: {
   onState?: (records: SubtaskExecutionRecord[]) => void;
   parentSignal?: AbortSignal;
   onExecutor?: (executor: SequentialPlanExecutor) => void;
+  modelId?: string;
+  initialRepairHistory?: RepairHistoryEntry[];
+  onRepairHistory?: (entry: RepairHistoryEntry) => void;
 }): Promise<SequentialExecutionResult> {
   if (!args.enabled) {
     return {
@@ -486,6 +600,7 @@ export async function executeSequentialPlan(args: {
         "Decomposition is disabled, using the ordinary single-agent path. No workers started.",
       workersStarted: 0,
       records: [],
+      repairHistory: [],
     };
   }
   const validation = validateDecompositionPlan(args.planInput, args.limits);
@@ -495,6 +610,7 @@ export async function executeSequentialPlan(args: {
       notice: `Decomposition plan invalid (${validation.errors.join("; ")}), falling back to the single-agent path. No workers started.`,
       workersStarted: 0,
       records: [],
+      repairHistory: [],
     };
   }
   const executor = new SequentialPlanExecutor({
@@ -503,6 +619,9 @@ export async function executeSequentialPlan(args: {
     runSubtask: args.runSubtask,
     limits: args.limits,
     onState: args.onState,
+    modelId: args.modelId,
+    initialRepairHistory: args.initialRepairHistory,
+    onRepairHistory: args.onRepairHistory,
   });
   args.onExecutor?.(executor);
   const synthesis = await executor.run(args.parentSignal);
@@ -511,6 +630,9 @@ export async function executeSequentialPlan(args: {
     notice: `Sequential read-only decomposition ${synthesis.status}: ${validation.order.join(", ")}.`,
     workersStarted: executor.workersStarted,
     records: executor.snapshotRecords(),
+    repairHistory: executor
+      .snapshotRecords()
+      .flatMap((record) => record.repairHistory ?? []),
     synthesis,
     planHash: validation.planHash,
   };

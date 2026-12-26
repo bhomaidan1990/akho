@@ -2,6 +2,7 @@ import type {
   DecompositionPlan,
   DecompositionSubtask,
 } from "./decompositionPlan";
+import type { RepairHistoryEntry } from "./repairReplan";
 import { capTotalResults, RESULT_CAPS, WorkerResult } from "./workerResult";
 
 /**
@@ -49,6 +50,9 @@ export interface SubtaskExecutionRecord {
   result?: WorkerResult;
   usage: SubtaskUsage;
   repairTurns: number;
+  /** Bounded repair provenance, issue #20. Never adaptive routing input. */
+  repairHistory?: RepairHistoryEntry[];
+  decisionReason?: string;
 }
 
 export function isTerminalSubtaskStatus(
@@ -197,6 +201,8 @@ export interface SequentialSynthesis {
     status: SubtaskExecutionStatus;
     attempt: number;
     waitingReason?: string;
+    repairTurns: number;
+    decisionReason?: string;
     summary?: string;
     findings: WorkerResult["findings"];
     blockers: string[];
@@ -268,6 +274,8 @@ export function synthesizeSequentialEvidence(
     status: record.status,
     attempt: record.attempt,
     ...(record.waitingReason ? { waitingReason: record.waitingReason } : {}),
+    repairTurns: record.repairTurns,
+    ...(record.decisionReason ? { decisionReason: record.decisionReason } : {}),
     ...(capped[index].summary ? { summary: capped[index].summary } : {}),
     findings: capped[index].findings,
     blockers: capped[index].blockers,
@@ -280,6 +288,11 @@ export function synthesizeSequentialEvidence(
     lines.push(`[${subtask.id}] ${subtask.status}: ${subtask.summary ?? ""}`);
     if (subtask.waitingReason) {
       lines.push(`  ${subtask.waitingReason}`);
+    }
+    if (subtask.repairTurns > 0 || subtask.decisionReason) {
+      lines.push(
+        `  Repairs: ${subtask.repairTurns}${subtask.decisionReason ? `. ${subtask.decisionReason}` : ""}`,
+      );
     }
     for (const finding of subtask.findings) {
       lines.push(`  Finding: ${finding.claim}`);
