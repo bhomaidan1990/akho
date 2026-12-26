@@ -312,12 +312,19 @@ export function checkMcpGuiGatePr({
     }
     results.push(checkRow(scenario, row, errors));
   }
-  if (
-    !draft &&
-    results.some((result) => result !== null && result !== "PASS")
-  ) {
+  const waiver = section.match(
+    /^\s*Owner waiver:\s*approver=(\S+)\s+date=(\d{4}-\d{2}-\d{2})\s+scenarios=([ABC](?:,[ABC])*)\s+reason=(.+)$/m,
+  );
+  const waived = new Set(waiver ? waiver[3].split(",") : []);
+  const unwaivedNonPass = ["A", "B", "C"].some(
+    (scenario, index) =>
+      results[index] !== null &&
+      results[index] !== "PASS" &&
+      !waived.has(scenario),
+  );
+  if (!draft && unwaivedNonPass) {
     errors.push(
-      "non-PASS gate result keeps this PR in draft: mark it draft, or rerun the gate to PASS on the exact head before ready for review",
+      "non-PASS gate result keeps this PR in draft: mark it draft, rerun the gate to PASS on the exact head, or add an Owner waiver line with approver, date, scenarios, and reason before ready for review",
     );
   }
 
