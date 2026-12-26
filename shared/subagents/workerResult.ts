@@ -1,5 +1,6 @@
 import { z } from "zod";
 
+import { CapacitySnapshot, parseCapacitySnapshot } from "./capacityTelemetry";
 import { parseRepairReplanState, RepairReplanState } from "./repairReplan";
 import { CheckOutcome, CheckRecord, parseCheckRecords } from "./verification";
 
@@ -485,6 +486,8 @@ export interface WorkerRunSnapshot {
   verificationOutcome?: CheckOutcome;
   /** Repair, replan, approval, and blocker state, issue #20. */
   repairReplan?: RepairReplanState;
+  /** Bounded capacity snapshot behind scheduling, issue #21. */
+  capacity?: CapacitySnapshot;
 }
 
 export const workerSnapshotSchema = z.object({
@@ -550,6 +553,7 @@ export const workerRunSnapshotSchema = z.object({
     .enum(["PASS", "FAIL", "SKIPPED", "NOT RUN"])
     .optional(),
   repairReplan: z.record(z.string(), z.unknown()).optional(),
+  capacity: z.record(z.string(), z.unknown()).optional(),
 });
 
 /** Parse a run snapshot from tool output text, for the chat UI. */
@@ -570,6 +574,9 @@ export function parseWorkerRunSnapshot(
       : undefined,
     repairReplan: parsed.data.repairReplan
       ? parseRepairReplanState(parsed.data.repairReplan)
+      : undefined,
+    capacity: parsed.data.capacity
+      ? parseCapacitySnapshot(parsed.data.capacity)
       : undefined,
   };
 }

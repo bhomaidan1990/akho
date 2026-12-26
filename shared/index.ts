@@ -1841,6 +1841,20 @@ export interface ExperimentalConfig {
   subagentsMaxWriters?: number;
   /** Worker cap for Phase A, clamped to 1..3. */
   subagentsMaxWorkers?: number;
+  /**
+   * Worker capacity telemetry policy (issue #21). Local hosts stay
+   * serial unless localConcurrencyOverride is set together with a
+   * measurement reference. Provider and MCP limits are explicit
+   * configured limits, separate pools. Missing values keep
+   * capacity at one.
+   */
+  workerCapacity?: {
+    localConcurrencyOverride?: number;
+    localOverrideMeasurementRef?: string;
+    providerConcurrencyLimit?: number;
+    mcpConcurrencyLimit?: number;
+    maxTelemetryAgeMs?: number;
+  };
   onlyUseSystemMessageTools?: boolean;
 
   /**

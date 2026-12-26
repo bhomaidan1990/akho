@@ -272,7 +272,27 @@ describe("SubagentOrchestrator", () => {
     const first = snapshots[0] as typeof snapshot;
     expect(first.workers.map((w) => w.status)).toEqual(["queued", "queued"]);
     expect(providerConcurrency({ providerName: "ollama" }, 3)).toBe(1);
-    expect(providerConcurrency({ providerName: "openai" }, 3)).toBe(3);
+    // Missing telemetry is capacity one for cloud too (issue #21).
+    expect(providerConcurrency({ providerName: "openai" }, 3)).toBe(1);
+    const trusted = {
+      schemaVersion: 1 as const,
+      kind: "model-host" as const,
+      poolKey: "model-host:cloud:openai",
+      origin: "cloud" as const,
+      capacity: 3,
+      status: "trusted" as const,
+      reasons: [],
+      source: "config:test",
+      explanation: "Capacity 3",
+    };
+    expect(providerConcurrency({ providerName: "openai" }, 3, trusted)).toBe(3);
+    expect(
+      providerConcurrency(
+        { providerName: "ollama", apiBase: "http://localhost:11434" },
+        3,
+        { ...trusted, origin: "local" as const },
+      ),
+    ).toBe(1);
   });
 
   it("blocks non-allowlisted tools with a typed blocker path, no dialog", async () => {
