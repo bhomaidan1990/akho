@@ -145,6 +145,7 @@ describe("WorkerRows", () => {
               status: "completed",
               mode: "write",
               applyState: "pending",
+              verificationOutcome: "PASS",
               isolation: {
                 workspace: "git-worktree",
                 process: "host",
@@ -214,6 +215,7 @@ describe("WorkerRows apply/reject errors (review item 7)", () => {
     status: "completed",
     mode: "write",
     applyState: "pending",
+    verificationOutcome: "PASS",
     diff: {
       baseCommit: "abcdef123456",
       files: [{ path: "hello.txt", status: "A", additions: 1, deletions: 0 }],
@@ -562,5 +564,50 @@ describe("WorkerRows scheduling state (issue #23)", () => {
     ).toBe("interrupted");
     expect(screen.getByText(/Interrupted/)).toBeTruthy();
     expect(screen.queryByText(/^Completed$/)).toBeNull();
+  });
+});
+
+describe("WorkerRows verification-gated Apply (issue #26)", () => {
+  it("disables Apply with reason when verification did not pass, Reject stays available", () => {
+    const request = vi.fn();
+    render(
+      <IdeMessengerContext.Provider value={{ request } as never}>
+        <WorkerRows
+          toolCallState={stateWithSnapshot([
+            {
+              ...baseWorker,
+              status: "completed",
+              mode: "write",
+              applyState: "pending",
+              verificationOutcome: "FAIL",
+              applyBlockedReason:
+                "Apply unavailable: verification did not pass for this exact diff. Check diff-scope FAILED.",
+              diff: {
+                baseCommit: "abcdef123456",
+                files: [
+                  {
+                    path: "hello.txt",
+                    status: "A",
+                    additions: 1,
+                    deletions: 0,
+                  },
+                ],
+                patchPreview: "+hello",
+              },
+            },
+          ])}
+        />
+      </IdeMessengerContext.Provider>,
+    );
+    const apply = screen.getByTestId("worker-diff-apply") as HTMLButtonElement;
+    expect(apply.disabled).toBe(true);
+    expect(screen.getByTestId("worker-apply-blocked").textContent).toContain(
+      "verification did not pass",
+    );
+    fireEvent.click(apply);
+    expect(request).not.toHaveBeenCalled();
+    expect(
+      (screen.getByTestId("worker-diff-reject") as HTMLButtonElement).disabled,
+    ).toBe(false);
   });
 });

@@ -5,6 +5,11 @@ import * as path from "node:path";
 
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 
+import { verifyDeterministically } from "@continuedev/shared/subagents/verification";
+import type { WorkerDiffSummary } from "@continuedev/shared/subagents/workerResult";
+
+import type { WriteWorktree } from "./worktree";
+
 import {
   __resetWriteLifecycleForTests,
   abandonPendingDiff,
@@ -33,6 +38,32 @@ import {
   resolveInWorktree,
   runAllowlistedTest,
 } from "./writeToolExecutor";
+
+/** Verification evidence bound to the exact diff, issue #26. */
+async function verified(
+  runId: string,
+  record: WriteWorktree,
+  diff: WorkerDiffSummary,
+) {
+  const report = await verifyDeterministically({
+    runId,
+    attempt: record.attempt ?? 1,
+    revision: record.baseCommit,
+    cwd: record.worktreeDir,
+    diffContentHash: diff.contentHash,
+    claim: { completed: true, summary: "done" },
+    diff: {
+      expected: true,
+      changedFiles: diff.files.map((file) => file.path),
+      allowedScope: [],
+    },
+  });
+  return {
+    outcome: report.outcome,
+    checks: report.checks,
+    diffContentHash: diff.contentHash,
+  };
+}
 
 let tmp: string;
 let repo: string;
@@ -139,7 +170,12 @@ describe("write worktree", () => {
     expect(claimWriteSlot("run-2")).toBe(false);
     const record = await createWriteWorktree(repo, root);
     fs.writeFileSync(path.join(record.worktreeDir, "y.txt"), "y");
-    registerPendingDiff("run-1", { record, diff: await diffSummary(record) });
+    const diff1 = await diffSummary(record);
+    registerPendingDiff("run-1", {
+      record,
+      diff: diff1,
+      verification: await verified("run-1", record, diff1),
+    });
     const result = await applyPendingDiff("run-1");
     expect(result.applied).toBe(true);
     expect(fs.existsSync(path.join(repo, "y.txt"))).toBe(true);
@@ -361,9 +397,11 @@ describe("review fixes: lifecycle across restarts", () => {
   test("pending approval survives restart, blocks second writer, applies after recovery", async () => {
     const record = await createWriteWorktree(repo, root);
     fs.writeFileSync(path.join(record.worktreeDir, "y.txt"), "y");
+    const diffrun_restart = await diffSummary(record);
     registerPendingDiff("run-restart", {
       record,
-      diff: await diffSummary(record),
+      diff: diffrun_restart,
+      verification: await verified("run-restart", record, diffrun_restart),
     });
     __resetWriteLifecycleForTests();
     expect(recoverPendingDiffs(root)).toBe(1);
@@ -399,9 +437,15 @@ describe("review fixes: lifecycle across restarts", () => {
   test("failed apply keeps pending diff recoverable for reject", async () => {
     const record = await createWriteWorktree(repo, root);
     fs.writeFileSync(path.join(record.worktreeDir, "z.txt"), "z");
+    const diffrun_failed_apply = await diffSummary(record);
     registerPendingDiff("run-failed-apply", {
       record,
-      diff: await diffSummary(record),
+      diff: diffrun_failed_apply,
+      verification: await verified(
+        "run-failed-apply",
+        record,
+        diffrun_failed_apply,
+      ),
     });
     fs.writeFileSync(path.join(repo, "b.txt"), "b");
     git(repo, "add", ".");
@@ -534,7 +578,11 @@ describe("second review: crash-safe apply and recovery", () => {
     fs.writeFileSync(path.join(record.worktreeDir, "a.txt"), "beta\n");
     fs.writeFileSync(path.join(record.worktreeDir, "new.txt"), "new\n");
     const diff = await diffSummary(record);
-    registerPendingDiff("run-crash", { record, diff });
+    registerPendingDiff("run-crash", {
+      record,
+      diff,
+      verification: await verified("run-crash", record, diff),
+    });
     const crash = Object.assign(new Error("simulated process death"), {
       simulateCrash: true,
     });
@@ -569,9 +617,15 @@ describe("second review: crash-safe apply and recovery", () => {
   test("marker failure after verified apply reports applied with cleanup warning", async () => {
     const record = await createWriteWorktree(repo, root);
     fs.writeFileSync(path.join(record.worktreeDir, "a.txt"), "beta\n");
+    const diffrun_cleanup_marker = await diffSummary(record);
     registerPendingDiff("run-cleanup-marker", {
       record,
-      diff: await diffSummary(record),
+      diff: diffrun_cleanup_marker,
+      verification: await verified(
+        "run-cleanup-marker",
+        record,
+        diffrun_cleanup_marker,
+      ),
     });
     const result = await applyPendingDiff("run-cleanup-marker", root, {
       failCleanupStep: "marker",
@@ -594,9 +648,15 @@ describe("second review: crash-safe apply and recovery", () => {
   test("worktree removal failure after verified apply reports applied", async () => {
     const record = await createWriteWorktree(repo, root);
     fs.writeFileSync(path.join(record.worktreeDir, "a.txt"), "beta\n");
+    const diffrun_cleanup_worktree = await diffSummary(record);
     registerPendingDiff("run-cleanup-worktree", {
       record,
-      diff: await diffSummary(record),
+      diff: diffrun_cleanup_worktree,
+      verification: await verified(
+        "run-cleanup-worktree",
+        record,
+        diffrun_cleanup_worktree,
+      ),
     });
     const result = await applyPendingDiff("run-cleanup-worktree", root, {
       failCleanupStep: "worktree",
@@ -716,8 +776,16 @@ describe("Phase C parallel writers and 444 residual", () => {
     fs.writeFileSync(path.join(r2.worktreeDir, "a.txt"), "two\n");
     const d1 = await diffSummary(r1);
     const d2 = await diffSummary(r2);
-    registerPendingDiff("run-1", { record: r1, diff: d1 });
-    registerPendingDiff("run-2", { record: r2, diff: d2 });
+    registerPendingDiff("run-1", {
+      record: r1,
+      diff: d1,
+      verification: await verified("run-1", r1, d1),
+    });
+    registerPendingDiff("run-2", {
+      record: r2,
+      diff: d2,
+      verification: await verified("run-2", r2, d2),
+    });
     expect(pendingOverlapFiles("run-1")).toEqual(["a.txt"]);
     const first = await applyPendingDiff("run-1", root);
     expect(first.applied).toBe(true);
@@ -859,7 +927,11 @@ describe("issue 24 write isolation and Apply safety", () => {
     fs.writeFileSync(path.join(record.worktreeDir, "a.txt"), "reviewed\n");
     const diff = await diffSummary(record);
     expect(diff.contentHash).toBeTruthy();
-    registerPendingDiff("run-stale", { record, diff });
+    registerPendingDiff("run-stale", {
+      record,
+      diff,
+      verification: await verified("run-stale", record, diff),
+    });
     fs.writeFileSync(path.join(record.worktreeDir, "a.txt"), "unreviewed\n");
     fs.writeFileSync(path.join(record.worktreeDir, "extra.txt"), "extra\n");
     const outcomes: string[] = [];
@@ -922,5 +994,85 @@ describe("issue 24 write isolation and Apply safety", () => {
     );
     expect(fs.readFileSync(path.join(repo, "a.txt"), "utf8")).toBe("staged\n");
     await removeWorktree(record, { root });
+  });
+});
+
+describe("verification-gated Apply (issue #26)", () => {
+  test("unverified pending diff cannot apply, main unchanged, reject still works", async () => {
+    const record = await createWriteWorktree(repo, root);
+    fs.writeFileSync(path.join(record.worktreeDir, "x.txt"), "x\n");
+    const diff = await diffSummary(record);
+    registerPendingDiff("run-unverified", { record, diff });
+    const result = await applyPendingDiff("run-unverified", root);
+    expect(result.applied).toBe(false);
+    expect(result.error).toContain("Apply unavailable: verification");
+    expect(result.verificationReasons?.length).toBeGreaterThan(0);
+    expect(fs.existsSync(path.join(repo, "x.txt"))).toBe(false);
+    expect(git(repo, "status", "--porcelain")).toBe("");
+    expect(fs.existsSync(record.worktreeDir)).toBe(true);
+    expect(pendingDiffCount()).toBe(1);
+    const rejected = await rejectPendingDiff("run-unverified", root);
+    expect(rejected.rejected).toBe(true);
+    expect(pendingDiffCount()).toBe(0);
+  });
+
+  test("stale verification for another run or diff cannot authorize Apply", async () => {
+    const record = await createWriteWorktree(repo, root);
+    fs.writeFileSync(path.join(record.worktreeDir, "x.txt"), "x\n");
+    const diff = await diffSummary(record);
+    const otherRun = await verified("run-other", record, diff);
+    registerPendingDiff("run-stale-checks", {
+      record,
+      diff,
+      verification: otherRun,
+    });
+    const result = await applyPendingDiff("run-stale-checks", root);
+    expect(result.applied).toBe(false);
+    expect(result.error).toContain("Apply unavailable");
+    expect(fs.existsSync(path.join(repo, "x.txt"))).toBe(false);
+    expect(fs.existsSync(record.worktreeDir)).toBe(true);
+    const abandoned = await abandonPendingDiff("run-stale-checks", root);
+    expect(abandoned.abandoned).toBe(true);
+  });
+
+  test("verified pending diff survives restart and applies, never auto-applies", async () => {
+    const record = await createWriteWorktree(repo, root);
+    fs.writeFileSync(path.join(record.worktreeDir, "x.txt"), "x\n");
+    const diff = await diffSummary(record);
+    registerPendingDiff("run-verified-restart", {
+      record,
+      diff,
+      verification: await verified("run-verified-restart", record, diff),
+    });
+    __resetWriteLifecycleForTests();
+    expect(recoverPendingDiffs(root)).toBe(1);
+    // Recovery alone never applies.
+    expect(fs.existsSync(path.join(repo, "x.txt"))).toBe(false);
+    const { listRecoveredWriteRuns } = await import("./worktree");
+    const recovered = await listRecoveredWriteRuns(root);
+    expect(recovered).toHaveLength(1);
+    expect(recovered[0].applyApplicable).toBe(true);
+    expect(recovered[0].verificationOutcome).toBe("PASS");
+    expect(recovered[0].checks?.length).toBeGreaterThan(0);
+    const result = await applyPendingDiff("run-verified-restart", root);
+    expect(result.applied).toBe(true);
+    expect(fs.readFileSync(path.join(repo, "x.txt"), "utf8")).toBe("x\n");
+  });
+
+  test("unverified recovered diff reports Apply blocked with reason", async () => {
+    const record = await createWriteWorktree(repo, root);
+    fs.writeFileSync(path.join(record.worktreeDir, "x.txt"), "x\n");
+    registerPendingDiff("run-unverified-restart", {
+      record,
+      diff: await diffSummary(record),
+    });
+    __resetWriteLifecycleForTests();
+    const { listRecoveredWriteRuns } = await import("./worktree");
+    const recovered = await listRecoveredWriteRuns(root);
+    expect(recovered[0].applyApplicable).toBe(false);
+    expect(recovered[0].applyBlockedReason).toContain("Apply unavailable");
+    expect(fs.existsSync(path.join(repo, "x.txt"))).toBe(false);
+    const rejected = await rejectPendingDiff("run-unverified-restart", root);
+    expect(rejected.rejected).toBe(true);
   });
 });

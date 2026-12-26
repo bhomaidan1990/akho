@@ -923,10 +923,15 @@ export class WorkerJournal {
           typeof diffId === "string" && diffId ? diffId : event.runId,
         );
       } else if (event.type === "apply_outcome") {
-        const diffId = event.payload.diffId;
-        unresolvedDiffs.delete(
-          typeof diffId === "string" && diffId ? diffId : event.runId,
-        );
+        // A conflict outcome retains the pending diff for retry or
+        // Reject, issue #26: only a terminal human action resolves
+        // it, so conflict must never make the journal prunable.
+        if (event.payload.outcome !== "conflict") {
+          const diffId = event.payload.diffId;
+          unresolvedDiffs.delete(
+            typeof diffId === "string" && diffId ? diffId : event.runId,
+          );
+        }
       } else if (event.type === "workspace_state") {
         pendingApproval = event.payload.pendingApproval === true;
         const diffIds = event.payload.unresolvedDiffIds;

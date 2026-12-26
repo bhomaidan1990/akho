@@ -77,6 +77,17 @@ function WorkerRow({
     worker.status === "queued" ||
     worker.status === "running" ||
     worker.status === "cancelling";
+  // Verification gate, issue #26: Apply is unavailable until
+  // provenance-backed checks pass for this exact diff. The backend
+  // re-assesses before mutation; this only mirrors that state.
+  const applyBlockedReason =
+    worker.applyBlockedReason ??
+    (worker.mode === "write" &&
+    worker.diff &&
+    worker.diff.files.length > 0 &&
+    worker.verificationOutcome !== "PASS"
+      ? "Apply unavailable: verification did not pass for this exact diff. Reject or Abandon it, or rerun the write task to produce verified evidence."
+      : undefined);
 
   return (
     <div
@@ -203,6 +214,27 @@ function WorkerRow({
               </pre>
             </details>
           )}
+          {worker.checks && worker.checks.length > 0 && (
+            <div data-testid="worker-diff-verification">
+              Verification: {worker.verificationOutcome ?? "NOT RUN"}
+              {worker.checks.map((check) => (
+                <div key={check.id} className="text-description">
+                  {check.id}: {check.outcome} ({check.evidenceKind})
+                  {check.reason ? `. ${check.reason}` : ""}
+                </div>
+              ))}
+            </div>
+          )}
+          {applyBlockedReason &&
+            (applyState === "pending" || applyState === "conflict") && (
+              <div
+                className="text-yellow-500"
+                role="alert"
+                data-testid="worker-apply-blocked"
+              >
+                {applyBlockedReason}
+              </div>
+            )}
           {applyError && (
             <div className="text-red-500" role="alert">
               {applyError}
@@ -216,7 +248,8 @@ function WorkerRow({
                 type="button"
                 data-testid="worker-diff-apply"
                 className="rounded border border-border bg-transparent px-2 py-0.5 text-[12px] text-foreground disabled:opacity-50"
-                disabled={busy}
+                disabled={busy || applyBlockedReason !== undefined}
+                title={applyBlockedReason}
                 onClick={async () => {
                   setBusy(true);
                   try {
@@ -471,6 +504,12 @@ export function WorkerRows({
             error: run.lastError,
             mode: "write" as const,
             diff: run.diff,
+            checks: run.checks,
+            verificationOutcome: run.verificationOutcome,
+            applyBlockedReason: run.applyApplicable
+              ? undefined
+              : (run.applyBlockedReason ??
+                "Apply unavailable: verification did not pass for this exact diff."),
             applyState: "pending" as const,
           })),
         );
