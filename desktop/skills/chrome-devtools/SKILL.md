@@ -5,6 +5,8 @@ description: >-
   console and network, snapshot and screenshot, Lighthouse and
   performance traces, and drive input in an isolated Chrome profile.
 license: MIT
+metadata:
+  preload: "true"
 ---
 
 # Chrome DevTools through MCP

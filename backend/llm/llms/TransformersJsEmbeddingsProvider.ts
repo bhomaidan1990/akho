@@ -1,3 +1,4 @@
+import { existsSync, readFileSync } from "fs";
 import path from "path";
 
 import { LLMOptions } from "../../index.js";
@@ -6,9 +7,53 @@ import { BaseLLM } from "../../llm/index.js";
 // prettier-ignore
 import { type PipelineType } from "../../vendor/modules/@xenova/transformers/src/transformers.js";
 
+interface BundledEmbedderManifest {
+  model: string;
+  task: PipelineType;
+  dimensions: number;
+  provenance: string;
+}
+
+function modelsDir(): string {
+  const here =
+    typeof __dirname === "undefined"
+      ? // @ts-ignore
+        path.dirname(new URL(import.meta.url).pathname)
+      : __dirname;
+  // Source layout: backend/llm/llms -> backend/models. Built layouts
+  // may place this file beside a models directory. Locate the bundled
+  // manifest generically instead of assuming one layout.
+  const candidates = [
+    path.join(here, "..", "..", "models"),
+    path.join(here, "..", "models"),
+    path.join(here, "..", "..", "..", "backend", "models"),
+    path.join(here, "models"),
+  ];
+  return (
+    candidates.find((dir) =>
+      existsSync(path.join(dir, "bundled-embedder.json")),
+    ) ?? candidates[0]
+  );
+}
+
+/**
+ * The bundled embedder identity comes from the bundled manifest
+ * (backend/models/bundled-embedder.json, data with provenance) or
+ * the CONTINUE_BUNDLED_EMBEDDER_MODEL settings override. Logic never
+ * hardcodes a model name.
+ */
+export function bundledEmbedderManifest(): BundledEmbedderManifest {
+  const manifest = JSON.parse(
+    readFileSync(path.join(modelsDir(), "bundled-embedder.json"), "utf8"),
+  ) as BundledEmbedderManifest;
+  const override = process.env.CONTINUE_BUNDLED_EMBEDDER_MODEL?.trim();
+  return override ? { ...manifest, model: override } : manifest;
+}
+
 class EmbeddingsPipeline {
-  static task: PipelineType = "feature-extraction";
-  static model = "all-MiniLM-L6-v2";
+  static manifest = bundledEmbedderManifest();
+  static task: PipelineType = EmbeddingsPipeline.manifest.task;
+  static model = EmbeddingsPipeline.manifest.model;
   static instance: any | null = null;
 
   static async getInstance() {
@@ -22,14 +67,7 @@ class EmbeddingsPipeline {
       // Local-only model: the FS cache can never legitimately hit, and
       // its default path points inside app.asar in the packaged app.
       env.useFSCache = false;
-      env.localModelPath = path.join(
-        typeof __dirname === "undefined"
-          ? // @ts-ignore
-            path.dirname(new URL(import.meta.url).pathname)
-          : __dirname,
-        "..",
-        "models",
-      );
+      env.localModelPath = modelsDir();
 
       EmbeddingsPipeline.instance = await pipeline(
         EmbeddingsPipeline.task,
@@ -44,8 +82,10 @@ class EmbeddingsPipeline {
 export class TransformersJsEmbeddingsProvider extends BaseLLM {
   static providerName = "transformers.js";
   static maxGroupSize: number = 1;
-  static model: string = "all-MiniLM-L6-v2";
-  static mockVector: number[] = Array.from({ length: 384 }).fill(2) as number[];
+  static model: string = EmbeddingsPipeline.model;
+  static mockVector: number[] = Array.from({
+    length: EmbeddingsPipeline.manifest.dimensions,
+  }).fill(2) as number[];
 
   static defaultOptions: Partial<LLMOptions> | undefined = {
     model: TransformersJsEmbeddingsProvider.model,

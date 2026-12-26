@@ -1,42 +1,31 @@
 import { IDE } from "..";
 import { joinPathsToUri } from "@continuedev/shared/util/uri";
 
-const DEFAULT_ASSISTANT_FILE = `# This is an example configuration file
-# To learn more, see the full config.yaml reference: https://docs.continue.dev/reference
+const DEFAULT_ASSISTANT_FILE = `# Example configuration file. Replace every example model id with
+# a discovered or provider-documented model id from your settings.
+# Reference: https://docs.continue.dev/reference
 
 name: Example Config
 version: 1.0.0
 schema: v1
 
-# Define which models can be used
-# https://docs.continue.dev/customization/models
 models:
-  - name: my gpt-5
-    provider: openai
-    model: gpt-5
-    apiKey: YOUR_OPENAI_API_KEY_HERE
-  - name: qwen2.5-coder 7b
+  - name: Example local model
     provider: ollama
-    model: qwen2.5-coder:7b
+    model: AUTODETECT
     roles:
+      - chat
+      - edit
       - apply
       - autocomplete
-      - chat
-      - edit
-  - name: Claude 4 Sonnet
-    provider: anthropic
-    model: claude-sonnet-4-20250514
-    apiKey: \${{ secrets.ANTHROPIC_API_KEY }}
+      - embed
+  - name: Example cloud model
+    provider: openai-compatible
+    model: example-model-id-from-provider-docs
     roles:
       - chat
       - edit
       - apply
-    defaultCompletionOptions:
-      contextLength: 200000
-      maxTokens: 64000
-    capabilities:
-      - tool_use
-      - image_input
 `;
 
 export async function createNewAssistantFile(

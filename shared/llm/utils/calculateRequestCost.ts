@@ -1,5 +1,13 @@
 import { Usage } from "../..";
 
+/**
+ * Pricing catalog data with provenance: maintained in this
+ * repository from provider pricing documentation; verify prices
+ * against provider docs before updating. Lookup is exact catalog
+ * entry only. A renamed or unknown model returns null instead of a
+ * price guessed from a name prefix.
+ */
+
 export interface CostBreakdown {
   cost: number;
   breakdown: string;
@@ -12,7 +20,7 @@ function calculateAnthropicCost(
   // Normalize model name to handle various formats
   const normalizedModel = model.toLowerCase();
 
-  // Define pricing per million tokens (MTok) by model family prefix
+  // Pricing catalog per million tokens (MTok), exact entry lookup
   const pricing: Record<
     string,
     { input: number; output: number; cacheWrite: number; cacheRead: number }
@@ -74,16 +82,7 @@ function calculateAnthropicCost(
     },
   };
 
-  // Sort keys by length (longest first) to match most specific patterns first
-  const sortedKeys = Object.keys(pricing).sort((a, b) => b.length - a.length);
-
-  let modelPricing = null;
-  for (const prefix of sortedKeys) {
-    if (normalizedModel.startsWith(prefix)) {
-      modelPricing = pricing[prefix];
-      break;
-    }
-  }
+  const modelPricing = pricing[normalizedModel] ?? null;
 
   if (!modelPricing) {
     return null; // Unknown model
@@ -155,7 +154,7 @@ function calculateOpenAICost(
   // Normalize model name
   const normalizedModel = model.toLowerCase();
 
-  // Define pricing per million tokens (MTok) by model family prefix
+  // Pricing catalog per million tokens (MTok), exact entry lookup
   const pricing: Record<string, { input: number; output: number }> = {
     // GPT-4o models (most specific first)
     "gpt-4o-mini": { input: 0.15, output: 0.6 },
@@ -173,16 +172,7 @@ function calculateOpenAICost(
     "gpt-4": { input: 30, output: 60 },
   };
 
-  // Sort keys by length (longest first) to match most specific patterns first
-  const sortedKeys = Object.keys(pricing).sort((a, b) => b.length - a.length);
-
-  let modelPricing = null;
-  for (const prefix of sortedKeys) {
-    if (normalizedModel.startsWith(prefix)) {
-      modelPricing = pricing[prefix];
-      break;
-    }
-  }
+  const modelPricing = pricing[normalizedModel] ?? null;
 
   if (!modelPricing) {
     return null; // Unknown model

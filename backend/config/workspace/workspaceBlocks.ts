@@ -38,10 +38,10 @@ function getContentsForNewBlock(blockType: BlockType): ConfigYaml {
     case "models":
       configYaml.models = [
         {
-          provider: "anthropic",
-          model: "claude-sonnet-4-6",
+          provider: "openai-compatible",
+          model: "example-model-id-from-provider-docs",
           apiKey: "${{ secrets.ANTHROPIC_API_KEY }}",
-          name: "Claude Sonnet 4.6",
+          name: "Example model",
           roles: ["chat", "edit"],
         },
       ];

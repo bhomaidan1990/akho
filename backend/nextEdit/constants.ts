@@ -1,11 +1,11 @@
-import { NEXT_EDIT_MODELS } from "@continuedev/shared/llm/constants";
+import { NEXT_EDIT_TEMPLATES } from "@continuedev/shared/llm/constants";
 
 export const IS_NEXT_EDIT_ACTIVE = false;
 export const NEXT_EDIT_EDITABLE_REGION_TOP_MARGIN = 0;
 export const NEXT_EDIT_EDITABLE_REGION_BOTTOM_MARGIN = 5;
 
 export const MODEL_WINDOW_SIZES: Record<
-  NEXT_EDIT_MODELS,
+  NEXT_EDIT_TEMPLATES,
   { topMargin: number; bottomMargin: number }
 > = {
   "mercury-coder": {

@@ -1,5 +1,5 @@
 import { HelperVars } from "../../autocomplete/util/HelperVars.js";
-import { NEXT_EDIT_MODELS } from "@continuedev/shared/llm/constants";
+import { NEXT_EDIT_TEMPLATES } from "@continuedev/shared/llm/constants";
 import { INSTINCT_SYSTEM_PROMPT } from "../constants.js";
 import {
   contextSnippetsBlock,
@@ -7,7 +7,7 @@ import {
   editHistoryBlock,
 } from "../templating/instinct.js";
 import {
-  NEXT_EDIT_MODEL_TEMPLATES,
+  NEXT_EDIT_TEMPLATES_BY_ID,
   PromptTemplateRenderer,
 } from "../templating/NextEditPromptEngine.js";
 import { ModelSpecificContext, Prompt, PromptMetadata } from "../types.js";
@@ -17,9 +17,9 @@ export class InstinctProvider extends BaseNextEditModelProvider {
   private templateRenderer: PromptTemplateRenderer;
 
   constructor() {
-    super(NEXT_EDIT_MODELS.INSTINCT);
+    super(NEXT_EDIT_TEMPLATES.INSTINCT);
 
-    const template = NEXT_EDIT_MODEL_TEMPLATES[NEXT_EDIT_MODELS.INSTINCT];
+    const template = NEXT_EDIT_TEMPLATES_BY_ID[NEXT_EDIT_TEMPLATES.INSTINCT];
     this.templateRenderer = new PromptTemplateRenderer(template.template);
   }
 

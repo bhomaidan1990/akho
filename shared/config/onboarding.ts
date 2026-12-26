@@ -1,20 +1,29 @@
 import type { ConfigYaml } from "./yaml-schema/browser";
 
 export const LOCAL_ONBOARDING_PROVIDER_TITLE = "Ollama";
-export const LOCAL_ONBOARDING_FIM_MODEL = "qwen2.5-coder:1.5b-base";
-export const LOCAL_ONBOARDING_FIM_TITLE = "Qwen2.5-Coder 1.5B";
-export const LOCAL_ONBOARDING_CHAT_MODEL = "llama3.1:8b";
-export const LOCAL_ONBOARDING_CHAT_TITLE = "Llama 3.1 8B";
-export const LOCAL_ONBOARDING_EMBEDDINGS_MODEL = "nomic-embed-text:latest";
-export const LOCAL_ONBOARDING_EMBEDDINGS_TITLE = "Nomic Embed";
+
+/**
+ * Discovered local model names selected by the user during
+ * onboarding. Names come from server discovery (api/tags) at runtime
+ * and are stored as settings data. No local model name is a literal
+ * default, preference, or selection rule in code.
+ */
+export interface LocalOnboardingModels {
+  chat?: string;
+  autocomplete?: string;
+  embed?: string;
+}
 
 type OnboardingModel = NonNullable<ConfigYaml["models"]>[number];
 
-// These model definitions are inlined copies of the corresponding Continue Hub
-// blocks (e.g. anthropic/claude-sonnet-4-6) that onboarding previously resolved
-// via `uses:` slugs. Since Hub/slug resolution has been removed, we reproduce
-// the exact block contents here, with `apiKey` substituted for the block's
-// `${{ inputs.*_API_KEY }}` placeholder. Keep these in sync with the Hub blocks.
+/**
+ * Cloud onboarding catalog data with provenance: maintained in this
+ * repository from each provider model documentation; verify model
+ * ids, limits, and capabilities against provider docs before
+ * updating. These entries are catalog data offered for explicit user
+ * selection during onboarding, not name-based logic or defaults
+ * applied to discovered models.
+ */
 const ANTHROPIC_ONBOARDING_MODELS = (apiKey: string): OnboardingModel[] => [
   {
     name: "Claude Sonnet 4.6",
@@ -87,31 +96,53 @@ const GEMINI_ONBOARDING_MODELS = (apiKey: string): OnboardingModel[] => [
   },
 ];
 
-export function setupLocalConfig(config: ConfigYaml): ConfigYaml {
-  return {
-    ...config,
-    models: [
-      {
-        name: LOCAL_ONBOARDING_CHAT_TITLE,
-        provider: "ollama",
-        model: LOCAL_ONBOARDING_CHAT_MODEL,
-        roles: ["chat", "edit", "apply"],
-      },
-      {
-        name: LOCAL_ONBOARDING_FIM_TITLE,
-        provider: "ollama",
-        model: LOCAL_ONBOARDING_FIM_MODEL,
-        roles: ["autocomplete"],
-      },
-      {
-        name: LOCAL_ONBOARDING_EMBEDDINGS_TITLE,
-        provider: "ollama",
-        model: LOCAL_ONBOARDING_EMBEDDINGS_MODEL,
-        roles: ["embed"],
-      },
-      ...(config.models ?? []),
-    ],
-  };
+export function setupLocalConfig(
+  config: ConfigYaml,
+  localModels?: LocalOnboardingModels,
+): ConfigYaml {
+  const selected: OnboardingModel[] = [];
+  if (localModels?.chat) {
+    selected.push({
+      name: localModels.chat,
+      provider: "ollama",
+      model: localModels.chat,
+      roles: ["chat", "edit", "apply"],
+    });
+  }
+  if (localModels?.autocomplete) {
+    selected.push({
+      name: localModels.autocomplete,
+      provider: "ollama",
+      model: localModels.autocomplete,
+      roles: ["autocomplete"],
+    });
+  }
+  if (localModels?.embed) {
+    selected.push({
+      name: localModels.embed,
+      provider: "ollama",
+      model: localModels.embed,
+      roles: ["embed"],
+    });
+  }
+  if (selected.length === 0) {
+    // No selection yet: discover whatever the local server reports.
+    selected.push({
+      name: LOCAL_ONBOARDING_PROVIDER_TITLE,
+      provider: "ollama",
+      model: "AUTODETECT",
+      roles: ["chat", "edit", "apply", "autocomplete", "embed"],
+    });
+  }
+  const existing = (config.models ?? []).filter(
+    (model) =>
+      !(
+        "provider" in model &&
+        model.provider === "ollama" &&
+        selected.some((entry) => "model" in entry && entry.model === model.model)
+      ),
+  );
+  return { ...config, models: [...selected, ...existing] };
 }
 
 export function setupQuickstartConfig(config: ConfigYaml): ConfigYaml {

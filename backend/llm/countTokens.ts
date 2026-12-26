@@ -1,4 +1,4 @@
-import { Tiktoken, encodingForModel as _encodingForModel } from "js-tiktoken";
+import { Tiktoken } from "js-tiktoken";
 
 import {
   ChatMessage,
@@ -7,7 +7,6 @@ import {
   MessagePart,
   Tool,
 } from "../index.js";
-import { autodetectTemplateType } from "./autodetect.js";
 import {
   addSpaceToAnyEmptyMessages,
   chatMessageIsEmpty,
@@ -50,37 +49,19 @@ class NonWorkerAsyncEncoder implements AsyncEncoder {
   }
 }
 
-let gptEncoding: Encoding | null = null;
 const llamaEncoding = new LlamaEncoding();
 const llamaAsyncEncoder = new LlamaAsyncEncoder();
 
-function asyncEncoderForModel(modelName: string): AsyncEncoder {
-  // Temporary due to issues packaging the worker files
+// Token counting uses one generic conservative encoding for every
+// model. The model name never selects a tokenizer.
+function asyncEncoderForModel(_modelName: string): AsyncEncoder {
   if (process.env.IS_BINARY) {
-    const encoding = encodingForModel(modelName);
-    return new NonWorkerAsyncEncoder(encoding);
-  }
-
-  const modelType = autodetectTemplateType(modelName);
-  if (!modelType || modelType === "none") {
-    // Right now there is a problem packaging js-tiktoken in workers. Until then falling back
-    // return gptAsyncEncoder;
-    return llamaAsyncEncoder;
+    return new NonWorkerAsyncEncoder(llamaEncoding);
   }
   return llamaAsyncEncoder;
 }
 
-function encodingForModel(modelName: string): Encoding {
-  const modelType = autodetectTemplateType(modelName);
-
-  if (!modelType || modelType === "none") {
-    if (!gptEncoding) {
-      gptEncoding = _encodingForModel("gpt-4");
-    }
-
-    return gptEncoding;
-  }
-
+function encodingForModel(_modelName: string): Encoding {
   return llamaEncoding;
 }
 
@@ -93,8 +74,7 @@ function countImageTokens(content: MessagePart): number {
 
 async function countTokensAsync(
   content: MessageContent,
-  // defaults to llama2 because the tokenizer tends to produce more tokens
-  modelName = "llama2",
+  modelName = "",
 ): Promise<number> {
   const encoding = asyncEncoderForModel(modelName);
   if (Array.isArray(content)) {
@@ -111,8 +91,7 @@ async function countTokensAsync(
 
 function countTokens(
   content: MessageContent,
-  // defaults to llama2 because the tokenizer tends to produce more tokens
-  modelName = "llama2",
+  modelName = "",
 ): number {
   const encoding = encodingForModel(modelName);
   let baseTokens = 0;

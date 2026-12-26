@@ -59,6 +59,7 @@ export const Mistral: ModelProvider = {
         "Model that converts text into numerical vectors of embeddings in 1024 dimensions. Enables retrieval and retrieval-augmented generation applications with a retrieval score of 55.26 on MTEB.",
       regex: /mistral-embed/i,
       recommendedFor: ["embed"],
+      capabilities: { tools: false, uploadImage: false, reasoning: false, multiEdit: false, lazyApply: false },
     },
     // devstral family
     {
@@ -149,6 +150,11 @@ export const Mistral: ModelProvider = {
       contextLength: 256000,
       description: "A Mamba 2 language model specialized in code generation.",
       regex: /codestral-mamba/i,
+      capabilities: {
+        autocomplete: true,
+        fim: true,
+        autocompleteTemplate: "codestral-multifile",
+      },
     },
     {
       model: "codestral-latest",
@@ -158,8 +164,16 @@ export const Mistral: ModelProvider = {
         "Cutting-edge generative model specifically designed and optimized for code generation tasks, including fill-in-the-middle and code completion.",
       regex: /codestral/i,
       recommendedFor: ["autocomplete"],
+      capabilities: {
+        autocomplete: true,
+        fim: true,
+        autocompleteTemplate: "codestral-multifile",
+      },
     },
   ],
   id: "mistral",
   displayName: "Mistral",
+  provenance:
+    "Bundled catalog maintained in this repository from Mistral AI model documentation; verify against Mistral docs before updating.",
+  defaultCapabilities: { tools: true },
 };

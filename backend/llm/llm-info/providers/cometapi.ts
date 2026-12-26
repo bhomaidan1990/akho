@@ -3,6 +3,9 @@ import { ModelProvider } from "../types.js";
 export const CometAPI: ModelProvider = {
   id: "cometapi",
   displayName: "CometAPI",
+  provenance:
+    "Bundled catalog maintained in this repository from CometAPI model listings; verify against CometAPI docs before updating.",
+  defaultCapabilities: { tools: true, uploadImage: true, reasoning: true },
   models: [
     // GPT Series
     {

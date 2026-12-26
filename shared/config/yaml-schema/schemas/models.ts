@@ -37,11 +37,26 @@ export const modelCapabilitySchema = z.union([
   z.literal("tool_use"),
   z.literal("image_input"),
   z.literal("next_edit"),
+  z.literal("reasoning"),
+  z.literal("autocomplete"),
+  z.literal("fim"),
+  z.literal("lazy_apply"),
+  z.literal("apply_token"),
+  z.literal("multi_edit"),
   z.string(), // Needed for forwards compatibility, see https://github.com/continuedev/continue/pull/7676
 ]);
 
 // not ideal but lose type suggestions if use z.infer because of the string fallback
-export type ModelCapability = "tool_use" | "image_input" | "next_edit";
+export type ModelCapability =
+  | "tool_use"
+  | "image_input"
+  | "next_edit"
+  | "reasoning"
+  | "autocomplete"
+  | "fim"
+  | "lazy_apply"
+  | "apply_token"
+  | "multi_edit";
 
 export const completionOptionsSchema = z.object({
   contextLength: z.number().optional(),

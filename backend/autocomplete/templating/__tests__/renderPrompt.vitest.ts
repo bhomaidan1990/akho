@@ -57,7 +57,7 @@ let templateOverride: any = "{{prefix}}|{{suffix}}";
 let compileFnOverride: ((...args: any[]) => [string, string]) | undefined;
 let completionOptionsOverride: Record<string, any> | undefined;
 vi.mock("../AutocompleteTemplate", () => ({
-  getTemplateForModel: () => ({
+  getAutocompleteTemplate: () => ({
     template: templateOverride,
     compilePrefixSuffix: compileFnOverride,
     completionOptions: completionOptionsOverride ?? {},

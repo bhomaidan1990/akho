@@ -5,6 +5,8 @@ description: >-
   PDF page that shows a drawing and not only text. Looks at each
   candidate, skips misses and never checks an item twice.
 license: MIT
+metadata:
+  preload: "true"
 ---
 
 # Hit-and-miss pick

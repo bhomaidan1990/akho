@@ -307,6 +307,7 @@ export default async function doLoadConfig(options: {
         newConfig.experimental?.enableSubagentsPhaseC ?? false,
       isRemote: await ide.isWorkspaceRemote(),
       modelName: newConfig.selectedModelByRole.chat?.model,
+      modelCapabilities: newConfig.selectedModelByRole.chat?.capabilities,
       ide,
     })),
   );

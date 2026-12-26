@@ -1043,15 +1043,16 @@ const providerLabels: Record<string, string> = {
   ollama: "Ollama",
 };
 
+// Marked examples only: placeholder text, never defaults or logic.
 const modelPlaceholders: Record<string, string> = {
-  openai: "gpt-5-mini, gpt-5",
-  anthropic: "claude-sonnet-5-5, claude-haiku-5-5",
-  gemini: "gemini-3-pro",
-  openrouter: "qwen/qwen3-coder",
-  mistral: "codestral-latest",
-  deepseek: "deepseek-chat",
-  groq: "llama-4-scout",
-  "openai-compatible": "my-model",
+  openai: "Example: model-id-from-provider-docs",
+  anthropic: "Example: model-id-from-provider-docs",
+  gemini: "Example: model-id-from-provider-docs",
+  openrouter: "Example: provider/model-id",
+  mistral: "Example: model-id-from-provider-docs",
+  deepseek: "Example: model-id-from-provider-docs",
+  groq: "Example: model-id-from-provider-docs",
+  "openai-compatible": "Example: my-model",
   ollama: "Leave empty to use every model on the server",
 };
 

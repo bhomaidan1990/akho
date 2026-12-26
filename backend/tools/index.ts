@@ -1,5 +1,5 @@
 import { ConfigDependentToolParams, Tool } from "..";
-import { isRecommendedAgentModel } from "@continuedev/shared/llm/toolSupport";
+import { modelSupportsMultiEdit } from "@continuedev/shared/llm/toolSupport";
 import * as toolDefinitions from "./definitions";
 import { computerControlTool } from "@continuedev/shared/tools/definitions/computerControl";
 import { loadMarkdownSkills } from "../config/markdown/loadMarkdownSkills";
@@ -25,7 +25,7 @@ export const getBaseToolDefinitions = () => [
 export const getConfigDependentToolDefinitions = async (
   params: ConfigDependentToolParams,
 ): Promise<Tool[]> => {
-  const { modelName, enableExperimentalTools, isRemote } = params;
+  const { enableExperimentalTools, isRemote } = params;
   const tools: Tool[] = [];
 
   tools.push(await toolDefinitions.requestRuleTool(params));
@@ -99,7 +99,7 @@ export const getConfigDependentToolDefinitions = async (
     tools.push(toolDefinitions.delegateStatusTool);
   }
 
-  if (modelName && isRecommendedAgentModel(modelName)) {
+  if (modelSupportsMultiEdit({ capabilities: params.modelCapabilities } as any)) {
     tools.push(toolDefinitions.multiEditTool);
   } else {
     tools.push(toolDefinitions.editFileTool);

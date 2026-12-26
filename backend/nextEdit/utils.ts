@@ -1,5 +1,5 @@
 import { DiffLine } from "..";
-import { NEXT_EDIT_MODELS } from "@continuedev/shared/llm/constants";
+import type { ModelCapability } from "@continuedev/shared";
 
 export function isNextEditTest(): boolean {
   const enabled = process.env.NEXT_EDIT_TEST_ENABLED;
@@ -23,10 +23,13 @@ export function isWhitespaceOnlyDeletion(diffLines: DiffLine[]): boolean {
   );
 }
 
-export function convertNextEditModelNameToEnum(
-  modelName: string,
-): NEXT_EDIT_MODELS | undefined {
-  const nextEditModels = Object.values(NEXT_EDIT_MODELS);
-
-  return nextEditModels.find((model) => modelName.includes(model));
+/**
+ * The next-edit template identifier is capability metadata only.
+ * A renamed model with the same metadata behaves identically, and a
+ * familiar name without metadata grants nothing.
+ */
+export function nextEditTemplateId(
+  capabilities: ModelCapability | undefined,
+): string | undefined {
+  return capabilities?.nextEdit ? capabilities.nextEditTemplate : undefined;
 }

@@ -1,5 +1,4 @@
 import { ChatMessage, ModelCapability, TemplateType } from "../index.js";
-import { NEXT_EDIT_MODELS } from "@continuedev/shared/llm/constants";
 
 import {
   anthropicTemplateMessages,
@@ -21,21 +20,11 @@ import {
   zephyrTemplateMessages,
 } from "./templates/chat.js";
 import {
-  alpacaEditPrompt,
   claudeEditPrompt,
   codeLlama70bEditPrompt,
-  deepseekEditPrompt,
-  gemmaEditPrompt,
   gptEditPrompt,
-  llama3EditPrompt,
-  mistralEditPrompt,
-  neuralChatEditPrompt,
-  openchatEditPrompt,
   osModelsEditPrompt,
-  phindEditPrompt,
   simplifiedEditPrompt,
-  xWinCoderEditPrompt,
-  zephyrEditPrompt,
 } from "./templates/edit.js";
 
 const PROVIDER_HANDLES_TEMPLATING: string[] = [
@@ -106,6 +95,7 @@ const PROVIDER_HANDLES_TEMPLATING: string[] = [
 ];
 
 const PARALLEL_PROVIDERS: string[] = [
+  "openai",
   "anthropic",
   "bedrock",
   "cohere",
@@ -129,206 +119,80 @@ const PARALLEL_PROVIDERS: string[] = [
   "tensorix",
 ];
 
-function llmCanGenerateInParallel(provider: string, model: string): boolean {
-  if (provider === "openai") {
-    return model.includes("gpt");
-  }
-
+function llmCanGenerateInParallel(provider: string): boolean {
   return PARALLEL_PROVIDERS.includes(provider);
 }
 
-function isProviderHandlesTemplatingOrNoTemplateTypeRequired(
-  modelName: string,
-): boolean {
-  return (
-    modelName.includes("gpt") ||
-    modelName.includes("command") ||
-    modelName.includes("aya") ||
-    modelName.includes("chat-bison") ||
-    modelName.includes("pplx") ||
-    modelName.includes("gemini") ||
-    modelName.includes("grok") ||
-    modelName.includes("moonshot") ||
-    modelName.includes("kimi") ||
-    modelName.includes("mercury") ||
-    modelName.includes("glm") ||
-    /^o\d/.test(modelName)
-  );
-}
-
-// NOTE: When updating this list,
-// update backend/nextEdit/templating/NextEditPromptEngine.ts as well.
-const MODEL_SUPPORTS_NEXT_EDIT: string[] = [
-  NEXT_EDIT_MODELS.MERCURY_CODER,
-  NEXT_EDIT_MODELS.INSTINCT,
-];
-
+/**
+ * Next-edit support is capability metadata only: user override, then
+ * server metadata, then catalog metadata, merged into capabilities
+ * before this call. Unknown fails closed; a familiar model name or
+ * title grants nothing.
+ */
 function modelSupportsNextEdit(
   capabilities: ModelCapability | undefined,
-  model: string,
-  title: string | undefined,
 ): boolean {
-  if (capabilities?.nextEdit !== undefined) {
-    return capabilities.nextEdit;
-  }
-
-  const lower = model.toLowerCase();
-  if (
-    MODEL_SUPPORTS_NEXT_EDIT.some(
-      (modelName) => lower.includes(modelName) || title?.includes(modelName),
-    )
-  ) {
-    return true;
-  }
-
-  return false;
+  return capabilities?.nextEdit ?? false;
 }
 
-function autodetectTemplateType(model: string): TemplateType | undefined {
-  const lower = model.toLowerCase();
+/**
+ * Resolve a chat template from explicit metadata only. The caller
+ * passes the user override first and the catalog template second.
+ * There is no name-based fallback: unknown returns undefined and the
+ * provider templating path or the generic template applies.
+ */
+function resolveTemplateType(
+  userTemplate: TemplateType | undefined,
+  catalogTemplate: TemplateType | undefined,
+): TemplateType | undefined {
+  return userTemplate ?? catalogTemplate;
+}
 
-  if (lower.includes("codellama") && lower.includes("70b")) {
-    return "codellama-70b";
-  }
-
-  if (isProviderHandlesTemplatingOrNoTemplateTypeRequired(lower)) {
-    return undefined;
-  }
-
-  if (lower.includes("llama3") || lower.includes("llama-3")) {
-    return "llama3";
-  }
-
-  if (lower.includes("llava")) {
-    return "llava";
-  }
-
-  if (lower.includes("tinyllama")) {
-    return "zephyr";
-  }
-
-  if (lower.includes("xwin")) {
-    return "xwin-coder";
-  }
-
-  if (lower.includes("dolphin")) {
-    return "chatml";
-  }
-
-  if (lower.includes("gemma")) {
-    return "gemma";
-  }
-
-  if (lower.includes("phi2")) {
-    return "phi2";
-  }
-
-  if (lower.includes("phind")) {
-    return "phind";
-  }
-
-  if (lower.includes("llama")) {
-    return "llama2";
-  }
-
-  if (lower.includes("zephyr")) {
-    return "zephyr";
-  }
-
-  // Claude requests always sent through Messages API, so formatting not necessary
-  if (lower.includes("claude")) {
-    return "none";
-  }
-
-  // Nova Pro requests always sent through Converse API, so formatting not necessary
-  if (lower.includes("nova")) {
-    return "none";
-  }
-
-  if (lower.includes("codestral")) {
-    return "none";
-  }
-
-  if (lower.includes("alpaca") || lower.includes("wizard")) {
-    return "alpaca";
-  }
-
-  if (lower.includes("mistral") || lower.includes("mixtral")) {
-    return "llama2";
-  }
-
-  if (lower.includes("deepseek")) {
-    return "deepseek";
-  }
-
-  if (lower.includes("hermes")) {
-    return "chatml";
-  }
-
-  if (lower.includes("ninja") || lower.includes("openchat")) {
-    return "openchat";
-  }
-
-  if (lower.includes("neural-chat")) {
-    return "neural-chat";
-  }
-
-  if (lower.includes("granite")) {
-    return "granite";
-  }
-
-  return "chatml";
+function templateFunctionForType(templateType: TemplateType) {
+  const mapping: Record<
+    TemplateType,
+    null | ((msg: ChatMessage[]) => string)
+  > = {
+    llama2: llama2TemplateMessages,
+    alpaca: templateAlpacaMessages,
+    phi2: phi2TemplateMessages,
+    phind: phindTemplateMessages,
+    zephyr: zephyrTemplateMessages,
+    anthropic: anthropicTemplateMessages,
+    chatml: chatmlTemplateMessages,
+    deepseek: deepseekTemplateMessages,
+    openchat: openchatTemplateMessages,
+    "xwin-coder": xWinCoderTemplateMessages,
+    "neural-chat": neuralChatTemplateMessages,
+    llava: llavaTemplateMessages,
+    "codellama-70b": codeLlama70bTemplateMessages,
+    gemma: gemmaTemplateMessage,
+    granite: graniteTemplateMessages,
+    llama3: llama3TemplateMessages,
+    codestral: codestralTemplateMessages,
+    none: null,
+  };
+  return mapping[templateType];
 }
 
 function autodetectTemplateFunction(
-  model: string,
   provider: string,
   explicitTemplate: TemplateType | undefined = undefined,
 ) {
-  if (
-    explicitTemplate === undefined &&
-    PROVIDER_HANDLES_TEMPLATING.includes(provider)
-  ) {
+  if (explicitTemplate !== undefined) {
+    return templateFunctionForType(explicitTemplate);
+  }
+  if (PROVIDER_HANDLES_TEMPLATING.includes(provider)) {
     return null;
   }
-
-  const templateType = explicitTemplate ?? autodetectTemplateType(model);
-
-  if (templateType) {
-    const mapping: Record<
-      TemplateType,
-      null | ((msg: ChatMessage[]) => string)
-    > = {
-      llama2: llama2TemplateMessages,
-      alpaca: templateAlpacaMessages,
-      phi2: phi2TemplateMessages,
-      phind: phindTemplateMessages,
-      zephyr: zephyrTemplateMessages,
-      anthropic: anthropicTemplateMessages,
-      chatml: chatmlTemplateMessages,
-      deepseek: deepseekTemplateMessages,
-      openchat: openchatTemplateMessages,
-      "xwin-coder": xWinCoderTemplateMessages,
-      "neural-chat": neuralChatTemplateMessages,
-      llava: llavaTemplateMessages,
-      "codellama-70b": codeLlama70bTemplateMessages,
-      gemma: gemmaTemplateMessage,
-      granite: graniteTemplateMessages,
-      llama3: llama3TemplateMessages,
-      codestral: codestralTemplateMessages,
-      none: null,
-    };
-
-    return mapping[templateType];
-  }
-
-  return null;
+  // Generic fallback for providers that need client-side templating
+  // and carry no template metadata. Not keyed by model name.
+  return chatmlTemplateMessages;
 }
 
 const USES_OS_MODELS_EDIT_PROMPT: TemplateType[] = [
   "alpaca",
   "chatml",
-  // "codellama-70b", Doesn't respond well to this prompt
   "deepseek",
   "gemma",
   "llama2",
@@ -343,69 +207,40 @@ const USES_OS_MODELS_EDIT_PROMPT: TemplateType[] = [
 ];
 
 function autodetectPromptTemplates(
-  model: string,
   explicitTemplate: TemplateType | undefined = undefined,
 ) {
-  const templateType = explicitTemplate ?? autodetectTemplateType(model);
   const templates: Record<string, any> = {};
-
   let editTemplate = null;
 
-  if (templateType && USES_OS_MODELS_EDIT_PROMPT.includes(templateType)) {
-    // This is overriding basically everything else
-    // Will probably delete the rest later, but for now it's easy to revert
+  if (explicitTemplate && USES_OS_MODELS_EDIT_PROMPT.includes(explicitTemplate)) {
     editTemplate = osModelsEditPrompt;
-  } else if (templateType === "phind") {
-    editTemplate = phindEditPrompt;
-  } else if (templateType === "phi2") {
+  } else if (explicitTemplate === "phi2") {
     editTemplate = simplifiedEditPrompt;
-  } else if (templateType === "zephyr") {
-    editTemplate = zephyrEditPrompt;
-  } else if (templateType === "llama2") {
-    if (model.includes("mistral")) {
-      editTemplate = mistralEditPrompt;
-    } else {
-      editTemplate = osModelsEditPrompt;
-    }
-  } else if (templateType === "alpaca") {
-    editTemplate = alpacaEditPrompt;
-  } else if (templateType === "deepseek") {
-    editTemplate = deepseekEditPrompt;
-  } else if (templateType === "openchat") {
-    editTemplate = openchatEditPrompt;
-  } else if (templateType === "xwin-coder") {
-    editTemplate = xWinCoderEditPrompt;
-  } else if (templateType === "neural-chat") {
-    editTemplate = neuralChatEditPrompt;
-  } else if (templateType === "codellama-70b") {
-    editTemplate = codeLlama70bEditPrompt;
-  } else if (templateType === "anthropic") {
+  } else if (explicitTemplate === "anthropic") {
     editTemplate = claudeEditPrompt;
-  } else if (templateType === "gemma") {
-    editTemplate = gemmaEditPrompt;
-  } else if (templateType === "llama3") {
-    editTemplate = llama3EditPrompt;
-  } else if (templateType === "none") {
+  } else if (explicitTemplate === "codellama-70b") {
+    editTemplate = codeLlama70bEditPrompt;
+  } else if (explicitTemplate === "none") {
     editTemplate = null;
-  } else if (templateType) {
+  } else if (explicitTemplate) {
     editTemplate = gptEditPrompt;
-  } else if (model.includes("codestral")) {
+  } else {
+    // Generic edit prompt when no template metadata is known.
     editTemplate = osModelsEditPrompt;
   }
 
   if (editTemplate !== null) {
     templates.edit = editTemplate;
   }
-
   return templates;
 }
 
 export {
   autodetectPromptTemplates,
   autodetectTemplateFunction,
-  autodetectTemplateType,
   llmCanGenerateInParallel,
   modelSupportsNextEdit,
+  resolveTemplateType,
 };
 export {
   modelSupportsImages,

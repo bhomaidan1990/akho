@@ -123,24 +123,17 @@ export function validateConfigYaml(
     }
 
     if (model.roles?.includes("autocomplete")) {
-      const modelName = model.model.toLocaleLowerCase();
-      const nonAutocompleteModels = [
-        // "gpt",
-        // "claude",
-        "mistral",
-        "instruct",
-      ];
-
-      if (
-        nonAutocompleteModels.some((m) => modelName.includes(m)) &&
-        !modelName.includes("deepseek") &&
-        !modelName.includes("codestral") &&
-        !modelName.toLowerCase().includes("coder")
-      ) {
+      // Suitability is capability metadata, never a model-name guess.
+      // Unknown warns with a hint instead of silently assuming.
+      const declared = model.capabilities ?? [];
+      if (!declared.includes("autocomplete") && !declared.includes("fim")) {
         errors.push({
           fatal: false,
-          message: `${model.model} is not trained for tab-autocomplete, and will result in low-quality suggestions. See the docs to learn more about why: https://docs.continue.dev/features/tab-autocomplete#i-want-better-completions-should-i-use-gpt-4`,
+          message: `${model.model} has no autocomplete capability metadata, so tab-autocomplete quality is unknown. Add autocomplete or fim to this model capabilities in app settings if it supports fill-in-the-middle completion.`,
         });
+      }
+    }
+  });
       }
     }
   });

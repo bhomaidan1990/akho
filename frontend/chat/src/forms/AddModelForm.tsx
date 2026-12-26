@@ -27,7 +27,6 @@ interface AddModelFormProps {
 
 const MODEL_PROVIDERS_URL =
   "https://docs.continue.dev/customize/model-providers";
-const CODESTRAL_URL = "https://console.mistral.ai/codestral";
 const CONTINUE_SETUP_URL = "https://docs.continue.dev/setup/overview";
 
 export function AddModelForm({ onDone }: AddModelFormProps) {
@@ -103,9 +102,7 @@ export function AddModelForm({ onDone }: AddModelFormProps) {
     .sort((a, b) => a.title.localeCompare(b.title));
 
   const selectedProviderApiKeyUrl =
-    selectedModel && selectedModel.params.model.startsWith("codestral")
-      ? CODESTRAL_URL
-      : selectedProvider.apiKeyUrl;
+    selectedModel?.apiKeyUrl ?? selectedProvider.apiKeyUrl;
 
   function isDisabled() {
     if (selectedProvider.downloadUrl) {
@@ -310,14 +307,11 @@ export function AddModelForm({ onDone }: AddModelFormProps) {
               />
             </div>
 
-            {selectedModel.params.model.startsWith("codestral") && (
+            {selectedModel.apiKeyNote && (
               <div className="my-2">
                 <Alert>
-                  <p className="m-0 text-sm font-bold">Codestral API key</p>
-                  <p className="m-0 mt-1">
-                    Note that codestral requires a different API key from other
-                    Mistral models
-                  </p>
+                  <p className="m-0 text-sm font-bold">API key note</p>
+                  <p className="m-0 mt-1">{selectedModel.apiKeyNote}</p>
                 </Alert>
               </div>
             )}

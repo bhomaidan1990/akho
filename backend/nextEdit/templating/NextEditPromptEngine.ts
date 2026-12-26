@@ -1,5 +1,5 @@
 import Handlebars from "handlebars";
-import { NEXT_EDIT_MODELS } from "@continuedev/shared/llm/constants";
+import { NEXT_EDIT_TEMPLATES } from "@continuedev/shared/llm/constants";
 import {
   INSTINCT_USER_PROMPT_PREFIX,
   MERCURY_CURRENT_FILE_CONTENT_CLOSE,
@@ -11,9 +11,9 @@ import {
 } from "../constants";
 import { NextEditTemplate, TemplateVars } from "../types";
 
-// Keep the template registry
-export const NEXT_EDIT_MODEL_TEMPLATES: Record<
-  NEXT_EDIT_MODELS,
+// Template registry keyed by template identifier metadata.
+export const NEXT_EDIT_TEMPLATES_BY_ID: Record<
+  NEXT_EDIT_TEMPLATES,
   NextEditTemplate
 > = {
   "mercury-coder": {
@@ -38,10 +38,13 @@ export class PromptTemplateRenderer {
 }
 
 // Keep for backward compatibility or remove if not needed
-export function getTemplateForModel(modelName: NEXT_EDIT_MODELS): string {
-  const template = NEXT_EDIT_MODEL_TEMPLATES[modelName];
+export function getNextEditTemplate(templateId: string): string {
+  const template =
+    NEXT_EDIT_TEMPLATES_BY_ID[templateId as NEXT_EDIT_TEMPLATES];
   if (!template) {
-    throw new Error(`Model ${modelName} is not supported for next edit.`);
+    throw new Error(
+      `Unknown next-edit template "${templateId}". Set capabilities next_edit_template:<id> in app settings, or choose a model whose catalog metadata declares a next-edit template.`,
+    );
   }
   return template.template;
 }

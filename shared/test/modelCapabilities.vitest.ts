@@ -32,10 +32,15 @@ describe("modelVisionSupport", () => {
     expect(visionLimitationMessage("unknown")).toContain("image_input");
   });
 
-  it("known vision names still work for cloud providers", () => {
+  it("familiar names gain nothing without metadata, renamed with metadata works", () => {
     expect(modelVisionSupport("openai", "gpt-4o", "GPT-4o", undefined)).toBe(
-      "vision",
+      "unknown",
     );
+    expect(
+      modelVisionSupport("openai", "renamed-xyz", "Renamed", {
+        uploadImage: true,
+      }),
+    ).toBe("vision");
     expect(
       modelVisionSupport("openai", "custom-model", "Custom", undefined),
     ).toBe("unknown");

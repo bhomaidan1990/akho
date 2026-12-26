@@ -1,10 +1,4 @@
-import {
-  LOCAL_ONBOARDING_CHAT_MODEL,
-  LOCAL_ONBOARDING_CHAT_TITLE,
-  LOCAL_ONBOARDING_EMBEDDINGS_MODEL,
-  LOCAL_ONBOARDING_FIM_MODEL,
-  LOCAL_ONBOARDING_PROVIDER_TITLE,
-} from "@continuedev/shared/config/onboarding";
+import { LOCAL_ONBOARDING_PROVIDER_TITLE } from "@continuedev/shared/config/onboarding";
 import { OnboardingModes } from "@continuedev/shared/protocol/core";
 import { useContext, useEffect, useState } from "react";
 import { Button } from "../..";
@@ -14,7 +8,6 @@ import { useAppDispatch } from "../../../redux/hooks";
 import { setDialogMessage, setShowDialog } from "../../../redux/slices/uiSlice";
 import { updateSelectedModelByRole } from "../../../redux/thunks/updateSelectedModelByRole";
 import { useSubmitOnboarding } from "../hooks/useSubmitOnboarding";
-import OllamaModelDownload from "./OllamaModelDownload";
 import { OllamaStatus } from "./OllamaStatus";
 
 const OLLAMA_CHECK_INTERVAL_MS = 3000;
@@ -23,6 +16,11 @@ interface OnboardingLocalTabProps {
   isDialog?: boolean;
 }
 
+/**
+ * Local onboarding uses only discovered model names from the local
+ * server. The user selects which discovered model fills each role;
+ * no model name is a hardcoded default or preference.
+ */
 export function OnboardingLocalTab({ isDialog }: OnboardingLocalTabProps) {
   const dispatch = useAppDispatch();
   const ideMessenger = useContext(IdeMessengerContext);
@@ -30,62 +28,26 @@ export function OnboardingLocalTab({ isDialog }: OnboardingLocalTabProps) {
     OnboardingModes.LOCAL,
     isDialog,
   );
-  const [hasLoadedChatModel, setHasLoadedChatModel] = useState(false);
-  const [downloadedOllamaModels, setDownloadedOllamaModels] = useState<
-    string[]
-  >([]);
+  const [discoveredModels, setDiscoveredModels] = useState<string[]>([]);
+  const [chatModel, setChatModel] = useState("");
+  const [autocompleteModel, setAutocompleteModel] = useState("");
+  const [embedModel, setEmbedModel] = useState("");
   const { selectedProfile } = useAuth();
-
   const [isOllamaConnected, setIsOllamaConnected] = useState(false);
 
-  const hasDownloadedChatModel = Array.isArray(downloadedOllamaModels)
-    ? downloadedOllamaModels.some(
-        (ollamaModel) => ollamaModel === LOCAL_ONBOARDING_CHAT_MODEL,
-      )
-    : false;
-
-  const hasDownloadedAutocompleteModel = Array.isArray(downloadedOllamaModels)
-    ? downloadedOllamaModels.some(
-        (ollamaModel) => ollamaModel === LOCAL_ONBOARDING_FIM_MODEL,
-      )
-    : false;
-
-  const hasDownloadedEmbeddingsModel = Array.isArray(downloadedOllamaModels)
-    ? downloadedOllamaModels.some(
-        (ollamaModel) => ollamaModel === LOCAL_ONBOARDING_EMBEDDINGS_MODEL,
-      )
-    : false;
-
-  const allDownloaded =
-    hasDownloadedAutocompleteModel &&
-    hasDownloadedChatModel &&
-    hasDownloadedEmbeddingsModel;
-
-  /**
-   * The first time we detect that a chat model has been loaded,
-   * we send an empty request to load it
-   */
   useEffect(() => {
-    if (!hasLoadedChatModel && hasDownloadedChatModel) {
-      ideMessenger.post("llm/complete", {
-        completionOptions: {},
-        prompt: "",
-        title: LOCAL_ONBOARDING_PROVIDER_TITLE,
-      });
-
-      setHasLoadedChatModel(true);
-    }
-  }, [downloadedOllamaModels, isOllamaConnected]);
-
-  useEffect(() => {
-    const fetchDownloadedModels = async () => {
+    const fetchDiscoveredModels = async () => {
       try {
         const result = await ideMessenger.request("llm/listModels", {
           title: LOCAL_ONBOARDING_PROVIDER_TITLE,
         });
         if (result.status === "success") {
-          setDownloadedOllamaModels(result.content ?? []);
+          const models = result.content ?? [];
+          setDiscoveredModels(models);
           setIsOllamaConnected(!!result.content);
+          setChatModel((current) =>
+            models.includes(current) ? current : (models[0] ?? ""),
+          );
         } else {
           throw new Error("Failed to fetch models");
         }
@@ -96,49 +58,70 @@ export function OnboardingLocalTab({ isDialog }: OnboardingLocalTabProps) {
     };
 
     const intervalId = setInterval(
-      fetchDownloadedModels,
+      fetchDiscoveredModels,
       OLLAMA_CHECK_INTERVAL_MS,
     );
-
-    void fetchDownloadedModels();
-
+    void fetchDiscoveredModels();
     return () => clearInterval(intervalId);
   }, []);
 
   const onClickSubmitOnboarding = () => {
-    submitOnboarding();
-
+    submitOnboarding(undefined, undefined, {
+      chat: chatModel || undefined,
+      autocomplete: autocompleteModel || undefined,
+      embed: embedModel || undefined,
+    });
     if (isDialog) {
       dispatch(setDialogMessage(undefined));
       dispatch(setShowDialog(false));
     }
-
-    void dispatch(
-      updateSelectedModelByRole({
-        selectedProfile,
-        role: "chat",
-        modelTitle: LOCAL_ONBOARDING_CHAT_TITLE,
-      }),
-    );
+    if (chatModel) {
+      void dispatch(
+        updateSelectedModelByRole({
+          selectedProfile,
+          role: "chat",
+          modelTitle: chatModel,
+        }),
+      );
+    }
   };
 
   const onClickSkip = () => {
     submitOnboarding();
-
-    ideMessenger.post("config/openProfile", {
-      profileId: undefined,
-    });
-
+    ideMessenger.post("config/openProfile", { profileId: undefined });
     if (isDialog) {
       dispatch(setDialogMessage(undefined));
       dispatch(setShowDialog(false));
     }
   };
 
+  const roleSelect = (
+    label: string,
+    value: string,
+    onChange: (value: string) => void,
+    optional: boolean,
+  ) => (
+    <label className="flex flex-col gap-1 text-sm">
+      <span className="font-semibold">{label}</span>
+      <select
+        className="rounded border border-border bg-background px-2 py-1"
+        value={value}
+        onChange={(event) => onChange(event.target.value)}
+      >
+        {optional && <option value="">None</option>}
+        {discoveredModels.map((model) => (
+          <option key={model} value={model}>
+            {model}
+          </option>
+        ))}
+      </select>
+    </label>
+  );
+
   return (
     <div className="flex h-full w-full items-center justify-center">
       <div className="w-full max-w-md">
-        <div className="mt-3 flex flex-col gap-1 px-2">
+        <div className="mt-3 flex flex-col gap-3 px-2">
           <div className="flex flex-col">
             <p className="mb-1 text-sm font-semibold leading-tight text-foreground">
               Install Ollama
@@ -146,29 +129,35 @@ export function OnboardingLocalTab({ isDialog }: OnboardingLocalTabProps) {
             <OllamaStatus isOllamaConnected={isOllamaConnected} />
           </div>
 
-          <OllamaModelDownload
-            title="Download Chat model"
-            modelName={LOCAL_ONBOARDING_CHAT_MODEL}
-            hasDownloaded={hasDownloadedChatModel}
-          />
-
-          <OllamaModelDownload
-            title="Download Autocomplete model"
-            modelName={LOCAL_ONBOARDING_FIM_MODEL}
-            hasDownloaded={hasDownloadedAutocompleteModel}
-          />
-
-          <OllamaModelDownload
-            title="Download Embeddings model"
-            modelName={LOCAL_ONBOARDING_EMBEDDINGS_MODEL}
-            hasDownloaded={hasDownloadedEmbeddingsModel}
-          />
+          {discoveredModels.length === 0 ? (
+            <p className="text-sm text-description-muted">
+              No local models discovered yet. Pull any model in Ollama,
+              then this list will show the discovered names for you to
+              assign to each role.
+            </p>
+          ) : (
+            <>
+              {roleSelect("Chat model", chatModel, setChatModel, false)}
+              {roleSelect(
+                "Autocomplete model (optional)",
+                autocompleteModel,
+                setAutocompleteModel,
+                true,
+              )}
+              {roleSelect(
+                "Embeddings model (optional)",
+                embedModel,
+                setEmbedModel,
+                true,
+              )}
+            </>
+          )}
 
           <div className="mt-4 w-full">
             <Button
               onClick={onClickSubmitOnboarding}
               className="w-full cursor-pointer hover:opacity-90"
-              disabled={!allDownloaded}
+              disabled={!chatModel}
             >
               Connect
             </Button>

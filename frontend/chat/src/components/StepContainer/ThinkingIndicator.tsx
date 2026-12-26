@@ -28,10 +28,10 @@ const ThinkingIndicator = ({ historyItem }: ThinkingIndicatorProps) => {
   const hasContent = Array.isArray(historyItem.message.content)
     ? !!historyItem.message.content.length
     : !!historyItem.message.content;
-  const isO1 = selectedModel?.model.startsWith("o1");
+  const isReasoning = selectedModel?.capabilities?.reasoning ?? false;
   const isThinking =
     isStreaming && !historyItem.isGatheringContext && !hasContent;
-  if (!isThinking || !isO1) {
+  if (!isThinking || !isReasoning) {
     return null;
   }
 

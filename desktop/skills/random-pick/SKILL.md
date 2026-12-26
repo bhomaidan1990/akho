@@ -5,6 +5,8 @@ description: >-
   set whose size a tool reported, using a real random number from the
   terminal instead of a guess.
 license: MIT
+metadata:
+  preload: "true"
 ---
 
 # Random pick

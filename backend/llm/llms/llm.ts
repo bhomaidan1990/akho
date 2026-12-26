@@ -51,11 +51,7 @@ export class LLMReranker extends BaseLLM {
       new AbortController().signal,
       {
         maxTokens: 1,
-        model:
-          this.providerName.startsWith("openai") &&
-          this.model.startsWith("gpt-4")
-            ? "gpt-3.5-turbo"
-            : this.model,
+        model: this.model,
       },
     );
 

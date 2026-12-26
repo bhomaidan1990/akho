@@ -121,10 +121,7 @@ export async function* recursiveStream(
 }
 
 function shouldInjectApplyToken(llm: ILLM): boolean {
-  const model = llm.model?.toLowerCase() ?? "";
-  return (
-    llm.underlyingProviderName === "inception" && model.includes("mercury")
-  );
+  return llm.capabilities?.applyToken ?? false;
 }
 
 function appendTokenToLastMessage(
