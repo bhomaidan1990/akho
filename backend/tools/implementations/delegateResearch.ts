@@ -34,6 +34,8 @@ import {
   executeSequentialPlan,
 } from "../../subagents/sequentialExecutor";
 import { WorkerJournal } from "../../subagents/journal";
+import { ReservationManager } from "@continuedev/shared/subagents/admission";
+
 import { capacitySnapshotForModel } from "../../config/capacityTelemetry";
 import { asyncRunRegistry, AsyncRunRef } from "../../subagents/registry";
 import {
@@ -52,6 +54,14 @@ import { ToolImpl } from ".";
  * time in getConfigDependentToolDefinitions, and is rechecked here so
  * a stale tool list cannot start workers with the flag off.
  */
+/**
+ * Process-wide admission manager (issue #22): model pool and
+ * global limits hold across concurrent plan runs, not just inside
+ * one run. Reservations release on every terminal path in the
+ * executor, so this never leaks capacity.
+ */
+const globalAdmissionManager = new ReservationManager();
+
 export const delegateResearchImpl: ToolImpl = async (args, extras) => {
   if (extras.config.experimental?.enableSubagentsPhaseA !== true) {
     throw new Error(
@@ -458,6 +468,23 @@ async function delegatePlanImpl(
     enabled: true,
     planInput,
     runSubtask: runner,
+    // Dependency-aware admission (issue #22): independent ready
+    // subtasks run concurrently only within trusted capacity.
+    // Local and unknown capacity resolve to one in the snapshot,
+    // so they stay serial. Phase A read tools exclude MCP, so no
+    // MCP pool is required here; the executor constrains MCP
+    // pools whenever a subtask declares one.
+    admission: {
+      pools: [
+        capacitySnapshotForModel(extras.llm, extras.config, {
+          explicitMaxWorkers: extras.config.experimental?.subagentsMaxWorkers,
+        }),
+      ],
+      perRunLimit: extras.config.experimental?.subagentsMaxWorkers,
+      globalLimit:
+        extras.config.experimental?.workerCapacity?.globalConcurrencyLimit,
+      globalManager: globalAdmissionManager,
+    },
     parentSignal: extras.abortSignal,
     modelId: extras.llm.title ?? extras.llm.model,
     onRepairHistory: (entry) => {

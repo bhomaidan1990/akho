@@ -153,6 +153,7 @@ export const experimentalConfigYamlSchema = z.object({
       localOverrideMeasurementRef: z.string().max(256).optional(),
       providerConcurrencyLimit: z.number().int().min(1).max(64).optional(),
       mcpConcurrencyLimit: z.number().int().min(1).max(64).optional(),
+      globalConcurrencyLimit: z.number().int().min(1).max(64).optional(),
       maxTelemetryAgeMs: z.number().int().min(0).optional(),
     })
     .optional(),

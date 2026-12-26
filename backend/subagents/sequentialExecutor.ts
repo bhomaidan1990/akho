@@ -29,6 +29,13 @@ import {
 } from "@continuedev/shared/subagents/workerResult";
 
 import {
+  PoolRequirement,
+  ReservationManager,
+  requirementFromSnapshot,
+} from "@continuedev/shared/subagents/admission";
+import type { CapacitySnapshot } from "@continuedev/shared/subagents/capacityTelemetry";
+
+import {
   registerOrchestrator,
   SubagentOrchestrator,
   WorkerToolExecutor,
@@ -63,6 +70,25 @@ export type SubtaskRunner = (args: {
   signal: AbortSignal;
   onWorkerSnapshot?: (worker: WorkerSnapshot) => void;
 }) => Promise<SubtaskRunOutcome>;
+
+/**
+ * Admission policy (issue #22, M4.S2). When present, independent
+ * ready subtasks run concurrently, each holding atomic reservations
+ * on every required pool before it starts. Pools come from issue
+ * #21 capacity snapshots, so local and unknown capacity stay
+ * serial and only trusted independent capacity parallelizes.
+ * requirementsFor adds per-subtask pools, for example an MCP
+ * tool-server pool, which constrains admission independently of
+ * model capacity. The global manager is shared across runs, so
+ * pool and global limits hold across concurrent plan runs too.
+ */
+export interface AdmissionOptions {
+  pools: CapacitySnapshot[];
+  perRunLimit?: number;
+  globalLimit?: number;
+  globalManager?: ReservationManager;
+  requirementsFor?: (subtask: DecompositionSubtask) => PoolRequirement[];
+}
 
 export interface SequentialExecutionResult {
   mode: "single-agent" | "decomposed";
@@ -118,6 +144,15 @@ export class SequentialPlanExecutor {
   private readonly onRepairHistory?: (entry: RepairHistoryEntry) => void;
   private readonly records = new Map<string, SubtaskExecutionRecord>();
   private readonly controllers = new Map<string, AbortController>();
+  private readonly admission?: AdmissionOptions;
+  private readonly runReservations = new ReservationManager();
+  private readonly capacityWaiting = new Map<string, string>();
+  private readonly inFlightBudget = {
+    contextTokens: 0,
+    toolCalls: 0,
+    timeSeconds: 0,
+  };
+  private schedulerWake?: () => void;
   private aggregate: SubtaskUsage = { ...ZERO_USAGE, costUsd: 0 };
   workersStarted = 0;
 
@@ -131,6 +166,7 @@ export class SequentialPlanExecutor {
     /** Prior repair history for this run, so retries and restarts cannot reset the cap. */
     initialRepairHistory?: RepairHistoryEntry[];
     onRepairHistory?: (entry: RepairHistoryEntry) => void;
+    admission?: AdmissionOptions;
   }) {
     this.plan = args.plan;
     this.order = args.order;
@@ -139,6 +175,7 @@ export class SequentialPlanExecutor {
     this.onState = args.onState;
     this.modelId = args.modelId;
     this.onRepairHistory = args.onRepairHistory;
+    this.admission = args.admission;
     for (const task of args.plan.subtasks) {
       const history = (args.initialRepairHistory ?? []).filter(
         (entry) => entry.subtaskId === task.id,
@@ -182,7 +219,9 @@ export class SequentialPlanExecutor {
         record.waitingReason = undefined;
         continue;
       }
-      record.waitingReason = waitingReasonFor(task, this.records);
+      const dependencyReason = waitingReasonFor(task, this.records);
+      const capacityReason = this.capacityWaiting.get(task.id);
+      record.waitingReason = dependencyReason ?? capacityReason;
       record.status = record.waitingReason ? "waiting" : "pending";
     }
   }
@@ -200,11 +239,13 @@ export class SequentialPlanExecutor {
     }
     record.status = "cancelled";
     record.waitingReason = undefined;
+    this.capacityWaiting.delete(id);
     record.result = emptyWorkerResult(
       "cancelled",
       "Cancelled before it started.",
     );
     this.emit();
+    this.schedulerWake?.();
     return true;
   }
 
@@ -225,8 +266,12 @@ export class SequentialPlanExecutor {
     }
     try {
       this.emit();
-      for (const id of this.order) {
-        await this.executeOne(id);
+      if (this.admission) {
+        await this.scheduleAdmitted();
+      } else {
+        for (const id of this.order) {
+          await this.executeOne(id);
+        }
       }
       return this.synthesis();
     } finally {
@@ -264,13 +309,13 @@ export class SequentialPlanExecutor {
     record.status = "pending";
     record.result = undefined;
     record.waitingReason = undefined;
-    await this.executeOne(id, true);
+    await this.executeWithAdmission(id, true);
     for (const nextId of this.order) {
       const next = this.records.get(nextId);
       if (next?.status === "blocked" && next.attempt === 0) {
         next.status = "waiting";
         next.result = undefined;
-        await this.executeOne(nextId);
+        await this.executeWithAdmission(nextId);
       }
     }
     return this.synthesis();
@@ -286,19 +331,25 @@ export class SequentialPlanExecutor {
         return `Subtask ${subtask.id} has no context budget.`;
       }
       if (
-        this.aggregate.contextTokens + budget.contextTokens >
+        this.aggregate.contextTokens +
+          this.inFlightBudget.contextTokens +
+          budget.contextTokens >
         this.limits.maxContextTokens
       ) {
         return `Aggregate context budget would exceed limit ${this.limits.maxContextTokens}.`;
       }
       if (
-        this.aggregate.toolCalls + budget.toolCalls >
+        this.aggregate.toolCalls +
+          this.inFlightBudget.toolCalls +
+          budget.toolCalls >
         this.limits.maxToolCalls
       ) {
         return `Aggregate tool budget would exceed limit ${this.limits.maxToolCalls}.`;
       }
       if (
-        this.aggregate.wallMs / 1000 + budget.timeSeconds >
+        this.aggregate.wallMs / 1000 +
+          this.inFlightBudget.timeSeconds +
+          budget.timeSeconds >
         this.limits.maxTimeSeconds
       ) {
         return `Aggregate time budget would exceed limit ${this.limits.maxTimeSeconds}s.`;
@@ -361,6 +412,213 @@ export class SequentialPlanExecutor {
     };
   }
 
+  private requirementsFor(id: string): PoolRequirement[] {
+    const subtask = this.plan.subtasks.find((task) => task.id === id);
+    const pools = (this.admission?.pools ?? [])
+      .filter((pool) => pool.kind === "model-host")
+      .map(requirementFromSnapshot);
+    const extra =
+      subtask && this.admission?.requirementsFor
+        ? this.admission.requirementsFor(subtask)
+        : [];
+    return [...pools, ...extra];
+  }
+
+  /**
+   * Atomic admission across the per-run manager (pools, per-run
+   * limit, MCP pools) and the shared global manager (same pools,
+   * global limit). Both acquisitions are synchronous with no await
+   * between them, and a global refusal releases the per-run
+   * reservation, so admission is all-or-nothing.
+   */
+  private tryAdmit(
+    id: string,
+  ): { ok: true; release: () => void } | { ok: false; waitReason: string } {
+    const requirements = this.requirementsFor(id);
+    const holder = `${id}:attempt-${(this.records.get(id)?.attempt ?? 0) + 1}`;
+    const perRunRequirements = [
+      ...requirements,
+      ...(this.admission?.perRunLimit !== undefined
+        ? [
+            {
+              poolKey: "per-run:workers",
+              capacity: this.admission.perRunLimit,
+            },
+          ]
+        : []),
+    ];
+    const perRun = this.runReservations.tryAcquire(holder, perRunRequirements);
+    if (!perRun.ok) {
+      return { ok: false, waitReason: perRun.waitReason };
+    }
+    const globalManager = this.admission?.globalManager;
+    if (!globalManager) {
+      return { ok: true, release: () => perRun.reservation.release() };
+    }
+    const globalRequirements = [
+      ...requirements,
+      ...(this.admission?.globalLimit !== undefined
+        ? [
+            {
+              poolKey: "global:workers",
+              capacity: this.admission.globalLimit,
+            },
+          ]
+        : []),
+    ];
+    const global = globalManager.tryAcquire(holder, globalRequirements);
+    if (!global.ok) {
+      perRun.reservation.release();
+      return { ok: false, waitReason: global.waitReason };
+    }
+    return {
+      ok: true,
+      release: () => {
+        global.reservation.release();
+        perRun.reservation.release();
+      },
+    };
+  }
+
+  /** Run one subtask holding its reservations, released on every path. */
+  private async executeWithAdmission(
+    id: string,
+    isRetry = false,
+  ): Promise<void> {
+    if (!this.admission) {
+      await this.executeOne(id, isRetry);
+      return;
+    }
+    for (;;) {
+      const record = this.records.get(id);
+      if (!record || isTerminalSubtaskStatus(record.status)) {
+        this.capacityWaiting.delete(id);
+        return;
+      }
+      const admitted = this.tryAdmit(id);
+      if (admitted.ok) {
+        this.capacityWaiting.delete(id);
+        try {
+          await this.executeOne(id, isRetry);
+        } finally {
+          admitted.release();
+        }
+        return;
+      }
+      if (this.capacityWaiting.get(id) !== admitted.waitReason) {
+        this.capacityWaiting.set(id, admitted.waitReason);
+        this.emit();
+      }
+      await this.waitForCapacityChange();
+    }
+  }
+
+  private waitForCapacityChange(): Promise<void> {
+    return new Promise((resolve) => {
+      const done = () => {
+        clearTimeout(timer);
+        offRun();
+        offGlobal();
+        if (this.schedulerWake === done) {
+          this.schedulerWake = undefined;
+        }
+        resolve();
+      };
+      const timer = setTimeout(done, 250);
+      const offRun = this.runReservations.onRelease(done);
+      const offGlobal =
+        this.admission?.globalManager?.onRelease(done) ?? (() => {});
+      this.schedulerWake = done;
+    });
+  }
+
+  /**
+   * Dependency-aware parallel scheduler (issue #22). Only subtasks
+   * whose dependencies completed successfully are admitted, each
+   * with reservations held for its whole execution including
+   * repairs. Capacity-refused subtasks stay queued with an
+   * explicit wait reason. Failed, blocked, or cancelled
+   * dependencies mark dependents blocked and they never start.
+   * Per-subtask cancellation touches only that subtask; global
+   * cancellation reaches queued and running subtasks alike.
+   */
+  private async scheduleAdmitted(): Promise<void> {
+    const running = new Map<string, Promise<void>>();
+    const allTerminal = () =>
+      this.order.every((id) => {
+        const record = this.records.get(id);
+        return record && isTerminalSubtaskStatus(record.status);
+      });
+    while (!allTerminal()) {
+      let started = false;
+      for (const id of this.order) {
+        const record = this.records.get(id);
+        const subtask = this.plan.subtasks.find((task) => task.id === id);
+        if (
+          !record ||
+          !subtask ||
+          running.has(id) ||
+          isTerminalSubtaskStatus(record.status) ||
+          waitingReasonFor(subtask, this.records) !== undefined
+        ) {
+          continue;
+        }
+        const admitted = this.tryAdmit(id);
+        if (!admitted.ok) {
+          if (this.capacityWaiting.get(id) !== admitted.waitReason) {
+            this.capacityWaiting.set(id, admitted.waitReason);
+            this.emit();
+          }
+          continue;
+        }
+        this.capacityWaiting.delete(id);
+        started = true;
+        const promise = (async () => {
+          try {
+            await this.executeOne(id);
+          } finally {
+            admitted.release();
+            running.delete(id);
+            this.schedulerWake?.();
+          }
+        })();
+        running.set(id, promise);
+      }
+      if (allTerminal()) {
+        break;
+      }
+      if (running.size === 0 && !started) {
+        const queuedForCapacity = this.order.some((id) => {
+          const record = this.records.get(id);
+          return (
+            record &&
+            !isTerminalSubtaskStatus(record.status) &&
+            this.capacityWaiting.has(id)
+          );
+        });
+        if (queuedForCapacity) {
+          // Capacity is held outside this run (global pool). Stay
+          // queued with the wait reason until a release or cancel.
+          await this.waitForCapacityChange();
+          continue;
+        }
+        // Nothing can start: remaining subtasks are blocked by
+        // terminal dependencies. Mark them blocked, never start.
+        for (const id of this.order) {
+          const record = this.records.get(id);
+          if (record && !isTerminalSubtaskStatus(record.status)) {
+            await this.executeOne(id);
+          }
+        }
+        break;
+      }
+      if (running.size > 0) {
+        await this.waitForCapacityChange();
+      }
+    }
+    await Promise.all([...running.values()]);
+  }
+
   private async executeOne(id: string, isRetry = false): Promise<void> {
     const subtask = this.plan.subtasks.find((task) => task.id === id);
     const record = this.records.get(id);
@@ -413,6 +671,9 @@ export class SequentialPlanExecutor {
       return;
     }
 
+    this.inFlightBudget.contextTokens += subtask.budget.contextTokens;
+    this.inFlightBudget.toolCalls += subtask.budget.toolCalls;
+    this.inFlightBudget.timeSeconds += subtask.budget.timeSeconds;
     record.attempt += 1;
     record.status = "running";
     record.waitingReason = undefined;
@@ -568,6 +829,9 @@ export class SequentialPlanExecutor {
         break;
       }
     } finally {
+      this.inFlightBudget.contextTokens -= subtask.budget.contextTokens;
+      this.inFlightBudget.toolCalls -= subtask.budget.toolCalls;
+      this.inFlightBudget.timeSeconds -= subtask.budget.timeSeconds;
       this.controllers.delete(id);
       if (!isRetry) {
         // Sequential order is the caller's loop; nothing parallel here.
@@ -592,6 +856,7 @@ export async function executeSequentialPlan(args: {
   modelId?: string;
   initialRepairHistory?: RepairHistoryEntry[];
   onRepairHistory?: (entry: RepairHistoryEntry) => void;
+  admission?: AdmissionOptions;
 }): Promise<SequentialExecutionResult> {
   if (!args.enabled) {
     return {
@@ -622,12 +887,15 @@ export async function executeSequentialPlan(args: {
     modelId: args.modelId,
     initialRepairHistory: args.initialRepairHistory,
     onRepairHistory: args.onRepairHistory,
+    admission: args.admission,
   });
   args.onExecutor?.(executor);
   const synthesis = await executor.run(args.parentSignal);
   return {
     mode: "decomposed",
-    notice: `Sequential read-only decomposition ${synthesis.status}: ${validation.order.join(", ")}.`,
+    notice: args.admission
+      ? `Dependency-aware read-only decomposition ${synthesis.status}: ${validation.order.join(", ")}.`
+      : `Sequential read-only decomposition ${synthesis.status}: ${validation.order.join(", ")}.`,
     workersStarted: executor.workersStarted,
     records: executor.snapshotRecords(),
     repairHistory: executor

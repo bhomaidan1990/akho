@@ -198,3 +198,69 @@ describe("waitingReasonFor and synthesis", () => {
     expect(synthesis.totals.costUsd).toBeUndefined();
   });
 });
+
+describe("conflict attribution", () => {
+  it("contradictory findings stay attributed, never merged", () => {
+    const record = (
+      id: string,
+      claim: string,
+      observation: string,
+    ): SubtaskExecutionRecord => ({
+      id,
+      objective: id,
+      status: "completed",
+      attempt: 1,
+      usage: { ...ZERO_USAGE },
+      repairTurns: 0,
+      result: {
+        schemaVersion: 1,
+        status: "completed",
+        summary: claim,
+        findings: [
+          {
+            claim,
+            evidence: [
+              {
+                path: "backend/a.ts",
+                line: 10,
+                observation,
+                verified: true,
+              },
+            ],
+          },
+        ],
+        filesRead: ["backend/a.ts"],
+        blockers: [],
+      },
+    });
+    const synthesis = synthesizeSequentialEvidence(plan(), [
+      record("a", "Flag gates routing", "flag check present"),
+      record("b", "Routing is ungated", "no flag check"),
+    ]);
+    expect(synthesis.conflicts).toHaveLength(1);
+    expect(synthesis.conflicts[0].location).toBe("backend/a.ts:10");
+    expect(
+      synthesis.conflicts[0].entries.map((entry) => entry.subtaskId),
+    ).toEqual(["a", "b"]);
+    expect(synthesis.text).toContain("Conflict at backend/a.ts:10");
+    expect(synthesis.text).toContain("attributed, not merged");
+    // Both findings survive per subtask.
+    expect(synthesis.subtasks[0].findings[0].claim).toBe("Flag gates routing");
+    expect(synthesis.subtasks[1].findings[0].claim).toBe("Routing is ungated");
+  });
+
+  it("agreeing findings produce no conflict", () => {
+    const synthesis = synthesizeSequentialEvidence(plan(), [
+      {
+        id: "a",
+        objective: "a",
+        status: "completed",
+        attempt: 1,
+        usage: { ...ZERO_USAGE },
+        repairTurns: 0,
+        result: good,
+      },
+    ]);
+    expect(synthesis.conflicts).toEqual([]);
+  });
+});
