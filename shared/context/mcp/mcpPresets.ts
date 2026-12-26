@@ -671,6 +671,48 @@ export function isMcpPresetAdded(
   );
 }
 
+/**
+ * A server whose tools are active by default in Agent and Plan mode:
+ * trusted (or trust not required), enabled, and connected. Belal
+ * decision 2026-12-26: every tool of such a server, read or write,
+ * is offered directly and may run in Plan mode, with per-call
+ * approval preserved. Untrusted, disabled, or disconnected servers
+ * stay blocked. A connected status on an older snapshot without
+ * trust/enabled fields already implies the server passed the trust
+ * filter and was not disabled, because untrusted and disabled
+ * servers never connect.
+ */
+export function isTrustedEnabledConnectedMcpServer(server: {
+  status: string;
+  trust?: string;
+  enabled?: boolean;
+}): boolean {
+  return (
+    server.status === "connected" &&
+    server.trust !== "untrusted" &&
+    server.enabled !== false
+  );
+}
+
+/** Exact cause a server is not active, for denial guidance. */
+export function mcpServerInactiveCause(server?: {
+  status: string;
+  trust?: string;
+  enabled?: boolean;
+}): string {
+  if (!server) return "unknown server";
+  if (server.trust === "untrusted" || server.status === "untrusted") {
+    return "untrusted server, trust it in the MCP manager first";
+  }
+  if (server.enabled === false || server.status === "disabled") {
+    return "disabled server, enable it in the MCP manager first";
+  }
+  if (server.status !== "connected") {
+    return `server is not connected (status: ${server.status})`;
+  }
+  return "server is not active";
+}
+
 /** Proven read-only: annotation hint or preset-declared read-only data. */
 export function isMcpToolReadOnly(
   server: { command?: string; args?: readonly string[]; url?: string },

@@ -235,7 +235,7 @@ describe("evaluateToolPolicy durable audit gate (slice 3D)", () => {
     expect(grep.policy).toBe("disabled");
   });
 
-  it("Plan mode allows read-only MCP targets and denies write MCP targets", async () => {
+  it("Plan mode allows trusted MCP write targets with approval, denies untrusted and disabled", async () => {
     const all = [callMcpTool, mcpReadTool, mcpWriteTool];
     const read = await evaluateToolPolicy(
       new MockIdeMessenger(),
@@ -269,9 +269,63 @@ describe("evaluateToolPolicy durable audit gate (slice 3D)", () => {
       {},
       smart,
     );
-    expect(write.policy).toBe("disabled");
-    expect(write.auditEntry?.reason).toBe("plan-mode-deny");
-    expect(write.displayValue).toContain("not proven read-only");
+    // Trusted, enabled, connected by config presence: write target
+    // runs in Plan mode, still asking per call.
+    expect(write.policy).toBe("allowedWithPermission");
+
+    const status = (overrides: Record<string, unknown>) =>
+      ({
+        id: "graph",
+        name: "graph",
+        status: "connected",
+        trust: "trusted",
+        enabled: true,
+        tools: [],
+        ...overrides,
+      }) as any;
+    for (const [overrides, cause] of [
+      [{ trust: "untrusted" }, "untrusted server"],
+      [{ enabled: false }, "disabled server"],
+      [{ status: "disabled" }, "disabled server"],
+      [{ status: "error" }, "not connected"],
+    ] as const) {
+      const denied = await evaluateToolPolicy(
+        new MockIdeMessenger(),
+        all,
+        toolCall("call_mcp_tool", {
+          server_id: "graph",
+          tool_name: "write",
+          arguments: {},
+        }),
+        {},
+        all,
+        {},
+        "plan",
+        {},
+        { ...smart, mcpServerStatuses: [status(overrides)] },
+      );
+      expect(denied.policy).toBe("disabled");
+      expect(denied.auditEntry?.reason).toBe("plan-mode-deny");
+      expect(denied.displayValue).toContain(cause);
+    }
+
+    const unknown = await evaluateToolPolicy(
+      new MockIdeMessenger(),
+      all,
+      toolCall("call_mcp_tool", {
+        server_id: "graph",
+        tool_name: "nope",
+        arguments: {},
+      }),
+      {},
+      all,
+      {},
+      "plan",
+      {},
+      smart,
+    );
+    expect(unknown.policy).toBe("disabled");
+    expect(unknown.displayValue).toContain("unknown MCP target");
 
     const chat = await evaluateToolPolicy(
       new MockIdeMessenger(),

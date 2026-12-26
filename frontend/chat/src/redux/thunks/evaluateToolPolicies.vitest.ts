@@ -535,7 +535,7 @@ describe("MCP invocation tool policies", () => {
     expect(output.content).not.toContain("may pose a security risk");
   });
 
-  it("denies write-capable MCP tools in Plan mode: Plan is read-only", async () => {
+  it("allows write-capable MCP tools in Plan mode with per-call approval", async () => {
     const request = vi.fn(async (method: string, params: any) => ({
       status: "success",
       content:
@@ -551,11 +551,10 @@ describe("MCP invocation tool policies", () => {
       "plan",
     );
 
-    expect(result.policy).toBe("disabled");
-    expect(result.auditEntry?.reason).toBe("plan-mode-deny");
-    expect(request).not.toHaveBeenCalledWith(
+    expect(result.policy).toBe("allowedWithPermission");
+    expect(request).toHaveBeenCalledWith(
       "tools/evaluatePolicy",
-      expect.anything(),
+      expect.objectContaining({ basePolicy: "allowedWithPermission" }),
     );
   });
 

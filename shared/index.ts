@@ -1438,6 +1438,14 @@ export type InternalMcpOptions =
 
 export type MCPServerStatus = InternalMcpOptions & {
   status: MCPConnectionStatus;
+  /**
+   * Workspace-trust state at config load. Connected servers passed the
+   * trust filter; untrusted servers never start. Optional for older
+   * snapshots, where a connected status carries the same meaning.
+   */
+  trust?: McpTrustState;
+  /** False when the user disabled this server. Optional on old snapshots. */
+  enabled?: boolean;
   errors: string[];
   infos: string[];
   isProtectedResource: boolean;

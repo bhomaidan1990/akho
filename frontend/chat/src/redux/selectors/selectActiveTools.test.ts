@@ -137,10 +137,11 @@ describe("selectActiveTools with MCP discovery", () => {
 
   it("direct budget scales with context, explicit config wins", () => {
     expect(directMcpToolsBudget(undefined, 32768)).toBe(8192);
-    expect(directMcpToolsBudget(undefined, undefined)).toBe(3000);
+    expect(directMcpToolsBudget(undefined, undefined)).toBe(8192);
     expect(directMcpToolsBudget(0, 32768)).toBe(0);
     expect(directMcpToolsBudget(1234, 32768)).toBe(1234);
-    expect(directMcpToolsBudget(undefined, 8192)).toBe(2048);
+    expect(directMcpToolsBudget(undefined, 8192)).toBe(8192);
+    expect(directMcpToolsBudget(undefined, 1048576)).toBe(262144);
   });
 
   it("offers a 26-tool catalogue of about 5150 tokens directly at 32768 context", () => {
@@ -190,20 +191,24 @@ describe("selectActiveTools with MCP discovery", () => {
     ).map((tool) => tool.function.name);
     expect(wrapped).not.toContain("scene_tool_0");
     expect(wrapped).toContain(BuiltInToolNames.SearchMcpTools);
-    // Tiny context falls back to wrappers.
-    const tiny = select(
-      "agent",
-      true,
-      true,
-      catalogue,
-      {},
-      true,
-      {},
-      {},
-      8192,
-    ).map((tool) => tool.function.name);
-    expect(tiny).not.toContain("scene_tool_0");
-    expect(tiny).toContain(BuiltInToolNames.SearchMcpTools);
+    // All tools of an activated server are direct by default even
+    // when the reported context is tiny or unknown (2026-12-26).
+    for (const contextLength of [8192, undefined]) {
+      const direct = select(
+        "agent",
+        true,
+        true,
+        catalogue,
+        {},
+        true,
+        {},
+        {},
+        contextLength,
+      ).map((tool) => tool.function.name);
+      expect(direct).toContain("scene_tool_0");
+      expect(direct).toContain("scene_tool_25");
+      expect(direct).not.toContain(BuiltInToolNames.SearchMcpTools);
+    }
     // Group exclude and disabled policy still win over direct offering.
     const excluded = select(
       "agent",
@@ -289,7 +294,7 @@ describe("selectActiveTools with MCP discovery", () => {
     expect(names).not.toContain(BuiltInToolNames.UpdatePlan);
   });
 
-  it("limits Plan mode to read-only tools plus create_plan", () => {
+  it("limits Plan built-in tools to read-only plus create_plan, MCP wrapper stays", () => {
     const names = select("plan", true, true, [], {}, true, {
       directMcpToolsMaxTokens: 0,
     }).map((tool) => tool.function.name);
@@ -300,17 +305,57 @@ describe("selectActiveTools with MCP discovery", () => {
     expect(names).not.toContain(BuiltInToolNames.RunTerminalCommand);
     expect(names).toContain(BuiltInToolNames.CreatePlan);
     expect(names).toContain(BuiltInToolNames.UpdatePlan);
-    // Write MCP tools stay out; read-only MCP is investigated through
-    // search_mcp_tools plus call_mcp_tool when the catalogue is large.
+    // Explicit wrapper budget: direct MCP tools stay out, the wrapper
+    // pair represents every MCP tool in Plan mode.
     expect(names).not.toContain("github_create_pull_request");
     expect(names).not.toContain("graph_query");
   });
 
-  it("offers read-only MCP tools directly in Plan mode, never write MCP tools", () => {
+  it("offers every MCP tool directly in Plan mode, read and write", () => {
     const names = select("plan").map((tool) => tool.function.name);
     expect(names).toContain("graph_query");
-    expect(names).not.toContain("github_create_pull_request");
+    expect(names).toContain("github_create_pull_request");
     expect(names).toContain(BuiltInToolNames.CreatePlan);
+    expect(names).not.toContain("custom_write");
+    expect(names).not.toContain(BuiltInToolNames.RunTerminalCommand);
+  });
+
+  it("Plan direct MCP offering follows trust, enabled, and connected status", () => {
+    const status = (overrides: Record<string, unknown>) => ({
+      id: "github",
+      name: "github",
+      status: "connected",
+      trust: "trusted",
+      enabled: true,
+      tools: [],
+      ...overrides,
+    });
+    const planNames = (statuses: unknown[]) =>
+      select(
+        "plan",
+        true,
+        true,
+        [],
+        {},
+        true,
+        {},
+        {
+          mcpServerStatuses: statuses,
+        },
+      ).map((tool) => tool.function.name);
+    expect(planNames([status({})])).toContain("github_create_pull_request");
+    expect(planNames([status({ trust: "untrusted" })])).not.toContain(
+      "github_create_pull_request",
+    );
+    expect(planNames([status({ enabled: false })])).not.toContain(
+      "github_create_pull_request",
+    );
+    expect(planNames([status({ status: "disabled" })])).not.toContain(
+      "github_create_pull_request",
+    );
+    expect(planNames([status({ status: "error" })])).not.toContain(
+      "github_create_pull_request",
+    );
   });
 
   it("limits Chat mode to explicitly read-only non-shell, non-MCP tools", () => {
