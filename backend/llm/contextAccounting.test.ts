@@ -230,7 +230,7 @@ describe("compileChatMessages breakdown", () => {
       ...call("read_file", "old.md", "unrelated ".repeat(8000)),
       ...messages.slice(1),
     ];
-    const params = { ...request, msgs, knownContextLength: 7000 };
+    const params = { ...request, msgs, knownContextLength: 12000 };
     const { minimumTokens, ...demand } = measureChatDemand(params);
     expect(minimumTokens).toBe(
       measureChatDemand({ ...request, msgs: messages }).minimumTokens,
