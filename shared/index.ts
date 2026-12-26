@@ -674,7 +674,7 @@ export interface LLMOptions {
   autocompleteOptions?: Partial<TabAutocompleteOptions>;
   contextLength?: number;
   maxStopWords?: number;
-  completionOptions?: CompletionOptions;
+  completionOptions?: Partial<CompletionOptions>;
   requestOptions?: RequestOptions;
   template?: TemplateType;
   promptTemplates?: Partial<Record<keyof PromptTemplates, PromptTemplate>>;
@@ -1171,6 +1171,7 @@ export interface ConfigDependentToolParams {
   enableSubagentsPhaseC?: boolean;
   isRemote: boolean;
   modelName: string | undefined;
+  modelCapabilities?: ModelCapability;
   ide: IDE;
 }
 
@@ -1223,6 +1224,14 @@ export interface ModelCapability {
   tools?: boolean;
   nextEdit?: boolean;
   reasoning?: boolean;
+  autocomplete?: boolean;
+  fim?: boolean;
+  lazyApply?: boolean;
+  applyToken?: boolean;
+  multiEdit?: boolean;
+  /** Template identifiers are metadata, never inferred from a model name. */
+  nextEditTemplate?: string;
+  autocompleteTemplate?: string;
 }
 
 export interface ModelDescription {
@@ -1305,6 +1314,8 @@ export interface TabAutocompleteOptions {
   prefixPercentage: number;
   transform?: boolean;
   template?: string;
+  /** Autocomplete template identifier from capability metadata. */
+  templateId?: string;
   multilineCompletions: "always" | "never" | "auto";
   slidingWindowPrefixPercentage: number;
   slidingWindowSize: number;
@@ -2033,7 +2044,7 @@ export interface Config {
   disableSessionTitles?: boolean;
   /** An optional token to identify a user. Not used by Continue unless you write custom coniguration that requires such a token */
   userToken?: string;
-  /** The provider used to calculate embeddings. If left empty, Continue will use transformers.js to calculate the embeddings with all-MiniLM-L6-v2 */
+  /** The provider used to calculate embeddings. If left empty, Continue will use the bundled transformers.js embedder from the bundled manifest */
   embeddingsProvider?: EmbeddingsProviderDescription;
   /** The model that Continue will use for tab autocompletions. */
   tabAutocompleteModel?: JSONModelDescription | JSONModelDescription[];
@@ -2203,6 +2214,12 @@ export interface CompleteOnboardingPayload {
   mode: OnboardingModes;
   provider?: string;
   apiKey?: string;
+  /** Discovered local model names selected by the user, by role. */
+  localModels?: {
+    chat?: string;
+    autocomplete?: string;
+    embed?: string;
+  };
 }
 
 export type ContextTokenCategory =

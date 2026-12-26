@@ -19,14 +19,29 @@ export const Inception: ModelProvider = {
         "Inception Labs' code editing model for autocomplete, apply edit, and next edit suggestions.",
       regex: /mercury-edit-2/i,
       recommendedFor: ["autocomplete"],
+      capabilities: {
+        autocomplete: true,
+        fim: true,
+        autocompleteTemplate: "mercury-multifile",
+      },
     },
     {
       model: "mercury-coder-small",
       displayName: "Mercury Coder Small",
       contextLength: 32000,
       regex: /mercury-coder-small/i,
+      capabilities: { autocomplete: true, fim: true },
     },
   ],
   id: "inception",
   displayName: "Inception Labs",
+  provenance:
+    "Bundled catalog maintained in this repository from Inception Labs model documentation; verify against Inception docs before updating.",
+  defaultCapabilities: {
+    tools: true,
+    reasoning: true,
+    nextEdit: true,
+    nextEditTemplate: "mercury-coder",
+    applyToken: true,
+  },
 };

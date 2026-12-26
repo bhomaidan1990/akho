@@ -15,7 +15,7 @@ describe("getFileContent", () => {
     expect(result).toContain("version: 0.0.1");
     expect(result).toContain("schema: v1");
     expect(result).toContain("models:");
-    expect(result).toContain("provider: anthropic");
+    expect(result).toContain("provider: openai-compatible");
   });
 
   test("generates correct content for different block types", () => {

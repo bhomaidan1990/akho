@@ -252,14 +252,16 @@ function factsSharingWords(facts: MemoryFact[], question: string) {
   });
 }
 
-export const BUNDLED_SKILL_NAMES: ReadonlySet<string> = new Set([
-  "chrome-devtools",
-  "hit-miss-pick",
-  "lfm3",
-  "multi-step-plan",
-  "penpot",
-  "random-pick",
-]);
+/**
+ * Skill preload eligibility is discovery metadata: a skill declares
+ * metadata.preload = "true" in its SKILL.md frontmatter. No bundled
+ * skill name set is hardcoded here.
+ */
+export function skillDeclaresPreload(skill: {
+  metadata?: Record<string, string>;
+}): boolean {
+  return skill.metadata?.preload === "true";
+}
 
 export const SKILL_BLOCK_HEADING = "Preloaded skills matching this task:";
 
@@ -276,7 +278,7 @@ const skillBlock = (sections: string[], deferred: string[] = []) =>
 
 /** Small-context skill preload budget, in tokens for the whole block. */
 export const SMALL_CONTEXT_AVAILABLE_TOKENS = 32_768;
-export const MAX_PRELOADED_SKILL_TOKENS_SMALL_CONTEXT = 2_500;
+export const MAX_PRELOADED_SKILL_TOKENS_SMALL_CONTEXT = 1_800;
 
 export function preloadedSkills(messages: ChatMessage[]): string[] {
   const system = messages.find((message) => message.role === "system")?.content;
@@ -349,16 +351,16 @@ async function preloadSkills(
   const userWords = new Set(normalizeSearchText(text).split(" "));
   const ranked = rankSkills(
     skills.filter(
-      ({ name }) =>
-        BUNDLED_SKILL_NAMES.has(name) ||
-        name.split("-").every((word) => words.has(word)),
+      (skill) =>
+        skillDeclaresPreload(skill) ||
+        skill.name.split("-").every((word) => words.has(word)),
     ),
     query,
     MAX_RESULT_LIMIT,
   ).flatMap((match) => (match.exactNameMatch ? [match.skill.name] : []));
   if (!ranked.length) return messages;
   // Task skills (named in the user request) outrank model-only skills
-  // (matched only through the model name, e.g. lfm3 from lfm3-vl), so a
+  // (matched only through the model name), so a
   // generic model skill cannot drown the workflow the user asked for.
   const isTaskSkill = (name: string) =>
     name.split("-").some((word) => userWords.has(word));

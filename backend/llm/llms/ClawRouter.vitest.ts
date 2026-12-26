@@ -9,7 +9,7 @@ describe("ClawRouter", () => {
 
   it("should have correct default options", () => {
     expect(ClawRouter.defaultOptions.apiBase).toBe("http://localhost:1337/v1/");
-    expect(ClawRouter.defaultOptions.model).toBe("blockrun/auto");
+    expect(ClawRouter.defaultOptions.model).toBeUndefined();
     expect(ClawRouter.defaultOptions.useLegacyCompletionsEndpoint).toBe(false);
   });
 

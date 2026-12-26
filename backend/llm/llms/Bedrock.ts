@@ -26,7 +26,6 @@ import {
 } from "@continuedev/shared/util/messageContent";
 import { parseDataUrl } from "../../util/url.js";
 import { BaseLLM } from "../index.js";
-import { PROVIDER_TOOL_SUPPORT } from "@continuedev/shared/llm/toolSupport";
 import { getSecureID } from "../utils/getSecureID.js";
 
 interface ModelConfig {
@@ -46,7 +45,6 @@ class Bedrock extends BaseLLM {
   static providerName = "bedrock";
   static defaultOptions: Partial<LLMOptions> = {
     region: "us-east-1",
-    model: "anthropic.claude-3-sonnet-20240229-v1:0",
     profile: "bedrock",
   };
 
@@ -286,10 +284,7 @@ class Bedrock extends BaseLLM {
     }
 
     // First get tools
-    const supportsTools =
-      (this.capabilities?.tools ||
-        PROVIDER_TOOL_SUPPORT.bedrock?.(options.model)) ??
-      false;
+    const supportsTools = this.capabilities?.tools ?? false;
 
     let toolConfig: undefined | ToolConfiguration = undefined;
     const availableTools = new Set<string>();

@@ -3,7 +3,7 @@ import { generateLines } from "../../diff/util";
 import { supportedLanguages } from "../../util/treeSitter";
 import { getUriFileExtension } from "@continuedev/shared/util/uri";
 import { deterministicApplyLazyEdit } from "./deterministic";
-import { lazyApplyPromptForModel, UNCHANGED_CODE } from "./prompts";
+import { lazyApplyPromptForCapabilities, UNCHANGED_CODE } from "./prompts";
 import { streamLazyApply } from "./streamLazyApply";
 import { applyUnifiedDiff, isUnifiedDiffFormat } from "./unifiedDiffApply";
 
@@ -57,7 +57,7 @@ export async function applyCodeBlock(
   // user asked for is preserved; unchanged-code markers cannot be
   // reconstructed without lazy apply, so those lines are dropped only
   // when the rest is a complete replacement.
-  if (!lazyApplyPromptForModel(llm.model, llm.providerName)) {
+  if (!lazyApplyPromptForCapabilities(llm.capabilities)) {
     const newLines = newLazyFile
       .split("\n")
       .filter((line) => !line.includes(UNCHANGED_CODE));

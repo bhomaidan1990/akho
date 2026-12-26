@@ -48,8 +48,8 @@ import {
 import {
   autodetectPromptTemplates,
   autodetectTemplateFunction,
-  autodetectTemplateType,
   modelSupportsImages,
+  resolveTemplateType,
 } from "./autodetect.js";
 import {
   DEFAULT_ARGS,
@@ -228,8 +228,11 @@ export abstract class BaseLLM implements ILLM {
     // Use llm-info to autodetect certain parameters
     const llmInfo = findLlmInfo(this.model, this.underlyingProviderName);
 
-    const templateType =
-      options.template ?? autodetectTemplateType(options.model);
+    const templateType = resolveTemplateType(
+      options.template,
+      llmInfo?.chatTemplate,
+    );
+    this.template = templateType;
 
     this.title = options.title;
     this.uniqueId = options.uniqueId ?? "None";
@@ -240,7 +243,7 @@ export abstract class BaseLLM implements ILLM {
     this.maxStopWords = options.maxStopWords ?? this.maxStopWords;
     this.completionOptions = {
       ...options.completionOptions,
-      model: options.model || "gpt-4",
+      model: options.model || "",
       maxTokens:
         options.completionOptions?.maxTokens ??
         (llmInfo?.maxCompletionTokens
@@ -254,16 +257,13 @@ export abstract class BaseLLM implements ILLM {
     };
     this.requestOptions = options.requestOptions;
     this.promptTemplates = {
-      ...autodetectPromptTemplates(options.model, templateType),
+      ...autodetectPromptTemplates(templateType),
+      ...(llmInfo?.promptTemplates ?? {}),
       ...options.promptTemplates,
     };
     this.templateMessages =
       options.templateMessages ??
-      autodetectTemplateFunction(
-        options.model,
-        this.providerName,
-        options.template,
-      ) ??
+      autodetectTemplateFunction(this.providerName, templateType) ??
       undefined;
     this.logger = options.logger;
     this.llmRequestHook = options.llmRequestHook;
@@ -289,7 +289,21 @@ export abstract class BaseLLM implements ILLM {
       this.apiBase = `${this.apiBase}/`;
     }
     this.accountId = options.accountId;
-    this.capabilities = options.capabilities;
+    // Capability order: user override (options, already merged with
+    // any server metadata by the loader) wins over catalog metadata.
+    // Catalog media types are catalog data, not a name heuristic.
+    this.capabilities = {
+      ...(llmInfo?.defaultCapabilities ?? {}),
+      ...(llmInfo?.mediaTypes
+        ? { uploadImage: llmInfo.mediaTypes.includes("image" as never) }
+        : {}),
+      ...(llmInfo?.capabilities ?? {}),
+      ...Object.fromEntries(
+        Object.entries(options.capabilities ?? {}).filter(
+          ([, value]) => value !== undefined,
+        ),
+      ),
+    };
     this.routing = options.routing;
     this.roles = options.roles;
 
@@ -1651,9 +1665,8 @@ export abstract class BaseLLM implements ILLM {
       // So we have to manually compile the prompt template and use
       // raw /completions, not /chat/completions
       const templateMessages = autodetectTemplateFunction(
-        this.model,
         this.providerName,
-        autodetectTemplateType(this.model),
+        this.template,
       );
       if (templateMessages) {
         return templateMessages(rendered);

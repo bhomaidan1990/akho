@@ -1,5 +1,4 @@
 import * as z from "zod";
-import { commonModelSlugs } from "./commonSlugs.js";
 import { dataSchema } from "./data/index.js";
 import { mcpServerSchema, partialMcpServerSchema } from "./mcp/index.js";
 import {
@@ -111,9 +110,9 @@ export const baseConfigYamlSchema = z.object({
   requestOptions: requestOptionsSchema.optional(),
 });
 
-const modelsUsesSchema = z
-  .string()
-  .or(z.enum(commonModelSlugs as [string, ...string[]]));
+// Legacy uses entries are preserved as data strings. No bundled
+// slug catalog drives validation, defaults, or selection.
+const modelsUsesSchema = z.string();
 
 export const experimentalConfigYamlSchema = z.object({
   /** Auto-compact conversation at a share of usable context (default on). */

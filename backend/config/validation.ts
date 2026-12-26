@@ -48,23 +48,11 @@ export function validateConfig(config: SerializedContinueConfig) {
   // Validate tab autocomplete model(s)
   if (config.tabAutocompleteModel) {
     function validateTabAutocompleteModel(modelDescription: ModelDescription) {
-      const modelName = modelDescription.model.toLowerCase();
-      const nonAutocompleteModels = [
-        // "gpt",
-        // "claude",
-        "mistral",
-        "instruct",
-      ];
-
-      if (
-        nonAutocompleteModels.some((m) => modelName.includes(m)) &&
-        !modelName.includes("deepseek") &&
-        !modelName.includes("codestral") &&
-        !modelName.toLowerCase().includes("coder")
-      ) {
+      const capabilities = modelDescription.capabilities;
+      if (!capabilities?.autocomplete && !capabilities?.fim) {
         errors.push({
           fatal: false,
-          message: `${modelDescription.model} is not trained for tab-autocomplete, and will result in low-quality suggestions. See the docs to learn more about why: https://docs.continue.dev/features/tab-autocomplete#i-want-better-completions-should-i-use-gpt-4`,
+          message: `${modelDescription.model} has no autocomplete capability metadata, so tab-autocomplete quality is unknown. Add autocomplete or fim to this model capabilities in app settings if it supports fill-in-the-middle completion.`,
         });
       }
     }

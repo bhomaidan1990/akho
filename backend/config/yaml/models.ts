@@ -44,6 +44,34 @@ function getModelClass(
   return LLMClasses.find((llm) => llm.providerName === model.provider);
 }
 
+/**
+ * Parse user-declared capability metadata. Absence means unspecified,
+ * not unsupported, so server metadata and then catalog metadata can
+ * still apply. Template identifiers use the forms
+ * "next_edit_template:<id>" and "autocomplete_template:<id>".
+ */
+function parseUserCapabilities(
+  declared: string[] | undefined,
+): LLMOptions["capabilities"] {
+  const has = (name: string) => (declared?.includes(name) ? true : undefined);
+  const templateId = (prefix: string) =>
+    declared?.find((entry) => entry.startsWith(prefix))?.slice(prefix.length) ||
+    undefined;
+  return {
+    tools: has("tool_use"),
+    uploadImage: has("image_input"),
+    nextEdit: has("next_edit"),
+    reasoning: has("reasoning"),
+    autocomplete: has("autocomplete"),
+    fim: has("fim"),
+    lazyApply: has("lazy_apply"),
+    applyToken: has("apply_token"),
+    multiEdit: has("multi_edit"),
+    nextEditTemplate: templateId("next_edit_template:"),
+    autocompleteTemplate: templateId("autocomplete_template:"),
+  };
+}
+
 async function modelConfigToBaseLLM({
   model,
   uniqueId,
@@ -100,39 +128,12 @@ async function modelConfigToBaseLLM({
           ...o,
         }))
       : undefined,
-    // Absence in the config list means "unspecified", not "unsupported":
-    // keep it undefined so capability autodetection (name heuristics,
-    // Ollama /api/show) can still apply. A hand-written
-    // `capabilities: [tool_use]` must not silently disable image input
-    // for a vision model.
-    capabilities: {
-      tools: model.capabilities?.includes("tool_use") ? true : undefined,
-      uploadImage: model.capabilities?.includes("image_input")
-        ? true
-        : undefined,
-      nextEdit: model.capabilities?.includes("next_edit") ? true : undefined,
-    },
+    capabilities: parseUserCapabilities(model.capabilities),
     routing: model.routing,
     autocompleteOptions: model.autocompleteOptions,
     isFromAutoDetect,
     requestOptions: mergedRequestOptions,
   };
-
-  // Model capabilities - need to be undefined if not found
-  // To fallback to our autodetection
-  if (capabilities?.includes("tool_use")) {
-    options.capabilities = {
-      ...options.capabilities,
-      tools: true,
-    };
-  }
-
-  if (capabilities?.includes("image_input")) {
-    options.capabilities = {
-      ...options.capabilities,
-      uploadImage: true,
-    };
-  }
 
   if (model.embedOptions?.maxBatchSize) {
     options.maxEmbeddingBatchSize = model.embedOptions.maxBatchSize;
@@ -151,11 +152,10 @@ async function modelConfigToBaseLLM({
 
   const llm = new cls(options);
 
-  // Explicitly configured Ollama models: the server knows whether the
-  // model supports vision/tools (/api/show capabilities). Merge that in
-  // when the config did not declare it, so e.g. a vision model configured
-  // with only `capabilities: [tool_use]` still gets the image tools.
-  // Fail-open: unreachable/slow Ollama leaves config/heuristic detection.
+  // Explicitly configured Ollama models: server metadata from
+  // /api/show fills capabilities the user did not declare. User
+  // override wins over server metadata, which wins over catalog
+  // metadata. Unreachable server leaves user and catalog values.
   const detect = (
     llm as {
       detectModelCapabilities?: (
@@ -172,15 +172,14 @@ async function modelConfigToBaseLLM({
     try {
       const reported = await detect.call(llm, model.model);
       if (reported) {
-        // Ollama /api/show is authoritative: a config-declared
-        // image_input or a "-vl" name must not claim vision when the
-        // installed model has no vision encoder/projector, and a
-        // vision model must not lose it because config omitted it.
+        const user = parseUserCapabilities(model.capabilities);
         llm.capabilities = {
           ...llm.capabilities,
           uploadImage: reported.includes("vision"),
           tools: reported.includes("tools"),
           reasoning: reported.includes("thinking"),
+          autocomplete: reported.includes("insert"),
+          fim: reported.includes("insert"),
         };
       }
     } catch {
@@ -218,9 +217,9 @@ async function autodetectModels({
         const detectedContextLength = (
           llm as { detectedContextLengths?: Record<string, number> }
         ).detectedContextLengths?.[modelName];
-        // Huge-context thinking models (e.g. Mistral on a Jetson,
-        // 1M trained context) must not run uncapped: a 224k prompt at
-        // high thinking burned the whole output budget. Cap context
+        // Huge-context thinking models must not run uncapped: a very
+        // large prompt at high thinking can burn the whole output
+        // budget. Cap context
         // at 131072 and give a 16384 output budget by default.
         // SSH autodetect otherwise keeps the 32768 cap that protects
         // small remote GPUs. Explicit per-model overrides always win.
@@ -272,13 +271,23 @@ async function autodetectModels({
           isFromAutoDetect: true,
         });
         if (detected) {
+          const user = parseUserCapabilities(model.capabilities);
           detected.capabilities = {
             ...detected.capabilities,
-            // Unknown probe result is not vision: never guess from
-            // the model name for Ollama autodetect models.
-            uploadImage: reported ? reported.includes("vision") : false,
-            tools: reported ? reported.includes("tools") : false,
-            reasoning: reported ? reported.includes("thinking") : false,
+            // Unknown probe result fails closed: never guess from
+            // the discovered model name.
+            uploadImage:
+              user?.uploadImage ??
+              (reported ? reported.includes("vision") : false),
+            tools:
+              user?.tools ?? (reported ? reported.includes("tools") : false),
+            reasoning:
+              user?.reasoning ??
+              (reported ? reported.includes("thinking") : false),
+            autocomplete:
+              user?.autocomplete ??
+              (reported ? reported.includes("insert") : false),
+            fim: user?.fim ?? (reported ? reported.includes("insert") : false),
           };
         }
         return detected;
@@ -298,6 +307,8 @@ function detectedCapabilities(reported: string[] | undefined) {
   return [
     ...(reported.includes("tools") ? ["tool_use"] : []),
     ...(reported.includes("vision") ? ["image_input"] : []),
+    ...(reported.includes("thinking") ? ["reasoning"] : []),
+    ...(reported.includes("insert") ? ["autocomplete", "fim"] : []),
   ];
 }
 

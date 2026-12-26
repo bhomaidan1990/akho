@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { NEXT_EDIT_MODELS } from "@continuedev/shared/llm/constants";
+import { NEXT_EDIT_TEMPLATES } from "@continuedev/shared/llm/constants";
 import {
   INSTINCT_USER_PROMPT_PREFIX,
   MERCURY_CURRENT_FILE_CONTENT_CLOSE,
@@ -10,25 +10,25 @@ import {
   MERCURY_RECENTLY_VIEWED_CODE_SNIPPETS_OPEN,
 } from "../constants";
 import {
-  NEXT_EDIT_MODEL_TEMPLATES,
+  NEXT_EDIT_TEMPLATES_BY_ID,
   PromptTemplateRenderer,
-  getTemplateForModel,
+  getNextEditTemplate,
 } from "./NextEditPromptEngine";
 
 describe("NextEditPromptEngine", () => {
-  describe("NEXT_EDIT_MODEL_TEMPLATES", () => {
-    it("should contain templates for all supported models", () => {
-      expect(NEXT_EDIT_MODEL_TEMPLATES).toHaveProperty(
-        NEXT_EDIT_MODELS.MERCURY_CODER,
+  describe("NEXT_EDIT_TEMPLATES_BY_ID", () => {
+    it("should contain templates for all template identifiers", () => {
+      expect(NEXT_EDIT_TEMPLATES_BY_ID).toHaveProperty(
+        NEXT_EDIT_TEMPLATES.MERCURY_CODER,
       );
-      expect(NEXT_EDIT_MODEL_TEMPLATES).toHaveProperty(
-        NEXT_EDIT_MODELS.INSTINCT,
+      expect(NEXT_EDIT_TEMPLATES_BY_ID).toHaveProperty(
+        NEXT_EDIT_TEMPLATES.INSTINCT,
       );
     });
 
     it("mercury-coder template should contain expected tokens", () => {
       const template =
-        NEXT_EDIT_MODEL_TEMPLATES[NEXT_EDIT_MODELS.MERCURY_CODER].template;
+        NEXT_EDIT_TEMPLATES_BY_ID[NEXT_EDIT_TEMPLATES.MERCURY_CODER].template;
 
       expect(template).toContain(MERCURY_RECENTLY_VIEWED_CODE_SNIPPETS_OPEN);
       expect(template).toContain(MERCURY_RECENTLY_VIEWED_CODE_SNIPPETS_CLOSE);
@@ -44,7 +44,7 @@ describe("NextEditPromptEngine", () => {
 
     it("instinct template should contain expected tokens", () => {
       const template =
-        NEXT_EDIT_MODEL_TEMPLATES[NEXT_EDIT_MODELS.INSTINCT].template;
+        NEXT_EDIT_TEMPLATES_BY_ID[NEXT_EDIT_TEMPLATES.INSTINCT].template;
 
       expect(template).toContain(INSTINCT_USER_PROMPT_PREFIX);
       expect(template).toContain("### Context:");
@@ -81,7 +81,7 @@ describe("NextEditPromptEngine", () => {
 
     it("should render complex templates correctly", () => {
       const template =
-        NEXT_EDIT_MODEL_TEMPLATES[NEXT_EDIT_MODELS.MERCURY_CODER].template;
+        NEXT_EDIT_TEMPLATES_BY_ID[NEXT_EDIT_TEMPLATES.MERCURY_CODER].template;
       const renderer = new PromptTemplateRenderer(template);
 
       const result = renderer.render({
@@ -98,18 +98,18 @@ describe("NextEditPromptEngine", () => {
     });
   });
 
-  describe("getTemplateForModel", () => {
-    it("should return the correct template for a supported model", () => {
-      const template = getTemplateForModel(NEXT_EDIT_MODELS.MERCURY_CODER);
+  describe("getNextEditTemplate", () => {
+    it("should return the template for a template identifier", () => {
+      const template = getNextEditTemplate(NEXT_EDIT_TEMPLATES.MERCURY_CODER);
       expect(template).toBe(
-        NEXT_EDIT_MODEL_TEMPLATES[NEXT_EDIT_MODELS.MERCURY_CODER].template,
+        NEXT_EDIT_TEMPLATES_BY_ID[NEXT_EDIT_TEMPLATES.MERCURY_CODER].template,
       );
     });
 
-    it("should throw an error for an unsupported model", () => {
+    it("should throw with a hint for an unknown template identifier", () => {
       expect(() =>
-        getTemplateForModel("unsupported" as NEXT_EDIT_MODELS),
-      ).toThrow("Model unsupported is not supported for next edit.");
+        getNextEditTemplate("unsupported" as NEXT_EDIT_TEMPLATES),
+      ).toThrow(/next_edit_template/);
     });
   });
 });

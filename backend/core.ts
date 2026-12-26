@@ -376,9 +376,7 @@ export class Core {
   private async autocompleteUsesNextEdit(): Promise<boolean> {
     const { config } = await this.configHandler.loadConfig();
     const llm = config?.selectedModelByRole.autocomplete;
-    return (
-      !!llm && modelSupportsNextEdit(llm.capabilities, llm.model, llm.title)
-    );
+    return !!llm && modelSupportsNextEdit(llm.capabilities);
   }
 
   /* eslint-disable max-lines-per-function */
@@ -2065,13 +2063,14 @@ export class Core {
   private async handleCompleteOnboarding(
     msg: Message<CompleteOnboardingPayload>,
   ) {
-    const { mode, provider, apiKey } = msg.data;
+    const { mode, provider, apiKey, localModels } = msg.data;
 
     let editConfigYamlCallback: (config: ConfigYaml) => ConfigYaml;
 
     switch (mode) {
       case OnboardingModes.LOCAL:
-        editConfigYamlCallback = setupLocalConfig;
+        editConfigYamlCallback = (config: ConfigYaml) =>
+          setupLocalConfig(config, localModels);
         break;
 
       case OnboardingModes.API_KEY:

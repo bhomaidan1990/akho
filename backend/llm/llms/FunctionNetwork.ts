@@ -6,7 +6,6 @@ class FunctionNetwork extends OpenAI {
   static providerName = "function-network";
   static defaultOptions: Partial<LLMOptions> = {
     apiBase: "https://api.function.network/v1/",
-    model: "meta/llama-3.1-70b-instruct",
     maxEmbeddingBatchSize: 128,
   };
 

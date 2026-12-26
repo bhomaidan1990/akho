@@ -230,7 +230,7 @@ describe("compileChatMessages breakdown", () => {
       ...call("read_file", "old.md", "unrelated ".repeat(8000)),
       ...messages.slice(1),
     ];
-    const params = { ...request, msgs, knownContextLength: 10000 };
+    const params = { ...request, msgs, knownContextLength: 12000 };
     const { minimumTokens, ...demand } = measureChatDemand(params);
     expect(minimumTokens).toBe(
       measureChatDemand({ ...request, msgs: messages }).minimumTokens,
@@ -250,7 +250,12 @@ describe("compileChatMessages breakdown", () => {
   });
 
   it("summarizes only optional output under pressure and keeps the original request", () => {
-    const params = { ...request, msgs: messages, knownContextLength: 7000 };
+    const params = {
+      ...request,
+      msgs: messages,
+      knownContextLength: 5000,
+      maxTokens: 1024,
+    };
     const result = compileChatMessages(params);
     const { minimumTokens, ...demand } = measureChatDemand(params);
     expect(minimumTokens).toBeLessThan(result.breakdown!.totalTokens);

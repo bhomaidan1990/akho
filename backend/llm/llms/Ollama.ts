@@ -260,7 +260,6 @@ class Ollama extends BaseLLM implements ModelInstaller {
   static providerName = "ollama";
   static defaultOptions: Partial<LLMOptions> = {
     apiBase: defaultOllamaApiBase(),
-    model: "codellama-7b",
     maxEmbeddingBatchSize: 64,
   };
 
@@ -334,17 +333,16 @@ class Ollama extends BaseLLM implements ModelInstaller {
           const reported = body.capabilities;
           this.capabilities = {
             ...this.capabilities,
-            // Reported capabilities are authoritative against claims,
-            // but an explicit false is a user disable, not a claim.
-            tools:
-              this.capabilities?.tools === false
-                ? false
-                : reported.includes("tools"),
+            // Server metadata fills unspecified capabilities. A user
+            // override already present wins over the server report.
+            tools: this.capabilities?.tools ?? reported.includes("tools"),
             uploadImage:
-              this.capabilities?.uploadImage === false
-                ? false
-                : reported.includes("vision"),
-            reasoning: reported.includes("thinking"),
+              this.capabilities?.uploadImage ?? reported.includes("vision"),
+            reasoning:
+              this.capabilities?.reasoning ?? reported.includes("thinking"),
+            autocomplete:
+              this.capabilities?.autocomplete ?? reported.includes("insert"),
+            fim: this.capabilities?.fim ?? reported.includes("insert"),
           };
         }
         if (body.parameters) {
@@ -710,8 +708,8 @@ class Ollama extends BaseLLM implements ModelInstaller {
   get contextLength() {
     const DEFAULT_OLLAMA_CONTEXT_LENGTH = 8192; // twice of https://github.com/ollama/ollama/blob/29ddfc2cab7f5a83a96c3133094f67b22e4f27d1/envconfig/config.go#L185
     // Prefer what the model actually supports (from /api/show) over the
-    // 8k fallback: vision models like lfm3-vl train at 64k, and an 8k
-    // budget makes agent turns drown in system prompt + tool results.
+    // 8k fallback: models trained at larger contexts would otherwise
+    // drown in system prompt and tool results.
     // Cap at 32k to bound KV-cache VRAM on local GPUs.
     const detected = this.modelDefault ?? this.trainedLimit;
     return (

@@ -15,8 +15,20 @@ export interface DisplayInfo {
   icon?: string;
 }
 
+/**
+ * Add-model catalog data with provenance: maintained in this
+ * repository from provider model documentation; verify model ids,
+ * limits, and key requirements against provider docs before
+ * updating. Entries are offered for explicit user selection only.
+ * Behavior such as a separate API key is catalog metadata on the
+ * entry, never inferred from a model name prefix.
+ */
 export interface ModelPackage {
   title: string;
+  /** Catalog metadata: this entry needs a key from this URL. */
+  apiKeyUrl?: string;
+  /** Catalog metadata: note shown when this entry is selected. */
+  apiKeyNote?: string;
   icon?: string;
   collectInputFor?: InputDescriptor[];
   description: string;
@@ -908,6 +920,9 @@ export const models: { [key: string]: ModelPackage } = {
   },
   codestral: {
     title: "Codestral",
+    apiKeyUrl: "https://console.mistral.ai/codestral",
+    apiKeyNote:
+      "This catalog entry requires a different API key from other models from this provider.",
     description:
       "Codestral is an advanced generative model created by Mistral AI, tailored for coding tasks like fill-in-the-middle and code completion.",
     params: {
@@ -921,6 +936,9 @@ export const models: { [key: string]: ModelPackage } = {
   },
   codestralMamba: {
     title: "Codestral Mamba",
+    apiKeyUrl: "https://console.mistral.ai/codestral",
+    apiKeyNote:
+      "This catalog entry requires a different API key from other models from this provider.",
     description: "A Mamba 2 language model specialized in code generation.",
     params: {
       title: "Codestral Mamba",

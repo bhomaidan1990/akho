@@ -1,4 +1,4 @@
-import { Tiktoken, encodingForModel as _encodingForModel } from "js-tiktoken";
+import { Tiktoken, getEncoding } from "js-tiktoken";
 
 import {
   ChatMessage,
@@ -7,7 +7,6 @@ import {
   MessagePart,
   Tool,
 } from "../index.js";
-import { autodetectTemplateType } from "./autodetect.js";
 import {
   addSpaceToAnyEmptyMessages,
   chatMessageIsEmpty,
@@ -50,38 +49,24 @@ class NonWorkerAsyncEncoder implements AsyncEncoder {
   }
 }
 
-let gptEncoding: Encoding | null = null;
 const llamaEncoding = new LlamaEncoding();
 const llamaAsyncEncoder = new LlamaAsyncEncoder();
 
-function asyncEncoderForModel(modelName: string): AsyncEncoder {
-  // Temporary due to issues packaging the worker files
-  if (process.env.IS_BINARY) {
-    const encoding = encodingForModel(modelName);
-    return new NonWorkerAsyncEncoder(encoding);
-  }
-
-  const modelType = autodetectTemplateType(modelName);
-  if (!modelType || modelType === "none") {
-    // Right now there is a problem packaging js-tiktoken in workers. Until then falling back
-    // return gptAsyncEncoder;
-    return llamaAsyncEncoder;
-  }
-  return llamaAsyncEncoder;
+// Token counting uses one generic conservative encoding for every
+// model. The model name never selects a tokenizer.
+function asyncEncoderForModel(_modelName: string): AsyncEncoder {
+  return new NonWorkerAsyncEncoder(encodingForModel(_modelName));
 }
 
-function encodingForModel(modelName: string): Encoding {
-  const modelType = autodetectTemplateType(modelName);
-
-  if (!modelType || modelType === "none") {
-    if (!gptEncoding) {
-      gptEncoding = _encodingForModel("gpt-4");
-    }
-
-    return gptEncoding;
+let genericEncoding: Encoding | null = null;
+function encodingForModel(_modelName: string, textLength = 0): Encoding {
+  // js-tiktoken is pathologically slow on long repeated text; the
+  // fast generic encoding approximates large inputs.
+  if (textLength > 4000) return llamaEncoding;
+  if (!genericEncoding) {
+    genericEncoding = getEncoding("cl100k_base");
   }
-
-  return llamaEncoding;
+  return genericEncoding;
 }
 
 function countImageTokens(content: MessagePart): number {
@@ -93,8 +78,7 @@ function countImageTokens(content: MessagePart): number {
 
 async function countTokensAsync(
   content: MessageContent,
-  // defaults to llama2 because the tokenizer tends to produce more tokens
-  modelName = "llama2",
+  modelName = "",
 ): Promise<number> {
   const encoding = asyncEncoderForModel(modelName);
   if (Array.isArray(content)) {
@@ -109,12 +93,11 @@ async function countTokensAsync(
   return (await encoding.encode(content ?? "")).length;
 }
 
-function countTokens(
-  content: MessageContent,
-  // defaults to llama2 because the tokenizer tends to produce more tokens
-  modelName = "llama2",
-): number {
-  const encoding = encodingForModel(modelName);
+function countTokens(content: MessageContent, modelName = ""): number {
+  const encoding = encodingForModel(
+    modelName,
+    typeof content === "string" ? content.length : 0,
+  );
   let baseTokens = 0;
   if (Array.isArray(content)) {
     baseTokens = content.reduce((acc, part) => {
@@ -305,7 +288,7 @@ function pruneStringFromBottom(
   maxTokens: number,
   prompt: string,
 ): string {
-  const encoding = encodingForModel(modelName);
+  const encoding = encodingForModel(modelName, prompt.length);
 
   const tokens = encoding.encode(prompt, "all", []);
   if (tokens.length <= maxTokens) {
@@ -320,7 +303,7 @@ function pruneStringFromTop(
   maxTokens: number,
   prompt: string,
 ): string {
-  const encoding = encodingForModel(modelName);
+  const encoding = encodingForModel(modelName, prompt.length);
 
   const tokens = encoding.encode(prompt, "all", []);
   if (tokens.length <= maxTokens) {

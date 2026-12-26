@@ -8,7 +8,7 @@ import { LineStream, streamLines } from "../../diff/util.js";
 import { DiffLine, ILLM } from "../../index.js";
 import { stopAtLinesWithMarkdownSupport } from "../../utils/streamMarkdownUtils.js";
 
-import { lazyApplyPromptForModel, UNCHANGED_CODE } from "./prompts.js";
+import { lazyApplyPromptForCapabilities, UNCHANGED_CODE } from "./prompts.js";
 import { BUFFER_LINES_BELOW, getReplacementWithLlm } from "./replace.js";
 
 export async function* streamLazyApply(
@@ -18,7 +18,7 @@ export async function* streamLazyApply(
   llm: ILLM,
   abortController: AbortController,
 ): AsyncGenerator<DiffLine> {
-  const promptFactory = lazyApplyPromptForModel(llm.model, llm.providerName);
+  const promptFactory = lazyApplyPromptForCapabilities(llm.capabilities);
   if (!promptFactory) {
     throw new Error(`Lazy apply not supported for model ${llm.model}`);
   }

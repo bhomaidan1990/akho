@@ -14,7 +14,7 @@ import Ollama from "./Ollama";
  * The malformed-XML server error is model-output dependent and is
  * not deterministically triggerable by prompt (probed 2026-12-25
  * with copy-malformed, placeholder, truncation, and many-parameter
- * prompts against lfm3-vl: zero server XML errors). This test
+ * prompts against a local vision model: zero server XML errors). This test
  * therefore makes bounded live attempts and reports honestly:
  * - if the server XML error triggers, the repair-note retry must
  *   recover the turn, the tool must execute exactly once, and the
@@ -23,7 +23,10 @@ import Ollama from "./Ollama";
  *   inconclusive (not passed), while the live tool-call path itself
  *   is still verified end to end against the real server.
  */
-const liveEnabled = process.env.OLLAMA_LIVE_TEST === "1";
+// Model selection is environment data only: set OLLAMA_LIVE_MODEL to a
+// name discovered from the server (ollama list / api/tags).
+const liveEnabled =
+  process.env.OLLAMA_LIVE_TEST === "1" && !!process.env.OLLAMA_LIVE_MODEL;
 const baseUrl = process.env.OLLAMA_LIVE_BASE_URL ?? "http://127.0.0.1:11435/";
 const model = process.env.OLLAMA_LIVE_MODEL ?? "lfm3-vl:latest";
 const MAX_ATTEMPTS = 6;

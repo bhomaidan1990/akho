@@ -514,69 +514,33 @@ function hypothenuse(a, b) {
   },
 };
 
-export function getTemplateForModel(model: string): AutocompleteTemplate {
-  const lowerCaseModel = model.toLowerCase();
+/**
+ * Autocomplete templates keyed by template identifier. The identifier
+ * is capability metadata (user override, server metadata, or catalog
+ * metadata), never inferred from a model name. Unknown identifiers
+ * fall back to the generic fill-in-the-middle template.
+ */
+export const AUTOCOMPLETE_TEMPLATES: Record<string, AutocompleteTemplate> = {
+  "stable-code": stableCodeFimTemplate,
+  "qwen-coder": qwenCoderFimTemplate,
+  "qwen-multifile": qwenMultifileFimTemplate,
+  granite4: granite4FimTemplate,
+  "seed-coder": seedCoderFimTemplate,
+  codestral: codestralFimTemplate,
+  "codestral-multifile": codestralMultifileFimTemplate,
+  "mercury-multifile": mercuryMultifileFimTemplate,
+  codegemma: codegemmaFimTemplate,
+  starcoder2: starcoder2FimTemplate,
+  codellama: codeLlamaFimTemplate,
+  deepseek: deepseekFimTemplate,
+  codegeex: codegeexFimTemplate,
+  "hole-filler": holeFillerTemplate,
+};
 
-  // if (lowerCaseModel.includes("starcoder2")) {
-  //   return starcoder2FimTemplate;
-  // }
-  if (lowerCaseModel.includes("mercury")) {
-    return mercuryMultifileFimTemplate;
-  }
-
-  if (lowerCaseModel.includes("qwen") && lowerCaseModel.includes("coder")) {
-    return qwenMultifileFimTemplate;
-  }
-
-  if (lowerCaseModel.includes("granite") && lowerCaseModel.includes("4")) {
-    return granite4FimTemplate;
-  }
-
-  if (lowerCaseModel.includes("seed") && lowerCaseModel.includes("coder")) {
-    return seedCoderFimTemplate;
-  }
-
-  if (
-    lowerCaseModel.includes("starcoder") ||
-    lowerCaseModel.includes("star-coder") ||
-    lowerCaseModel.includes("starchat") ||
-    lowerCaseModel.includes("octocoder") ||
-    lowerCaseModel.includes("stable") ||
-    lowerCaseModel.includes("codeqwen") ||
-    lowerCaseModel.includes("qwen")
-  ) {
-    return stableCodeFimTemplate;
-  }
-
-  if (lowerCaseModel.includes("codestral")) {
-    return codestralMultifileFimTemplate;
-  }
-
-  if (lowerCaseModel.includes("codegemma")) {
-    return codegemmaFimTemplate;
-  }
-
-  if (lowerCaseModel.includes("codellama")) {
-    return codeLlamaFimTemplate;
-  }
-
-  if (lowerCaseModel.includes("deepseek")) {
-    return deepseekFimTemplate;
-  }
-
-  if (lowerCaseModel.includes("codegeex")) {
-    return codegeexFimTemplate;
-  }
-
-  if (
-    lowerCaseModel.includes("gpt") ||
-    lowerCaseModel.includes("davinci-002") ||
-    lowerCaseModel.includes("claude") ||
-    lowerCaseModel.includes("granite3") ||
-    lowerCaseModel.includes("granite-3")
-  ) {
-    return holeFillerTemplate;
-  }
-
-  return stableCodeFimTemplate;
+export function getAutocompleteTemplate(
+  templateId: string | undefined,
+): AutocompleteTemplate {
+  return (
+    (templateId && AUTOCOMPLETE_TEMPLATES[templateId]) || stableCodeFimTemplate
+  );
 }

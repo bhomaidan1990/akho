@@ -12,12 +12,26 @@ export const Voyage: ModelProvider = {
       displayName: "Voyage Code 3",
       contextLength: 8096,
       recommendedFor: ["embed"],
+      capabilities: {
+        tools: false,
+        uploadImage: false,
+        reasoning: false,
+        multiEdit: false,
+        lazyApply: false,
+      },
     },
     {
       model: "rerank-2",
       displayName: "Rerank 2",
       contextLength: 8096,
       recommendedFor: ["rerank"],
+      capabilities: {
+        tools: false,
+        uploadImage: false,
+        reasoning: false,
+        multiEdit: false,
+        lazyApply: false,
+      },
     },
     {
       model: "rerank-2-lite",
@@ -32,4 +46,6 @@ export const Voyage: ModelProvider = {
   ],
   id: "voyage",
   displayName: "Voyage",
+  provenance:
+    "Bundled catalog maintained in this repository from Voyage AI model documentation; verify against Voyage docs before updating.",
 };

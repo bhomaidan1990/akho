@@ -4,30 +4,15 @@ import generateRepoMap from "../../util/generateRepoMap";
 import { resolveRelativePathInDir } from "@continuedev/shared/util/ideUtils";
 import { renderChatMessage } from "@continuedev/shared/util/messageContent";
 
-const SUPPORTED_MODEL_TITLE_FAMILIES = [
-  "claude-3",
-  "llama3.1",
-  "llama3.2",
-  "gemini-2.5",
-  "gpt-4",
-];
-
-function isSupportedModel(
-  config: ContinueConfig,
-  modelTitle?: string,
-): boolean {
-  if (config.experimental?.modelRoles?.repoMapFileSelection) {
-    return true;
-  }
-
-  if (!modelTitle) {
-    return false;
-  }
-
-  const lowercaseModelTitle = modelTitle.toLowerCase();
-
-  return SUPPORTED_MODEL_TITLE_FAMILIES.some((title) =>
-    lowercaseModelTitle.includes(title),
+/**
+ * Repo-map file selection is capability metadata: an explicitly
+ * configured repo-map role, or multi-edit grade capability metadata.
+ * A model title never grants it.
+ */
+function isSupportedModel(config: ContinueConfig, llm: ILLM): boolean {
+  return (
+    !!config.experimental?.modelRoles?.repoMapFileSelection ||
+    (llm.capabilities?.multiEdit ?? false)
   );
 }
 
@@ -40,8 +25,7 @@ export async function requestFilesFromRepoMap(
 ): Promise<Chunk[]> {
   const llm = getModelByRole(config, "repoMapFileSelection") ?? defaultLlm;
 
-  // Only supported for Claude models right now
-  if (!isSupportedModel(config, llm.title)) {
+  if (!isSupportedModel(config, llm)) {
     return [];
   }
 
