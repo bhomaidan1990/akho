@@ -34,6 +34,7 @@ import {
   executeSequentialPlan,
 } from "../../subagents/sequentialExecutor";
 import { WorkerJournal } from "../../subagents/journal";
+import { capacitySnapshotForModel } from "../../config/capacityTelemetry";
 import { asyncRunRegistry, AsyncRunRef } from "../../subagents/registry";
 import {
   createWorkerToolExecutor,
@@ -121,6 +122,14 @@ export const delegateResearchImpl: ToolImpl = async (args, extras) => {
           executeTool: createWorkerToolExecutor(extras),
           maxWorkers: clampMaxWorkers(
             extras.config.experimental?.subagentsMaxWorkers,
+          ),
+          capacitySnapshot: capacitySnapshotForModel(
+            extras.llm,
+            extras.config,
+            {
+              explicitMaxWorkers:
+                extras.config.experimental?.subagentsMaxWorkers,
+            },
           ),
           journal,
           attempt,

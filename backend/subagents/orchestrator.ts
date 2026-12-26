@@ -22,6 +22,7 @@ import {
   WorkerSnapshot,
   WorkerStatus,
 } from "@continuedev/shared/subagents/workerResult";
+import type { CapacitySnapshot } from "@continuedev/shared/subagents/capacityTelemetry";
 import { redactSecrets } from "@continuedev/shared/util/errorReport";
 
 import { getContinueGlobalPath } from "../util/paths";
@@ -126,6 +127,11 @@ export interface OrchestratorDeps {
   recordDir?: string;
   now?: () => number;
   maxWorkers?: number;
+  /**
+   * Bounded capacity snapshot (issue #21). Missing telemetry keeps
+   * concurrency at one, local hosts included.
+   */
+  capacitySnapshot?: CapacitySnapshot;
   runTimeoutMs?: number;
   maxStepsPerWorker?: number;
   /**
@@ -237,12 +243,27 @@ export function modelLocation(llm: {
   return llm.providerName ?? "Cloud";
 }
 
-/** Local endpoints default to serial workers with a visible queue. */
+/**
+ * Worker concurrency from capacity telemetry (issue #21). Missing
+ * telemetry is capacity one for every origin, origin alone never
+ * raises concurrency, and a local host exceeds one only through a
+ * trusted measured override snapshot.
+ */
 export function providerConcurrency(
   llm: { providerName?: string; apiBase?: string },
   maxWorkers: number,
+  capacitySnapshot?: CapacitySnapshot,
 ): number {
-  return isLocalModel(llm) ? 1 : clampMaxWorkers(maxWorkers);
+  if (!capacitySnapshot || capacitySnapshot.status !== "trusted") {
+    return 1;
+  }
+  if (isLocalModel(llm) && !capacitySnapshot.overrideMeasurementRef) {
+    return 1;
+  }
+  return Math.max(
+    1,
+    Math.min(clampMaxWorkers(maxWorkers), capacitySnapshot.capacity),
+  );
 }
 
 const WORKER_SYSTEM_PROMPT = [
@@ -752,7 +773,12 @@ export class SubagentOrchestrator {
     }
 
     this.emit(snapshot);
-    const concurrency = providerConcurrency(this.deps.llm, maxWorkers);
+    snapshot.capacity = this.deps.capacitySnapshot;
+    const concurrency = providerConcurrency(
+      this.deps.llm,
+      maxWorkers,
+      this.deps.capacitySnapshot,
+    );
     try {
       let next = 0;
       const lanes = Array.from(

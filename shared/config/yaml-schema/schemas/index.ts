@@ -147,6 +147,15 @@ export const experimentalConfigYamlSchema = z.object({
   subagentsMaxWriters: z.number().int().min(1).max(3).optional(),
   /** Worker cap for Phase A, clamped to 1..3 at runtime. */
   subagentsMaxWorkers: z.number().int().min(1).max(3).optional(),
+  workerCapacity: z
+    .object({
+      localConcurrencyOverride: z.number().int().min(1).max(64).optional(),
+      localOverrideMeasurementRef: z.string().max(256).optional(),
+      providerConcurrencyLimit: z.number().int().min(1).max(64).optional(),
+      mcpConcurrencyLimit: z.number().int().min(1).max(64).optional(),
+      maxTelemetryAgeMs: z.number().int().min(0).optional(),
+    })
+    .optional(),
   toolOutputCompression: z
     .object({
       enabled: z.boolean().optional(),

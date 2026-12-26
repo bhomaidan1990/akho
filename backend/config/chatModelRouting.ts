@@ -22,7 +22,7 @@ const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "::1", "[::1]"]);
  * cloud regardless of which provider class serves it. Missing or
  * malformed API base stays unknown.
  */
-function modelOrigin(model: ILLM): RoutableModel["origin"] {
+export function modelOrigin(model: ILLM): RoutableModel["origin"] {
   if (model.origin === "ssh") {
     return "ssh";
   }
