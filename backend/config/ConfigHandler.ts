@@ -280,8 +280,15 @@ export class ConfigHandler {
 
     this.initter.emit("init");
 
-    if (errors.length) {
-      Logger.error("Errors loading config: ", errors);
+    for (const error of errors) {
+      const severity = error.severity ?? (error.fatal ? "error" : "warning");
+      if (severity === "error") {
+        Logger.error(`Error loading config: ${error.message}`);
+      } else if (severity === "info") {
+        Logger.info(`Config notice: ${error.message}`);
+      } else {
+        Logger.warn(`Config warning: ${error.message}`);
+      }
     }
 
     return {

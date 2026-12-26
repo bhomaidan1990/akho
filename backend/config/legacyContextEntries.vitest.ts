@@ -13,6 +13,7 @@ describe("legacy context config entries", () => {
     const first = legacyContextEntryErrors(["codebase", "codebase", "web"]);
     expect(first).toHaveLength(2);
     expect(first[0].fatal).toBe(false);
+    expect(first[0].severity).toBe("info");
     expect(first[0].message).toContain("codebase");
     expect(legacyContextEntryErrors(["codebase", "web"])).toEqual([]);
   });
@@ -21,6 +22,28 @@ describe("legacy context config entries", () => {
     const errors = legacyContextEntryErrors(["something-custom", undefined]);
     expect(errors).toHaveLength(1);
     expect(errors[0].message).toContain("Agent tools");
+  });
+
+  it("names the source config file and notices once per source", () => {
+    const first = legacyContextEntryErrors(
+      ["codebase"],
+      "file:///ws/.continue/config.yaml",
+    );
+    expect(first).toHaveLength(1);
+    expect(first[0].severity).toBe("info");
+    expect(first[0].uri).toBe("file:///ws/.continue/config.yaml");
+    expect(first[0].message).toContain(
+      "Source: file:///ws/.continue/config.yaml",
+    );
+    expect(
+      legacyContextEntryErrors(
+        ["codebase"],
+        "file:///ws/.continue/config.yaml",
+      ),
+    ).toEqual([]);
+    expect(
+      legacyContextEntryErrors(["codebase"], "file:///other/config.yaml"),
+    ).toHaveLength(1);
   });
 
   it("warns once for legacy docs entries", () => {

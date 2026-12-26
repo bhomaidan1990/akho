@@ -1,10 +1,24 @@
 import { ConfigYaml, configYamlSchema } from "./schemas/index.js";
 import { modelSchema } from "./schemas/models.js";
 
+export type ConfigNoticeSeverity = "error" | "warning" | "info";
+
 export interface ConfigValidationError {
   fatal: boolean;
   message: string;
   uri?: string;
+  /**
+   * Display and log severity. Defaults to "error" for fatal entries
+   * and "warning" otherwise. Non-fatal migration notices use "info"
+   * so they never render or log as errors.
+   */
+  severity?: ConfigNoticeSeverity;
+}
+
+export function configNoticeSeverity(
+  error: ConfigValidationError,
+): ConfigNoticeSeverity {
+  return error.severity ?? (error.fatal ? "error" : "warning");
 }
 
 export interface ConfigResult<T> {

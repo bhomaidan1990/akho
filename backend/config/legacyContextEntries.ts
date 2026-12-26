@@ -40,14 +40,18 @@ export function resetLegacyContextEntryWarnings(): void {
   warned.clear();
 }
 
-export function legacyContextEntryMessage(name: string): string {
+export function legacyContextEntryMessage(
+  name: string,
+  sourceFile?: string,
+): string {
   const tool = AGENT_TOOL_FOR_LEGACY_ENTRY[name];
   return (
     `Context provider "${name}" was removed and is ignored. ` +
     (tool
       ? `Migration: use the Agent tool instead: ${tool}. `
       : "Migration: use Agent tools instead. ") +
-    "Remove the entry from your config when convenient; it is not rewritten automatically."
+    "Remove the entry from your config when convenient; it is not rewritten automatically." +
+    (sourceFile ? ` Source: ${sourceFile}` : "")
   );
 }
 
@@ -57,23 +61,31 @@ export function legacyContextEntryMessage(name: string): string {
  */
 export function legacyContextEntryErrors(
   names: Iterable<string | undefined>,
+  sourceFile?: string,
 ): ConfigValidationError[] {
   const errors: ConfigValidationError[] = [];
   for (const name of names) {
-    if (!name || warned.has(name)) {
+    const key = sourceFile ? name + "\n" + sourceFile : name;
+    if (!name || !key || warned.has(key)) {
       continue;
     }
-    warned.add(name);
-    errors.push({ fatal: false, message: legacyContextEntryMessage(name) });
+    warned.add(key);
+    errors.push({
+      fatal: false,
+      severity: "info",
+      message: legacyContextEntryMessage(name, sourceFile),
+      ...(sourceFile ? { uri: sourceFile } : {}),
+    });
   }
   return errors;
 }
 
 export function legacyDocsEntryErrors(
   docs: Iterable<unknown> | undefined,
+  sourceFile?: string,
 ): ConfigValidationError[] {
   if (!docs || ![...docs].length) {
     return [];
   }
-  return legacyContextEntryErrors(["docs"]);
+  return legacyContextEntryErrors(["docs"], sourceFile);
 }

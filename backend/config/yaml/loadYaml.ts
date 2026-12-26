@@ -324,8 +324,9 @@ export async function configYamlToContinueConfig(options: {
   localErrors.push(
     ...legacyContextEntryErrors(
       (config.context ?? []).map((entry) => entry.provider),
+      sourceFile,
     ),
-    ...legacyDocsEntryErrors(config.docs),
+    ...legacyDocsEntryErrors(config.docs, sourceFile),
   );
 
   // Trigger MCP server refreshes (Config is reloaded again once connected!)
