@@ -632,17 +632,15 @@ async function delegatePlanImpl(
     });
     if (assessment.action !== "none") {
       repairReplan.decisionReason = assessment.decisionReason;
-      if (assessment.action !== "none") {
-        // The executor already used its in-run bounded repair path.
-        // A remaining verification failure is visibly BLOCKED here,
-        // never an implied unbounded auto-repair loop.
-        repairReplan.blocked = {
-          evidenceCheckIds: assessment.originatingCheckIds,
-          nextAction:
-            assessment.nextAction ??
-            "Retry the failed subtask explicitly within the two-repair cap, or review the verification evidence and decide manually.",
-        };
-      }
+      // The executor already used its in-run bounded repair path.
+      // A remaining verification failure is visibly BLOCKED here,
+      // never an implied unbounded auto-repair loop.
+      repairReplan.blocked = {
+        evidenceCheckIds: assessment.originatingCheckIds,
+        nextAction:
+          assessment.nextAction ??
+          "Retry the failed subtask explicitly within the two-repair cap, or review the verification evidence and decide manually.",
+      };
     }
     emit();
   }
