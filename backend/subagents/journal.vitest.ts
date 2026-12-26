@@ -707,6 +707,8 @@ describe("WorkerJournal issue 18 durable replay", () => {
           budget: { contextTokens: 8000, toolCalls: 8, timeSeconds: 300 },
           status: "pending" as const,
           mode: "read-only" as const,
+          kind: "read" as const,
+          writeCapabilities: [],
         },
         {
           id: "b",
@@ -718,6 +720,8 @@ describe("WorkerJournal issue 18 durable replay", () => {
           budget: { contextTokens: 8000, toolCalls: 8, timeSeconds: 300 },
           status: "pending" as const,
           mode: "read-only" as const,
+          kind: "read" as const,
+          writeCapabilities: [],
         },
       ],
     };

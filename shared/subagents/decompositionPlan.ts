@@ -8,8 +8,11 @@ import type { PlanDocument } from "../index";
  * Pure module: deterministic complexity assessment, a versioned
  * subtask schema, and validation that runs before any worker starts.
  * Planner output is untrusted. Strict objects reject unknown fields,
- * so a planner cannot smuggle permissions, a write mode, or extra
- * capabilities past validation. Execution is M2.S3, not here.
+ * so a planner cannot smuggle permissions or extra capabilities
+ * past validation. Write subtasks (issue #25, M5.S2) exist in the
+ * schema but validation rejects them unless the caller explicitly
+ * passes allowWriteTasks after presenting the plan for approval:
+ * declaring a write kind never grants write permission by itself.
  */
 
 export const DECOMPOSITION_PLAN_SCHEMA_VERSION = 1;
@@ -35,6 +38,14 @@ export const READ_CAPABILITIES = [
   "read_file_range",
 ] as const;
 export type ReadCapability = (typeof READ_CAPABILITIES)[number];
+
+/** Write capabilities a write subtask may request. Phase B allowlist subset. */
+export const WRITE_CAPABILITIES = [
+  "write_file",
+  "edit_file",
+  "delete_file",
+] as const;
+export type WriteCapability = (typeof WRITE_CAPABILITIES)[number];
 
 const budgetSchema = z
   .object({
@@ -66,12 +77,20 @@ export const decompositionSubtaskSchema = z
       .array(z.enum(READ_CAPABILITIES))
       .min(1)
       .max(READ_CAPABILITIES.length),
+    // Explicit task kind (issue #25). Default read: a planner that
+    // omits kind gets read-only work, never write access.
+    kind: z.enum(["read", "write"]).default("read"),
+    writeCapabilities: z
+      .array(z.enum(WRITE_CAPABILITIES))
+      .max(WRITE_CAPABILITIES.length)
+      .default([]),
     risk: z.enum(["low", "normal", "high"]),
     budget: budgetSchema,
     // A planner may only propose pending work. Claiming any other
-    // status, or a write mode, is a validation failure.
+    // status is a validation failure. Mode must agree with kind,
+    // checked in validateDecompositionPlan.
     status: z.literal("pending").default("pending"),
-    mode: z.literal("read-only").default("read-only"),
+    mode: z.enum(["read-only", "write"]).default("read-only"),
   })
   .strict();
 export type DecompositionSubtask = z.infer<typeof decompositionSubtaskSchema>;
@@ -129,9 +148,20 @@ function stableHash(value: string): string {
  * depth, capability escalation (strict schema plus read-only enum),
  * and aggregate budgets.
  */
+export interface DecompositionValidationOptions {
+  /**
+   * Permit write subtasks in the validated plan. Default false:
+   * planner output alone can never grant write permission. Only a
+   * caller that presents the complete write plan for explicit
+   * human approval before dispatch may pass true (issue #25).
+   */
+  allowWriteTasks?: boolean;
+}
+
 export function validateDecompositionPlan(
   input: unknown,
   limits: DecompositionBudgetLimits = DEFAULT_DECOMPOSITION_LIMITS,
+  options: DecompositionValidationOptions = {},
 ): PlanValidationResult {
   const parsed = decompositionPlanSchema.safeParse(input);
   if (!parsed.success) {
@@ -155,6 +185,32 @@ export function validateDecompositionPlan(
     const deps = new Set(task.dependencies);
     if (deps.size !== task.dependencies.length) {
       errors.push(`duplicate dependency in subtask ${task.id}`);
+    }
+    const writeCaps = new Set(task.writeCapabilities);
+    if (writeCaps.size !== task.writeCapabilities.length) {
+      errors.push(`duplicate write capability in subtask ${task.id}`);
+    }
+    if (task.kind === "write") {
+      if (task.mode !== "write") {
+        errors.push(`write subtask ${task.id} must declare mode write`);
+      }
+      if (task.writeCapabilities.length === 0) {
+        errors.push(`write subtask ${task.id} must declare writeCapabilities`);
+      }
+      if (!options.allowWriteTasks) {
+        errors.push(
+          `write subtask ${task.id} is not permitted without explicit write plan approval`,
+        );
+      }
+    } else {
+      if (task.mode !== "read-only") {
+        errors.push(`read subtask ${task.id} must declare mode read-only`);
+      }
+      if (task.writeCapabilities.length > 0) {
+        errors.push(
+          `read subtask ${task.id} cannot request write capabilities`,
+        );
+      }
     }
   }
   for (const task of plan.subtasks) {
@@ -350,7 +406,7 @@ export function decompositionToPlanDocument(
     id: meta.id,
     title: meta.title,
     objective: plan.objective,
-    summary: `Sequential read-only decomposition, schema v${plan.schemaVersion}, ${plan.subtasks.length} subtasks.`,
+    summary: `Sequential decomposition, schema v${plan.schemaVersion}, ${plan.subtasks.length} subtasks, ${plan.subtasks.filter((task) => task.kind === "write").length} write.`,
     tasks: plan.subtasks.map((task) => ({
       id: task.id,
       title: task.objective.slice(0, 120),

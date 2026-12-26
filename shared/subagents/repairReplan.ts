@@ -72,14 +72,17 @@ export type ApprovalReason =
   | "paid-cloud-origin"
   | "write-access"
   | "capability-change"
-  | "read-to-write";
+  | "read-to-write"
+  | "write-plan"
+  | "test-execution";
 
 export type ApprovalStatus = "pending" | "approved" | "denied" | "blocked";
 
 export interface ApprovalState {
   schemaVersion: typeof REPAIR_REPLAN_SCHEMA_VERSION;
   id: string;
-  kind: "replan" | "read-to-write";
+  kind:
+    "replan" | "read-to-write" | "write-plan" | "paid-cloud" | "test-execution";
   status: ApprovalStatus;
   reasons: ApprovalReason[];
   decisionReason: string;
@@ -137,6 +140,8 @@ const APPROVAL_REASONS: readonly ApprovalReason[] = [
   "write-access",
   "capability-change",
   "read-to-write",
+  "write-plan",
+  "test-execution",
 ];
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -286,7 +291,13 @@ export function normalizeApprovalState(
   return {
     schemaVersion: REPAIR_REPLAN_SCHEMA_VERSION,
     id,
-    kind: input.kind === "read-to-write" ? "read-to-write" : "replan",
+    kind:
+      input.kind === "read-to-write" ||
+      input.kind === "write-plan" ||
+      input.kind === "paid-cloud" ||
+      input.kind === "test-execution"
+        ? input.kind
+        : "replan",
     status,
     reasons: Array.isArray(input.reasons)
       ? [...new Set(input.reasons)].filter((reason): reason is ApprovalReason =>
@@ -798,7 +809,15 @@ export function decideApproval(
     nextAction: approved
       ? approval.kind === "read-to-write"
         ? "Route the write only through the M5 isolation boundary."
-        : "Execute the approved plan version."
-      : "Replan denied. Keep the previous plan result as BLOCKED or continue as a single agent, no workers started for the replan.",
+        : approval.kind === "write-plan" ||
+            approval.kind === "paid-cloud" ||
+            approval.kind === "test-execution"
+          ? "Execute the approved write plan sequentially. Apply remains a separate human action."
+          : "Execute the approved plan version."
+      : approval.kind === "write-plan" ||
+          approval.kind === "paid-cloud" ||
+          approval.kind === "test-execution"
+        ? "Write plan approval denied. No write workers started and no files changed."
+        : "Replan denied. Keep the previous plan result as BLOCKED or continue as a single agent, no workers started for the replan.",
   };
 }

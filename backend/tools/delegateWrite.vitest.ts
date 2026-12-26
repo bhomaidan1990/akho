@@ -111,3 +111,239 @@ describe("addendum 2 shapes and classification", () => {
     },
   );
 });
+
+describe("delegate_write approved write plan path (issue 25)", () => {
+  const writePlan = {
+    schemaVersion: 1,
+    objective: "Fix the thing",
+    subtasks: [
+      {
+        id: "inspect",
+        objective: "Inspect",
+        acceptanceCriteria: ["evidence"],
+        dependencies: [],
+        requiredReadCapabilities: ["read_file"],
+        risk: "low",
+        budget: { contextTokens: 8000, toolCalls: 8, timeSeconds: 60 },
+      },
+      {
+        id: "patch",
+        objective: "Patch",
+        acceptanceCriteria: ["patched"],
+        dependencies: ["inspect"],
+        requiredReadCapabilities: ["read_file"],
+        kind: "write",
+        mode: "write",
+        writeCapabilities: ["edit_file"],
+        risk: "normal",
+        budget: { contextTokens: 10000, toolCalls: 10, timeSeconds: 120 },
+      },
+    ],
+  };
+  const planExtras = (toast: string, planning = true) =>
+    ({
+      config: {
+        experimental: {
+          enableSubagentsPhaseB: true,
+          enableDecompositionPlanning: planning,
+        },
+      },
+      sessionId: "s1",
+      toolCallId: `t-${Math.random()}`,
+      abortSignal: new AbortController().signal,
+      onPartialOutput: () => undefined,
+      ide: {
+        getWorkspaceDirs: async () => ["/tmp"],
+        showToast: async () => toast,
+      },
+      llm: {
+        title: "Fake Local",
+        model: "fake",
+        providerName: "ollama",
+        apiBase: "http://localhost:11434",
+      },
+    }) as never;
+
+  test("denial starts zero workers", async () => {
+    const items = await delegateWriteImpl(
+      { plan: writePlan },
+      planExtras("Deny"),
+    );
+    const parsed = JSON.parse(items[0].content);
+    expect(parsed.status).toBe("blocked");
+    expect(parsed.workersStarted).toBe(0);
+    expect(parsed.notice).toContain("denied");
+    expect(pendingDiffCount()).toBe(0);
+  });
+
+  test("planning flag off starts zero workers", async () => {
+    const items = await delegateWriteImpl(
+      { plan: writePlan },
+      planExtras("Allow", false),
+    );
+    const parsed = JSON.parse(items[0].content);
+    expect(parsed.workersStarted).toBe(0);
+    expect(parsed.notice).toContain("disabled");
+  });
+
+  test("capability escalation in plan starts zero workers", async () => {
+    const escalated = {
+      ...writePlan,
+      subtasks: [
+        writePlan.subtasks[0],
+        {
+          ...writePlan.subtasks[1],
+          writeCapabilities: ["run_terminal_command"],
+        },
+      ],
+    };
+    const items = await delegateWriteImpl(
+      { plan: escalated },
+      planExtras("Allow"),
+    );
+    const parsed = JSON.parse(items[0].content);
+    expect(parsed.workersStarted).toBe(0);
+    expect(parsed.notice).toContain("invalid");
+    expect(pendingDiffCount()).toBe(0);
+  });
+});
+
+describe("delegate_write approved plan integration (issue 25)", () => {
+  test("approved plan writes only in worktree, main unchanged, pending diff stops sequence", async () => {
+    const fs = await import("node:fs");
+    const os = await import("node:os");
+    const path = await import("node:path");
+    const { execFileSync } = await import("node:child_process");
+    const { rejectPendingDiff } = await import("../subagents/worktree");
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "write-plan-"));
+    const repo = path.join(tmp, "repo");
+    fs.mkdirSync(repo);
+    const git = (...args: string[]) =>
+      execFileSync("git", args, { cwd: repo, encoding: "utf8" });
+    git("init", "-q");
+    git("config", "user.email", "test@example.com");
+    git("config", "user.name", "Test");
+    fs.writeFileSync(path.join(repo, "a.txt"), "alpha\n");
+    git("add", ".");
+    git("commit", "-qm", "init");
+
+    const submit = (summary: string, file: string) => ({
+      tool: "submit_result",
+      args: {
+        summary,
+        findings: [
+          {
+            claim: summary,
+            evidence: [{ path: file, line: 1, observation: "seen" }],
+          },
+        ],
+        filesRead: [file],
+        blockers: [],
+      },
+    });
+    const turns = [
+      submit("Inspected a.txt", "a.txt"),
+      {
+        tool: "write_file",
+        args: { filepath: "hello.txt", content: "hello\n" },
+      },
+      submit("Created hello.txt", "hello.txt"),
+    ];
+    let index = 0;
+    let prompts = 0;
+    const extras = {
+      config: {
+        experimental: {
+          enableSubagentsPhaseB: true,
+          enableDecompositionPlanning: true,
+        },
+      },
+      sessionId: "s1",
+      toolCallId: `t-${Date.now()}`,
+      abortSignal: new AbortController().signal,
+      onPartialOutput: () => undefined,
+      ide: {
+        getWorkspaceDirs: async () => [repo],
+        readFile: async () => "alpha\n",
+        showToast: async () => {
+          prompts++;
+          return "Allow";
+        },
+      },
+      llm: {
+        title: "Fake Local",
+        model: "fake",
+        providerName: "ollama",
+        apiBase: "http://localhost:11434",
+        contextLength: 32768,
+        countTokens: (text: string) => Math.ceil(text.length / 4),
+        async *streamChat() {
+          const turn = turns[Math.min(index++, turns.length - 1)];
+          yield {
+            role: "assistant",
+            content: "",
+            toolCalls: [
+              {
+                id: `call-${index}`,
+                type: "function",
+                function: {
+                  name: turn.tool,
+                  arguments: JSON.stringify(turn.args),
+                },
+              },
+            ],
+          };
+          return { role: "assistant", content: "" };
+        },
+      },
+    } as never;
+    const plan = {
+      schemaVersion: 1,
+      objective: "Add hello",
+      subtasks: [
+        {
+          id: "inspect",
+          objective: "Inspect a.txt",
+          acceptanceCriteria: ["evidence"],
+          dependencies: [],
+          requiredReadCapabilities: ["read_file"],
+          risk: "low",
+          budget: { contextTokens: 8000, toolCalls: 8, timeSeconds: 60 },
+        },
+        {
+          id: "patch",
+          objective: "Create hello.txt",
+          acceptanceCriteria: ["hello exists in worktree"],
+          dependencies: ["inspect"],
+          requiredReadCapabilities: ["read_file"],
+          kind: "write",
+          mode: "write",
+          writeCapabilities: ["write_file"],
+          risk: "normal",
+          budget: { contextTokens: 10000, toolCalls: 10, timeSeconds: 120 },
+        },
+      ],
+    };
+    try {
+      const items = await delegateWriteImpl({ plan }, extras);
+      const parsed = JSON.parse(items[0].content);
+      expect(prompts).toBe(1);
+      expect(parsed.status).toBe("pending-diff");
+      expect(parsed.workersStarted).toBe(2);
+      expect(parsed.records[1].status).toBe("pending-diff");
+      expect(
+        parsed.records[1].diff.files.map((f: { path: string }) => f.path),
+      ).toContain("hello.txt");
+      // Main tree byte and status identical before human Apply.
+      expect(fs.existsSync(path.join(repo, "hello.txt"))).toBe(false);
+      expect(git("status", "--porcelain")).toBe("");
+      expect(pendingDiffCount()).toBe(1);
+      const rejected = await rejectPendingDiff(parsed.records[1].diffRunId);
+      expect(rejected.rejected).toBe(true);
+      expect(pendingDiffCount()).toBe(0);
+      expect(git("status", "--porcelain")).toBe("");
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+});
