@@ -158,6 +158,10 @@ import { shouldIgnore } from "./indexing/shouldIgnore";
 import { walkDirCache } from "./indexing/walkDir";
 import { LLMLogger } from "./llm/logger";
 import { withChatModel } from "./config/selectedModels";
+import {
+  routingRequirementsForChat,
+  selectRoutedChatConfig,
+} from "./config/chatModelRouting";
 import { llmStreamChat } from "./llm/streamChat";
 import { BeforeAfterDiff } from "./nextEdit/context/diffFormatting";
 import { processSmallEdit } from "./nextEdit/context/processSmallEdit";
@@ -1096,7 +1100,17 @@ export class Core {
     on("llm/compileChat", async (msg) => {
       const { messages, options, modelKey } = msg.data;
       const { config } = await this.configHandler.loadConfig();
-      const routedConfig = config && withChatModel(config, modelKey);
+      const routedConfig =
+        config &&
+        selectRoutedChatConfig(
+          config,
+          modelKey,
+          routingRequirementsForChat({
+            messages,
+            tools: options.tools,
+            maxTokens: options.maxTokens,
+          }),
+        ).config;
       const model = routedConfig?.selectedModelByRole.chat;
 
       if (!model) {
