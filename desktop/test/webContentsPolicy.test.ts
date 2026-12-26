@@ -60,6 +60,6 @@ test("every IPC channel is registered through a sender check", () => {
   const direct = [...source.matchAll(/ipcMain\.(?:on|handle)\(\s*([^,\s]+)/g)];
   assert.deepEqual(
     direct.map((match) => match[1]),
-    ["channel", "channel", '"host-info"', '"to-host"', '"logs:show"'],
+    ["channel", "channel", "channel", '"host-info"', '"to-host"', '"logs:show"'],
   );
 });
