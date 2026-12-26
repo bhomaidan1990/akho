@@ -262,8 +262,8 @@ function autodetectPromptTemplates(
   } else if (explicitTemplate) {
     editTemplate = gptEditPrompt;
   } else {
-    // No template metadata known: no invented edit prompt.
-    editTemplate = null;
+    // Generic edit prompt when no template metadata is known.
+    editTemplate = osModelsEditPrompt;
   }
 
   if (editTemplate !== null) {

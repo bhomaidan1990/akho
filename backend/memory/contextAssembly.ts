@@ -278,7 +278,7 @@ const skillBlock = (sections: string[], deferred: string[] = []) =>
 
 /** Small-context skill preload budget, in tokens for the whole block. */
 export const SMALL_CONTEXT_AVAILABLE_TOKENS = 32_768;
-export const MAX_PRELOADED_SKILL_TOKENS_SMALL_CONTEXT = 2_500;
+export const MAX_PRELOADED_SKILL_TOKENS_SMALL_CONTEXT = 1_800;
 
 export function preloadedSkills(messages: ChatMessage[]): string[] {
   const system = messages.find((message) => message.role === "system")?.content;

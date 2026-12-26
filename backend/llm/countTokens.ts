@@ -55,14 +55,14 @@ const llamaAsyncEncoder = new LlamaAsyncEncoder();
 // Token counting uses one generic conservative encoding for every
 // model. The model name never selects a tokenizer.
 function asyncEncoderForModel(_modelName: string): AsyncEncoder {
-  if (process.env.IS_BINARY) {
-    return new NonWorkerAsyncEncoder(llamaEncoding);
-  }
-  return llamaAsyncEncoder;
+  return new NonWorkerAsyncEncoder(encodingForModel(_modelName));
 }
 
 let genericEncoding: Encoding | null = null;
-function encodingForModel(_modelName: string): Encoding {
+function encodingForModel(_modelName: string, textLength = 0): Encoding {
+  // js-tiktoken is pathologically slow on long repeated text; the
+  // fast generic encoding approximates large inputs.
+  if (textLength > 4000) return llamaEncoding;
   if (!genericEncoding) {
     genericEncoding = getEncoding("cl100k_base");
   }
@@ -94,7 +94,10 @@ async function countTokensAsync(
 }
 
 function countTokens(content: MessageContent, modelName = ""): number {
-  const encoding = encodingForModel(modelName);
+  const encoding = encodingForModel(
+    modelName,
+    typeof content === "string" ? content.length : 0,
+  );
   let baseTokens = 0;
   if (Array.isArray(content)) {
     baseTokens = content.reduce((acc, part) => {
@@ -285,7 +288,7 @@ function pruneStringFromBottom(
   maxTokens: number,
   prompt: string,
 ): string {
-  const encoding = encodingForModel(modelName);
+  const encoding = encodingForModel(modelName, prompt.length);
 
   const tokens = encoding.encode(prompt, "all", []);
   if (tokens.length <= maxTokens) {
@@ -300,7 +303,7 @@ function pruneStringFromTop(
   maxTokens: number,
   prompt: string,
 ): string {
-  const encoding = encodingForModel(modelName);
+  const encoding = encodingForModel(modelName, prompt.length);
 
   const tokens = encoding.encode(prompt, "all", []);
   if (tokens.length <= maxTokens) {
