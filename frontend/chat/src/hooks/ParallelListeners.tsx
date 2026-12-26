@@ -311,6 +311,28 @@ function ParallelListeners() {
   const mcpStatuses = useAppSelector(
     (store) => store.config.config.mcpServerStatuses,
   );
+  // MCP cards render in the shell center editor, under Start
+  // working, outside the chat section. Same BroadcastChannel
+  // mechanism as settings. Without a desktop window id (VS Code)
+  // cards stay in chat as before.
+  const mcpNoticeChannel = useRef<BroadcastChannel | undefined>(undefined);
+  if (!mcpNoticeChannel.current && window.windowId) {
+    mcpNoticeChannel.current = new BroadcastChannel(
+      `mcp-notices:${window.windowId}`,
+    );
+    mcpNoticeChannel.current.onmessage = ({ data }) => {
+      if (typeof data?.retry === "string") {
+        void ideMessenger?.request("mcp/reloadServer", { id: data.retry });
+      }
+    };
+  }
+  const postMcpNotice = (notice: Record<string, unknown>) => {
+    if (mcpNoticeChannel.current) {
+      mcpNoticeChannel.current.postMessage({ notice });
+    } else {
+      dispatch(pushUserNotice(notice as never));
+    }
+  };
   const previousMcpStatus = useRef(new Map<string, string>());
   useEffect(() => {
     for (const server of Array.isArray(mcpStatuses) ? mcpStatuses : []) {
@@ -323,53 +345,53 @@ function ParallelListeners() {
         continue;
       }
       if (server.status === "disabled" || server.status === "not-connected") {
-        dispatch(dismissUserNoticeByDedupeKey(`mcp-connection:${server.id}`));
+        if (mcpNoticeChannel.current) {
+          mcpNoticeChannel.current.postMessage({
+            dismiss: `mcp-connection:${server.id}`,
+          });
+        } else {
+          dispatch(dismissUserNoticeByDedupeKey(`mcp-connection:${server.id}`));
+        }
         continue;
       }
       const titled = server.name.charAt(0).toUpperCase() + server.name.slice(1);
       const display = /mcp$/i.test(titled) ? titled : `${titled} MCP`;
       if (server.status === "connecting") {
-        dispatch(
-          pushUserNotice({
-            level: "info",
-            title: `Connecting to ${display}`,
-            message: "Connecting...",
-            progress: null,
-            dedupeKey: `mcp-connection:${server.id}`,
-            autoDismissMs: 0,
-          }),
-        );
+        postMcpNotice({
+          level: "info",
+          title: `Connecting to ${display}`,
+          message: "Connecting...",
+          progress: null,
+          dedupeKey: `mcp-connection:${server.id}`,
+          autoDismissMs: 0,
+        });
       } else if (server.status === "connected") {
-        dispatch(
-          pushUserNotice({
-            level: "success",
-            title: `${display} connected`,
-            message: `${server.tools.length} tools available.`,
-            progress: 1,
-            dedupeKey: `mcp-connection:${server.id}`,
-          }),
-        );
+        postMcpNotice({
+          level: "success",
+          title: `${display} connected`,
+          message: `${server.tools.length} tools available.`,
+          progress: 1,
+          dedupeKey: `mcp-connection:${server.id}`,
+        });
       } else if (server.status === "error") {
-        dispatch(
-          pushUserNotice({
-            level: "error",
-            title: `${display} could not start`,
-            message:
-              server.errors[0] ??
-              "The connection failed. Your chat was not interrupted.",
-            details: [...server.errors, server.lastStderr]
-              .filter(Boolean)
-              .join("\n"),
-            dedupeKey: `mcp-connection:${server.id}`,
-            actions: [
-              {
-                id: `mcp-retry:${server.id}`,
-                label: "Retry",
-                style: "primary",
-              },
-            ],
-          }),
-        );
+        postMcpNotice({
+          level: "error",
+          title: `${display} could not start`,
+          message:
+            server.errors[0] ??
+            "The connection failed. Your chat was not interrupted.",
+          details: [...server.errors, server.lastStderr]
+            .filter(Boolean)
+            .join("\n"),
+          dedupeKey: `mcp-connection:${server.id}`,
+          actions: [
+            {
+              id: `mcp-retry:${server.id}`,
+              label: "Retry",
+              style: "primary",
+            },
+          ],
+        });
       }
     }
   }, [dispatch, mcpStatuses]);

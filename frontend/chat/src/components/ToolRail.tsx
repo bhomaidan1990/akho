@@ -3,19 +3,34 @@ import { Tool } from "@continuedev/shared";
 import { modelSupportsReasoning } from "@continuedev/shared/llm/modelCapabilities";
 import { BuiltInToolNames } from "@continuedev/shared/tools/builtIn";
 import {
+  modifyAnyConfigWithSharedConfig,
+  SharedConfigSchema,
+} from "@continuedev/shared/config/sharedConfig";
+import {
   normalizeWebSearchOrder,
   WEB_SEARCH_ENGINES,
+  WEB_SEARCH_STATE_LABELS,
   webSearchChipLabel,
   webSearchEngine,
   webSearchLowCredit,
   WebSearchEngineId,
   WebSearchStatus,
 } from "@continuedev/shared/webSearch/engines";
-import { ComponentType, useContext, useEffect, useMemo, useState } from "react";
-import { useLocation, useNavigate } from "react-router-dom";
+import {
+  ComponentType,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import { useLocation } from "react-router-dom";
 import { IdeMessengerContext } from "../context/IdeMessenger";
 import { useAppDispatch, useAppSelector } from "../redux/hooks";
-import { selectSelectedChatModel } from "../redux/slices/configSlice";
+import {
+  selectSelectedChatModel,
+  updateConfig,
+} from "../redux/slices/configSlice";
 import { setHasReasoningEnabled } from "../redux/slices/sessionSlice";
 import {
   DEFAULT_TOOL_SETTING,
@@ -25,7 +40,6 @@ import {
   toolDefinition,
 } from "../redux/slices/uiSlice";
 import { isDesktopShell } from "../util";
-import { CONFIG_ROUTES } from "../util/navigation";
 import { ToolTip } from "./gui/Tooltip";
 import { BrainIcon } from "./svg/BrainIcon";
 import { formatCredits } from "./WebReaderCredits";
@@ -118,7 +132,6 @@ function selectLatestSearch(store: {
 
 export function ToolRail() {
   const dispatch = useAppDispatch();
-  const navigate = useNavigate();
   const location = useLocation();
   const ideMessenger = useContext(IdeMessengerContext);
   const model = useAppSelector(selectSelectedChatModel);
@@ -136,6 +149,16 @@ export function ToolRail() {
   );
   const latestSearch = useAppSelector(selectLatestSearch);
   const [webStatus, setWebStatus] = useState<WebSearchStatus>();
+  const config = useAppSelector((store) => store.config.config);
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const [pickerAnchor, setPickerAnchor] = useState<{
+    left: number;
+    bottom: number;
+  }>();
+  const [pickerBusy, setPickerBusy] = useState<WebSearchEngineId>();
+  const [pickerMessage, setPickerMessage] = useState("");
+  const pickerRef = useRef<HTMLDivElement>(null);
+  const engineButtonRef = useRef<HTMLButtonElement>(null);
 
   const selected = experimental?.webSearchPreset ?? "exa";
   const order = useMemo(
@@ -205,6 +228,35 @@ export function ToolRail() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [latestSearch]);
 
+  useEffect(() => {
+    if (!pickerOpen) {
+      return;
+    }
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setPickerOpen(false);
+        engineButtonRef.current?.focus();
+      }
+    };
+    const onMouseDown = (event: MouseEvent) => {
+      if (
+        pickerRef.current &&
+        !pickerRef.current.contains(event.target as Node)
+      ) {
+        setPickerOpen(false);
+      }
+    };
+    const onResize = () => setPickerOpen(false);
+    document.addEventListener("keydown", onKeyDown);
+    document.addEventListener("mousedown", onMouseDown);
+    window.addEventListener("resize", onResize);
+    return () => {
+      document.removeEventListener("keydown", onKeyDown);
+      document.removeEventListener("mousedown", onMouseDown);
+      window.removeEventListener("resize", onResize);
+    };
+  }, [pickerOpen]);
+
   if (!supportsReasoning && !builtIns.length) {
     return null;
   }
@@ -265,6 +317,92 @@ export function ToolRail() {
     lowCredit ||
     (engineStatus !== undefined && engineStatus.state !== "ready");
 
+  const connectedEngines = new Set(
+    experimental?.webSearchConnectedEngines ?? [],
+  );
+  const isEngineConnected = (id: WebSearchEngineId) =>
+    connectedEngines.has(id) ||
+    Boolean(webStatus?.engines.find((e) => e.id === id)?.connected);
+
+  // Same persistence Settings uses: optimistic config update plus the
+  // shared config post, so order and preset survive relaunch and the
+  // remaining fallback order is preserved behind the new primary.
+  const savePrimary = (id: WebSearchEngineId, markConnected: boolean) => {
+    const update: SharedConfigSchema = {
+      webSearchPreset: id,
+      webSearchOrder: normalizeWebSearchOrder(order, id),
+      ...(markConnected
+        ? {
+            webSearchConnectedEngines: [...new Set([...connectedEngines, id])],
+          }
+        : {}),
+    };
+    dispatch(updateConfig(modifyAnyConfigWithSharedConfig(config, update)));
+    ideMessenger.post("config/updateSharedConfig", update);
+    setUsedEngine(undefined);
+  };
+
+  // Selecting a disconnected engine follows Settings semantics: connect
+  // first, and only a successful connect makes it primary. A failed
+  // connect keeps the current primary and says so in place, never a
+  // forward to Settings.
+  const chooseEngine = async (id: WebSearchEngineId) => {
+    if (webStatus?.environmentOverride) {
+      setPickerMessage(
+        `Environment override locks the engine to ${webSearchEngine(webStatus.environmentOverride).name}.`,
+      );
+      return;
+    }
+    if (id === primaryId && isEngineConnected(id)) {
+      setPickerOpen(false);
+      return;
+    }
+    if (isEngineConnected(id)) {
+      savePrimary(id, false);
+      setPickerOpen(false);
+      return;
+    }
+    setPickerBusy(id);
+    setPickerMessage("");
+    try {
+      const result = await ideMessenger.request("webSearch/connect", {
+        engine: id,
+      });
+      if (result.status === "success") {
+        savePrimary(id, true);
+        setPickerOpen(false);
+        const status = await ideMessenger.request(
+          "webSearch/getStatus",
+          undefined,
+        );
+        if (status.status === "success") {
+          setWebStatus(status.content);
+        }
+      } else {
+        setPickerMessage(
+          `${webSearchEngine(id).name} is not ready yet. ${webSearchEngine(primaryId).name} stays primary.`,
+        );
+      }
+    } catch {
+      setPickerMessage(
+        `${webSearchEngine(id).name} is not ready yet. ${webSearchEngine(primaryId).name} stays primary.`,
+      );
+    } finally {
+      setPickerBusy(undefined);
+    }
+  };
+
+  const openPicker = (event: React.MouseEvent<HTMLButtonElement>) => {
+    const rect = event.currentTarget.getBoundingClientRect();
+    // Fixed positioning escapes the rail horizontal scroll clipping.
+    setPickerAnchor({
+      left: Math.max(8, Math.min(rect.left, window.innerWidth - 308)),
+      bottom: window.innerHeight - rect.top + 8,
+    });
+    setPickerMessage("");
+    setPickerOpen((value) => !value);
+  };
+
   return (
     <nav
       aria-label="Tools"
@@ -300,6 +438,7 @@ export function ToolRail() {
         return (
           <div
             key={tool.function.name}
+            ref={pickerRef}
             data-testid="web-engine-chip"
             className={`web-engine-chip flex max-w-full items-center rounded-[10px] border border-solid transition-colors duration-150 ${
               enabled
@@ -330,16 +469,19 @@ export function ToolRail() {
             />
             <button
               type="button"
+              ref={engineButtonRef}
               data-testid="tool-rail-web-engine"
+              aria-haspopup="listbox"
+              aria-expanded={pickerOpen}
               aria-label={
                 selectEngine
-                  ? "Select a Web search engine in Settings"
+                  ? "Select a Web search engine"
                   : `Web search engine ${definition.name}${
                       chipLabel ? `, ${chipLabel}` : ""
-                    }. Open Web search settings`
+                    }. Select Web search engine`
               }
-              title="Open Web search settings"
-              onClick={() => navigate(CONFIG_ROUTES.WEBSEARCH)}
+              title="Select Web search engine"
+              onClick={openPicker}
               className={`flex min-w-0 cursor-pointer items-center gap-1.5 border-none bg-transparent px-2 py-1 text-inherit hover:text-foreground ${
                 enabled ? "" : "opacity-70"
               }`}
@@ -377,6 +519,83 @@ export function ToolRail() {
                 </span>
               )}
             </button>
+            {pickerOpen && pickerAnchor && (
+              <div
+                role="listbox"
+                aria-label="Web search engine"
+                data-testid="web-engine-picker"
+                style={{
+                  left: pickerAnchor.left,
+                  bottom: pickerAnchor.bottom,
+                }}
+                className="web-engine-picker fixed z-[1000] flex max-h-[min(420px,calc(100vh-32px))] w-[300px] max-w-[calc(100vw-16px)] flex-col gap-1 overflow-y-auto rounded-xl border border-solid border-border bg-vsc-input-background p-2 text-foreground shadow-lg"
+              >
+                <p className="m-0 px-2 pb-1 pt-1 text-[11px] font-semibold uppercase tracking-[0.08em] text-description">
+                  Web search engine
+                </p>
+                {order.map((id, index) => {
+                  const def = webSearchEngine(id);
+                  const status = webStatus?.engines.find((e) => e.id === id);
+                  const label = webSearchChipLabel(def, status, (credits) =>
+                    formatCredits(credits),
+                  );
+                  const connected = isEngineConnected(id);
+                  const primary = id === primaryId;
+                  return (
+                    <button
+                      key={id}
+                      type="button"
+                      role="option"
+                      aria-selected={primary}
+                      data-testid={`web-engine-option-${id}`}
+                      disabled={pickerBusy !== undefined}
+                      onClick={() => void chooseEngine(id)}
+                      className={`hover:bg-foreground/5 flex cursor-pointer items-center gap-2 rounded-lg border border-solid px-2 py-2 text-left text-inherit disabled:cursor-wait disabled:opacity-60 ${
+                        primary
+                          ? "border-[#159a72]/60 bg-[#159a72]/10"
+                          : "border-transparent bg-transparent"
+                      }`}
+                    >
+                      <span className="w-5 shrink-0 text-[11px] tabular-nums opacity-60">
+                        {String(index + 1).padStart(2, "0")}
+                      </span>
+                      <WebSearchEngineIcon id={id} size="h-4 w-4" />
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate text-xs font-semibold leading-tight">
+                          {def.name}
+                        </span>
+                        <span className="block truncate text-[11px] leading-tight opacity-70">
+                          {connected
+                            ? "Connected"
+                            : status
+                              ? WEB_SEARCH_STATE_LABELS[status.state]
+                              : "Disconnected"}
+                          {label ? `, ${label}` : ""}
+                        </span>
+                      </span>
+                      {primary && (
+                        <span className="shrink-0 text-[11px] font-semibold text-[#2fbf8f]">
+                          Primary
+                        </span>
+                      )}
+                      {pickerBusy === id && (
+                        <span className="shrink-0 text-[11px] opacity-70">
+                          Connecting
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
+                {pickerMessage && (
+                  <p
+                    role="status"
+                    className="m-0 px-2 py-1 text-[11px] leading-snug text-[#e8b34b]"
+                  >
+                    {pickerMessage}
+                  </p>
+                )}
+              </div>
+            )}
           </div>
         );
       })}

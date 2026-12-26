@@ -1097,6 +1097,15 @@ body {
   border-color: transparent;
 }
 
+/* Picker rows are two-line buttons, not 24px rail toggles. Without this
+   the rail button height clips the row click target. */
+.task-tools .web-engine-picker button {
+  height: auto;
+  min-height: 40px;
+  padding: 8px;
+  border-radius: 8px;
+}
+
 .toggle-switch {
   --tone: color-mix(
     in srgb,

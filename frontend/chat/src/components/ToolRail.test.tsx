@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { BuiltInToolNames } from "@continuedev/shared/tools/builtIn";
 import {
   runTerminalCommandTool,
@@ -7,7 +7,7 @@ import {
 } from "@continuedev/shared/tools/definitions";
 import { Provider } from "react-redux";
 import { MemoryRouter, useLocation } from "react-router-dom";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { IdeMessengerContext } from "../context/IdeMessenger";
 import { RootState } from "../redux/store";
 import { reasoningSettingKey } from "../redux/slices/uiSlice";
@@ -95,7 +95,7 @@ function setup({
       </Provider>
     </MemoryRouter>,
   );
-  return store;
+  return { ...store, mockIdeMessenger };
 }
 
 const button = (testId: string) => screen.getByTestId(testId);
@@ -398,24 +398,87 @@ describe("ToolRail", () => {
     );
   });
 
-  it("separates click zones: Web toggles, engine opens Settings", async () => {
+  it("separates click zones: Web toggles, engine opens the in-place picker", async () => {
     const store = setup({
       experimental: {
         webSearchPreset: "crawl4ai",
-        webSearchOrder: ["crawl4ai"],
-        webSearchConnectedEngines: ["crawl4ai"],
+        webSearchOrder: ["crawl4ai", "exa", "ddgs", "ddgs-duckduckgo"],
+        webSearchConnectedEngines: ["crawl4ai", "exa"],
       },
       webStatus: webStatusFor(
         engineStatus("crawl4ai", { hasKey: true, creditsLeft: 1093.6 }),
-        ["crawl4ai"],
+        ["crawl4ai", "exa", "ddgs", "ddgs-duckduckgo"],
       ),
     });
     await screen.findByTestId("tool-rail-web-credit");
+    const post = vi.spyOn(store.mockIdeMessenger, "post");
     fireEvent.click(button("tool-rail-web-engine"));
-    expect(button("location-probe")).toHaveTextContent("/config?tab=websearch");
+    const picker = screen.getByTestId("web-engine-picker");
+    expect(picker).toBeTruthy();
+    expect(button("location-probe")).toHaveTextContent(/^\/$/);
     expect(
       (store.getState() as RootState).ui.toolSettings.search_web,
     ).toBeUndefined();
+    // User order, primary marker, status and credit or label per engine.
+    const options = screen.getAllByRole("option");
+    expect(options.map((o) => o.getAttribute("data-testid"))).toEqual([
+      "web-engine-option-crawl4ai",
+      "web-engine-option-exa",
+      "web-engine-option-ddgs",
+      "web-engine-option-ddgs-duckduckgo",
+    ]);
+    expect(button("web-engine-option-crawl4ai")).toHaveTextContent("Primary");
+    expect(button("web-engine-option-crawl4ai")).toHaveTextContent(
+      "1,093.6 credits",
+    );
+    expect(button("web-engine-option-exa")).toHaveTextContent("Keyless");
+    expect(button("web-engine-option-ddgs")).toHaveTextContent("Free");
+    // Selecting a connected engine makes it primary in place, persists
+    // through the shared config post Settings uses, keeps fallback order.
+    fireEvent.click(button("web-engine-option-exa"));
+    expect(screen.queryByTestId("web-engine-picker")).toBeNull();
+    expect(button("location-probe")).toHaveTextContent(/^\/$/);
+    expect(button("tool-rail-web-engine-name")).toHaveTextContent("Exa");
+    const experimental = (store.getState() as RootState).config.config
+      .experimental;
+    expect(experimental?.webSearchPreset).toBe("exa");
+    expect(experimental?.webSearchOrder).toEqual([
+      "exa",
+      "crawl4ai",
+      "ddgs",
+      "ddgs-duckduckgo",
+    ]);
+    expect(post).toHaveBeenCalledWith("config/updateSharedConfig", {
+      webSearchPreset: "exa",
+      webSearchOrder: ["exa", "crawl4ai", "ddgs", "ddgs-duckduckgo"],
+    });
+    // Web toggle zone still toggles only and never opens the picker.
+    fireEvent.click(button("tool-rail-search_web"));
+    expect(screen.queryByTestId("web-engine-picker")).toBeNull();
+    expect(
+      (store.getState() as RootState).ui.toolSettings.search_web,
+    ).toBeDefined();
+  });
+
+  it("closes the picker on Escape and on outside click", async () => {
+    setup({
+      experimental: {
+        webSearchPreset: "exa",
+        webSearchOrder: ["exa", "crawl4ai"],
+        webSearchConnectedEngines: ["exa"],
+      },
+      webStatus: webStatusFor(engineStatus("exa"), ["exa", "crawl4ai"]),
+    });
+    await screen.findByTestId("tool-rail-web-credit");
+    fireEvent.click(button("tool-rail-web-engine"));
+    expect(screen.getByTestId("web-engine-picker")).toBeTruthy();
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(screen.queryByTestId("web-engine-picker")).toBeNull();
+    fireEvent.click(button("tool-rail-web-engine"));
+    expect(screen.getByTestId("web-engine-picker")).toBeTruthy();
+    fireEvent.mouseDown(document.body);
+    expect(screen.queryByTestId("web-engine-picker")).toBeNull();
+    expect(button("location-probe")).toHaveTextContent(/^\/$/);
   });
 
   it("shows Select engine in amber when nothing is connected", async () => {
@@ -441,7 +504,19 @@ describe("ToolRail", () => {
     expect(name).toHaveTextContent("Select engine");
     expect(name.className).toContain("text-[#e8b34b]");
     expect(screen.queryByTestId("tool-rail-web-credit")).toBeNull();
+    // In-place list, no Settings forward. Selecting a disconnected
+    // engine connects first, then makes it primary (Settings semantics).
     fireEvent.click(button("tool-rail-web-engine"));
-    expect(button("location-probe")).toHaveTextContent("/config?tab=websearch");
+    expect(screen.getByTestId("web-engine-picker")).toBeTruthy();
+    expect(button("location-probe")).toHaveTextContent(/^\/$/);
+    expect(button("web-engine-option-exa")).toHaveTextContent(
+      "Needs setup or quota",
+    );
+    fireEvent.click(button("web-engine-option-exa"));
+    await waitFor(() =>
+      expect(screen.queryByTestId("web-engine-picker")).toBeNull(),
+    );
+    expect(button("tool-rail-web-engine-name")).toHaveTextContent("Exa");
+    expect(button("location-probe")).toHaveTextContent(/^\/$/);
   });
 });

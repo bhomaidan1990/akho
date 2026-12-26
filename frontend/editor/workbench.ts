@@ -44,6 +44,11 @@ import { filterSettings } from "./searchSettings";
 import { parseArgvInput } from "./shellPanelInput";
 import { mountWorkspaceSplit, type WorkspaceSplit } from "./workspaceSplit";
 import { savedLine } from "./settingsStatus";
+import {
+  McpNoticeStore,
+  mcpNoticeAutoDismissMs,
+  type McpNotice,
+} from "./mcpNotices";
 
 const desktop = (window as unknown as { desktop: Desktop }).desktop;
 const byId = <T extends HTMLElement>(id: string) =>
@@ -127,6 +132,7 @@ const panelTabs = Array.from(
   document.querySelectorAll<HTMLButtonElement>("[data-panel]"),
 );
 let settingsChannel: BroadcastChannel | undefined;
+let mcpNoticeChannel: BroadcastChannel | undefined;
 let settingsOpener: HTMLElement | null = null;
 let tabs: Tab[] = [];
 let workspacePath = "";
@@ -1314,6 +1320,138 @@ function connectSettings(projectId: string) {
   return channel;
 }
 
+// MCP info cards live here, centered at center bottom, outside
+// the chat section. Chat forwards them over BroadcastChannel, the
+// same mechanism as settings. Cards and behavior are unchanged.
+const mcpNoticeStore = new McpNoticeStore();
+const mcpNoticeTimers = new Map<string, ReturnType<typeof setTimeout>>();
+
+function renderMcpNotices() {
+  const container = byId("mcp-notices");
+  container.replaceChildren(
+    ...mcpNoticeStore.visible().map((notice) => {
+      const card = element("div", "mcp-notice");
+      card.dataset.level = notice.level;
+      card.setAttribute("role", "status");
+      const dismiss = () => {
+        mcpNoticeStore.remove(notice.dedupeKey);
+        renderMcpNotices();
+      };
+      const head = element("div", "mcp-notice-head");
+      const icon = element(
+        "span",
+        "mcp-notice-icon",
+        notice.level === "success"
+          ? "\u2713"
+          : notice.level === "error"
+            ? "\u00d7"
+            : "i",
+      );
+      icon.setAttribute("aria-hidden", "true");
+      const body = element("div");
+      if (notice.title) {
+        body.append(element("div", "mcp-notice-title", notice.title));
+      }
+      if (notice.progress !== null) {
+        body.append(
+          element(
+            "div",
+            "mcp-notice-message",
+            notice.message.replace(" tools available.", " tools"),
+          ),
+        );
+      }
+      const close = element("button", "mcp-notice-close", "\u00d7");
+      close.setAttribute("aria-label", "Dismiss");
+      close.onclick = dismiss;
+      head.append(icon, body, close);
+      card.append(head);
+      if (notice.progress !== undefined) {
+        const bar = element("div", "mcp-notice-progress");
+        const fill = element("div");
+        if (notice.progress === null) fill.className = "connecting";
+        else fill.style.width = `${Math.round(notice.progress * 100)}%`;
+        bar.append(fill);
+        card.append(bar);
+      }
+      const actions = element("div", "mcp-notice-actions");
+      if (notice.details) {
+        const details = element("code", "mcp-notice-details", notice.details);
+        details.hidden = true;
+        const toggle = element("button", "", "Details");
+        toggle.onclick = () => {
+          details.hidden = !details.hidden;
+          toggle.textContent = details.hidden ? "Details" : "Hide details";
+        };
+        card.append(details);
+        actions.append(toggle);
+      }
+      if (notice.level === "error") {
+        const copy = element("button", "", "Copy details");
+        copy.onclick = async () => {
+          try {
+            await navigator.clipboard.writeText(
+              [notice.title, notice.message, notice.details]
+                .filter(Boolean)
+                .join("\n\n"),
+            );
+          } catch {
+            copy.textContent = "Copy failed";
+          }
+        };
+        const logs = element("button", "", "View logs");
+        logs.onclick = showLogs;
+        actions.append(copy, logs);
+      }
+      for (const action of notice.actions ?? []) {
+        const button = element(
+          "button",
+          action.style === "primary" ? "primary" : "",
+          action.label,
+        );
+        button.onclick = () => {
+          if (action.id.startsWith("mcp-retry:")) {
+            mcpNoticeChannel?.postMessage({
+              retry: action.id.slice("mcp-retry:".length),
+            });
+          }
+          dismiss();
+        };
+        actions.append(button);
+      }
+      if (actions.childElementCount) card.append(actions);
+      return card;
+    }),
+  );
+}
+
+function connectMcpNotices(projectId: string) {
+  const channel = new BroadcastChannel(`mcp-notices:${projectId}`);
+  channel.onmessage = ({ data }) => {
+    if (typeof data?.dismiss === "string") {
+      mcpNoticeStore.remove(data.dismiss);
+      renderMcpNotices();
+      return;
+    }
+    const notice = data?.notice as McpNotice | undefined;
+    if (!notice?.dedupeKey || !notice.message) return;
+    mcpNoticeStore.upsert(notice);
+    renderMcpNotices();
+    clearTimeout(mcpNoticeTimers.get(notice.dedupeKey));
+    const auto = mcpNoticeAutoDismissMs(notice);
+    if (auto > 0) {
+      mcpNoticeTimers.set(
+        notice.dedupeKey,
+        setTimeout(() => {
+          mcpNoticeStore.remove(notice.dedupeKey);
+          renderMcpNotices();
+        }, auto),
+      );
+    }
+  };
+  return channel;
+}
+
 function wireSettingsPage() {
   byId<HTMLSelectElement>("config-profile").onchange = (event) => {
     const value = (event.target as HTMLSelectElement).value;
@@ -1650,6 +1788,12 @@ async function switchProject(state: ProjectState) {
   settingsChannel?.close();
   settingsChannel = activeProjectId
     ? connectSettings(activeProjectId)
+    : undefined;
+  mcpNoticeChannel?.close();
+  mcpNoticeStore.clear();
+  renderMcpNotices();
+  mcpNoticeChannel = activeProjectId
+    ? connectMcpNotices(activeProjectId)
     : undefined;
   // Reviews belong to the previous project; main replays the new
   // active project's pending transactions on activate (PR-2.1).
