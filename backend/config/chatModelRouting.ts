@@ -302,6 +302,9 @@ export async function selectRoutedChatConfigWithApproval(
     enabled: true,
     models: models.map(toRoutableModel),
     pinnedModelId: pinnedModelKey,
+    defaultModelId: config.selectedModelByRole.chat
+      ? modelSelectionKey(config.selectedModelByRole.chat)
+      : undefined,
     requirements: mergedRequirementsFor(config, requirements),
   });
   if (decision.status !== "approval-required" || !decision.approvalRequest) {

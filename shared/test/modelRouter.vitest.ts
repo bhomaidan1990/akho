@@ -92,6 +92,24 @@ describe("routeModel", () => {
     expect(d.status).toBe("no-eligible-model");
     expect(d.excluded).toHaveLength(3);
   });
+  it("unhealthy models are excluded, never an ineligible fallback (issue #7)", () => {
+    const sick = { ...local, id: "sick-local", healthy: false };
+    const d = routeModel({
+      enabled: true,
+      models: [sick, { ...local, id: "well-local", healthy: true }],
+      requirements: req,
+    });
+    expect(d).toMatchObject({ status: "selected", modelId: "well-local" });
+    expect(d.excluded).toEqual([{ id: "sick-local", reasons: ["unhealthy"] }]);
+    const none = routeModel({
+      enabled: true,
+      models: [sick],
+      requirements: req,
+    });
+    expect(none.status).toBe("no-eligible-model");
+    expect(none.modelId).toBeUndefined();
+    expect(explainRoutingDecision(none)).toContain("unhealthy");
+  });
   it("vision task routes to vision model, cloud needs approval", () => {
     const d = routeModel({
       enabled: true,
