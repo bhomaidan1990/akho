@@ -250,7 +250,12 @@ describe("compileChatMessages breakdown", () => {
   });
 
   it("summarizes only optional output under pressure and keeps the original request", () => {
-    const params = { ...request, msgs: messages, knownContextLength: 5000, maxTokens: 1024 };
+    const params = {
+      ...request,
+      msgs: messages,
+      knownContextLength: 5000,
+      maxTokens: 1024,
+    };
     const result = compileChatMessages(params);
     const { minimumTokens, ...demand } = measureChatDemand(params);
     expect(minimumTokens).toBeLessThan(result.breakdown!.totalTokens);
