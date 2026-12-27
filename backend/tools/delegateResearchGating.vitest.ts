@@ -121,7 +121,7 @@ test("delegate_status permission: inspect read-only, cancel and retry require pe
   expect(evaluate("disabled", { action: "inspect" })).toBe("disabled");
 });
 
-test("delegate_status impl rejects all actions when Phase C disabled", async () => {
+test("delegate_status impl explains missing run-control prerequisites", async () => {
   const { delegateStatusImpl } =
     await import("./implementations/delegateStatus");
   for (const action of ["inspect", "list", "cancel", "retry"]) {
@@ -129,6 +129,6 @@ test("delegate_status impl rejects all actions when Phase C disabled", async () 
       delegateStatusImpl({ action, runRef: "x" }, {
         config: { experimental: {} },
       } as never),
-    ).rejects.toThrow(/Phase C is disabled/);
+    ).rejects.toThrow(/Run inspection, cancellation, and retry controls are off/);
   }
 });
