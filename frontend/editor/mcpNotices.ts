@@ -6,7 +6,7 @@ export interface McpNotice {
   progress?: number | null;
   dedupeKey: string;
   autoDismissMs?: number;
-  actions?: { id: string; label: string; style?: string }[];
+  actions?: { id: string; label: string; style?: string; href?: string }[];
 }
 
 /** Same timing as chat UserNotice: success and info auto-dismiss

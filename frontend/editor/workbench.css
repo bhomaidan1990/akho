@@ -1257,6 +1257,16 @@ code {
   opacity: 0.7;
   cursor: pointer;
 }
+.mcp-notice-actions a.primary {
+  border: 1px solid rgb(99 102 241 / 40%);
+  border-radius: 6px;
+  background: rgb(99 102 241 / 15%);
+  color: inherit;
+  padding: 4px 10px;
+  font-size: 12px;
+  text-decoration: none;
+  cursor: pointer;
+}
 .mcp-notice-actions button.primary {
   border: 1px solid rgb(99 102 241 / 40%);
   border-radius: 6px;

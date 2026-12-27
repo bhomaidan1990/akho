@@ -11,6 +11,7 @@ import { parse as parseYaml, stringify as stringifyYaml } from "yaml";
 
 import {
   sshEndpoint,
+  tailscaleApprovalUrl,
   validateSsh,
   watchOllamaSsh,
 } from "../src/main/ollamaSsh.ts";
@@ -1269,6 +1270,58 @@ test("SSH Tailscale auth check fails visibly instead of retrying forever", async
   assert.doesNotMatch(status.detail, /example\.invalid|secret/);
   await new Promise((resolve) => setTimeout(resolve, 50));
   assert.equal(launches, 1);
+});
+
+test("SSH Tailscale approval URL is exposed validated, raw stderr hidden", async (t) => {
+  assert.equal(
+    tailscaleApprovalUrl(
+      "To authenticate, visit https://login.tailscale.com/a/abc123.\n",
+    ),
+    "https://login.tailscale.com/a/abc123",
+  );
+  assert.equal(
+    tailscaleApprovalUrl("visit https://example.invalid/a/abc123"),
+    undefined,
+  );
+  assert.equal(
+    tailscaleApprovalUrl("visit http://login.tailscale.com/a/abc123"),
+    undefined,
+  );
+  assert.equal(
+    tailscaleApprovalUrl("visit https://login.tailscale.com.evil.example/a/x"),
+    undefined,
+  );
+  let child;
+  const tunnel = watchOllamaSsh(
+    gpu,
+    new Set(),
+    async () => null,
+    () => {},
+    () => {
+      child = fakeSshChild();
+      queueMicrotask(() => {
+        child.stderr.emit(
+          "data",
+          Buffer.from(
+            "# Tailscale SSH check required.\n# To authenticate, visit https://login.tailscale.com/a/abc123\n",
+          ),
+        );
+      });
+      return child;
+    },
+    { label: "GPU box", connectTimeoutMs: 1000 },
+  );
+  t.after(() => tunnel.stop());
+  const waiting = await waitForStatus(tunnel, (s) => s.approvalUrl);
+  assert.equal(waiting.state, "connecting");
+  assert.equal(waiting.authRequired, true);
+  assert.equal(waiting.approvalUrl, "https://login.tailscale.com/a/abc123");
+  assert.doesNotMatch(waiting.detail, /login\.tailscale\.com/);
+  child.emit("close", 255);
+  const failed = await waitForStatus(tunnel, (s) => s.state === "failed");
+  assert.equal(failed.authRequired, true);
+  assert.equal(failed.approvalUrl, "https://login.tailscale.com/a/abc123");
+  assert.match(failed.detail, /Connect again/);
 });
 
 test("SSH permission denied and silent timeout are classified", async (t) => {
