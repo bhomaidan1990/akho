@@ -69,8 +69,8 @@ export function buildOrchestrationRuntimeState(
 
   return {
     selectedModel: {
-      title: model.title,
-      origin: modelOrigin(model),
+      title: model.title ?? model.model,
+      origin: modelOrigin(model) ?? "unknown",
     },
     research: {
       configuredLimit: availability.researchWorkerLimit,
