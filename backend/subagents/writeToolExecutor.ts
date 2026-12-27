@@ -119,7 +119,7 @@ export const ALLOWED_TEST_COMMANDS: Record<string, string[]> = {
 };
 
 export const TEST_EXECUTION_BLOCKED_MESSAGE =
-  "Blocked: host test execution is off. To allow write workers to run repository tests, enable “Allow write workers to run tests (host execution)” in Settings > Experimental. Tests execute with your user permissions and are not isolated by an OS sandbox; otherwise submit the change without running tests.";
+  "Blocked: host test execution is off. To allow write workers to run repository tests, enable “Allow write workers to run tests (host execution)” in Settings > Experimental. Tests execute with your user permissions and are not sandboxed (no OS sandbox isolation); otherwise submit the change without running tests.";
 
 function killProcessTree(
   pid: number | undefined,

@@ -60,12 +60,7 @@ type UserSettingProps =
   | InputUserSettingProps;
 
 export function UserSetting(props: UserSettingProps) {
-  const {
-    title,
-    description,
-    disabled = false,
-    ariaDescribedBy,
-  } = props;
+  const { title, description, disabled = false, ariaDescribedBy } = props;
 
   const renderControl = () => {
     switch (props.type) {

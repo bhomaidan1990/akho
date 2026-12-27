@@ -49,9 +49,9 @@ describe("deriveOrchestrationAvailability", () => {
       enableDecompositionPlanning: true,
       enableParallelReadOnlyWorkers: true,
     });
-    expect(
-      parallelWithoutResearch.parallelResearchPlanSubtasks.status,
-    ).toBe("requires");
+    expect(parallelWithoutResearch.parallelResearchPlanSubtasks.status).toBe(
+      "requires",
+    );
     expect(
       parallelWithoutResearch.parallelResearchPlanSubtasks.explanation,
     ).toContain("read-only research workers");
