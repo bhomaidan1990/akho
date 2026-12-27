@@ -1237,7 +1237,11 @@ export const streamNormalInput = createAsyncThunk<
       originalToolCalls.every(unavailable)
     ) {
       for (const call of originalToolCalls) {
-        if (call.status === "canceled" || call.status === "errored") continue;
+        if (
+          !["generating", "generated", "calling"].includes(call.status)
+        ) {
+          continue;
+        }
         const name = call.toolCall.function.name;
         dispatch(
           errorToolCall({
