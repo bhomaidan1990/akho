@@ -62,6 +62,14 @@ const serial = (explanation: string): OrchestrationCapabilityState => ({
   explanation,
 });
 
+const serialFallback = (
+  explanation: string,
+): OrchestrationCapabilityState => ({
+  active: false,
+  status: "serial",
+  explanation,
+});
+
 /**
  * Canonical orchestration feature matrix. Settings rendering and backend
  * dispatch gates use this same derivation so displayed availability cannot
@@ -124,17 +132,17 @@ export function deriveOrchestrationAvailability(
           "Validated write plans can use isolated worktrees and the existing human Apply/Reject gate.",
         );
 
-  const parallelResearchPlanSubtasks = !parallelPlanResearchEnabled
-    ? disabled(
-        "Parallel research-plan subtasks are off; ready subtasks in a validated research plan run serially.",
+  const parallelResearchPlanSubtasks = !decompositionEnabled
+    ? requires(
+        "Parallel research-plan subtasks require “Enable task decomposition”. No decomposed research worker starts until that prerequisite is enabled.",
       )
-    : !decompositionEnabled
+    : !researchEnabled
       ? requires(
-          "Parallel research-plan subtasks require “Enable task decomposition”.",
+          "Parallel research-plan subtasks require “Enable read-only research workers”. No research worker starts until that prerequisite is enabled.",
         )
-      : !researchEnabled
-        ? requires(
-            "Parallel research-plan subtasks require “Enable read-only research workers”.",
+      : !parallelPlanResearchEnabled
+        ? serialFallback(
+            "Parallel research-plan subtasks are off; eligible independent subtasks still run serially. Regular multi-task research batches use a separate setting.",
           )
         : enabled(
             `Independent ready subtasks in validated research plans may run concurrently, up to ${researchWorkerLimit} workers and trusted host capacity. Regular multi-task research batches are a separate path.`,
@@ -145,7 +153,7 @@ export function deriveOrchestrationAvailability(
         `Regular multi-task research batches can use up to ${researchWorkerLimit} workers, even when parallel research-plan subtasks are off. Trusted host capacity still applies.`,
       )
     : disabled(
-        `Regular multi-task research batches can use up to ${researchWorkerLimit} workers once read-only research workers are enabled. Trusted host capacity still applies.`,
+        `Regular multi-task research batches cannot start because read-only research workers are off. Enable “Enable read-only research workers” in Settings > Experimental. The configured cap is ${researchWorkerLimit} workers once enabled.`,
       );
 
   const asynchronousResearchLaunch = !asyncEnabled
