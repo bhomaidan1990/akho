@@ -447,7 +447,7 @@ export function UserSettingsSection() {
                   <UserSetting
                     type="toggle"
                     title="Enable task decomposition"
-                    description="Allows validated multi-step plans. Research plans require read-only research workers; write plans require isolated write workers. This does not automatically dispatch Plan to Act tasks."
+                    description="Allows validated multi-step plans to be decomposed. Eligible Plan-to-Act research tasks can be dispatched to read-only workers when that capability is enabled; implementation tasks remain on the separate write path, with human approval for applied changes."
                     value={enableDecompositionPlanning}
                     ariaDescribedBy="orchestration-status-research-plan-decomposition orchestration-status-write-plan-decomposition orchestration-runtime-research-capacity orchestration-runtime-write-capacity"
                     onChange={(value) =>
@@ -647,7 +647,7 @@ export function UserSettingsSection() {
                   <UserSetting
                     type="select"
                     title="Complex requests"
-                    description=" Always ask shows a Plan switch card with a 10 second countdown, Never stays in Agent, Always run switches to Plan without asking. Nothing is sent until you do."
+                    description="Your message appears in chat immediately. Before tools run, Ask offers a Plan choice for 10 seconds, Never stays in Agent, and Always selects Plan when the assessment recommends it. A skipped or expired choice continues in Agent."
                     value={resolvePlanSwitchPreference(config.ui)}
                     onChange={(value) =>
                       handleUpdate({
