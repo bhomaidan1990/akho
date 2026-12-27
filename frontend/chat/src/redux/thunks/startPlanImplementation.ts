@@ -1515,6 +1515,32 @@ async function runPlanImplementation(
         return;
       }
 
+      if (
+        evidence.parentWorkerRunId &&
+        evidence.parentWorkerRunId !== childRunId
+      ) {
+        const reason =
+          `The parent journal points to child run ${evidence.parentWorkerRunId}, but this Plan task expects ${childRunId}. No worker was started because the existing identity does not match.`;
+        await updateWriteTask({
+          status: "blocked",
+          result: reason,
+          applyState: task.writeApplyState ?? "pending",
+        });
+        dispatch(
+          setUserNotice({
+            kind: "plan-failure",
+            title: `Plan stopped at write task ${index + 1} of ${plan.tasks.length}`,
+            progressDone: plan.tasks.filter((entry) => entry.status === "completed")
+              .length,
+            progressTotal: plan.tasks.length,
+            message: reason,
+            details:
+              "Resolve the existing journal/worktree identity before editing writeDispatchId for a new attempt.",
+          }),
+        );
+        return;
+      }
+
       if (evidence.applyOutcome === "applied") {
         await updateWriteTask({
           status: "completed",
