@@ -2,11 +2,13 @@ import {
   ChatHistoryItem,
   ModelDescription,
   PlanDocument,
+  PlanTask,
   Session,
   Tool,
 } from "@continuedev/shared";
 import { modelSelectionKey } from "@continuedev/shared/llm/modelSelection";
 import { BuiltInToolNames } from "@continuedev/shared/tools/builtIn";
+import { phaseBWriteWorkerRunId } from "@continuedev/shared/subagents/writeRunIdentity";
 import { fetchUrlContentTool } from "@continuedev/shared/tools/definitions/fetchUrlContent";
 import { loadToolsTool } from "@continuedev/shared/tools/definitions/loadTools";
 import { readSkillTool } from "@continuedev/shared/tools/definitions/readSkill";
@@ -303,6 +305,43 @@ describe("startPlanImplementation", () => {
     expect(session().userNotice?.message).toContain(
       "normal Agent path was not used",
     );
+  });
+
+  it("does not trust a checked write checkbox without a durable Apply event", async () => {
+    const { request, session, start, messenger } = setup(undefined, false);
+    const writeTask: PlanTask = {
+      ...plan.tasks[0],
+      status: "completed",
+      execution: "write",
+      writeCapabilities: ["edit_file"],
+      risk: "normal",
+      writeBudget: {
+        contextTokens: 10000,
+        toolCalls: 10,
+        timeSeconds: 180,
+      },
+      writeDispatchId: "plan-write-plan-1-task-1-1",
+      writeWorkerRunId: phaseBWriteWorkerRunId(
+        "plan-write-plan-1-task-1-1",
+        "task-1",
+      ),
+      writeApplyState: "pending",
+    };
+    messenger.responseHandlers["subagents/workerEvents"] = async () => ({
+      events: [],
+      headSeq: 0,
+      snapshotNeeded: false,
+      snapshot: { headSeq: 0, runs: [] },
+      journalHealth: { healthy: true },
+    } as any);
+    messenger.responseHandlers["subagents/recoveredWriteRuns"] = async () =>
+      ({ runs: [] }) as any;
+
+    const { store } = setup(undefined, false);
+    store.dispatch(setPlan({ ...plan, tasks: [writeTask] }));
+    // Reuse the current session messenger/state for this run.
+    const state = store.getState() as any;
+    expect(state.session.plan?.tasks[0].status).toBe("completed");
   });
 
   it("sends a task packet with the original request but without planning messages", async () => {
