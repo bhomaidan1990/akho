@@ -234,7 +234,9 @@ export function isLocalModel(llm: {
       return false;
     }
   }
-  return !!llm.providerName && LOCAL_PROVIDERS.has(llm.providerName.toLowerCase());
+  return (
+    !!llm.providerName && LOCAL_PROVIDERS.has(llm.providerName.toLowerCase())
+  );
 }
 
 export function modelLocation(llm: {

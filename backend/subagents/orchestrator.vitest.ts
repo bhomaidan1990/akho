@@ -291,7 +291,11 @@ describe("SubagentOrchestrator", () => {
       providerConcurrency(
         { providerName: "ollama", apiBase: "http://localhost:11434" },
         3,
-        { ...trusted, poolKey: "model-host:local:local-host", origin: "local" as const },
+        {
+          ...trusted,
+          poolKey: "model-host:local:local-host",
+          origin: "local" as const,
+        },
       ),
     ).toBe(1);
 
