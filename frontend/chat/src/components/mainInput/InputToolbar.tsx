@@ -169,10 +169,15 @@ function InputToolbar(props: InputToolbarProps) {
                   <span
                     data-testid="queue-count-badge"
                     aria-label={`${queuedCount} queued`}
-                    className="flex h-[18px] min-w-[18px] shrink-0 items-center justify-center rounded-full bg-white px-1 text-[11px] font-bold leading-none text-[#0b3d2c]"
+                    className="box-border flex h-[18px] min-w-[18px] shrink-0 items-center justify-center rounded-full bg-white p-0 text-[11px] font-bold leading-none text-[#0b3d2c]"
                     style={{ lineHeight: 1 }}
                   >
-                    {queuedCount}
+                    <span
+                      className="leading-none"
+                      style={{ transform: "translateY(1px)" }}
+                    >
+                      {queuedCount}
+                    </span>
                   </span>
                 )}
               </button>
