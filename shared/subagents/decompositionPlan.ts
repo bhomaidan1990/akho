@@ -105,7 +105,7 @@ export const decompositionPlanSchema = z
     objective: z.string().min(1).max(DECOMPOSITION_CAPS.objectiveChars),
     subtasks: z
       .array(decompositionSubtaskSchema)
-      .min(DECOMPOSITION_CAPS.minTasks)
+      .min(1)
       .max(DECOMPOSITION_CAPS.maxTasks),
   })
   .strict();
@@ -160,6 +160,7 @@ export interface DecompositionValidationOptions {
    * human approval before dispatch may pass true (issue #25).
    */
   allowWriteTasks?: boolean;
+  allowSingleWriteTask?: boolean;
 }
 
 export function validateDecompositionPlan(
@@ -178,6 +179,18 @@ export function validateDecompositionPlan(
   }
   const plan = parsed.data;
   const errors: string[] = [];
+  if (plan.subtasks.length < DECOMPOSITION_CAPS.minTasks) {
+    const isApprovedSingleWrite =
+      options.allowSingleWriteTask === true &&
+      plan.subtasks.length === 1 &&
+      plan.subtasks[0].kind === "write" &&
+      options.allowWriteTasks === true;
+    if (!isApprovedSingleWrite) {
+      errors.push(
+        `plan needs at least ${DECOMPOSITION_CAPS.minTasks} subtasks; a single task is allowed only for an explicitly approved isolated write dispatch`,
+      );
+    }
+  }
   const ids = new Set<string>();
   for (const task of plan.subtasks) {
     if (ids.has(task.id)) errors.push(`duplicate subtask id: ${task.id}`);

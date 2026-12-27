@@ -2,6 +2,7 @@ import { ContextItem, ContinueConfig, ILLM } from "../..";
 
 import { clampMaxWriters } from "@continuedev/shared/subagents/workerResult";
 import { deriveOrchestrationAvailability } from "@continuedev/shared/subagents/orchestrationAvailability";
+import { phaseBWriteWorkerRunId } from "@continuedev/shared/subagents/writeRunIdentity";
 import { validateDecompositionPlan } from "@continuedev/shared/subagents/decompositionPlan";
 import {
   ApprovalState,
@@ -169,6 +170,7 @@ export const delegateWriteImpl: ToolImpl = async (args, extras) => {
 
 interface RunOneWriteOptions {
   subtaskId?: string;
+  runId?: string;
   attempt?: number;
   budget?: { toolCalls: number; timeSeconds: number };
   readCapabilities?: string[];
@@ -242,7 +244,10 @@ const runOneWriteWorker = async (
     });
     // Persist run identity (title) before the worker starts; failure
     // here is a lifecycle failure, not something to run through.
-    setWriteRunState(record, "running", { title: tasks[0].title });
+    setWriteRunState(record, "running", {
+      title: tasks[0].title,
+      ...(options.runId ? { runId: options.runId } : {}),
+    });
   } catch (error) {
     if (record) {
       await removeWorktree(record).catch(() => undefined);
@@ -272,6 +277,7 @@ const runOneWriteWorker = async (
     }),
     maxWorkers: 1,
     attempt: options.attempt ?? 1,
+    runId: options.runId,
     runTimeoutMs: options.budget
       ? Math.max(1000, options.budget.timeSeconds * 1000)
       : undefined,
@@ -561,6 +567,7 @@ async function delegateWritePlanImpl(
   }
   const validation = validateDecompositionPlan(planInput, undefined, {
     allowWriteTasks: true,
+    allowSingleWriteTask: true,
   });
   if (!validation.ok) {
     return blocked(
@@ -579,31 +586,86 @@ async function delegateWritePlanImpl(
     );
   }
 
-  // Prior completed subtasks are accepted only with journal
-  // evidence for the exact run and plan hash, so a retry cannot
-  // skip work by claiming it done, and completed work is not
-  // duplicated after denial, cancellation, or restart.
   const journal = new WorkerJournal();
   let journalError: string | undefined;
   let priorCompletedIds: string[] = [];
-  if (typeof meta.runId === "string" && attempt > 1) {
+  if (typeof meta.runId === "string") {
     try {
-      const run = journal
-        .snapshot()
-        .runs.find((candidate) => candidate.runId === runId);
-      const planMatches = run?.planVersions?.some(
-        (version) => version.planHash === validation.planHash,
+      const snapshot = journal.snapshot();
+      const parentRun = snapshot.runs.find(
+        (candidate) => candidate.runId === runId,
       );
-      if (run && planMatches) {
-        priorCompletedIds = run.workers
-          .filter((worker) => worker.status === "completed")
-          .map((worker) => worker.workerId)
-          .filter((id) =>
-            validation.plan.subtasks.some((task) => task.id === id),
+      const deterministicChildren = validation.plan.subtasks.map((task) => ({
+        task,
+        childRunId: phaseBWriteWorkerRunId(runId, task.id),
+      }));
+      const childIds = new Set(
+        deterministicChildren.map((entry) => entry.childRunId),
+      );
+      const applyOutcomes = new Map<string, string>();
+      for (const event of journal.replay(0).events) {
+        if (
+          event.type === "apply_outcome" &&
+          childIds.has(event.runId) &&
+          typeof event.payload.outcome === "string"
+        ) {
+          applyOutcomes.set(event.runId, event.payload.outcome);
+        }
+      }
+      const journalRunIds = new Set(snapshot.runs.map((run) => run.runId));
+      if (parentRun) {
+        const planMatches = parentRun.planVersions?.some(
+          (version) => version.planHash === validation.planHash,
+        );
+        if (!planMatches) {
+          return blocked(
+            "This Plan task already has a durable write-dispatch record with a different plan hash. No worker was started. Do not reuse the dispatch id after editing the task; create a new explicit attempt.",
           );
+        }
+      }
+      for (const { task, childRunId } of deterministicChildren) {
+        const outcome = applyOutcomes.get(childRunId);
+        if (outcome === "rejected" || outcome === "abandoned") {
+          return blocked(
+            `The existing Phase B diff for task "${task.objective}" was ${outcome}, so it was not applied. The same dispatch id cannot start a replacement worker. Explicitly reset the Plan task and create a new attempt to retry.`,
+          );
+        }
+        if (outcome === "conflict") {
+          return blocked(
+            `The existing Phase B diff for task "${task.objective}" has an unresolved Apply conflict. No duplicate worker was started; resolve or abandon the existing worktree first.`,
+          );
+        }
+        if (outcome === "applied") {
+          priorCompletedIds.push(task.id);
+          continue;
+        }
+        if (journalRunIds.has(childRunId)) {
+          return blocked(
+            `An existing Phase B child run (${childRunId}) is already recorded for task "${task.objective}", but no durable applied outcome exists. No duplicate worker was started; review or resolve the existing worktree first.`,
+          );
+        }
+        const parentWorker = parentRun?.workers.find(
+          (worker) => worker.workerId === task.id,
+        );
+        if (parentWorker?.runId) {
+          return blocked(
+            `The parent dispatch for task "${task.objective}" already references child run ${parentWorker.runId}, but its Apply outcome cannot be proven. No duplicate worker was started.`,
+          );
+        }
+      }
+      if (
+        parentRun &&
+        priorCompletedIds.length !== validation.plan.subtasks.length
+      ) {
+        return blocked(
+          "The existing Plan write dispatch has no verifiable completed child. It will not be restarted under the same dispatch id. Inspect the existing worker journal and worktree, then explicitly reset the Plan task to create a new attempt.",
+        );
       }
     } catch (error) {
       journalError = error instanceof Error ? error.message : String(error);
+      return blocked(
+        `The Phase B journal could not establish whether this Plan write task already started (${journalError}). No worker was started because duplicate execution could not be ruled out.`,
+      );
     }
   }
 
@@ -825,6 +887,8 @@ async function delegateWritePlanImpl(
             payload: {
               workers: next.map((record) => ({
                 workerId: record.id,
+                runId: record.worker?.runId,
+                applyState: record.worker?.applyState,
                 title: record.objective.slice(0, 80),
                 status:
                   record.status === "pending-diff"
@@ -848,6 +912,9 @@ async function delegateWritePlanImpl(
       const prompt = [
         `Overall objective: ${validation.plan.objective}`,
         `Subtask ${subtask.id} (${subtask.kind}): ${subtask.objective}`,
+        ...(subtask.context
+          ? ["Focused task packet and approved constraints:", subtask.context]
+          : []),
         "Acceptance criteria:",
         ...subtask.acceptanceCriteria.map((criterion) => `- ${criterion}`),
         subtask.kind === "write"
@@ -870,6 +937,7 @@ async function delegateWritePlanImpl(
         extras,
         {
           subtaskId: subtask.id,
+          runId: phaseBWriteWorkerRunId(runId, subtask.id),
           attempt: subtaskAttempt,
           budget: subtask.budget,
           readCapabilities: [...subtask.requiredReadCapabilities],

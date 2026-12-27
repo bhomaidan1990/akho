@@ -65,6 +65,107 @@ describe("buildPlanDocument", () => {
     ]);
   });
 
+  it("validates isolated write capabilities, budget and risk", () => {
+    const plan = buildPlanDocument({
+      title: "Add worker dispatch",
+      objective: "Implement an approved isolated write task.",
+      summary:
+        "Plan intent remains separate from execution and Apply approvals.",
+      tasks: [
+        {
+          title: "Implement feature",
+          description: "Make the scoped change.",
+          execution: "write",
+          write_capabilities: ["edit_file", "write_file"],
+          risk: "high",
+          write_budget: {
+            context_tokens: 12000,
+            tool_calls: 20,
+            time_seconds: 300,
+            cost_usd: 0.5,
+          },
+        },
+      ],
+    });
+
+    expect(plan.tasks[0]).toMatchObject({
+      execution: "write",
+      writeCapabilities: ["edit_file", "write_file"],
+      risk: "high",
+      writeBudget: {
+        contextTokens: 12000,
+        toolCalls: 20,
+        timeSeconds: 300,
+        costUsd: 0.5,
+      },
+    });
+  });
+
+  it.each([
+    [{ write_capabilities: ["edit_file", "edit_file"] }, /duplicate-free/],
+    [{ write_capabilities: ["run_terminal_command"] }, /write_capabilities/],
+    [{ write_capabilities: ["edit_file"] }, /write_budget/],
+    [
+      {
+        write_capabilities: ["edit_file"],
+        write_budget: {
+          context_tokens: 0,
+          tool_calls: 1,
+          time_seconds: 10,
+        },
+      },
+      /context_tokens/,
+    ],
+    [
+      {
+        write_capabilities: ["edit_file"],
+        write_budget: {
+          context_tokens: 1000,
+          tool_calls: 1,
+          time_seconds: 10,
+        },
+        risk: "critical",
+      },
+      /risk/,
+    ],
+  ])("rejects malformed write metadata %#", (extra, message) => {
+    expect(() =>
+      buildPlanDocument({
+        title: "Plan",
+        objective: "Objective",
+        summary: "Summary",
+        tasks: [
+          {
+            title: "Write task",
+            description: "Implement safely.",
+            execution: "write",
+            ...extra,
+          },
+        ],
+      }),
+    ).toThrow(message);
+  });
+
+  it("rejects write-only metadata on Agent and research tasks", () => {
+    for (const execution of ["agent", "research"]) {
+      expect(() =>
+        buildPlanDocument({
+          title: "Plan",
+          objective: "Objective",
+          summary: "Summary",
+          tasks: [
+            {
+              title: "Task",
+              description: "Do the task.",
+              execution,
+              write_capabilities: ["edit_file"],
+            },
+          ],
+        }),
+      ).toThrow(/only valid when .*execution is "write"/);
+    }
+  });
+
   it("rejects unknown task execution policies", () => {
     expect(() =>
       buildPlanDocument({

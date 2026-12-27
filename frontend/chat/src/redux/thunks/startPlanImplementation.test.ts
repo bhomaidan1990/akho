@@ -2,18 +2,23 @@ import {
   ChatHistoryItem,
   ModelDescription,
   PlanDocument,
+  PlanTask,
   Session,
   Tool,
 } from "@continuedev/shared";
 import { modelSelectionKey } from "@continuedev/shared/llm/modelSelection";
+import { BuiltInToolNames } from "@continuedev/shared/tools/builtIn";
+import { phaseBWriteWorkerRunId } from "@continuedev/shared/subagents/writeRunIdentity";
 import { fetchUrlContentTool } from "@continuedev/shared/tools/definitions/fetchUrlContent";
 import { loadToolsTool } from "@continuedev/shared/tools/definitions/loadTools";
 import { readSkillTool } from "@continuedev/shared/tools/definitions/readSkill";
 import { searchSkillsTool } from "@continuedev/shared/tools/definitions/searchSkills";
+import { delegateWriteTool } from "@continuedev/shared/tools/definitions/delegateWrite";
 import { describe, expect, it, vi } from "vitest";
 import { MockIdeMessenger } from "../../context/MockIdeMessenger";
 import { createMockStore, getEmptyRootState } from "../../util/test/mockStore";
 import { updateConfig } from "../slices/configSlice";
+import { addPermissionRule } from "../slices/uiSlice";
 import {
   newSession,
   setPlan,
@@ -24,6 +29,9 @@ import {
   approveChangedPlan,
   findPlanRequest,
   buildResearchDispatchArguments,
+  buildPlanWriteDispatchArguments,
+  formatWriteTaskForWorker,
+  planWriteDispatchId,
   formatResearchTaskForAgent,
   formatResearchTaskForWorker,
   formatTaskForImplementation,
@@ -262,6 +270,226 @@ describe("Plan research dispatch", () => {
 });
 
 describe("startPlanImplementation", () => {
+  it("dispatches a Plan write task once and completes only after its child Apply event", async () => {
+    const { config, files, messenger, request, session, start, store } = setup(
+      undefined,
+      true,
+    );
+    const writeTask: PlanTask = {
+      ...plan.tasks[0],
+      execution: "write",
+      writeCapabilities: ["edit_file"],
+      risk: "normal",
+      writeBudget: {
+        contextTokens: 10000,
+        toolCalls: 10,
+        timeSeconds: 180,
+      },
+    };
+    const dispatchId = "plan-write-plan-1-task-1-1";
+    const childRunId = phaseBWriteWorkerRunId(dispatchId, "task-1");
+    store.dispatch(
+      updateConfig({
+        ...config,
+        experimental: {
+          ...config.experimental,
+          enableSubagentsPhaseB: true,
+          enableDecompositionPlanning: true,
+        },
+        tools: [delegateWriteTool],
+      }),
+    );
+    store.dispatch(setPlan({ ...plan, tasks: [writeTask] }));
+    store.dispatch(
+      addPermissionRule({
+        id: "allow-delegate-write",
+        toolName: BuiltInToolNames.DelegateWrite,
+        decision: "allow",
+        createdAt: 1,
+      }),
+    );
+
+    let applied = false;
+    const toolCalls: any[] = [];
+    messenger.responseHandlers["subagents/workerEvents"] = async () => {
+      const events = applied
+        ? [
+            {
+              eventId: "apply-event-1",
+              seq: 1,
+              runId: childRunId,
+              workerId: "task-1",
+              attempt: 1,
+              type: "apply_outcome",
+              ts: Date.now(),
+              payload: { outcome: "applied" },
+            },
+          ]
+        : [];
+      return {
+        events,
+        headSeq: events.length,
+        snapshotNeeded: false,
+        snapshot: { headSeq: events.length, runs: [] },
+        journalHealth: { healthy: true },
+      } as any;
+    };
+    messenger.responseHandlers["subagents/recoveredWriteRuns"] = async () =>
+      ({ runs: [] }) as any;
+    messenger.responseHandlers["tools/call"] = async ({ toolCall }) => {
+      toolCalls.push(toolCall);
+      expect(toolCall.function.name).toBe(BuiltInToolNames.DelegateWrite);
+      expect(JSON.parse(toolCall.function.arguments)).toMatchObject({
+        runId: dispatchId,
+        attempt: 1,
+        plan: {
+          subtasks: [
+            {
+              id: "task-1",
+              kind: "write",
+              mode: "write",
+              writeCapabilities: ["edit_file"],
+            },
+          ],
+        },
+      });
+      applied = true;
+      return {
+        contextItems: [
+          {
+            name: "Delegate Write",
+            description: "Write plan result",
+            content: JSON.stringify({
+              mode: "write-plan",
+              status: "pending-diff",
+              runId: dispatchId,
+              records: [
+                {
+                  id: "task-1",
+                  status: "pending-diff",
+                  diffRunId: childRunId,
+                  applyState: "pending",
+                },
+              ],
+            }),
+          },
+        ],
+      } as any;
+    };
+
+    await start();
+
+    expect(toolCalls).toHaveLength(1);
+    expect(session().plan?.tasks[0]).toMatchObject({
+      status: "completed",
+      execution: "write",
+      writeDispatchId: dispatchId,
+      writeWorkerRunId: childRunId,
+      writeApplyState: "applied",
+    });
+    expect(session().plan?.status).toBe("completed");
+    const finalPlanMarkdown = [...files.values()].at(-1) ?? "";
+    expect(finalPlanMarkdown).toContain('"writeApplyState":"applied"');
+    expect(finalPlanMarkdown).toContain("- [x] Update the reader");
+    expect(
+      request.mock.calls.filter(([type]) => type === "tools/call"),
+    ).toHaveLength(1);
+    // Dispatch precompile plus the separate final integration check.
+    expect(
+      request.mock.calls.filter(([type]) => type === "llm/compileChat"),
+    ).toHaveLength(2);
+  });
+
+  it("blocks write tasks when Phase B is disabled and never falls back to Agent", async () => {
+    const { request, session, start, store, messenger } = setup(
+      undefined,
+      false,
+    );
+    const writeTask: PlanTask = {
+      ...plan.tasks[0],
+      execution: "write",
+      writeCapabilities: ["edit_file"],
+      risk: "normal",
+      writeBudget: {
+        contextTokens: 10000,
+        toolCalls: 10,
+        timeSeconds: 180,
+      },
+    };
+    messenger.responseHandlers["subagents/workerEvents"] = async () =>
+      ({
+        events: [],
+        headSeq: 0,
+        snapshotNeeded: false,
+        snapshot: { headSeq: 0, runs: [] },
+        journalHealth: { healthy: true },
+      }) as any;
+    messenger.responseHandlers["subagents/recoveredWriteRuns"] = async () =>
+      ({ runs: [] }) as any;
+    store.dispatch(setPlan({ ...plan, tasks: [writeTask] }));
+
+    await start();
+
+    expect(session().plan?.tasks[0].status).toBe("blocked");
+    expect(session().plan?.tasks[0].writeApplyState).toBe("pending");
+    expect(request.mock.calls.some(([type]) => type === "tools/call")).toBe(
+      false,
+    );
+    expect(
+      request.mock.calls.some(([type]) => type === "llm/compileChat"),
+    ).toBe(false);
+    expect(session().userNotice?.message).toContain(
+      "normal Agent path was not used",
+    );
+  });
+
+  it("does not trust a checked write checkbox without a durable Apply event", async () => {
+    const { request, session, start, messenger, store } = setup(
+      undefined,
+      false,
+    );
+    const writeTask: PlanTask = {
+      ...plan.tasks[0],
+      status: "completed",
+      execution: "write",
+      writeCapabilities: ["edit_file"],
+      risk: "normal",
+      writeBudget: {
+        contextTokens: 10000,
+        toolCalls: 10,
+        timeSeconds: 180,
+      },
+      writeDispatchId: "plan-write-plan-1-task-1-1",
+      writeWorkerRunId: phaseBWriteWorkerRunId(
+        "plan-write-plan-1-task-1-1",
+        "task-1",
+      ),
+      writeApplyState: "pending",
+    };
+    messenger.responseHandlers["subagents/workerEvents"] = async () =>
+      ({
+        events: [],
+        headSeq: 0,
+        snapshotNeeded: false,
+        snapshot: { headSeq: 0, runs: [] },
+        journalHealth: { healthy: true },
+      }) as any;
+    messenger.responseHandlers["subagents/recoveredWriteRuns"] = async () =>
+      ({ runs: [] }) as any;
+    store.dispatch(setPlan({ ...plan, tasks: [writeTask] }));
+
+    await start();
+
+    expect(session().plan?.status).toBe("in_progress");
+    expect(session().plan?.tasks[0].status).toBe("blocked");
+    expect(session().userNotice?.message).toContain(
+      "No durable Apply outcome exists",
+    );
+    expect(
+      request.mock.calls.some(([type]) => type === "llm/compileChat"),
+    ).toBe(false);
+  });
+
   it("sends a task packet with the original request but without planning messages", async () => {
     const { request, session, start } = setup();
     await start();
@@ -822,6 +1050,73 @@ describe("Plan to Act review regressions", () => {
     expect(
       Object.values(budget.sources).reduce((a, b) => a + b, 0),
     ).toBeLessThanOrEqual(packet.length);
+  });
+
+  it("builds a bounded one-task Phase B dispatch from the reviewed Plan packet", () => {
+    const task: PlanTask = {
+      ...richPlan.tasks[2],
+      execution: "write",
+      writeCapabilities: ["edit_file", "write_file"],
+      risk: "high",
+      writeBudget: {
+        contextTokens: 12000,
+        toolCalls: 18,
+        timeSeconds: 240,
+        costUsd: 0.75,
+      },
+    };
+    const writePlan = {
+      ...richPlan,
+      tasks: [...richPlan.tasks.slice(0, 2), task],
+    };
+    const packet = formatWriteTaskForWorker(writePlan, task, 2);
+    expect(packet).toContain("Original user request");
+    expect(packet).toContain("reader accepts both names");
+    expect(packet).not.toContain("docs-only secret result");
+    expect(packet).toContain(
+      "Allowed write capabilities: edit_file, write_file",
+    );
+    expect(packet).toContain("Do not apply, commit, push or merge changes.");
+
+    const dispatchId = planWriteDispatchId(writePlan, task, 1);
+    expect(dispatchId).toBe("plan-write-plan-1-task-3-1");
+    expect(planWriteDispatchId(writePlan, task, 1)).toBe(dispatchId);
+    expect(planWriteDispatchId(writePlan, task, 2)).not.toBe(dispatchId);
+
+    const args = buildPlanWriteDispatchArguments(
+      writePlan,
+      task,
+      2,
+      dispatchId,
+      1,
+    ) as any;
+    expect(args.runId).toBe(dispatchId);
+    expect(args.attempt).toBe(1);
+    expect(args.plan.subtasks).toHaveLength(1);
+    expect(args.plan.subtasks[0]).toMatchObject({
+      id: "task-3",
+      kind: "write",
+      mode: "write",
+      writeCapabilities: ["edit_file", "write_file"],
+      risk: "high",
+      budget: {
+        contextTokens: 12000,
+        toolCalls: 18,
+        timeSeconds: 240,
+        costUsd: 0.75,
+      },
+    });
+    expect(args.plan.subtasks[0].context).toBe(packet);
+  });
+
+  it("rejects a write task without an explicit allowlist or bounded budget", () => {
+    const task: PlanTask = {
+      ...richPlan.tasks[2],
+      execution: "write",
+    };
+    expect(() =>
+      formatWriteTaskForWorker({ ...richPlan, tasks: [task] }, task, 0),
+    ).toThrow(/explicit write capabilities and a bounded write budget/);
   });
 
   it("validation packet carries original plan, acceptance, decisions, files, checks and diff instruction", () => {
