@@ -95,6 +95,15 @@ describe("PLAN.md markdown handoff", () => {
       "research",
     );
 
+    const explicitlyChangedToAgent = markdown.replace(
+      '"execution":"research"',
+      '"execution":"agent"',
+    );
+    expect(
+      parsePlanMarkdown(explicitlyChangedToAgent, researchPlan).tasks[0]
+        .execution,
+    ).toBe("agent");
+
     const stripped = markdown.replace(/<!-- continue-task: .*? -->/g, "");
     const restored = parsePlanMarkdown(stripped, researchPlan);
     expect(restored.tasks[0].execution).toBe("research");
