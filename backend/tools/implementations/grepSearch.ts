@@ -13,8 +13,9 @@ import {
 } from "../../util/regexValidator";
 import { getStringArg } from "../parseArgs";
 import {
-  buildMissingFileError,
   isDirectoryReadError,
+  missingFileRecoveryResult,
+  toolRecoveryResult,
 } from "./missingFileRecovery";
 import { hasPdfExtension, searchPdf } from "./readPdf";
 
@@ -175,7 +176,11 @@ export const grepSearchImpl: ToolImpl = async (args, extras) => {
       // Missing, or policy-denied and therefore indistinguishable from
       // missing: buildMissingFileError preserves a protected-path
       // denial instead of reporting a guessed path.
-      throw await buildMissingFileError(extras.ide, filepath, extras.sessionId);
+      return await missingFileRecoveryResult(
+        extras.ide,
+        filepath,
+        extras.sessionId,
+      );
     }
     throwIfFileIsSecurityConcern(resolvedPath.displayPath);
     throwIfFileIsSecurityConcern(filepath);
@@ -198,12 +203,13 @@ export const grepSearchImpl: ToolImpl = async (args, extras) => {
       const message = error instanceof Error ? error.message : String(error);
       // Desktop policy says "not a regular file", not EISDIR, for a directory.
       if (isDirectoryReadError(error)) {
-        throw new Error(
+        return toolRecoveryResult(
+          filepath,
           `"${filepath}" is a directory, and filepath scopes grep_search to one file. Pass a single text or PDF file as filepath, or leave filepath out to search the whole workspace.`,
         );
       }
       if (code === "ENOENT" || /\bENOENT\b|no such file/i.test(message)) {
-        throw await buildMissingFileError(
+        return await missingFileRecoveryResult(
           extras.ide,
           filepath,
           extras.sessionId,

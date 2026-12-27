@@ -141,11 +141,16 @@ describe("findPathSuggestions", () => {
 });
 
 describe("read_file missing-path recovery", () => {
-  test("missing path error names real files and instructs search next", async () => {
+  test("missing path returns a recovery result, not a tool error", async () => {
     const { extras } = makeExtras();
-    await expect(
-      readFileImpl({ filepath: "shared/tools/definitions/skillMd.ts" }, extras),
-    ).rejects.toThrow(/does not exist/);
+    const result = await readFileImpl(
+      { filepath: "shared/tools/definitions/skillMd.ts" },
+      extras,
+    );
+    expect(result[0].name).toContain("not found");
+    expect(result[0].content).toContain("does not exist");
+    expect(result[0].content).toContain("**/skillMd.ts");
+    expect(result[0].content).toContain("recovery result, not file content");
 
     resetMissingPathRecordsForTests();
     const error = await buildMissingFileError(
@@ -208,45 +213,71 @@ describe("read_file missing-path recovery", () => {
     expect(error.message).not.toContain('Directory "nope/deeper/" contains:');
   });
 
-  test("reading a directory gets ls guidance, not a raw policy error", async () => {
+  test("reading a directory gets ls guidance as a recovery result", async () => {
     const { extras } = makeExtras();
     (extras.ide as any).readFile = async () => {
       throw new Error(
         "Workspace filesystem policy denied access: not a regular file",
       );
     };
-    const error = (await readFileImpl(
+    const result = await readFileImpl(
       { filepath: "shared/tools/definitions" },
       extras,
-    ).catch((e: Error) => e)) as Error;
-    expect(error.message).toContain("is a directory");
-    expect(error.message).toContain("ls");
-    expect(error.message).not.toContain("filesystem policy denied");
+    );
+    expect(result[0].content).toContain("is a directory");
+    expect(result[0].content).toContain("ls");
+    expect(result[0].content).not.toContain("filesystem policy denied");
   });
 
-  test("identical repeat in same session is blocked with guidance", async () => {
+  test("third guessed name in same directory is a hard stop", async () => {
+    const { extras } = makeExtras();
+    const first = await readFileImpl(
+      { filepath: "shared/tools/definitions/skillAssessment.ts" },
+      extras,
+    );
+    expect(first[0].content).toContain("does not exist");
+    const second = await readFileImpl(
+      { filepath: "shared/tools/definitions/skillRetry.ts" },
+      extras,
+    );
+    expect(second[0].content).toContain("stop guessing filenames");
+    await expect(
+      readFileImpl(
+        { filepath: "shared/tools/definitions/skillGate.ts" },
+        extras,
+      ),
+    ).rejects.toThrow(/stop guessing filenames/);
+  });
+
+  test("identical repeat returns blocked guidance without another search", async () => {
     const { extras, getFileResults } = makeExtras();
     const args = { filepath: "shared/tools/definitions/skillMd.ts" };
-    await expect(readFileImpl(args, extras)).rejects.toThrow(/does not exist/);
+    const first = await readFileImpl(args, extras);
+    expect(first[0].content).toContain("does not exist");
     const callsAfterFirst = getFileResults.mock.calls.length;
 
-    await expect(readFileImpl(args, extras)).rejects.toThrow(
+    const repeat = await readFileImpl(args, extras);
+    expect(repeat[0].content).toMatch(
       /already failed in this session.*blocked/s,
     );
-    // Repeat is refused from the record, without another search.
+    // Repeat is answered from the record, without another search.
     expect(getFileResults.mock.calls.length).toBe(callsAfterFirst);
+    // A third identical attempt is a hard stop, not another recovery.
+    await expect(readFileImpl(args, extras)).rejects.toThrow(
+      /already failed in this session/,
+    );
   });
 
   test("repeat guard is per session and clears once the file exists", async () => {
     const { extras } = makeExtras("session-a");
     const args = { filepath: "shared/tools/definitions/skillMd.ts" };
-    await expect(readFileImpl(args, extras)).rejects.toThrow(/does not exist/);
+    const first = await readFileImpl(args, extras);
+    expect(first[0].content).toContain("does not exist");
 
-    // A different session gets the full did-you-mean error, not a block.
+    // A different session gets the full did-you-mean recovery, not a block.
     const { extras: otherSession } = makeExtras("session-b");
-    await expect(readFileImpl(args, otherSession)).rejects.toThrow(
-      /Did you mean/,
-    );
+    const other = await readFileImpl(args, otherSession);
+    expect(other[0].content).toContain("Did you mean");
 
     // Once the file exists, the same session can read it.
     const originalFileExists = extras.ide.fileExists.bind(extras.ide);
@@ -305,18 +336,18 @@ describe("read_file absolute-path ENOENT recovery", () => {
         { code: "ENOENT" },
       );
     };
-    const error = (await readFileImpl(
+    const result = await readFileImpl(
       {
         filepath:
           "/workspace/shared/tools/definitions/gui/workspace/skillMd.ts",
       },
       extras,
-    ).catch((e: Error) => e)) as Error;
-    expect(error.message).toContain("does not exist");
-    expect(error.message).toContain("Did you mean");
-    expect(error.message).toContain("readSkill.ts");
-    expect(error.message).toContain("Do not guess another path");
-    expect(error.message).not.toContain("ENOENT");
+    );
+    expect(result[0].content).toContain("does not exist");
+    expect(result[0].content).toContain("Did you mean");
+    expect(result[0].content).toContain("readSkill.ts");
+    expect(result[0].content).toContain("Do not guess another path");
+    expect(result[0].content).not.toContain("ENOENT");
   });
 
   test("typo filename lists close match from nearest existing parent", async () => {
@@ -404,14 +435,14 @@ describe("read_file absolute-path ENOENT recovery", () => {
         { code: "ENOENT" },
       );
     };
-    const error = (await readFileImpl(
+    const result = await readFileImpl(
       { filepath: "/home/belal/evidence/gui/workspace/gui-build-engine.log" },
       extras,
-    ).catch((e: Error) => e)) as Error;
-    expect(error.message).toContain("does not exist");
-    expect(error.message).toContain("Do not guess another path");
-    expect(error.message).not.toContain("ENOENT");
-    expect(error.message).not.toContain("secret-sibling");
+    );
+    expect(result[0].content).toContain("does not exist");
+    expect(result[0].content).toContain("Do not guess another path");
+    expect(result[0].content).not.toContain("ENOENT");
+    expect(result[0].content).not.toContain("secret-sibling");
     expect(listed.some((uri) => uri.includes("/home/belal"))).toBe(false);
   });
 

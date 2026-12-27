@@ -4,7 +4,7 @@ import {
 } from "@continuedev/shared/util/errors";
 import { joinPathsToUri } from "@continuedev/shared/util/uri";
 
-import type { IDE } from "../..";
+import type { ContextItem, IDE } from "../..";
 import {
   buildProtectedPathError,
   isProtectedPath,
@@ -46,6 +46,7 @@ interface MissingPathRecord {
   requestedPath?: string;
   sessionId?: string;
   kind?: MissingPathKind;
+  attempts?: number;
   expiresAt: number;
 }
 
@@ -466,11 +467,57 @@ function formatSuggestions(suggestions: string[]): string {
     .join("\n")}`;
 }
 
-const SEARCH_NEXT_STEP =
-  "Do not guess another path. Next, search for the real file with " +
-  "file_glob_search (e.g. a pattern with part of the filename), ls on " +
-  "the containing directory, or grep_search, then copy the exact path " +
-  "from the search results into read_file.";
+function searchNextStep(filepath: string): string {
+  const basename = basenameOf(normalizeRequestedPath(filepath));
+  return (
+    `Do not guess another path or a variant filename. Next, search ` +
+    `once for the exact basename with file_glob_search pattern ` +
+    `"**/${basename}", or ls the containing directory, then copy the ` +
+    `exact path from the results. If that search finds nothing, the ` +
+    `file does not exist in this workspace: report it missing, or ` +
+    `create it if the task is to implement it.`
+  );
+}
+
+const MAX_MISSING_RECOVERY_RESULTS = 2;
+
+export function toolRecoveryResult(
+  filepath: string,
+  message: string,
+): ContextItem[] {
+  return [
+    {
+      name: `File not found: ${basenameOf(normalizeRequestedPath(filepath))}`,
+      description: filepath,
+      content:
+        `${message}\nThis is a recovery result, not file content. ` +
+        `No file was read and no state changed.`,
+    },
+  ];
+}
+
+// A guessed or mistyped read path is a recoverable model mistake, not
+// a tool failure: return the discovery evidence as a normal result so
+// the model can correct itself in the same turn without an error log
+// or a dead end. Protected paths still throw, and guessing past the
+// recovery limit in one directory hard-stops as a real error.
+export async function missingFileRecoveryResult(
+  ide: IDE,
+  filepath: string,
+  sessionId?: string,
+): Promise<ContextItem[]> {
+  const error = await buildMissingFileError(ide, filepath, sessionId);
+  const attempts =
+    (error as ContinueError & { recoveryAttempts?: number }).recoveryAttempts ??
+    1;
+  if (
+    error.reason !== ContinueErrorReason.FileNotFound ||
+    attempts > MAX_MISSING_RECOVERY_RESULTS
+  ) {
+    throw error;
+  }
+  return toolRecoveryResult(filepath, error.message);
+}
 
 // Desktop policy reports a directory read as "not a regular file", not EISDIR.
 export function isDirectoryReadError(error: unknown): boolean {
@@ -592,12 +639,15 @@ export async function buildMissingFileError(
   }
   const previous = getMissingPathRecord(sessionId, filepath);
   if (previous) {
-    return new ContinueError(
+    previous.attempts = (previous.attempts ?? 1) + 1;
+    previous.expiresAt = Date.now() + MISSING_PATH_TTL_MS;
+    const error = new ContinueError(
       ContinueErrorReason.FileNotFound,
       `File "${filepath}" still does not exist. This exact path already ` +
         `failed in this session, so repeating it is blocked; it will not ` +
-        `start existing by retrying.${formatSuggestions(previous.suggestions)}${previous.parentListing ?? ""}\n${SEARCH_NEXT_STEP}`,
+        `start existing by retrying.${formatSuggestions(previous.suggestions)}${previous.parentListing ?? ""}\n${searchNextStep(filepath)}`,
     );
+    return Object.assign(error, { recoveryAttempts: previous.attempts });
   }
 
   let suggestions: string[] = [];
@@ -619,14 +669,19 @@ export async function buildMissingFileError(
       rootEntries = [];
     }
   }
-  const earlierInDirectory = parent
-    ? previousMissingInDirectory(sessionId, parent.directory, filepath)
-    : [];
+  const directory =
+    parent?.directory ??
+    normalizeRequestedPath(filepath).split("/").slice(0, -1).join("/");
+  const earlierInDirectory = previousMissingInDirectory(
+    sessionId,
+    directory,
+    filepath,
+  );
   recordMissingPath(sessionId, filepath, suggestions, "file", {
     rootEntries,
     rootEntriesTruncated,
     parentListing: parent?.listing,
-    directory: parent?.directory,
+    directory,
     requestedPath: filepath,
     sessionId,
   });
@@ -635,15 +690,18 @@ export async function buildMissingFileError(
       ? `\nWorkspace root contains: ${rootEntries.join(", ")}${rootEntriesTruncated ? ", ..." : ""}. If the file is not listed or found by search, say it is missing instead of inventing it.`
       : "";
   const escalation = earlierInDirectory.length
-    ? `\nAnother missing path in "${parent?.directory}/" already failed in this session (${earlierInDirectory.map((path) => `"${path}"`).join(", ")}), so stop guessing filenames in that directory: the listing below is the complete evidence for what exists there.`
+    ? `\nAnother missing path in "${directory}/" already failed in this session (${earlierInDirectory.map((path) => `"${path}"`).join(", ")}), so stop guessing filenames in that directory: the listing below is the complete evidence for what exists there.`
     : "";
 
-  return new ContinueError(
+  const error = new ContinueError(
     ContinueErrorReason.FileNotFound,
     `File "${filepath}" does not exist or is not accessible. ` +
       `The path may have been guessed or mistyped; never invent file paths.` +
-      `${formatSuggestions(suggestions)}${escalation}${parent?.listing ?? ""}${rootListing}\n${SEARCH_NEXT_STEP}`,
+      `${formatSuggestions(suggestions)}${escalation}${parent?.listing ?? ""}${rootListing}\n${searchNextStep(filepath)}`,
   );
+  return Object.assign(error, {
+    recoveryAttempts: earlierInDirectory.length + 1,
+  });
 }
 
 export interface MissingDirectoryInfo {

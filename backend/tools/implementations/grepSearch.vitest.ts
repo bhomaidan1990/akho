@@ -113,25 +113,28 @@ describe("grep_search filepath single-file scope", () => {
     expect(result[0].content).toContain("test-quarantine.json");
   });
 
-  test("missing named file gets missing-file recovery, not PDF error", async () => {
-    await expect(
-      grepSearchImpl({ query: "x", filepath: "docs/nope.json" }, fileExtras()),
-    ).rejects.toThrow(/does not exist/);
+  test("missing named file gets a recovery result, not an error", async () => {
+    const result = await grepSearchImpl(
+      { query: "x", filepath: "docs/nope.json" },
+      fileExtras(),
+    );
+    expect(result[0].content).toContain("does not exist");
+    expect(result[0].content).toContain("recovery result, not file content");
   });
 
   test.each(["docs", "src"])(
-    "directory filepath %s is rejected with guidance, not a raw policy error",
+    "directory filepath %s gets guidance as a recovery result",
     async (filepath) => {
-      const error = (await grepSearchImpl(
+      const result = await grepSearchImpl(
         { query: "x", filepath },
         fileExtras(),
-      ).catch((e: Error) => e)) as Error;
-      expect(error.message).toContain("is a directory");
-      expect(error.message).toContain(
+      );
+      expect(result[0].content).toContain("is a directory");
+      expect(result[0].content).toContain(
         "filepath scopes grep_search to one file",
       );
-      expect(error.message).not.toContain("filesystem policy denied");
-      expect(error.message).not.toContain("not a regular file");
+      expect(result[0].content).not.toContain("filesystem policy denied");
+      expect(result[0].content).not.toContain("not a regular file");
     },
   );
 

@@ -5,9 +5,10 @@ import { ToolImpl } from ".";
 import { throwIfFileIsSecurityConcern } from "../../indexing/ignore";
 import { getNumberArg, getStringArg } from "../parseArgs";
 import {
-  buildMissingFileError,
   clearMissingPathRecord,
   isDirectoryReadError,
+  missingFileRecoveryResult,
+  toolRecoveryResult,
 } from "./missingFileRecovery";
 import { throwIfFileExceedsHalfOfContext } from "./readFileLimit";
 import { hasPdfExtension, readPdfPages } from "./readPdf";
@@ -49,7 +50,11 @@ export const readFileRangeImpl: ToolImpl = async (args, extras) => {
   const resolvedPath = await resolveInputPath(extras.ide, filepath);
   if (!resolvedPath) {
     // Missing relative path: did-you-mean + search guidance (issue #91).
-    throw await buildMissingFileError(extras.ide, filepath, extras.sessionId);
+    return await missingFileRecoveryResult(
+      extras.ide,
+      filepath,
+      extras.sessionId,
+    );
   }
 
   // Security check on the resolved display path
@@ -61,7 +66,11 @@ export const readFileRangeImpl: ToolImpl = async (args, extras) => {
     resolvedPath.isWithinWorkspace &&
     !(await extras.ide.fileExists(resolvedPath.uri))
   ) {
-    throw await buildMissingFileError(extras.ide, filepath, extras.sessionId);
+    return await missingFileRecoveryResult(
+      extras.ide,
+      filepath,
+      extras.sessionId,
+    );
   }
   clearMissingPathRecord(extras.sessionId, filepath);
 
@@ -90,7 +99,8 @@ export const readFileRangeImpl: ToolImpl = async (args, extras) => {
     });
   } catch (error) {
     if (isDirectoryReadError(error)) {
-      throw new Error(
+      return toolRecoveryResult(
+        filepath,
         `"${filepath}" is a directory, not a file, so read_file_range cannot read it. Use the ls tool to list that directory, then read a file path copied exactly from the listing.`,
       );
     }
