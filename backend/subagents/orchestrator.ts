@@ -208,36 +208,17 @@ export function raceAbort<T>(
   });
 }
 
-export const LOCAL_PROVIDERS = new Set([
-  "ollama",
-  "lmstudio",
-  "llama.cpp",
-  "llamacpp",
-  "local",
-]);
-
 export function isLocalModel(llm: {
   providerName?: string;
   apiBase?: string;
   origin?: "ssh";
 }): boolean {
-  // A loopback API base on an SSH model is the forwarded endpoint, not
-  // the worker's machine. Explicit origin must win over provider/host
-  // heuristics so remote Ollama workers are not treated as local GPU work.
-  if (llm.origin === "ssh") {
-    return false;
-  }
-  if (llm.apiBase) {
-    try {
-      const host = new URL(llm.apiBase).hostname;
-      return host === "localhost" || host === "127.0.0.1" || host === "::1";
-    } catch {
-      return false;
-    }
-  }
-  return (
-    !!llm.providerName && LOCAL_PROVIDERS.has(llm.providerName.toLowerCase())
-  );
+  const kind = deriveModelKindClass({
+    provider: llm.providerName,
+    apiBase: llm.apiBase,
+    origin: llm.origin,
+  });
+  return kind.startsWith("local/");
 }
 
 export function modelLocation(llm: {
