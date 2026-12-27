@@ -768,6 +768,7 @@ export const streamNormalInput = createAsyncThunk<
         }
       }
       if (directCall) {
+        const { internalOptions, ...toolCallFunction } = directCall;
         const toolCallId = uuidv4();
         dispatch(
           streamUpdate([
@@ -778,17 +779,17 @@ export const streamNormalInput = createAsyncThunk<
                 {
                   id: toolCallId,
                   type: "function",
-                  function: directCall,
+                  function: toolCallFunction,
                 },
               ],
             },
           ]),
         );
-        if (directCall.internalOptions) {
+        if (internalOptions) {
           dispatch(
             setInternalToolCallOptions({
               toolCallId,
-              options: directCall.internalOptions,
+              options: internalOptions,
             }),
           );
         }
