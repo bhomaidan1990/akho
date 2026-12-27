@@ -251,3 +251,24 @@ describe("computer_use terminate/question final semantics", () => {
     );
   });
 });
+
+describe("native computer_use routing issue 110", () => {
+  it("translates native tool_calls computer_use to computer_control", async () => {
+    const chunk = JSON.stringify({message:{role:"assistant",content:"",tool_calls:[{function:{name:"computer_use",arguments:{action:"screenshot"}}}]},done:true,done_reason:"stop"})+"\n";
+    const ollama = makeOllama([[chunk]]);
+    const msgs = await collect(ollama._streamChat(history, new AbortController().signal, { stream: true }));
+    expect(msgs[0].toolCalls[0].function.name).toBe("computer_control");
+    expect(JSON.parse(msgs[0].toolCalls[0].function.arguments).action).toBe("screenshot");
+  });
+  it("bare JSON split across chunks and complete plus partial retain remainder", async () => {
+    const chunk = (content: string, done=false) => JSON.stringify({message:{role:"assistant",content},done,done_reason:"stop"})+"\n";
+    const ollama = makeOllama([[chunk('{"name":"computer_use","arguments":{"action":"scr'), chunk('eenshot"}}', true)]]);
+    const msgs = await collect(ollama._streamChat(history, new AbortController().signal, { stream: true }));
+    expect(msgs.at(-1).toolCalls[0].function.name).toBe("computer_control");
+    const ollama2 = makeOllama([[chunk('<computer_use>{"action":"screenshot"}</computer_use><computer_use>{"action":"scr'), chunk('eenshot"}</computer_use>', true)]]);
+    const msgs2 = await collect(ollama2._streamChat(history, new AbortController().signal, { stream: true }));
+    const calls = msgs2.flatMap((m:any)=>m.toolCalls??[]);
+    expect(calls).toHaveLength(2);
+    expect(calls.every((c:any)=>c.function.name==="computer_control")).toBe(true);
+  });
+});

@@ -113,10 +113,17 @@ function normalizedPoint(
     x = asNumber(o.x);
     y = asNumber(o.y);
   } else if (typeof value === "string") {
-    const nums = value.match(/-?\d+(?:\.\d+)?/g);
-    if (nums?.length === 2) {
-      x = Number(nums[0]);
-      y = Number(nums[1]);
+    const labeledX = value.match(/"?x"?\s*[:=]\s*(-?\d+(?:\.\d+)?)/i);
+    const labeledY = value.match(/"?y"?\s*[:=]\s*(-?\d+(?:\.\d+)?)/i);
+    if (labeledX && labeledY) {
+      x = Number(labeledX[1]);
+      y = Number(labeledY[1]);
+    } else {
+      const nums = value.match(/-?\d+(?:\.\d+)?/g);
+      if (nums?.length === 2) {
+        x = Number(nums[0]);
+        y = Number(nums[1]);
+      }
     }
   }
   if (
@@ -219,7 +226,7 @@ function translateComputerUse(args: Record<string, unknown>): Translated {
                     : action === "double_click"
                       ? 2
                       : 1,
-                targetSensitivity: "ordinary",
+                targetSensitivity: "unknown",
               }),
             ],
           }
@@ -283,7 +290,7 @@ function translateComputerUse(args: Record<string, unknown>): Translated {
       }
       if (
         (parsed.protocol !== "http:" && parsed.protocol !== "https:") ||
-        url.length > MAX_VISIT_URL_LENGTH ||
+        parsed.href.length > MAX_VISIT_URL_LENGTH ||
         parsed.username ||
         parsed.password ||
         /[\s\u0000-\u001f\u007f]/.test(url)
@@ -301,6 +308,7 @@ function translateComputerUse(args: Record<string, unknown>): Translated {
         calls: [
           control({
             action: "sequence",
+            purpose: "visit-url",
             sequence: [
               { step: "key", keys: ["ctrl", "l"] },
               { step: "type", text: parsed.href },
@@ -314,16 +322,31 @@ function translateComputerUse(args: Record<string, unknown>): Translated {
     case "history_back":
       return { calls: [control({ action: "key", keys: ["alt", "left"] })] };
     case "wait": {
-      const seconds = asNumber(
-        args.seconds ?? args.durationSeconds ?? args.time,
-      );
-      const rawMs =
-        asNumber(args.ms ?? args.waitMs ?? args.milliseconds) ??
-        (seconds !== undefined ? seconds * 1000 : asNumber(args.duration));
-      const waitMs = Math.min(
-        MAX_WAIT_MS,
-        Math.max(0, Math.round(rawMs ?? DEFAULT_WAIT_MS)),
-      );
+      // Units are by field name only: seconds/time/durationSeconds are
+      // seconds, ms/waitMs/milliseconds/duration are milliseconds.
+      // Invalid or over-cap values are a recoverable error, never a
+      // silent default or clamp.
+      const fields: Array<[string, unknown, number]> = [
+        ["seconds", args.seconds, 1000],
+        ["time", args.time, 1000],
+        ["durationSeconds", args.durationSeconds, 1000],
+        ["ms", args.ms, 1],
+        ["waitMs", args.waitMs, 1],
+        ["milliseconds", args.milliseconds, 1],
+        ["duration", args.duration, 1],
+      ];
+      let waitMs = DEFAULT_WAIT_MS;
+      for (const [name, raw, factor] of fields) {
+        if (raw === undefined) continue;
+        const value = asNumber(raw);
+        if (value === undefined || value < 0 || value * factor > MAX_WAIT_MS) {
+          return err(
+            `Invalid wait: ${name} must be a finite number from 0 to ${MAX_WAIT_MS / factor} (${name === "duration" || factor === 1 ? "milliseconds" : "seconds"}). Retry with a valid wait.`,
+          );
+        }
+        waitMs = Math.round(value * factor);
+        break;
+      }
       // Real bounded wait in the desktop executor, then the usual
       // post-action screenshot verifies the visible state.
       return { calls: [control({ action: "wait", waitMs })] };
@@ -360,7 +383,7 @@ function translateComputerUse(args: Record<string, unknown>): Translated {
     }
     default:
       return err(
-        `Unsupported computer_use action: ${action || "(missing)"}. Use screenshot, click, type, key, scroll, visit_url, wait, or terminate.`,
+        `Unsupported computer_use action: ${action || "(missing)"}. Use screenshot, move, left_click, right_click, middle_click, double_click, triple_click, type, key, scroll, hscroll, visit_url, history_back, wait, question, or terminate.`,
       );
   }
 }
@@ -396,9 +419,14 @@ function parseBeginArgComputerUse(
   const args: Record<string, unknown> = {};
   let currentKey: string | undefined;
   let currentLines: string[] = [];
+  let parseError: string | undefined;
   const flush = () => {
     if (currentKey) {
-      args[currentKey] = unquote(currentLines.join("\n").trim());
+      if (currentKey in args) {
+        parseError = `Duplicate BEGIN_ARG key: ${currentKey}. Send each argument once and retry.`;
+      } else {
+        args[currentKey] = unquote(currentLines.join("\n").trim());
+      }
     }
     currentKey = undefined;
     currentLines = [];
@@ -415,6 +443,14 @@ function parseBeginArgComputerUse(
       continue;
     }
     if (/^\/?END_?ARGS?\s*[:=]?\s*$/i.test(line)) {
+      const joined = currentLines.join("\n").trim();
+      const quotedOpen =
+        (joined.startsWith('"') && !(joined.length > 1 && joined.endsWith('"'))) ||
+        (joined.startsWith("'") && !(joined.length > 1 && joined.endsWith("'")));
+      if (currentKey && quotedOpen) {
+        currentLines.push(rawLine);
+        continue;
+      }
       flush();
       continue;
     }
@@ -423,11 +459,17 @@ function parseBeginArgComputerUse(
       continue;
     }
     const plain = line.match(/^([A-Za-z_][A-Za-z0-9_]*)\s*[:=]\s*(.+)$/);
-    if (plain && !(plain[1].toLowerCase() in args)) {
-      args[plain[1].toLowerCase()] = unquote(plain[2]);
+    if (plain) {
+      const key = plain[1].toLowerCase();
+      if (key in args) {
+        parseError = `Duplicate BEGIN_ARG key: ${key}. Send each argument once and retry.`;
+      } else {
+        args[key] = unquote(plain[2]);
+      }
     }
   }
   flush();
+  if (parseError) return { __parseError: parseError };
   if (typeof args.action !== "string" || !args.action) return undefined;
   // Normalize aliases the translator also accepts.
   if (args.url === undefined && typeof args.href === "string")
@@ -443,8 +485,11 @@ function computerUseArgsFromBody(
     try {
       const parsed = JSON.parse(trimmed);
       if (parsed && typeof parsed === "object") {
-        const raw =
+        let raw =
           parsed.arguments ?? parsed.parameters ?? parsed.args ?? parsed;
+        if (typeof raw === "string") {
+          try { raw = JSON.parse(raw); } catch { return { __parseError: "computer_use arguments were a string that is not valid JSON. Send arguments as a JSON object and retry." }; }
+        }
         return raw && typeof raw === "object" ? raw : undefined;
       }
     } catch {
@@ -456,26 +501,68 @@ function computerUseArgsFromBody(
 
 /** True when a streaming chunk may be the start of a tool marker. */
 export function couldBeToolMarker(text: string): boolean {
-  if (text.includes("<tool_call") || text.includes("<computer_use")) {
-    return true;
-  }
-  const markers = ["<tool_call>", "<computer_use>"];
-  for (
-    let len = 1;
-    len < Math.max(...markers.map((m) => m.length)) && len <= text.length;
-    len++
-  ) {
+  if (
+    /<\s*(tool_call|computer_use)\b/i.test(text) ||
+    text.includes("[TOOL_CALLS]") ||
+    /\{\s*"name"\s*:\s*"computer_use"/.test(text) ||
+    /BEGIN_?ARGS?\s*[:=]?\s*action\b/i.test(text)
+  ) return true;
+  const markers = ["<tool_call>", "<computer_use>", "[TOOL_CALLS]", '{"name":"computer_use"'];
+  for (let len = 1; len <= text.length; len++) {
     const suffix = text.slice(-len);
-    if (markers.some((m) => m.startsWith(suffix))) return true;
+    if (markers.some((m) => m.length > len && m.startsWith(suffix))) return true;
+    if (len > 32) break;
   }
   return false;
 }
 
+/**
+ * Split buffered streaming text into a complete prefix that can be
+ * parsed now and a remainder that must stay buffered. A complete
+ * block followed by a partial block flushes only the complete part.
+ */
+export function splitCompleteToolBuffer(text: string): { complete: string; remainder: string } {
+  const closer = /<\/\s*(tool_call|computer_use)\s*>/gi;
+  let lastEnd = -1;
+  for (const m of text.matchAll(closer)) lastEnd = (m.index ?? 0) + m[0].length;
+  if (lastEnd > 0) {
+    const rest = text.slice(lastEnd);
+    if (!couldBeToolMarker(rest)) return { complete: text, remainder: "" };
+    return { complete: text.slice(0, lastEnd), remainder: rest };
+  }
+  // Bare JSON object complete when braces balance outside strings.
+  const bare = text.search(/\{\s*"name"\s*:\s*"computer_use"/);
+  if (bare >= 0) {
+    let depth = 0, inString = false, escaped = false;
+    for (let i = bare; i < text.length; i++) {
+      const ch = text[i];
+      if (escaped) escaped = false;
+      else if (ch === "\\" && inString) escaped = true;
+      else if (ch === '"') inString = !inString;
+      else if (!inString && ch === "{") depth++;
+      else if (!inString && ch === "}" && --depth === 0) {
+        const rest = text.slice(i + 1);
+        return couldBeToolMarker(rest)
+          ? { complete: text.slice(0, i + 1), remainder: rest }
+          : { complete: text, remainder: "" };
+      }
+    }
+  }
+  return { complete: "", remainder: text };
+}
+
 /** True when buffered streaming text holds a complete block to flush. */
 export function isCompleteToolBuffer(text: string): boolean {
-  // Only explicit closers flush early; unclosed blocks flush at
-  // stream end through the final parser.
-  return text.includes("</tool_call>") || text.includes("</computer_use>");
+  return splitCompleteToolBuffer(text).complete.length > 0;
+}
+
+export function translateNativeComputerUse(args: Record<string, unknown>): { text: string; toolCalls: ToolCalls } {
+  let raw: unknown = args.arguments ?? args.parameters ?? args.args ?? args;
+  if (typeof raw === "string") {
+    try { raw = JSON.parse(raw); } catch { return { text: "", toolCalls: [invalidCall("computer_use arguments were a string that is not valid JSON. Send arguments as a JSON object and retry.")] }; }
+  }
+  const translated = translateComputerUse(raw && typeof raw === "object" ? raw as Record<string, unknown> : {});
+  return { text: translated.text ?? "", toolCalls: translated.calls };
 }
 
 // Some local models emit tool calls as XML text instead of native
@@ -484,14 +571,19 @@ export function isCompleteToolBuffer(text: string): boolean {
 // JSON and BEGIN_ARG forms are all recognized; recognized but invalid
 // blocks fail closed as a recoverable validation error, markers never
 // leak as assistant text, ordinary prose is preserved.
-export function parseXmlToolCalls(content: string): {
+function parseXmlToolCallsInner(content: string): {
   text: string;
   toolCalls: ToolCalls;
   transformed: boolean;
 } {
   const toolCalls: ToolCalls = [];
   const textParts: string[] = [];
+  const terminalParts: string[] = [];
   let transformed = false;
+  const pushTranslated = (translated: Translated) => {
+    toolCalls.push(...translated.calls);
+    if (translated.text) terminalParts.push(translated.text);
+  };
 
   const handleComputerUse = (body: string) => {
     transformed = true;
@@ -504,9 +596,11 @@ export function parseXmlToolCalls(content: string): {
       );
       return;
     }
-    const translated = translateComputerUse(args);
-    toolCalls.push(...translated.calls);
-    if (translated.text) textParts.push(translated.text);
+    if (typeof args.__parseError === "string") {
+      toolCalls.push(invalidCall(args.__parseError));
+      return;
+    }
+    pushTranslated(translateComputerUse(args));
   };
 
   const handleToolCallInner = (inner: string) => {
@@ -521,11 +615,25 @@ export function parseXmlToolCalls(content: string): {
       )) {
         args[m[1]] = m[2].trim();
       }
+      if (fn[1] === "computer_use") {
+        pushTranslated(translateComputerUse(args));
+        return;
+      }
+      if (!inner.includes("</function>")) {
+        textParts.push("The model sent an incomplete tool call, so it was ignored. Retry with one complete tool call.");
+        return;
+      }
       toolCalls.push(makeCall(fn[1], args));
       return;
     }
-    const cu = inner.match(/<computer_use>([\s\S]*?)(?:<\/computer_use>|$)/);
+    const cu = inner.match(/<\s*computer_use\b[^>]*>([\s\S]*?)(?:<\/\s*computer_use\s*>|$)/i);
     if (cu) {
+      const outside = inner.replace(cu[0], "").trim();
+      if (outside) {
+        transformed = true;
+        toolCalls.push(invalidCall("computer_use block contained extra content beside the action. Send one computer_use action alone and retry."));
+        return;
+      }
       handleComputerUse(cu[1]);
       return;
     }
@@ -537,12 +645,9 @@ export function parseXmlToolCalls(content: string): {
       const parsed = JSON.parse(inner.trim());
       if (parsed?.name === "computer_use") {
         transformed = true;
-        const rawArgs = parsed.arguments ?? parsed.parameters ?? {};
-        const translated = translateComputerUse(
-          rawArgs && typeof rawArgs === "object" ? rawArgs : {},
-        );
-        toolCalls.push(...translated.calls);
-        if (translated.text) textParts.push(translated.text);
+        const native = translateNativeComputerUse(parsed);
+        toolCalls.push(...native.toolCalls);
+        if (native.text) terminalParts.push(native.text);
         return;
       }
       if (parsed?.name) {
@@ -560,17 +665,19 @@ export function parseXmlToolCalls(content: string): {
       // Recognized tool_call block with unparseable body: fail closed.
     }
     transformed = true;
-    toolCalls.push(
-      invalidCall(
-        "Could not parse that tool_call block. Retry with a valid computer_use action or plain text.",
-      ),
+    textParts.push(
+      "The model sent a malformed tool call, so it was ignored. Retry with one complete, well-formed tool call or plain text.",
     );
   };
 
   let rest = content;
   for (;;) {
-    const marker = rest.match(/<tool_call>|<computer_use>/);
+    const marker = rest.match(/<\s*(tool_call|computer_use)\b[^>]*>/i);
     if (!marker || marker.index === undefined) {
+      if (/^\s*BEGIN_?ARGS?\s*[:=]?\s*action\b/i.test(rest)) {
+        handleComputerUse(rest);
+        break;
+      }
       // Bare JSON computer_use object, optionally followed by a stray
       // closing tag, as emitted live by a non-tool model.
       const bare = rest.match(/\{\s*"name"\s*:\s*"computer_use"/);
@@ -596,40 +703,32 @@ export function parseXmlToolCalls(content: string): {
           rest = "";
         } else {
           handleToolCallInner(rest.slice(bare.index, end));
-          rest = rest.slice(end).replace(/^\s*<\/tool_call>/, "");
+          rest = rest.slice(end).replace(/^\s*<\/\s*tool_call\s*>/i, "");
         }
         if (!rest) break;
         continue;
       }
-      textParts.push(rest.replace(/<\/tool_call>|<\/computer_use>/g, ""));
+      textParts.push(rest.replace(/<\/\s*(tool_call|computer_use)\s*>/gi, ""));
       break;
     }
     textParts.push(rest.slice(0, marker.index));
     const after = rest.slice(marker.index + marker[0].length);
-    if (marker[0] === "<computer_use>") {
-      const close = after.indexOf("</computer_use>");
-      if (close === -1) {
-        handleComputerUse(after);
-        rest = "";
-      } else {
-        handleComputerUse(after.slice(0, close));
-        rest = after.slice(close + "</computer_use>".length);
-      }
+    const closeMatch = (tag: string) => {
+      const m = after.match(new RegExp(`</\\s*${tag}\\s*>`, "i"));
+      return m && m.index !== undefined ? { index: m.index, length: m[0].length } : undefined;
+    };
+    if (marker[1].toLowerCase() === "computer_use") {
+      const close = closeMatch("computer_use");
+      if (!close) { handleComputerUse(after); rest = ""; }
+      else { handleComputerUse(after.slice(0, close.index)); rest = after.slice(close.index + close.length); }
     } else {
-      const close = after.indexOf("</tool_call>");
-      const cuClose = after.indexOf("</computer_use>");
-      if (close !== -1) {
-        handleToolCallInner(after.slice(0, close));
-        rest = after.slice(close + "</tool_call>".length);
-      } else if (cuClose !== -1) {
-        // Unclosed tool_call wrapping a closed computer_use: prose
-        // after the computer_use close is preserved.
-        handleToolCallInner(after.slice(0, cuClose + "</computer_use>".length));
-        rest = after.slice(cuClose + "</computer_use>".length);
-      } else {
-        handleToolCallInner(after);
-        rest = "";
-      }
+      const close = closeMatch("tool_call");
+      const cuClose = closeMatch("computer_use");
+      if (close) { handleToolCallInner(after.slice(0, close.index)); rest = after.slice(close.index + close.length); }
+      else if (cuClose) {
+        handleToolCallInner(after.slice(0, cuClose.index + cuClose.length));
+        rest = after.slice(cuClose.index + cuClose.length);
+      } else { handleToolCallInner(after); rest = ""; }
     }
     if (!rest) break;
   }
@@ -638,15 +737,61 @@ export function parseXmlToolCalls(content: string): {
   const mistral = parseMistralToolCalls(joined);
   for (const call of mistral.toolCalls) {
     transformed = true;
-    toolCalls.push({
-      type: "function",
-      id: `tc_${uuidv4()}`,
-      function: { name: call.name, arguments: call.arguments },
-    });
+    if (call.name === "computer_use") {
+      let parsedArgs: Record<string, unknown> = {};
+      try { parsedArgs = JSON.parse(call.arguments); } catch { /* invalid below */ }
+      const native = translateNativeComputerUse(parsedArgs);
+      toolCalls.push(...native.toolCalls);
+      if (native.text) terminalParts.push(native.text);
+    } else {
+      toolCalls.push({
+        type: "function",
+        id: `tc_${uuidv4()}`,
+        function: { name: call.name, arguments: call.arguments },
+      });
+    }
+  }
+  if (terminalParts.length && (toolCalls.length || terminalParts.length > 1)) {
+    return {
+      text: mistral.text.trim(),
+      toolCalls: [invalidCall("terminate or question must be the only action in the reply. No action was executed. Send either the final answer alone or one action and retry.")],
+      transformed: true,
+    };
   }
   return {
-    text: mistral.text.trim(),
+    text: [mistral.text.trim(), ...terminalParts].filter(Boolean).join("\n").trim(),
     toolCalls,
     transformed,
   };
+}
+
+/**
+ * Fence-aware entry: a computer_use example inside a code fence is
+ * documentation, not an invocation, and never executes. Invocation
+ * outside fences is parsed by the inner state machine.
+ */
+export function parseXmlToolCalls(content: string): {
+  text: string;
+  toolCalls: ToolCalls;
+  transformed: boolean;
+} {
+  const fence = /```[\s\S]*?(?:```|$)/g;
+  if (!content.includes("```")) return parseXmlToolCallsInner(content);
+  const textParts: string[] = [];
+  const toolCalls: ToolCalls = [];
+  let transformed = false;
+  let last = 0;
+  for (const m of content.matchAll(fence)) {
+    const before = parseXmlToolCallsInner(content.slice(last, m.index));
+    if (before.text) textParts.push(before.text);
+    toolCalls.push(...before.toolCalls);
+    transformed ||= before.transformed;
+    textParts.push(m[0]);
+    last = (m.index ?? 0) + m[0].length;
+  }
+  const after = parseXmlToolCallsInner(content.slice(last));
+  if (after.text) textParts.push(after.text);
+  toolCalls.push(...after.toolCalls);
+  transformed ||= after.transformed;
+  return { text: textParts.join("\n").trim(), toolCalls, transformed };
 }
