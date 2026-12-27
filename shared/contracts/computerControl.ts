@@ -223,6 +223,9 @@ export const MAX_ACTIONS_PER_MINUTE = 30;
 export const ACTION_DEADLINE_MS = 5000;
 export const MAX_RAW_STEPS = MAX_ACTIONS_PER_MINUTE;
 export const MAX_RAW_KEYCODES = MAX_ACTIONS_PER_MINUTE;
+export const MAX_SEQUENCE_TYPE_LENGTH = MAX_TYPE_TEXT_LENGTH;
+export const MAX_SEQUENCE_WAIT_MS = MAX_WAIT_MS;
+export const MAX_SEQUENCE_KEY_STEPS = 10;
 
 export interface ScreenshotGeometry {
   displayId: string;
@@ -275,7 +278,7 @@ export function layoutFingerprintFor(
 }
 
 export type ComputerControlTargetSensitivity =
-  "ordinary" | "submit" | "destructive";
+  "ordinary" | "submit" | "destructive" | "unknown";
 
 export type ComputerControlRawStep =
   | { step: "keycode"; keycode: number; state?: "press" | "release" | "tap" }
@@ -341,6 +344,8 @@ export interface ComputerControlAction {
   coordinateSpace?: "normalized-1000";
   /** Required for click; executor still fail-closes unattended clicks. */
   targetSensitivity?: ComputerControlTargetSensitivity;
+  /** Internal purpose marker, for example visit-url browser verification. */
+  purpose?: "visit-url";
   reason?: string;
 }
 
@@ -514,6 +519,43 @@ export function parseComputerControlAction(
     return fail("invalid-action", "Unknown coordinateSpace.");
   }
   if (normalized) value.coordinateSpace = "normalized-1000";
+  if (raw.purpose !== undefined) {
+    if (raw.purpose !== "visit-url" || action !== "sequence") {
+      return fail(
+        "invalid-action",
+        "purpose visit-url is only valid on a sequence action.",
+      );
+    }
+    value.purpose = "visit-url";
+  }
+  if (
+    !needsPoint &&
+    (raw.x !== undefined ||
+      raw.y !== undefined ||
+      raw.toX !== undefined ||
+      raw.toY !== undefined ||
+      raw.coordinateSpace !== undefined)
+  ) {
+    return fail(
+      "invalid-action",
+      "Coordinate fields are only valid on move, click, drag, scroll, and focus actions.",
+    );
+  }
+  if (normalized && action === "focus") {
+    return fail(
+      "invalid-action",
+      "Normalized focus is not supported. Use screenshot pixel coordinates with displayId and geometryFingerprint for focus.",
+    );
+  }
+  if (
+    normalized &&
+    (raw.displayId !== undefined || raw.geometryFingerprint !== undefined)
+  ) {
+    return fail(
+      "invalid-action",
+      "Normalized coordinates resolve on the primary display and must not carry displayId or geometryFingerprint.",
+    );
+  }
   if (
     (needsPoint && !normalized) ||
     (action === "screenshot" && raw.displayId !== undefined)
@@ -579,11 +621,12 @@ export function parseComputerControlAction(
       if (
         raw.targetSensitivity !== "ordinary" &&
         raw.targetSensitivity !== "submit" &&
-        raw.targetSensitivity !== "destructive"
+        raw.targetSensitivity !== "destructive" &&
+        raw.targetSensitivity !== "unknown"
       ) {
         return fail(
           "invalid-action",
-          "Click needs targetSensitivity ordinary, submit, or destructive.",
+          "Click needs targetSensitivity ordinary, submit, destructive, or unknown.",
         );
       }
       value.targetSensitivity = raw.targetSensitivity;
@@ -649,7 +692,13 @@ export function parseComputerControlAction(
     }
     case "key": {
       const validated = validateComputerControlKeys(raw.keys);
-      if (!validated.ok) return fail("blocked-by-os", validated.message);
+      if (!validated.ok)
+        return fail(
+          validated.message.includes("refused")
+            ? "blocked-by-os"
+            : "invalid-action",
+          validated.message,
+        );
       value.keys = validated.keys;
       break;
     }
@@ -713,7 +762,13 @@ export function parseComputerControlAction(
             });
           else if (s.step === "key") {
             const validated = validateComputerControlKeys(s.keys);
-            if (!validated.ok) return fail("blocked-by-os", validated.message);
+            if (!validated.ok)
+              return fail(
+                validated.message.includes("refused")
+                  ? "blocked-by-os"
+                  : "invalid-action",
+                validated.message,
+              );
             steps.push({ step: "key", keys: validated.keys });
           } else if (
             s.step === "type" &&
@@ -749,7 +804,8 @@ export function parseComputerControlAction(
             s.geometryFingerprint.trim() &&
             (s.targetSensitivity === "ordinary" ||
               s.targetSensitivity === "submit" ||
-              s.targetSensitivity === "destructive") &&
+              s.targetSensitivity === "destructive" ||
+              s.targetSensitivity === "unknown") &&
             isFiniteNonNegative(s.x) &&
             isFiniteNonNegative(s.y)
           )
@@ -836,7 +892,13 @@ export function parseComputerControlAction(
         const st = item as Record<string, unknown>;
         if (st.step === "key") {
           const validated = validateComputerControlKeys(st.keys);
-          if (!validated.ok) return fail("blocked-by-os", validated.message);
+          if (!validated.ok)
+            return fail(
+              validated.message.includes("refused")
+                ? "blocked-by-os"
+                : "invalid-action",
+              validated.message,
+            );
           steps.push({ step: "key", keys: validated.keys });
         } else if (
           st.step === "type" &&
@@ -873,45 +935,36 @@ export function parseComputerControlAction(
       break;
   }
 
+  if (value.sequence?.length) {
+    const typeLength = value.sequence.reduce(
+      (n, st) => n + (st.step === "type" ? st.text.length : 0),
+      0,
+    );
+    const waitLength = value.sequence.reduce(
+      (n, st) => n + (st.step === "wait" ? st.ms : 0),
+      0,
+    );
+    const keySteps = value.sequence.filter((st) => st.step === "key").length;
+    if (typeLength > MAX_SEQUENCE_TYPE_LENGTH)
+      return fail(
+        "invalid-action",
+        `Sequence typed text is capped at ${MAX_SEQUENCE_TYPE_LENGTH} characters in total.`,
+      );
+    if (waitLength > MAX_SEQUENCE_WAIT_MS)
+      return fail(
+        "invalid-action",
+        `Sequence wait is capped at ${MAX_SEQUENCE_WAIT_MS} ms in total.`,
+      );
+    if (keySteps > MAX_SEQUENCE_KEY_STEPS)
+      return fail(
+        "invalid-action",
+        `Sequence key steps are capped at ${MAX_SEQUENCE_KEY_STEPS}.`,
+      );
+  }
   return { ok: true, value };
 }
 
-export function actionClassFor(
-  action: ComputerControlAction,
-): ComputerControlActionClass {
-  switch (action.action) {
-    case "screenshot":
-      return "observe";
-    case "move":
-      return "pointer-move";
-    case "click":
-      return action.targetSensitivity === "destructive"
-        ? "destructive"
-        : action.targetSensitivity === "submit"
-          ? "submit-confirm"
-          : "click";
-    case "drag":
-      return "drag";
-    case "scroll":
-      return "scroll";
-    case "type":
-      return "type-text";
-    case "key":
-      return "key-chord";
-    case "raw":
-      return "raw-event";
-    case "sequence":
-      return (action.sequence ?? []).some((x) => x.step === "type")
-        ? "type-text"
-        : (action.sequence ?? []).some((x) => x.step === "key")
-          ? "key-chord"
-          : "observe";
-    case "wait":
-      return "observe";
-    case "focus":
-      return "focus-window";
-  }
-}
+export { actionClassFor } from "./computerControlKeys.js";
 
 /**
  * Map a point in screenshot pixel space to logical display coordinates.

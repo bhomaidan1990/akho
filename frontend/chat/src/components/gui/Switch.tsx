@@ -7,6 +7,7 @@ type ToggleSwitchProps = {
   onToggle: () => void;
   text: string;
   ariaLabel?: string;
+  ariaDescribedBy?: string;
   size?: number;
   showIfToggled?: ReactNode;
   disabled?: boolean;
@@ -18,6 +19,7 @@ const ToggleSwitch: React.FC<ToggleSwitchProps> = ({
   onToggle,
   text,
   ariaLabel,
+  ariaDescribedBy,
   size = 16,
   showIfToggled,
   disabled = false,
@@ -42,6 +44,7 @@ const ToggleSwitch: React.FC<ToggleSwitchProps> = ({
           role="switch"
           aria-checked={isToggled}
           aria-label={ariaLabel || text || tooltip}
+          aria-describedby={ariaDescribedBy}
           disabled={disabled}
           className="toggle-switch"
           onClick={

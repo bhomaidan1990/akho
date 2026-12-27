@@ -176,6 +176,7 @@ import { BeforeAfterDiff } from "./nextEdit/context/diffFormatting";
 import { processSmallEdit } from "./nextEdit/context/processSmallEdit";
 import { PrefetchQueue } from "./nextEdit/NextEditPrefetchQueue";
 import { NextEditProvider } from "./nextEdit/NextEditProvider";
+import { buildOrchestrationRuntimeState } from "./subagents/orchestrationRuntime";
 import type { FromCoreProtocol, ToCoreProtocol } from "./protocol";
 import { OnboardingModes } from "./protocol/core";
 import type { IMessenger, Message } from "./protocol/messenger";
@@ -1736,6 +1737,10 @@ export class Core {
     on("subagents/abandonWorkerRun", async ({ data }) =>
       abandonPendingDiff(data.runId, undefined, new WorkerJournal()),
     );
+    on("subagents/getOrchestrationState", async () => {
+      const { config } = await this.configHandler.loadConfig();
+      return buildOrchestrationRuntimeState(config);
+    });
     on("subagents/recoveredWriteRuns", async () => ({
       runs: await listRecoveredWriteRuns(),
     }));

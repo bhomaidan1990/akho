@@ -64,9 +64,9 @@ export const computerControlTool: Tool = {
         },
         targetSensitivity: {
           type: "string",
-          enum: ["ordinary", "submit", "destructive"],
+          enum: ["ordinary", "submit", "destructive", "unknown"],
           description:
-            "Required for click. Use submit for submit, send, purchase, or confirm controls, destructive for delete or other hard to undo controls.",
+            "Required for click. Use submit for submit, send, purchase, or confirm controls, destructive for delete or other hard to undo controls, unknown when sensitivity cannot be classified.",
         },
         button: {
           type: "string",
@@ -117,7 +117,7 @@ export const computerControlTool: Tool = {
         sequence: {
           type: "array",
           description:
-            "Raw step sequence for the raw action, at most 30 steps. Give sequence or keycodes, not both. Each step is an object with a step field.",
+            "Step sequence for sequence or raw actions, at most 30 steps, 500 typed characters, 5000 ms wait, and 10 key steps in total. Typed key/type/wait steps need no raw-event grant. Each step is an object with a step field.",
           items: {
             type: "object",
             required: ["step"],
@@ -196,6 +196,17 @@ export const computerControlTool: Tool = {
           type: "number",
           description:
             "Wait duration in milliseconds, 0 to 5000, for the wait action. A post-action screenshot follows.",
+        },
+        coordinateSpace: {
+          type: "string",
+          enum: ["normalized-1000"],
+          description:
+            "Normalized 0 to 1000 coordinates on the primary display. When set, x and y are normalized and displayId and geometryFingerprint must be omitted. Absent means screenshot pixels with displayId and geometryFingerprint.",
+        },
+        purpose: {
+          type: "string",
+          enum: ["visit-url"],
+          description: "Internal purpose marker for a visit-url sequence.",
         },
         reason: {
           type: "string",

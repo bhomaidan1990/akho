@@ -1,4 +1,5 @@
 import { ContextItem } from "../..";
+import { deriveOrchestrationAvailability } from "@continuedev/shared/subagents/orchestrationAvailability";
 import { reconcileJournal, WorkerJournal } from "../../subagents/journal";
 import { asyncRunRegistry } from "../../subagents/registry";
 
@@ -31,9 +32,12 @@ export function ensureRestoredFromJournal(): void {
  * implementation for those actions means approval was granted.
  */
 export const delegateStatusImpl: ToolImpl = async (args, extras) => {
-  if (extras.config.experimental?.enableSubagentsPhaseC !== true) {
+  const availability = deriveOrchestrationAvailability(
+    extras.config.experimental ?? {},
+  );
+  if (!availability.runTrackingAndControl.active) {
     throw new Error(
-      "Subagent Phase C is disabled. Enable experimental.enableSubagentsPhaseC for async worker control.",
+      `${availability.runTrackingAndControl.explanation} No run action performed.`,
     );
   }
   ensureRestoredFromJournal();

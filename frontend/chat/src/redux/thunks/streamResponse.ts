@@ -15,11 +15,13 @@ import {
   routePlanAssessment,
   setMode,
   setRunModelKey,
+  setUserNotice,
   submitEditorAndInitAtIndex,
   updateHistoryItemAtIndex,
 } from "../slices/sessionSlice";
 import {
   assessmentPrompt,
+  explainAgentRoute,
   parseComplexityAssessment,
   planDecisionGate,
   planOffered,
@@ -186,6 +188,12 @@ export const streamResponseThunk = pinnedThunk(
                 if (preference === "always") {
                   dispatch(routePlanAssessment({ turnId, decision: "plan" }));
                   dispatch(setMode("plan"));
+                  dispatch(
+                    setUserNotice({
+                      level: "info",
+                      message: `Plan selected automatically by your Always preference. ${assessment.rationale}`,
+                    }),
+                  );
                 } else {
                   dispatch(
                     offerPlanAssessment({
@@ -197,14 +205,39 @@ export const streamResponseThunk = pinnedThunk(
                   );
                   const decision = await planDecisionGate.wait(turnId, 10_000);
                   dispatch(routePlanAssessment({ turnId, decision }));
-                  if (decision === "plan") dispatch(setMode("plan"));
+                  if (decision === "plan") {
+                    dispatch(setMode("plan"));
+                  } else {
+                    dispatch(
+                      setUserNotice({
+                        level: "info",
+                        message:
+                          "Continuing in Agent: the Plan suggestion was skipped or the 10-second choice window expired. No plan workers were started.",
+                      }),
+                    );
+                  }
                 }
               } else {
                 dispatch(routePlanAssessment({ turnId, decision: "agent" }));
+                dispatch(
+                  setUserNotice({
+                    level: "info",
+                    message: assessment
+                      ? explainAgentRoute(assessment)
+                      : "Continuing in Agent: the complexity assessment did not return valid structured output. The normal Agent tool and approval policy remains in effect.",
+                  }),
+                );
               }
             } catch {
-              // Assessment failure never blocks chat.
+              // Assessment failure never blocks chat or changes Agent permissions.
               dispatch(routePlanAssessment({ turnId, decision: "agent" }));
+              dispatch(
+                setUserNotice({
+                  level: "info",
+                  message:
+                    "Continuing in Agent: the complexity assessment could not be completed. The normal Agent tool and approval policy remains in effect.",
+                }),
+              );
             } finally {
               dispatch(clearPlanAssessment({ turnId }));
             }

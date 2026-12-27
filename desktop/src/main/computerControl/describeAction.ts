@@ -36,7 +36,9 @@ function describePointer(
         ? " (the agent says this submits or sends something)"
         : step.targetSensitivity === "destructive"
           ? " (the agent says this deletes or cannot be undone)"
-          : "";
+          : step.targetSensitivity === "unknown"
+            ? " (target sensitivity unknown: this may submit, send, delete, or be hard to undo)"
+            : "";
     return `${count} the ${step.button ?? "left"} button ${at}${risk}`;
   }
   if (kind === "scroll") {
