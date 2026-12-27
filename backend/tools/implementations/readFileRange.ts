@@ -5,8 +5,10 @@ import { ToolImpl } from ".";
 import { throwIfFileIsSecurityConcern } from "../../indexing/ignore";
 import { getNumberArg, getStringArg } from "../parseArgs";
 import {
-  buildMissingFileError,
   clearMissingPathRecord,
+  isDirectoryReadError,
+  missingFileRecoveryResult,
+  toolRecoveryResult,
 } from "./missingFileRecovery";
 import { throwIfFileExceedsHalfOfContext } from "./readFileLimit";
 import { hasPdfExtension, readPdfPages } from "./readPdf";
@@ -48,7 +50,11 @@ export const readFileRangeImpl: ToolImpl = async (args, extras) => {
   const resolvedPath = await resolveInputPath(extras.ide, filepath);
   if (!resolvedPath) {
     // Missing relative path: did-you-mean + search guidance (issue #91).
-    throw await buildMissingFileError(extras.ide, filepath, extras.sessionId);
+    return await missingFileRecoveryResult(
+      extras.ide,
+      filepath,
+      extras.sessionId,
+    );
   }
 
   // Security check on the resolved display path
@@ -60,7 +66,11 @@ export const readFileRangeImpl: ToolImpl = async (args, extras) => {
     resolvedPath.isWithinWorkspace &&
     !(await extras.ide.fileExists(resolvedPath.uri))
   ) {
-    throw await buildMissingFileError(extras.ide, filepath, extras.sessionId);
+    return await missingFileRecoveryResult(
+      extras.ide,
+      filepath,
+      extras.sessionId,
+    );
   }
   clearMissingPathRecord(extras.sessionId, filepath);
 
@@ -75,16 +85,27 @@ export const readFileRangeImpl: ToolImpl = async (args, extras) => {
   }
 
   // Use the IDE's readRangeInFile method with 0-based range (IDE expects 0-based internally)
-  const content = await extras.ide.readRangeInFile(resolvedPath.uri, {
-    start: {
-      line: startLine - 1, // Convert from 1-based to 0-based
-      character: 0,
-    },
-    end: {
-      line: endLine - 1, // Convert from 1-based to 0-based
-      character: MAX_CHAR_POSITION, // Read to end of line
-    },
-  });
+  let content: string;
+  try {
+    content = await extras.ide.readRangeInFile(resolvedPath.uri, {
+      start: {
+        line: startLine - 1, // Convert from 1-based to 0-based
+        character: 0,
+      },
+      end: {
+        line: endLine - 1, // Convert from 1-based to 0-based
+        character: MAX_CHAR_POSITION, // Read to end of line
+      },
+    });
+  } catch (error) {
+    if (isDirectoryReadError(error)) {
+      return toolRecoveryResult(
+        filepath,
+        `"${filepath}" is a directory, not a file, so read_file_range cannot read it. Use the ls tool to list that directory, then read a file path copied exactly from the listing.`,
+      );
+    }
+    throw error;
+  }
 
   await throwIfFileExceedsHalfOfContext(
     resolvedPath.displayPath,

@@ -298,6 +298,8 @@ class Ollama extends BaseLLM implements ModelInstaller {
   // a dead endpoint (e.g. SSH tunnel down) must not spam /api/show errors
   // for every model on every reload. Retry at most once a minute.
   private static modelInfoFailures = new Map<string, number>();
+  private static emptyLengthThinkOffUntil = new Map<string, number>();
+  private static readonly EMPTY_LENGTH_THINK_OFF_MS = 30 * 60_000;
   private static readonly MODEL_INFO_RETRY_MS = 60_000;
   private readonly configuredLimit?: number;
   private readonly configuredOutput?: number;
@@ -981,11 +983,20 @@ class Ollama extends BaseLLM implements ModelInstaller {
     // repeat the same malformed output. Never retry after assistant
     // content or a tool call was yielded, and never retry other errors.
     let yieldedAssistant = false;
+    const emptyKey = this.getEndpoint("api/chat") + "|" + this._getModel();
+    const thinkOffUntil = Ollama.emptyLengthThinkOffUntil.get(emptyKey) ?? 0;
+    const learnedThinkOff = thinkOffUntil > Date.now();
+    if (!learnedThinkOff && thinkOffUntil) {
+      Ollama.emptyLengthThinkOffUntil.delete(emptyKey);
+    }
+    const firstOptions = learnedThinkOff
+      ? { ...options, reasoning: false }
+      : options;
     try {
       for await (const msg of this._streamChatOnce(
         messages,
         signal,
-        options,
+        firstOptions,
         window,
       )) {
         if (
@@ -1018,16 +1029,26 @@ class Ollama extends BaseLLM implements ModelInstaller {
           Math.max((options.maxTokens ?? window?.maxTokens ?? 4096) * 2, 8192),
           16384,
         );
-        console.warn(
-          `Ollama model ${this._getModel()}${this.originName ? ` on ${this.originName}` : ""} hit its output limit with no reply; retrying once with maxTokens ${retryMaxTokens} and thinking off.`,
-        );
+        if (!learnedThinkOff && options.reasoning !== false) {
+          Ollama.emptyLengthThinkOffUntil.set(
+            emptyKey,
+            Date.now() + Ollama.EMPTY_LENGTH_THINK_OFF_MS,
+          );
+          console.warn(
+            `Ollama model ${this._getModel()}${this.originName ? ` on ${this.originName}` : ""} hit its output limit with no reply; retrying once with maxTokens ${retryMaxTokens} and thinking off; thinking is being skipped for this model for the next 30 minutes because it burned the budget with no reply.`,
+          );
+        } else if (!learnedThinkOff) {
+          console.warn(
+            `Ollama model ${this._getModel()}${this.originName ? ` on ${this.originName}` : ""} hit its output limit with no reply; retrying once with maxTokens ${retryMaxTokens} and thinking off.`,
+          );
+        }
         yield* this._streamChatOnce(
           [
             ...messages,
             {
               role: "user",
               content:
-                "Your previous reply hit the output limit before producing any answer. Reply now directly and concisely, without thinking or repetition. Include the answer and source URLs only.",
+                "Your previous reply hit the output limit before producing any answer. Reply now directly and concisely, without thinking or repetition, or make one complete tool call if a tool is needed.",
             },
           ],
           signal,

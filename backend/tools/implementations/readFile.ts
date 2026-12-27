@@ -6,8 +6,10 @@ import { throwIfFileIsSecurityConcern } from "../../indexing/ignore";
 import { getStringArg } from "../parseArgs";
 import { hasImageExtension } from "./readImage";
 import {
-  buildMissingFileError,
   clearMissingPathRecord,
+  isDirectoryReadError,
+  missingFileRecoveryResult,
+  toolRecoveryResult,
 } from "./missingFileRecovery";
 import { throwIfFileExceedsHalfOfContext } from "./readFileLimit";
 import { hasPdfExtension, readPdfPages } from "./readPdf";
@@ -34,7 +36,11 @@ export const readFileImpl: ToolImpl = async (args, extras) => {
   if (!resolvedPath) {
     // Missing relative path: answer with did-you-mean suggestions and
     // search guidance instead of a generic dead-end (issue #91).
-    throw await buildMissingFileError(extras.ide, filepath, extras.sessionId);
+    return await missingFileRecoveryResult(
+      extras.ide,
+      filepath,
+      extras.sessionId,
+    );
   }
 
   // Security check on the resolved display path
@@ -48,7 +54,11 @@ export const readFileImpl: ToolImpl = async (args, extras) => {
     resolvedPath.isWithinWorkspace &&
     !(await extras.ide.fileExists(resolvedPath.uri))
   ) {
-    throw await buildMissingFileError(extras.ide, filepath, extras.sessionId);
+    return await missingFileRecoveryResult(
+      extras.ide,
+      filepath,
+      extras.sessionId,
+    );
   }
   let content: string;
   try {
@@ -70,7 +80,17 @@ export const readFileImpl: ToolImpl = async (args, extras) => {
     // workspace-confined did-you-mean error as a missing relative
     // path. Other errors (approval, permission) pass through as-is.
     if (isFileNotFoundError(error)) {
-      throw await buildMissingFileError(extras.ide, filepath, extras.sessionId);
+      return await missingFileRecoveryResult(
+        extras.ide,
+        filepath,
+        extras.sessionId,
+      );
+    }
+    if (isDirectoryReadError(error)) {
+      return toolRecoveryResult(
+        filepath,
+        `"${filepath}" is a directory, not a file, so read_file cannot read it. Use the ls tool to list that directory, then read a file path copied exactly from the listing.`,
+      );
     }
     throw error;
   }

@@ -326,3 +326,57 @@ describe("Ollama empty length retry", () => {
     expect(message).toContain("thinking off");
   });
 });
+
+describe("Ollama learned empty length", () => {
+  it("second turn skips doomed think-on attempt, warns once, generic retry prompt", async () => {
+    const ollama = makeOllama([]);
+    ollama.model = "learned-empty-model:latest";
+    ollama.originName = "TestBox";
+    const bodies: any[] = [];
+    ollama.fetch = vi.fn(async (_url: string, init: any) => {
+      const body = JSON.parse(init.body);
+      bodies.push(body);
+      const empty = body.think !== false;
+      const chunk =
+        JSON.stringify({
+          message: { role: "assistant", content: empty ? "" : "done" },
+          done: true,
+          done_reason: empty ? "length" : "stop",
+        }) + "\n";
+      return {
+        status: 200,
+        body: (async function* () {
+          yield new TextEncoder().encode(chunk);
+        })(),
+      };
+    });
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const opts = { stream: true, maxTokens: 4096, reasoning: true };
+      await collect(
+        ollama._streamChat(
+          [{ role: "user", content: "fix it" }],
+          new AbortController().signal,
+          opts,
+        ),
+      );
+      await collect(
+        ollama._streamChat(
+          [{ role: "user", content: "again" }],
+          new AbortController().signal,
+          opts,
+        ),
+      );
+    } finally {
+      var warnCalls = [...warn.mock.calls];
+      warn.mockRestore();
+    }
+    expect(bodies.map((b) => b.think)).toEqual([true, false, false]);
+    expect(warnCalls).toHaveLength(1);
+    expect(String(warnCalls[0][0])).toContain("learned-empty-model:latest");
+    expect(String(warnCalls[0][0])).toContain("thinking is being skipped");
+    const retryText = JSON.stringify(bodies[1].messages);
+    expect(retryText).not.toContain("source URLs");
+    expect(retryText).toContain("one complete tool call");
+  });
+});

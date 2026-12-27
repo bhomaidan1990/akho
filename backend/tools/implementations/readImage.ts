@@ -18,7 +18,7 @@ import { renderChatMessage } from "@continuedev/shared/util/messageContent";
 import { resolveInputPath, type ResolvedPath } from "../../util/pathResolver";
 import { getNumberArg, getStringArg } from "../parseArgs";
 import {
-  buildMissingFileError,
+  missingFileRecoveryResult,
   buildMissingImageError,
   clearMissingPathRecord,
   findExactImageBasenameMatches,
@@ -567,7 +567,11 @@ export const readImageImpl: ToolImpl = async (args, extras) => {
       !pdfPath ||
       (pdfPath.isWithinWorkspace && !(await extras.ide.fileExists(pdfPath.uri)))
     ) {
-      throw await buildMissingFileError(extras.ide, filepath, extras.sessionId);
+      return await missingFileRecoveryResult(
+        extras.ide,
+        filepath,
+        extras.sessionId,
+      );
     }
     throwIfFileIsSecurityConcern(pdfPath.displayPath);
     return readPdfPageImage(
