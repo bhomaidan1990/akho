@@ -964,6 +964,63 @@ async function runPlanImplementation(
   let expectedSessionId = planning.id;
   for (let index = 0; index < plan.tasks.length; index++) {
     const task = plan.tasks[index];
+    // Markdown checkboxes are editable, but a write task is complete only
+    // when the exact Phase B child has a durable Apply outcome. Never trust
+    // a manually checked box or a worker's completed claim as evidence.
+    if (!owns(expectedSessionId)) return;
+    if (task.execution === "write" && task.status === "completed") {
+      const expectedDispatchId = task.writeDispatchId;
+      if (!expectedDispatchId) {
+        dispatch(
+          setUserNotice({
+            level: "error",
+            message:
+              `Write task "${task.title}" is checked completed in PLAN.md but has no Phase B dispatch identity. It remains unverified; no later task was started.`,
+          }),
+        );
+        return;
+      }
+      const expectedChildRunId = phaseBWriteWorkerRunId(
+        expectedDispatchId,
+        task.id,
+      );
+      try {
+        const evidence = await inspectPlanWriteDispatch(
+          extra.ideMessenger,
+          expectedDispatchId,
+          task.id,
+          expectedChildRunId,
+        );
+        if (evidence.applyOutcome !== "applied") {
+          const reason =
+            evidence.applyOutcome === "rejected" ||
+            evidence.applyOutcome === "abandoned"
+              ? `The existing Phase B diff was ${evidence.applyOutcome}; it was not applied.`
+              : evidence.applyOutcome === "conflict"
+                ? "The Phase B Apply attempt has an unresolved conflict."
+                : "No durable Apply outcome exists for this write task.";
+          dispatch(
+            setUserNotice({
+              level: "error",
+              message:
+                `Write task "${task.title}" cannot be marked completed. ${reason} No later task was started.`,
+              details: `Dispatch: ${expectedDispatchId}\nChild run: ${expectedChildRunId}`,
+            }),
+          );
+          return;
+        }
+      } catch (error) {
+        dispatch(
+          setUserNotice({
+            level: "error",
+            message:
+              `Unable to verify the Apply outcome for write task "${task.title}". It remains incomplete and no later task was started.`,
+            details: error instanceof Error ? error.message : String(error),
+          }),
+        );
+        return;
+      }
+    }
     if (task.status === "completed") continue;
     if (!owns(expectedSessionId)) return;
     const unmet = (task.dependencies ?? []).filter(
@@ -1276,6 +1333,473 @@ async function runPlanImplementation(
       }
       index += tasksToRun.length - 1;
       continue;
+    }
+
+    if (task.execution === "write") {
+      // Editing writeDispatchId in PLAN.md is the explicit reset mechanism
+      // for a failed/rejected attempt. The child id is derived from that
+      // stable value so frontend and backend cannot assign different runs.
+      const attempt = task.writeDispatchId
+        ? Math.max(1, task.attempts ?? 1)
+        : Math.max(1, (task.attempts ?? 0) + 1);
+      const dispatchId =
+        task.writeDispatchId ??
+        planWriteDispatchId(plan, task, attempt);
+      const childRunId = phaseBWriteWorkerRunId(dispatchId, task.id);
+
+      const persistWritePlan = async (
+        nextPlan: PlanDocument,
+      ): Promise<boolean> => {
+        if (!owns(expectedSessionId)) return false;
+        plan = {
+          ...nextPlan,
+          status: "in_progress",
+          currentTaskId: task.id,
+          updatedAt: Date.now(),
+        };
+        await writePlanMarkdown(
+          extra.ideMessenger,
+          plan,
+          planning.workspaceDirectory,
+        );
+        if (!owns(expectedSessionId)) return false;
+        dispatch(setPlan(plan));
+        await dispatch(
+          saveCurrentSession({ openNewSession: false, generateTitle: false }),
+        ).unwrap();
+        if (!owns(expectedSessionId)) return false;
+        visibleHistory = getState().session.history.map((item) => ({
+          ...item,
+          displayOnly: true,
+        }));
+        return true;
+      };
+
+      const updateWriteTask = async (update: {
+        status: PlanTask["status"];
+        result: string;
+        applyState: PlanTaskWriteApplyState;
+      }): Promise<boolean> => {
+        const currentPlan = getState().session.plan ?? plan;
+        return persistWritePlan({
+          ...currentPlan,
+          tasks: currentPlan.tasks.map((candidate) =>
+            candidate.id === task.id
+              ? {
+                  ...candidate,
+                  status: update.status,
+                  result: update.result,
+                  writeDispatchId: dispatchId,
+                  writeWorkerRunId: childRunId,
+                  writeApplyState: update.applyState,
+                }
+              : candidate,
+          ),
+        });
+      };
+
+      let evidence: PlanWriteDispatchState;
+      try {
+        evidence = await inspectPlanWriteDispatch(
+          extra.ideMessenger,
+          dispatchId,
+          task.id,
+          childRunId,
+        );
+      } catch (error) {
+        await updateWriteTask({
+          status: "in_progress",
+          result:
+            "The write dispatch identity is saved in PLAN.md, but the worker journal and recovered-worktree registry could not be inspected. No new writer was started because an existing child could not be ruled out.",
+          applyState: task.writeApplyState ?? "pending",
+        });
+        dispatch(
+          setUserNotice({
+            kind: "plan-failure",
+            title: `Plan paused at write task ${index + 1} of ${plan.tasks.length}`,
+            progressDone: plan.tasks.filter((entry) => entry.status === "completed")
+              .length,
+            progressTotal: plan.tasks.length,
+            message:
+              "The Phase B journal is unavailable. The task remains resumable and later tasks were not started.",
+            details: error instanceof Error ? error.message : String(error),
+          }),
+        );
+        return;
+      }
+
+      if (evidence.applyOutcome === "applied") {
+        await updateWriteTask({
+          status: "completed",
+          result:
+            `The isolated Phase B diff for "${task.title}" was explicitly applied by the user. Child run ${childRunId} has a durable applied outcome.`,
+          applyState: "applied",
+        });
+        if (!owns(expectedSessionId)) return;
+        continue;
+      }
+      if (
+        evidence.applyOutcome === "rejected" ||
+        evidence.applyOutcome === "abandoned"
+      ) {
+        await updateWriteTask({
+          status: "blocked",
+          result:
+            evidence.applyOutcome === "rejected"
+              ? "The user rejected the isolated Phase B diff. No changes were applied to the main workspace."
+              : "The user abandoned the isolated Phase B write run. No changes were applied to the main workspace.",
+          applyState: evidence.applyOutcome,
+        });
+        dispatch(
+          setUserNotice({
+            kind: "plan-failure",
+            title: `Plan stopped at write task ${index + 1} of ${plan.tasks.length}`,
+            progressDone: plan.tasks.filter((entry) => entry.status === "completed")
+              .length,
+            progressTotal: plan.tasks.length,
+            message:
+              "The write diff was not applied. Dependent and later tasks were not started.",
+            details: `Child worktree run: ${childRunId}`,
+          }),
+        );
+        return;
+      }
+
+      if (evidence.snapshotNeeded && !evidence.applyOutcome) {
+        await updateWriteTask({
+          status: "in_progress",
+          result:
+            "The worker journal was compacted before the Apply outcome could be verified. The Plan task remains incomplete; inspect the recovered worktree manually.",
+          applyState: "pending",
+        });
+        dispatch(
+          setUserNotice({
+            kind: "plan-failure",
+            title: `Plan paused at write task ${index + 1} of ${plan.tasks.length}`,
+            progressDone: plan.tasks.filter((entry) => entry.status === "completed")
+              .length,
+            progressTotal: plan.tasks.length,
+            message:
+              "The existing write run cannot be safely reconciled from the compacted journal. No replacement writer was started.",
+            details: childRunId,
+          }),
+        );
+        return;
+      }
+
+      if (evidence.parentFound && !evidence.childRunStarted) {
+        await updateWriteTask({
+          status: "blocked",
+          result:
+            "The existing parent write dispatch is recorded but has no recoverable child worktree. No duplicate writer was started. Edit writeDispatchId in PLAN.md to create a new explicit attempt.",
+          applyState: "pending",
+        });
+        dispatch(
+          setUserNotice({
+            kind: "plan-failure",
+            title: `Plan stopped at write task ${index + 1} of ${plan.tasks.length}`,
+            progressDone: plan.tasks.filter((entry) => entry.status === "completed")
+              .length,
+            progressTotal: plan.tasks.length,
+            message:
+              "The previous Phase B dispatch did not leave a recoverable child worktree. No normal Agent fallback was used.",
+            details:
+              "Resolve any previous approval or worker state, then edit writeDispatchId in PLAN.md to authorize a new attempt.",
+          }),
+        );
+        return;
+      }
+
+      const taskSessionId = firstTask ? firstTaskSessionId : uuidv4();
+      firstTask = false;
+      lastTaskSessionId = taskSessionId;
+      const packet = formatWriteTaskForWorker(plan, task, index);
+      const contextBudget = measurePlanTaskContext(
+        plan,
+        task,
+        index,
+        taskSessionId,
+        packet,
+      );
+      plan = {
+        ...plan,
+        status: "in_progress",
+        tasks: plan.tasks.map((candidate) =>
+          candidate.id === task.id
+            ? {
+                ...candidate,
+                status: "in_progress" as const,
+                attempts: attempt,
+                contextBudget,
+                writeDispatchId: dispatchId,
+                writeWorkerRunId: childRunId,
+                writeApplyState: "pending" as const,
+              }
+            : candidate,
+        ),
+      };
+      if (!owns(expectedSessionId)) return;
+      await writePlanMarkdown(
+        extra.ideMessenger,
+        plan,
+        planning.workspaceDirectory,
+      );
+      if (!owns(expectedSessionId)) return;
+
+      const taskPlan: PlanDocument = {
+        ...plan,
+        status: "in_progress",
+        planningSessionId: planning.id,
+        implementationSessionId: taskSessionId,
+        currentTaskId: task.id,
+        checkBaseline: baseline?.snapshot,
+      };
+      dispatch(
+        newSession({
+          sessionId: taskSessionId,
+          title: planning.title,
+          workspaceDirectory: planning.workspaceDirectory,
+          history: visibleHistory,
+          mode: "agent",
+          workspaceState: baseline?.state,
+          plan: taskPlan,
+        }),
+      );
+      if (!owns(taskSessionId)) return;
+      dispatch(setPlan(taskPlan));
+      if (implementationModel) {
+        await dispatch(selectChatModelForProfile(implementationModel)).unwrap();
+        if (!owns(taskSessionId)) return;
+      }
+
+      const phaseBEnabled =
+        getState().config.config.experimental?.enableSubagentsPhaseB === true;
+      const decompositionEnabled =
+        getState().config.config.experimental?.enableDecompositionPlanning ===
+        true;
+      const writeToolAvailable =
+        (getState().config.config.tools ?? []).some(
+          (tool) => tool.function.name === BuiltInToolNames.DelegateWrite,
+        );
+      if (
+        !evidence.childRunStarted &&
+        (!phaseBEnabled || !decompositionEnabled || !writeToolAvailable)
+      ) {
+        await updateWriteTask({
+          status: "blocked",
+          result:
+            "Isolated Phase B write workers are disabled or unavailable. The task was not executed by the normal Agent path.",
+          applyState: "pending",
+        });
+        dispatch(
+          setUserNotice({
+            kind: "plan-failure",
+            title: `Plan stopped at write task ${index + 1} of ${plan.tasks.length}`,
+            progressDone: plan.tasks.filter((entry) => entry.status === "completed")
+              .length,
+            progressTotal: plan.tasks.length,
+            message:
+              "This task requires isolated write-worker capability. Enable Phase B and task decomposition, then edit writeDispatchId in PLAN.md to retry. The normal Agent path was not used.",
+            details:
+              "Enable isolated write workers and task decomposition in Settings > Experimental.",
+          }),
+        );
+        return;
+      }
+
+      if (!evidence.childRunStarted) {
+        let dispatchError: unknown;
+        try {
+          await dispatch(
+            streamResponseThunk({
+              editorState: {
+                type: "doc",
+                content: [
+                  textParagraph(
+                    `Dispatching "${task.title}" to an isolated Phase B worktree. Plan execution pauses until you explicitly Apply or Reject its diff.`,
+                  ),
+                ],
+              },
+              modifiers: {},
+              hiddenFromDisplay: true,
+              directToolCall: {
+                name: BuiltInToolNames.DelegateWrite,
+                arguments: JSON.stringify(
+                  buildPlanWriteDispatchArguments(
+                    plan,
+                    task,
+                    index,
+                    dispatchId,
+                    attempt,
+                  ),
+                ),
+              },
+              suppressToolContinuation: true,
+            }),
+          ).unwrap();
+        } catch (error) {
+          dispatchError = error;
+        }
+        await waitThroughApprovalPause(() => owns(taskSessionId), getState);
+        if (!owns(taskSessionId)) return;
+
+        const calls = getState().session.history
+          .filter((item) => !item.displayOnly)
+          .flatMap((item) => item.toolCallStates ?? []);
+        const latestCall = calls.findLast(
+          (call) =>
+            call.toolCall.function.name === BuiltInToolNames.DelegateWrite,
+        );
+        const toolResult = parsePlanWriteToolResult(latestCall?.output);
+        try {
+          evidence = await inspectPlanWriteDispatch(
+            extra.ideMessenger,
+            dispatchId,
+            task.id,
+            childRunId,
+          );
+        } catch (error) {
+          await updateWriteTask({
+            status: "in_progress",
+            result:
+              "delegate_write returned but the worker journal could not be read. The deterministic child id is persisted, so resume will inspect the same worktree and will not start a duplicate.",
+            applyState: "pending",
+          });
+          dispatch(
+            setUserNotice({
+              kind: "plan-failure",
+              title: `Plan paused at write task ${index + 1} of ${plan.tasks.length}`,
+              progressDone: plan.tasks.filter((entry) => entry.status === "completed")
+                .length,
+              progressTotal: plan.tasks.length,
+              message:
+                "The write worker may have started, but its Apply state is unknown. The task remains incomplete.",
+              details:
+                toolResult?.notice ??
+                toolResult?.result ??
+                (dispatchError instanceof Error
+                  ? dispatchError.message
+                  : error instanceof Error
+                    ? error.message
+                    : "Unknown journal error."),
+            }),
+          );
+          return;
+        }
+
+        if (!evidence.childRunStarted && !evidence.applyOutcome) {
+          const reason =
+            toolResult?.notice ??
+            toolResult?.result ??
+            (dispatchError instanceof Error
+              ? dispatchError.message
+              : "delegate_write did not return a child worker or recovered worktree.");
+          await updateWriteTask({
+            status: "blocked",
+            result:
+              `No Phase B child worktree was started. ${reason} No normal Agent fallback was used.`,
+            applyState: "pending",
+          });
+          dispatch(
+            setUserNotice({
+              kind: "plan-failure",
+              title: `Plan stopped at write task ${index + 1} of ${plan.tasks.length}`,
+              progressDone: plan.tasks.filter((entry) => entry.status === "completed")
+                .length,
+              progressTotal: plan.tasks.length,
+              message:
+                "The isolated write worker did not start or return a recoverable worktree. Later tasks were not started.",
+              details: reason,
+            }),
+          );
+          return;
+        }
+      }
+
+      const waitResult = await waitForPlanWriteApplyOutcome(
+        extra.ideMessenger,
+        dispatchId,
+        task.id,
+        childRunId,
+        () => owns(taskSessionId),
+        async (state) => {
+          await updateWriteTask({
+            status: "in_progress",
+            result:
+              "The Phase B Apply attempt reported a conflict. The Plan is paused while the existing worktree is resolved or rejected.",
+            applyState: "conflict",
+          });
+          dispatch(
+            setUserNotice({
+              level: "warning",
+              message:
+                `Write task "${task.title}" has an Apply conflict. Resolve or reject the existing worktree; later tasks will not start until an applied outcome is journaled.`,
+              details: state.recoveredWorktree?.applyBlockedReason,
+            }),
+          );
+        },
+      );
+      if (waitResult.kind === "stopped") return;
+      if (waitResult.kind === "applied") {
+        await updateWriteTask({
+          status: "completed",
+          result:
+            `The isolated Phase B diff was explicitly applied by the user. Child run ${childRunId} has a durable applied outcome.`,
+          applyState: "applied",
+        });
+        if (!owns(taskSessionId)) return;
+        expectedSessionId = taskSessionId;
+        visibleHistory = getState().session.history.map((item) => ({
+          ...item,
+          displayOnly: true,
+        }));
+        continue;
+      }
+      if (
+        waitResult.kind === "rejected" ||
+        waitResult.kind === "abandoned"
+      ) {
+        await updateWriteTask({
+          status: "blocked",
+          result:
+            waitResult.kind === "rejected"
+              ? "The user rejected the isolated Phase B diff. No changes were applied to the main workspace."
+              : "The user abandoned the isolated Phase B write run. No changes were applied to the main workspace.",
+          applyState: waitResult.kind,
+        });
+        dispatch(
+          setUserNotice({
+            kind: "plan-failure",
+            title: `Plan stopped at write task ${index + 1} of ${plan.tasks.length}`,
+            progressDone: plan.tasks.filter((entry) => entry.status === "completed")
+              .length,
+            progressTotal: plan.tasks.length,
+            message:
+              "The write diff was not applied. Dependent and later tasks were not started.",
+            details: `Child worktree run: ${childRunId}`,
+          }),
+        );
+        return;
+      }
+
+      await updateWriteTask({
+        status: "in_progress",
+        result: waitResult.reason,
+        applyState: "pending",
+      });
+      dispatch(
+        setUserNotice({
+          kind: "plan-failure",
+          title: `Plan paused at write task ${index + 1} of ${plan.tasks.length}`,
+          progressDone: plan.tasks.filter((entry) => entry.status === "completed")
+            .length,
+          progressTotal: plan.tasks.length,
+          message:
+            "The write task cannot be marked complete because its Apply outcome is not verifiable. No later tasks were started.",
+          details: waitResult.reason,
+        }),
+      );
+      return;
     }
 
     const taskSessionId = firstTask ? firstTaskSessionId : uuidv4();
