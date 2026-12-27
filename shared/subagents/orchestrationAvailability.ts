@@ -62,9 +62,7 @@ const serial = (explanation: string): OrchestrationCapabilityState => ({
   explanation,
 });
 
-const serialFallback = (
-  explanation: string,
-): OrchestrationCapabilityState => ({
+const serialFallback = (explanation: string): OrchestrationCapabilityState => ({
   active: false,
   status: "serial",
   explanation,

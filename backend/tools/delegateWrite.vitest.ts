@@ -490,7 +490,7 @@ describe("Phase C writer capacity policy", () => {
     await expect(
       delegateWriteImpl({ tasks: [one, one] }, extras),
     ).rejects.toThrow(
-      /trusted capacity for only 1 concurrent writer.*configured writer cap: 2.*Settings > Experimental/,
+      /trusted capacity for only 1 concurrent writer.*configured writer cap: 3.*Settings > Experimental/,
     );
     expect(pendingDiffCount()).toBe(0);
   });

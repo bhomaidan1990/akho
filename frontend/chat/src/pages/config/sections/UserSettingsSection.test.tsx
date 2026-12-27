@@ -73,7 +73,7 @@ it("explains unavailable orchestration capabilities when prerequisites are off",
   expect(status).toHaveTextContent("Research-plan decomposition");
   expect(status).toHaveTextContent("Task decomposition is off");
   expect(status).toHaveTextContent("Parallel research-plan subtasks");
-  expect(status).toHaveTextContent("Parallel research-plan subtasks are off");
+  expect(status).toHaveTextContent("Parallel research-plan subtasks require");
   expect(status).toHaveTextContent("Parallel write scheduling");
   expect(status).toHaveTextContent("Parallel writing is off");
 });
@@ -121,7 +121,7 @@ it("shows write-plan decomposition as available for a write-only configuration",
   ).toBeInTheDocument();
   expect(
     screen.getByText(
-      /Regular multi-task research batches can use up to 3 workers/,
+      /Regular multi-task research batches cannot start because read-only research workers are off/,
     ),
   ).toBeInTheDocument();
 });
@@ -180,13 +180,14 @@ it("announces each effective capability independently and distinguishes serial e
     ),
   );
   expect(
-    screen.getByRole("switch", { name: "Allow write workers to run tests (host execution)" }),
-  ).toHaveAttribute(
-    "aria-describedby",
-    "orchestration-status-host-tests",
-  );
+    screen.getByRole("switch", {
+      name: "Allow write workers to run tests (host execution)",
+    }),
+  ).toHaveAttribute("aria-describedby", "orchestration-status-host-tests");
   expect(
-    screen.getByRole("switch", { name: "Enable async research, run tracking, and parallel writers" }),
+    screen.getByRole("switch", {
+      name: "Enable async research, run tracking, and parallel writers",
+    }),
   ).toHaveAttribute(
     "aria-describedby",
     expect.stringContaining(

@@ -149,7 +149,7 @@ describe("deriveOrchestrationAvailability", () => {
     for (let mask = 0; mask < 2 ** keys.length; mask++) {
       const flags = Object.fromEntries(
         keys.map((key, index) => [key, (mask & (1 << index)) !== 0]),
-      ) as Parameters<typeof deriveOrchestrationAvailability>[0];
+      ) as NonNullable<Parameters<typeof deriveOrchestrationAvailability>[0]>;
       const research = flags.enableSubagentsPhaseA;
       const writes = flags.enableSubagentsPhaseB;
       const decomposition = flags.enableDecompositionPlanning;
