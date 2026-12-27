@@ -97,6 +97,17 @@ test("delegate_status only advertised with Phase C plus Phase A or B", async () 
   ).toHaveLength(1);
 });
 
+test("delegate_status is also advertised for write-only asynchronous runs", async () => {
+  const tools = await getConfigDependentToolDefinitions({
+    ...baseParams,
+    enableSubagentsPhaseB: true,
+    enableSubagentsPhaseC: true,
+  });
+  expect(
+    tools.filter((tool) => tool?.function?.name === BuiltInToolNames.DelegateStatus),
+  ).toHaveLength(1);
+});
+
 test("delegate_status permission: inspect read-only, cancel and retry require permission", async () => {
   const { delegateStatusTool } =
     await import("@continuedev/shared/tools/definitions/delegateStatus");
