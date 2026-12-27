@@ -304,7 +304,6 @@ export function cloudApprovalState(r: RoutingRequirements): CloudApprovalState {
   return r.cloudApproved ? "approved" : "pending";
 }
 
-/** Paid or unclassified remote: cloud, remote, or unknown origin needs consent. */
 function needsCloudApproval(m: RoutableModel): boolean {
   const origin = normalizedOrigin(m);
   return origin === "cloud" || origin === "remote" || origin === "unknown";

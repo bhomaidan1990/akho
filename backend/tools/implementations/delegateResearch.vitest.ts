@@ -186,14 +186,21 @@ describe("delegate_research decomposition plan path", () => {
     const items = await delegateResearchImpl({ plan }, extras(true));
     const parsed = JSON.parse(items[0].content);
     expect(parsed.capacity).toBeUndefined();
-    for (const worker of parsed.workers) {
-      expect(worker.scheduling.parallelEnabled).toBe(false);
-      expect(worker.scheduling.resourceLimit).toBe(1);
-      expect(worker.scheduling.origin).toBe("local");
-      expect(worker.scheduling.poolKey).toBe("model-host:local:local-host");
-      expect(worker.scheduling.usage).toBeDefined();
-      expect(worker.routing.modelId).toBe("Fake");
-    }
+    const started = parsed.workers.find(
+      (worker: { workerId: string }) => worker.workerId === "a",
+    );
+    expect(started.scheduling.parallelEnabled).toBe(false);
+    expect(started.scheduling.resourceLimit).toBe(1);
+    expect(started.scheduling.origin).toBe("local");
+    expect(started.scheduling.poolKey).toBe("model-host:local:local-host");
+    expect(started.scheduling.usage).toBeDefined();
+    expect(started.routing.modelId).toBe("Fake");
+    const blocked = parsed.workers.find(
+      (worker: { workerId: string }) => worker.workerId === "b",
+    );
+    expect(blocked.status).toBe("blocked");
+    expect(blocked.scheduling).toBeUndefined();
+    expect(blocked.routing).toBeUndefined();
   });
 
   it("parallel flag on records parallel scheduling, local stays serial capacity", async () => {
@@ -447,13 +454,13 @@ describe("delegate_research decomposition plan path", () => {
     const state = extras(true, [], "Deny", true) as any;
     const local = state.llm;
     const remoteCalls: string[] = [];
-    const remoteVision = {
-      title: "Remote Vision",
-      model: "remote-vision",
+    const remoteStrong = {
+      title: "Remote Strong",
+      model: "remote-strong",
       providerName: "openai",
       apiBase: "https://models.gpu-host.example/v1",
       contextLength: 32768,
-      capabilities: { tools: true, uploadImage: true },
+      capabilities: { tools: true, uploadImage: false },
       routing: {
         tier: "strong",
         pricing: {
@@ -471,21 +478,29 @@ describe("delegate_research decomposition plan path", () => {
         return { role: "assistant", content: "" };
       },
     };
-    state.config.modelsByRole.chat = [local, remoteVision];
+    local.routing = {
+      tier: "balanced",
+      pricing: {
+        inputPerMillion: 100,
+        outputPerMillion: 100,
+        source: "benchmark-config",
+        asOf: "2026-12-01",
+      },
+    };
+    state.config.modelsByRole.chat = [local, remoteStrong];
     state.config.selectedModelByRole.chat = local;
     state.config.experimental.enableModelRouting = true;
     state.config.experimental.enableModelRoutingTrace = true;
 
     const costBoundPlan = {
       schemaVersion: 1,
-      objective: "Inspect an image and a separate text-only area",
+      objective: "Inspect a high-risk area and a separate text-only area",
       subtasks: [
         {
           ...plan.subtasks[0],
-          id: "vision-over-budget",
-          objective: "Inspect the attached visual evidence",
+          id: "remote-over-budget",
+          objective: "Inspect the high-risk evidence",
           dependencies: [],
-          requiresVision: true,
           risk: "high",
           budget: {
             contextTokens: 8000,
@@ -509,7 +524,7 @@ describe("delegate_research decomposition plan path", () => {
     const byId = new Map(
       parsed.workers.map((worker: any) => [worker.workerId, worker]),
     );
-    const rejected = byId.get("vision-over-budget") as any;
+    const rejected = byId.get("remote-over-budget") as any;
 
     expect(rejected.status).toBe("blocked");
     expect(rejected.decisionReason).toContain("no eligible model");

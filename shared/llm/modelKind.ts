@@ -230,10 +230,6 @@ function deriveLocation(input: ModelKindInput): ModelKindLocation {
     // can point at this machine, another machine, or a cloud API.
     if (isLoopbackHost(host)) return "local";
     if (isPrivateHost(host)) return "remote";
-    // A configured endpoint is stronger evidence than the provider
-    // adapter. Only known first-party cloud API hosts are classified as
-    // cloud; other public endpoints may be user-hosted OpenAI-compatible
-    // services and remain remote until explicitly identified otherwise.
     if (CLOUD_HOSTS.has(host)) return "cloud";
     return "remote";
   }

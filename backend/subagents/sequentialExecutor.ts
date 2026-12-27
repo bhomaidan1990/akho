@@ -90,11 +90,6 @@ export interface AdmissionOptions {
   globalLimit?: number;
   globalManager?: ReservationManager;
   requirementsFor?: (subtask: DecompositionSubtask) => PoolRequirement[];
-  /**
-   * Resolve model-specific admission pools asynchronously before a
-   * worker starts. The result is cached for retries so the same task
-   * keeps its model assignment and resource reservation identity.
-   */
   prepareRequirementsFor?: (
     subtask: DecompositionSubtask,
     records: ReadonlyMap<string, SubtaskExecutionRecord>,
@@ -993,7 +988,6 @@ export interface PhaseASubtaskModelAssignment {
  */
 export function createPhaseASubtaskRunner(deps: {
   llm: ILLM;
-  /** Resolved once per task before scheduler admission. */
   modelForSubtask?: (
     subtask: DecompositionSubtask,
   ) => PhaseASubtaskModelAssignment | undefined;

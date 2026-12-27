@@ -312,18 +312,11 @@ async function delegatePlanImpl(
   // against the host pool of the model selected for that exact task.
   const parallelEnabled =
     extras.config.experimental?.enableParallelReadOnlyWorkers === true;
-  // Keep the worker-count default separate from explicit capacity
-  // evidence. clampMaxWorkers supplies a per-run ceiling, but an
-  // implicit default must never turn missing host telemetry into
-  // trusted parallel capacity.
   const explicitWorkerLimit = extras.config.experimental?.subagentsMaxWorkers;
   const configuredWorkerLimit = clampMaxWorkers(explicitWorkerLimit);
   const perRunWorkerLimit = parallelEnabled ? configuredWorkerLimit : 1;
   const taskAssignments = new Map<string, PhaseASubtaskModelAssignment>();
 
-  // Serialize remote/cloud approval prompts and cache only the exact
-  // model approved or denied. Approval for one candidate never
-  // authorizes another model on the same provider or origin.
   const approvalResults = new Map<string, boolean>();
   let approvalQueue: Promise<void> = Promise.resolve();
   const requestCloudApproval = async (
@@ -382,14 +375,8 @@ async function delegatePlanImpl(
       );
     }
 
-    // Use the canonical focused worker packet, including only
-    // completed dependency findings. This keeps context eligibility
-    // aligned with the actual prompt rather than a second estimator.
     const taskPrompt = buildSubtaskPrompt(validation.plan, task, records);
     const estimatedInputTokens = Math.max(1, Math.ceil(taskPrompt.length / 4));
-    // Route against the exact output allowance used by the worker
-    // stream. A smaller estimate could select a model that cannot fit
-    // the real prompt plus the generation reserve in its context.
     const outputReserveTokens = WORKER_MAX_OUTPUT_TOKENS;
     const taskType =
       task.risk === "high"
@@ -430,9 +417,6 @@ async function delegatePlanImpl(
     const capacitySnapshot = capacitySnapshotForModel(llm, extras.config, {
       explicitMaxWorkers: explicitWorkerLimit,
     });
-    // Match the exact pool requirement used by admission. Do not
-    // reclassify the selected model by provider name: origin and trusted
-    // capacity already describe the execution host.
     const resourceLimit =
       parallelEnabled && capacitySnapshot.status === "trusted"
         ? Math.min(configuredWorkerLimit, capacitySnapshot.capacity)
@@ -713,10 +697,6 @@ async function delegatePlanImpl(
     enabled: true,
     planInput,
     runSubtask: runner,
-    // Every task resolves its model before admission and reserves
-    // that model's own host/provider pool. When plan-parallel
-    // execution is disabled, the per-run limit remains one while
-    // the same per-task model selection and reservation path is used.
     admission: {
       pools: [],
       perRunLimit: perRunWorkerLimit,

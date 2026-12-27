@@ -284,7 +284,6 @@ function renderContent(content: ChatMessage["content"]): string {
     .join("");
 }
 
-/** Must match the context reserve used by task-level model routing. */
 export const WORKER_MAX_OUTPUT_TOKENS = 4096;
 
 interface CollectedTurn {

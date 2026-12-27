@@ -5,7 +5,6 @@ import {
   RoutingRequirements,
 } from "@continuedev/shared/llm/modelRouter";
 
-/** Fixed task suite for comparing parent-only and per-task model assignment. */
 export const TASK_MODEL_ROUTING_BENCHMARK_VERSION = 1;
 
 export interface TaskRoutingBenchmarkCase {
@@ -71,7 +70,6 @@ export interface TaskRoutingBenchmarkExecution {
   latencyMs: number;
   inputTokens: number;
   outputTokens: number;
-  /** Undefined means the provider did not report cost; it is not zero. */
   costUsd?: number;
   failure?: string;
 }
@@ -201,17 +199,6 @@ async function executeSide(
   }
 }
 
-/**
- * Execute the same fixed tasks twice: first with the historical parent
- * model for every task, then with the shared capability router assigning
- * a model per task. The executor supplies actual outcome and usage data
- * from the provider adapter, allowing the benchmark to measure real
- * task success, latency, token usage, and reported cost.
- *
- * Remote/cloud candidates are never auto-approved. If approval is absent
- * or denied, the router retries with approval denied and may select an
- * eligible local/SSH fallback; otherwise that task is reported blocked.
- */
 export async function runTaskModelRoutingBenchmark(input: {
   models: RoutableModel[];
   parentModelId: string;

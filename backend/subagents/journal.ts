@@ -54,7 +54,6 @@ const MAX_CHECK_PAYLOAD_CHARS = 8192;
 /** A validated plan (issue #20) is bounded by the plan schema caps. */
 const MAX_PLAN_PAYLOAD_CHARS = 32768;
 const MAX_REPAIR_PAYLOAD_CHARS = 4096;
-/** Bounded scheduling and per-task routing state for up to eight workers. */
 const MAX_WORKER_STATE_PAYLOAD_CHARS = 16_384;
 
 export type WorkerEventType =
@@ -1184,7 +1183,6 @@ export interface ReconciledWorker {
   tokensUsed?: number;
   contextTokens?: number;
   scheduling?: WorkerSchedulingState;
-  /** Per-task model selection trace replayed from worker_state. */
   routing?: WorkerRoutingTrace;
 }
 

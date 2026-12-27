@@ -110,7 +110,7 @@ describe("capacitySnapshotForModel", () => {
     const freshSignal = {
       kind: "model-host" as const,
       origin: "cloud" as const,
-      providerId: "some-provider",
+      providerId: "openai",
       observedAt: new Date(NOW - 500).toISOString(),
       source: "provider-api",
       providerLimit: 5,

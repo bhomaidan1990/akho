@@ -493,7 +493,6 @@ export interface WorkerSnapshot {
   /** Explicit dependency or budget waiting reason, issue #17. */
   waitingReason?: string;
   scheduling?: WorkerSchedulingState;
-  /** Bounded model assignment trace for this specific worker. */
   routing?: WorkerRoutingTrace;
   repairAttempts?: number;
   decisionReason?: string;

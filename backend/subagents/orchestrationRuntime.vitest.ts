@@ -51,7 +51,7 @@ describe("buildOrchestrationRuntimeState", () => {
 
     expect(state.selectedModel).toEqual({
       title: "Runtime test model",
-      origin: "cloud",
+      origin: "remote",
     });
     expect(state.research?.configuredLimit).toBe(3);
     expect(state.research?.effectiveConcurrency).toBe(3);
