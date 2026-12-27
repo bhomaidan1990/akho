@@ -1,6 +1,7 @@
 import { act, screen } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
 import { updateConfig } from "../../../redux/slices/configSlice";
+import { MockIdeMessenger } from "../../../context/MockIdeMessenger";
 import { renderWithProviders } from "../../../util/test/render";
 import { UserSettingsSection } from "./UserSettingsSection";
 
@@ -41,7 +42,9 @@ it("exposes decomposition and parallel research settings and persists them", asy
   );
   expect(parallelResearch).toHaveAttribute(
     "aria-describedby",
-    "orchestration-status-parallel-plan-research",
+    expect.stringContaining(
+      "orchestration-status-parallel-plan-research orchestration-runtime-research-capacity",
+    ),
   );
 
   await user.click(parallelResearch);
@@ -208,5 +211,64 @@ it("complex requests preference saves globally, legacy off defaults to Ask", asy
   });
   expect(store.getState().config.config.ui?.planSwitchPreference).toBe(
     "always",
+  );
+});
+
+it("displays selected-model origin and effective capacities returned by dispatch policy", async () => {
+  const mockIdeMessenger = new MockIdeMessenger();
+  const remoteCapacity = {
+    schemaVersion: 1 as const,
+    kind: "model-host" as const,
+    poolKey: "model-host:ssh:remote-host",
+    origin: "ssh" as const,
+    providerId: "self-hosted",
+    capacity: 2,
+    status: "trusted" as const,
+    reasons: ["Capacity from fresh provider or host limits."],
+    source: "provider-api",
+    explanation:
+      "Capacity 2 for model-host:ssh:remote-host (trusted, source provider-api): Capacity from fresh provider or host limits.",
+  };
+  mockIdeMessenger.responses["subagents/getOrchestrationState"] = {
+    selectedModel: {
+      title: "Remote Ollama",
+      origin: "ssh",
+    },
+    research: {
+      configuredLimit: 3,
+      effectiveConcurrency: 2,
+      capacity: remoteCapacity,
+      explanation:
+        "Effective research concurrency: 2 of 3. " + remoteCapacity.explanation,
+    },
+    writes: {
+      configuredLimit: 2,
+      effectiveConcurrency: 2,
+      capacity: remoteCapacity,
+      explanation:
+        "Effective write concurrency: 2 of 2. " + remoteCapacity.explanation,
+    },
+  };
+
+  const { user } = await renderWithProviders(<UserSettingsSection />, {
+    mockIdeMessenger,
+  });
+  await user.click(screen.getByText("Show Experimental Settings"));
+
+  expect(
+    await screen.findByText("Remote Ollama · origin ssh"),
+  ).toBeInTheDocument();
+  expect(
+    screen.getByText(/Effective research concurrency: 2 of 3/),
+  ).toBeInTheDocument();
+  expect(
+    screen.getByText(/Effective write concurrency: 2 of 2/),
+  ).toBeInTheDocument();
+  expect(screen.getAllByText(/model-host:ssh:remote-host/).length).toBe(2);
+  expect(
+    screen.getByRole("switch", { name: "Enable read-only research workers" }),
+  ).toHaveAttribute(
+    "aria-describedby",
+    expect.stringContaining("orchestration-runtime-research-capacity"),
   );
 });

@@ -2,6 +2,7 @@ import { createAsyncThunk, unwrapResult } from "@reduxjs/toolkit";
 import { modelSelectionKey } from "@continuedev/shared/llm/modelSelection";
 import { JSONContent } from "@tiptap/core";
 import { InputModifiers } from "@continuedev/shared";
+import { BuiltInToolNames } from "@continuedev/shared/tools/builtIn";
 
 import { v4 as uuidv4 } from "uuid";
 import { resolveEditorContent } from "../../components/mainInput/TipTapEditor/utils/resolveEditorContent";
@@ -14,11 +15,13 @@ import {
   routePlanAssessment,
   setMode,
   setRunModelKey,
+  setUserNotice,
   submitEditorAndInitAtIndex,
   updateHistoryItemAtIndex,
 } from "../slices/sessionSlice";
 import {
   assessmentPrompt,
+  explainAgentRoute,
   parseComplexityAssessment,
   planDecisionGate,
   planOffered,
@@ -43,12 +46,23 @@ export const streamResponseThunk = pinnedThunk(
       modifiers: InputModifiers;
       index?: number;
       hiddenFromDisplay?: boolean;
+      /** Force one application-selected tool call through normal tool policy and approval. */
+      directToolCall?: { name: BuiltInToolNames; arguments: string };
+      /** Internal task dispatch may consume its result without a parent-model continuation. */
+      suppressToolContinuation?: boolean;
     },
     ThunkApiType
   >(
     "chat/streamResponse",
     async (
-      { editorState, modifiers, index, hiddenFromDisplay },
+      {
+        editorState,
+        modifiers,
+        index,
+        hiddenFromDisplay,
+        directToolCall,
+        suppressToolContinuation,
+      },
       { dispatch, extra, getState },
     ) => {
       await dispatch(
@@ -174,6 +188,12 @@ export const streamResponseThunk = pinnedThunk(
                 if (preference === "always") {
                   dispatch(routePlanAssessment({ turnId, decision: "plan" }));
                   dispatch(setMode("plan"));
+                  dispatch(
+                    setUserNotice({
+                      level: "info",
+                      message: `Plan selected automatically by your Always preference. ${assessment.rationale}`,
+                    }),
+                  );
                 } else {
                   dispatch(
                     offerPlanAssessment({
@@ -185,14 +205,39 @@ export const streamResponseThunk = pinnedThunk(
                   );
                   const decision = await planDecisionGate.wait(turnId, 10_000);
                   dispatch(routePlanAssessment({ turnId, decision }));
-                  if (decision === "plan") dispatch(setMode("plan"));
+                  if (decision === "plan") {
+                    dispatch(setMode("plan"));
+                  } else {
+                    dispatch(
+                      setUserNotice({
+                        level: "info",
+                        message:
+                          "Continuing in Agent: the Plan suggestion was skipped or the 10-second choice window expired. No plan workers were started.",
+                      }),
+                    );
+                  }
                 }
               } else {
                 dispatch(routePlanAssessment({ turnId, decision: "agent" }));
+                dispatch(
+                  setUserNotice({
+                    level: "info",
+                    message: assessment
+                      ? explainAgentRoute(assessment)
+                      : "Continuing in Agent: the complexity assessment did not return valid structured output. The normal Agent tool and approval policy remains in effect.",
+                  }),
+                );
               }
             } catch {
-              // Assessment failure never blocks chat.
+              // Assessment failure never blocks chat or changes Agent permissions.
               dispatch(routePlanAssessment({ turnId, decision: "agent" }));
+              dispatch(
+                setUserNotice({
+                  level: "info",
+                  message:
+                    "Continuing in Agent: the complexity assessment could not be completed. The normal Agent tool and approval policy remains in effect.",
+                }),
+              );
             } finally {
               dispatch(clearPlanAssessment({ turnId }));
             }
@@ -215,6 +260,10 @@ export const streamResponseThunk = pinnedThunk(
             await dispatch(
               streamNormalInput({
                 ...(composerText ? { composerText } : {}),
+                ...(directToolCall ? { directToolCall } : {}),
+                ...(suppressToolContinuation
+                  ? { suppressToolContinuation }
+                  : {}),
               }),
             ),
           );

@@ -170,6 +170,10 @@ export const streamNormalInput = createAsyncThunk<
     readmeCorrection?: ReturnType<typeof correctionFocus>;
     parseCorrection?: string;
     planCorrections?: number;
+    /** Application-selected tool call, routed through the normal policy/approval pipeline. */
+    directToolCall?: { name: BuiltInToolNames; arguments: string };
+    /** Do not ask the parent model to continue after this internal dispatch. */
+    suppressToolContinuation?: boolean;
   },
   ThunkApiType
 >(
@@ -181,6 +185,8 @@ export const streamNormalInput = createAsyncThunk<
       readmeCorrection,
       parseCorrection,
       planCorrections = 0,
+      directToolCall,
+      suppressToolContinuation = false,
     },
     { dispatch, extra, getState },
   ): Promise<void> => {
@@ -228,7 +234,8 @@ export const streamNormalInput = createAsyncThunk<
       dispatch(streamUpdate([{ role: "assistant", content }]));
       dispatch(setInactive());
     };
-    let directCall: { name: BuiltInToolNames; arguments: string } | undefined;
+    let directCall: { name: BuiltInToolNames; arguments: string } | undefined =
+      directToolCall;
     let readme: ReadmeTarget | undefined;
     const updateReadme =
       state.session.mode === "agent" &&
@@ -291,10 +298,11 @@ export const streamNormalInput = createAsyncThunk<
           /\.md[.!]?$/i.test(question.trim()),
           selectSelectedChatModelContextLength(state),
         );
-        if ("call" in step) directCall = step.call;
-        else if (step.stop !== undefined) return finish(step.stop);
+        if ("call" in step && !directCall) directCall = step.call;
+        else if ("stop" in step && step.stop !== undefined)
+          return finish(step.stop);
         else {
-          readme = step.target;
+          readme = "target" in step ? step.target : undefined;
           if (!readmeEdit || readmeEdit.uri)
             return finish(
               "Enable Single Find and Replace or Multi Edit to propose a verified README edit.",
@@ -453,9 +461,9 @@ export const streamNormalInput = createAsyncThunk<
       /^(?:please )?(?:show|list)(?: me)? (?:the )?(?:files and folders|files and directories|(?:file|folder|directory) tree)(?: here| in (?:this|the) (?:repo(?:sitory)?|workspace|project))?[?.!]?$/i.test(
         question.trim(),
       );
-    if (depth === 0 && reviewChanges) {
+    if (!directCall && depth === 0 && reviewChanges) {
       directCall = { name: BuiltInToolNames.ViewDiff, arguments: "{}" };
-    } else if (depth === 0 && listWorkspace) {
+    } else if (!directCall && depth === 0 && listWorkspace) {
       directCall = {
         name: BuiltInToolNames.LSTool,
         arguments: JSON.stringify({
@@ -1151,7 +1159,7 @@ export const streamNormalInput = createAsyncThunk<
             ),
           ),
         async ({ toolCallState }, result) => {
-          if (result.streamResponse) {
+          if (result.streamResponse && !suppressToolContinuation) {
             unwrapResult(
               await dispatch(
                 streamResponseAfterToolCall({

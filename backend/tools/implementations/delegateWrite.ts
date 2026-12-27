@@ -1,4 +1,4 @@
-import { ContextItem } from "../..";
+import { ContextItem, ContinueConfig, ILLM } from "../..";
 
 import { clampMaxWriters } from "@continuedev/shared/subagents/workerResult";
 import { deriveOrchestrationAvailability } from "@continuedev/shared/subagents/orchestrationAvailability";
@@ -24,6 +24,7 @@ import {
   verifyDeterministically,
 } from "@continuedev/shared/subagents/verification";
 
+import { capacitySnapshotForModel } from "../../config/capacityTelemetry";
 import { modelOrigin } from "../../config/chatModelRouting";
 import {
   executeWritePlanSequentially,
@@ -34,7 +35,7 @@ import { createWorkerToolExecutor } from "../../subagents/toolExecutor";
 
 import { WorkerJournal } from "../../subagents/journal";
 import {
-  isLocalModel,
+  providerConcurrency,
   registerOrchestrator,
   SubagentOrchestrator,
 } from "../../subagents/orchestrator";
@@ -77,12 +78,26 @@ const WRITE_WORKER_SYSTEM_PROMPT = [
 ].join("\n");
 
 /**
+ * Resolve Phase C write lanes from the same model-host capacity contract
+ * used by research workers. The writer cap is only an upper bound; it is
+ * not evidence that the underlying model host can run that many workers.
+ */
+export function phaseCWriteConcurrency(
+  llm: ILLM,
+  config: ContinueConfig,
+  maxWriters: number,
+): number {
+  const capacitySnapshot = capacitySnapshotForModel(llm, config);
+  return providerConcurrency(llm, maxWriters, capacitySnapshot);
+}
+
+/**
  * Phase B delegate_write: one write worker in an isolated worktree,
- * human-owned apply. Phase C (flag on) allows up to the writer cap
- * of parallel writers, one worktree each, applies serialized by
- * the worktree layer. Flag rechecked here so a stale tool list
- * cannot start a writer with the flag off. Flag off restores the
- * Phase B exactly-one rule and error text.
+ * human-owned apply. Phase C (flag on) allows only the trusted model-host
+ * concurrency for independent workers, bounded by the configured writer
+ * cap. Each writer owns one worktree and Apply remains serialized by the
+ * worktree layer. Flag is rechecked here so a stale tool list cannot start
+ * a writer with the flag off. Flag off restores Phase B behavior.
  */
 export const delegateWriteImpl: ToolImpl = async (args, extras) => {
   const planArg =
@@ -117,22 +132,23 @@ export const delegateWriteImpl: ToolImpl = async (args, extras) => {
         '. No worker started and no files changed. Retry with corrected arguments in this shape: {"tasks":[{"title":"...","prompt":"..."}]}.',
     );
   }
-  setMaxWriteSlots(cap, extras.sessionId ?? "__phase_c__");
-  // Local endpoints serialize model execution to avoid thrashing one
-  // GPU; worktrees and pending diffs still coexist up to the cap.
-  // Cloud providers run writers in parallel.
-  const snapshots: unknown[] = [];
-  if (isLocalModel(extras.llm)) {
-    for (const task of tasks) {
-      snapshots.push(...(await runOneWriteWorker({ tasks: [task] }, extras)));
-    }
-  } else {
-    const results = await Promise.all(
-      tasks.map((task) => runOneWriteWorker({ tasks: [task] }, extras)),
+  const effectiveConcurrency = phaseCWriteConcurrency(
+    extras.llm,
+    extras.config,
+    cap,
+  );
+  if (tasks.length > effectiveConcurrency) {
+    throw new Error(
+      `Phase C write batch requests ${tasks.length} workers, but the selected model host has trusted capacity for only ${effectiveConcurrency} concurrent writer(s). No workers started and no files changed. Split the batch or configure a trusted workerCapacity.providerConcurrencyLimit or measured local override.`,
     );
-    for (const result of results) {
-      snapshots.push(...result);
-    }
+  }
+  setMaxWriteSlots(effectiveConcurrency, extras.sessionId ?? "__phase_c__");
+  const results = await Promise.all(
+    tasks.map((task) => runOneWriteWorker({ tasks: [task] }, extras)),
+  );
+  const snapshots: unknown[] = [];
+  for (const result of results) {
+    snapshots.push(...result);
   }
   const parsed = snapshots.map((item) =>
     JSON.parse((item as { content: string }).content),

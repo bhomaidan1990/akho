@@ -47,6 +47,37 @@ const baseWorker = {
 };
 
 describe("WorkerRows", () => {
+  it("shows the exact run-level capacity reason used by the scheduler", () => {
+    render(
+      <IdeMessengerContext.Provider value={{ request: vi.fn() } as never}>
+        <WorkerRows
+          toolCallState={stateWithSnapshot([], {
+            capacity: {
+              schemaVersion: 1,
+              kind: "model-host",
+              poolKey: "model-host:ssh:remote-host",
+              origin: "ssh",
+              providerId: "self-hosted",
+              capacity: 2,
+              status: "trusted",
+              reasons: ["Capacity from fresh provider or host limits."],
+              source: "provider-api",
+              explanation:
+                "Capacity 2 for model-host:ssh:remote-host (trusted, source provider-api): Capacity from fresh provider or host limits.",
+            },
+          })}
+        />
+      </IdeMessengerContext.Provider>,
+    );
+
+    const capacity = screen.getByTestId("worker-capacity-reason");
+    expect(capacity).toHaveTextContent("Run capacity: 2 effective lane(s)");
+    expect(capacity).toHaveTextContent("model-host:ssh:remote-host");
+    expect(capacity).toHaveTextContent(
+      "Capacity from fresh provider or host limits",
+    );
+  });
+
   it("renders a running worker with cancel that requests cancellation", async () => {
     const request = vi.fn().mockResolvedValue({ cancelled: true });
     render(

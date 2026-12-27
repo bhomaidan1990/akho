@@ -175,6 +175,12 @@ export function buildPlanDocument(args: any, now = Date.now()): PlanDocument {
 
   const taskIds = tasksInput.map(() => uuidv4());
   const tasks: PlanTask[] = tasksInput.map((task: any, index: number) => {
+    const execution = task?.execution ?? "agent";
+    if (execution !== "agent" && execution !== "research") {
+      throw new Error(
+        `The plan field "tasks[${index}].execution" must be "agent" or "research".`,
+      );
+    }
     const dependencyNumbers = Array.isArray(task?.dependencies)
       ? task.dependencies
       : [];
@@ -199,6 +205,7 @@ export function buildPlanDocument(args: any, now = Date.now()): PlanDocument {
       ),
       files: stringArray(task?.files),
       status: "pending" as const,
+      execution,
       ...(dependencies.length
         ? { dependencies: [...new Set(dependencies)] }
         : {}),

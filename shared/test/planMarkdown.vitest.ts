@@ -81,6 +81,32 @@ describe("PLAN.md markdown handoff", () => {
     );
   });
 
+  it("round-trips explicit research execution and preserves it when metadata is stripped", () => {
+    const researchPlan: PlanDocument = {
+      ...plan,
+      tasks: [{ ...plan.tasks[0], execution: "research" }, plan.tasks[1]],
+    };
+    const markdown = renderPlanMarkdown(researchPlan);
+    expect(markdown).toContain('"execution":"research"');
+    expect(parsePlanMarkdown(markdown, researchPlan).tasks[0].execution).toBe(
+      "research",
+    );
+
+    const explicitlyChangedToAgent = markdown.replace(
+      '"execution":"research"',
+      '"execution":"agent"',
+    );
+    expect(
+      parsePlanMarkdown(explicitlyChangedToAgent, researchPlan).tasks[0]
+        .execution,
+    ).toBe("agent");
+
+    const stripped = markdown.replace(/<!-- continue-task: .*? -->/g, "");
+    const restored = parsePlanMarkdown(stripped, researchPlan);
+    expect(restored.tasks[0].execution).toBe("research");
+    expect(restored.markdownWarnings?.join(" ")).toMatch(/metadata/i);
+  });
+
   it("honors user edits in the file over the stored plan", () => {
     const edited = renderPlanMarkdown(plan)
       .replace("# Rename port", "# Rename port safely")
