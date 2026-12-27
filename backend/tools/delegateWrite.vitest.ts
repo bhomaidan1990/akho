@@ -365,7 +365,6 @@ describe("delegate_write approved plan integration (issue 25)", () => {
   });
 });
 
-
 describe("Phase C writer capacity policy", () => {
   const sshModel = {
     title: "SSH model",
@@ -472,7 +471,9 @@ describe("Phase C writer capacity policy", () => {
     } as never;
     await expect(
       delegateWriteImpl({ tasks: [one, one] }, extras),
-    ).rejects.toThrow(/trusted capacity for only 1 concurrent writer.*No workers started/);
+    ).rejects.toThrow(
+      /trusted capacity for only 1 concurrent writer.*No workers started/,
+    );
     expect(pendingDiffCount()).toBe(0);
   });
 });
