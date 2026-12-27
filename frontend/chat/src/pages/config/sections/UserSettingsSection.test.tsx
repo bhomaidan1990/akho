@@ -260,8 +260,8 @@ it("displays selected-model origin and effective capacities returned by dispatch
     screen.getByText(/Effective write concurrency: 2 of 2/),
   ).toBeInTheDocument();
   expect(
-    screen.getByText(/model-host:ssh:remote-host/),
-  ).toBeInTheDocument();
+    screen.getAllByText(/model-host:ssh:remote-host/).length,
+  ).toBe(2);
   expect(
     screen.getByRole("switch", { name: "Enable read-only research workers" }),
   ).toHaveAttribute(
