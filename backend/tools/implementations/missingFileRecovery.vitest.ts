@@ -191,6 +191,33 @@ describe("read_file missing-path recovery", () => {
   });
 });
 
+describe("protected path recovery", () => {
+  test.each([".git/config", ".git/HEAD", "sub/.git/config", ".env"])(
+    "policy-denied %s is protected, not guessed or missing",
+    async (filepath) => {
+      const { extras, getFileResults } = makeExtras();
+      const error = (await readFileImpl({ filepath }, extras).catch(
+        (e: Error) => e,
+      )) as Error;
+      expect(error.message).toMatch(/protected|security concern/i);
+      expect(error.message).not.toContain("guessed or mistyped");
+      expect(error.message).not.toContain("Did you mean");
+      expect(error.message).not.toContain("Workspace root contains");
+      expect(error.message).not.toContain("does not exist");
+      expect(getFileResults).not.toHaveBeenCalled();
+    },
+  );
+
+  test("protected VCS error guides to a safe git route", async () => {
+    const { extras } = makeExtras();
+    const error = (await readFileImpl(
+      { filepath: ".git/config" },
+      extras,
+    ).catch((e: Error) => e)) as Error;
+    expect(error.message).toMatch(/view_diff|git status|git remote/);
+  });
+});
+
 describe("read_file absolute-path ENOENT recovery", () => {
   test("guessed nested absolute path inside workspace gets suggestions", async () => {
     const { extras } = makeExtras();

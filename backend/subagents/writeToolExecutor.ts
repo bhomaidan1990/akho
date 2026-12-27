@@ -5,6 +5,7 @@ import * as path from "node:path";
 import type { Tool } from "..";
 import { redactSecrets } from "@continuedev/shared/util/errorReport";
 
+import { isProtectedPath } from "../indexing/ignore";
 import { WorkerToolExecutor } from "./orchestrator";
 import { guardWorkerArgs } from "./toolExecutor";
 import { assertNoSymlinkComponents, resolveContainedPath } from "./worktree";
@@ -68,8 +69,8 @@ export function writeWorkerToolDefinitions(): Tool[] {
     ),
     toolDef(
       "grep_search",
-      "Search file contents in the worktree for a literal string.",
-      { query: { type: "string" } },
+      "Search file contents in the worktree for a literal string. Pass filepath to search only that single file; leave it out to search the whole worktree.",
+      { query: { type: "string" }, filepath: { type: "string" } },
       ["query"],
     ),
     toolDef(
@@ -324,8 +325,26 @@ export function createWriteWorkerToolExecutor(
           output = "Tool error: grep_search requires a query.";
           break;
         }
+        if (filepath && isProtectedPath(filepath)) {
+          output = `Blocked: "${filepath}" is a protected path and cannot be searched.`;
+          break;
+        }
         const files: string[] = [];
-        walk(worktreeDir, worktreeDir, files);
+        if (filepath) {
+          // filepath scopes the search to that single file, matching
+          // the main grep_search contract; never widen to the tree.
+          if (!resolved || !fs.existsSync(resolved)) {
+            output = `Tool error: file "${filepath}" not found in worktree.`;
+            break;
+          }
+          if (!fs.statSync(resolved).isFile()) {
+            output = `Tool error: "${filepath}" is a directory, and filepath scopes grep_search to one file. Leave filepath out to search the whole worktree.`;
+            break;
+          }
+          files.push(filepath);
+        } else {
+          walk(worktreeDir, worktreeDir, files);
+        }
         const hits: string[] = [];
         for (const file of files) {
           try {

@@ -104,6 +104,16 @@ describe("isSecurityConcern", () => {
       expect(isSecurityConcern(".gpg/")).toBe(true);
     });
 
+    it("should detect VCS metadata as security concern, not lookalikes", () => {
+      expect(isSecurityConcern(".git/config")).toBe(true);
+      expect(isSecurityConcern(".git/HEAD")).toBe(true);
+      expect(isSecurityConcern("sub/.git/config")).toBe(true);
+      expect(isSecurityConcern(".svn/entries")).toBe(true);
+      expect(isSecurityConcern(".hg/hgrc")).toBe(true);
+      expect(isSecurityConcern(".github/workflows/ci.yml")).toBe(false);
+      expect(isSecurityConcern(".gitignore")).toBe(false);
+    });
+
     it("should detect continue directory as security concern", () => {
       expect(isSecurityConcern(".continue/config.json")).toBe(true);
     });

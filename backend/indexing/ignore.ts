@@ -68,6 +68,13 @@ export const DEFAULT_SECURITY_IGNORE_FILETYPES = [
 ];
 
 export const DEFAULT_SECURITY_IGNORE_DIRS = [
+  // VCS metadata: config can embed credential-bearing remote URLs and
+  // hooks are executable, so the whole directory is protected (the
+  // desktop workspaceFsPolicy denies the same segments).
+  ".git/",
+  ".svn/",
+  ".hg/",
+
   // Environment and configuration directories
   ".env/",
   "env/",
@@ -169,8 +176,6 @@ export const ADDITIONAL_INDEXING_IGNORE_FILETYPES = [
 ];
 
 export const ADDITIONAL_INDEXING_IGNORE_DIRS = [
-  ".git/",
-  ".svn/",
   "node_modules/",
   "dist/",
   "build/",
@@ -278,12 +283,66 @@ export function isSecurityConcern(filePathOrUri: string) {
   return defaultFileAndFolderSecurityIgnores.ignores(filepath);
 }
 
-export function throwIfFileIsSecurityConcern(filepath: string) {
-  if (isSecurityConcern(filepath)) {
-    throw new ContinueError(
-      ContinueErrorReason.FileIsSecurityConcern,
-      `Reading or Editing ${filepath} is not allowed because it is a security concern. Do not attempt to read or edit this file in any way.`,
+const VCS_METADATA_SEGMENTS = new Set([".git", ".svn", ".hg"]);
+
+/**
+ * True when any path segment is VCS metadata (.git/.svn/.hg), including
+ * absolute and traversal spellings that the ignore patterns, which only
+ * see the last segments of an absolute path, would miss at depth.
+ * Lookalikes such as .github and .gitignore are not metadata.
+ */
+export function isProtectedVcsMetadataPath(filepath: string): boolean {
+  let normalized = filepath.trim().replace(/\\/g, "/");
+  normalized = normalized.replace(/^file:\/\//, "");
+  try {
+    normalized = decodeURIComponent(normalized);
+  } catch {
+    // Keep the raw path if it is not valid URI encoding.
+  }
+  return normalized
+    .split("/")
+    .some((segment) =>
+      VCS_METADATA_SEGMENTS.has(segment.toLowerCase().replace(/[. ]+$/, "")),
     );
+}
+
+/** True for paths the filesystem policy denies as sensitive/protected. */
+export function isProtectedPath(filepath: string): boolean {
+  if (isProtectedVcsMetadataPath(filepath)) {
+    return true;
+  }
+  // Strip leading traversal so "../.env" is judged by its target name.
+  const stripped = filepath
+    .trim()
+    .replace(/\\/g, "/")
+    .replace(/^(\.\.\/)+/, "");
+  return isSecurityConcern(stripped);
+}
+
+/**
+ * The explicit protected-path error. A policy denial must surface as
+ * itself, never as file_not_found with guessed-path suggestions: the
+ * file may well exist, it is simply not readable by the agent.
+ */
+export function buildProtectedPathError(filepath: string): ContinueError {
+  const guidance = isProtectedVcsMetadataPath(filepath)
+    ? " For repository state use the view_diff tool, or a safe git " +
+      "command in the terminal such as `git status`, " +
+      "`git branch --show-current`, or `git remote` (names only). " +
+      "Do not read VCS metadata files directly."
+    : " Do not attempt to read or edit this file in any way.";
+  return new ContinueError(
+    ContinueErrorReason.FileIsSecurityConcern,
+    `"${filepath}" is a protected path: reading or editing it is not ` +
+      `allowed because it is a security concern (sensitive or VCS ` +
+      `metadata). This is a policy denial, not a missing file, so do ` +
+      `not search for a similar file or guess another path.${guidance}`,
+  );
+}
+
+export function throwIfFileIsSecurityConcern(filepath: string) {
+  if (isProtectedPath(filepath)) {
+    throw buildProtectedPathError(filepath);
   }
 }
 

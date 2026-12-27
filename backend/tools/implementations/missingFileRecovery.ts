@@ -5,7 +5,11 @@ import {
 import { joinPathsToUri } from "@continuedev/shared/util/uri";
 
 import type { IDE } from "../..";
-import { isSecurityConcern } from "../../indexing/ignore";
+import {
+  buildProtectedPathError,
+  isProtectedPath,
+  isSecurityConcern,
+} from "../../indexing/ignore";
 
 /**
  * Recovery for hallucinated / mistyped read paths (issue #91),
@@ -465,6 +469,14 @@ export async function buildMissingFileError(
   filepath: string,
   sessionId?: string,
 ): Promise<ContinueError> {
+  // A policy-denied path (for example .git/config, which the desktop
+  // filesystem policy rejects as a sensitive segment) reaches here
+  // because fileExists cannot distinguish denied from missing. Report
+  // the denial itself: no guessed/mistyped claim, no did-you-mean
+  // suggestions, no workspace listing, and no missing-path record.
+  if (isProtectedPath(filepath)) {
+    return buildProtectedPathError(filepath);
+  }
   const previous = getMissingPathRecord(sessionId, filepath);
   if (previous) {
     return new ContinueError(
@@ -803,6 +815,9 @@ export async function buildMissingDirectoryError(
   dirPath: string,
   sessionId?: string,
 ): Promise<ContinueError> {
+  if (isProtectedPath(dirPath)) {
+    return buildProtectedPathError(dirPath);
+  }
   const previous = getMissingPathRecord(sessionId, dirPath, "directory");
   if (previous) {
     const rootEntries = previous.rootEntries ?? [];
@@ -1070,6 +1085,9 @@ export async function buildMissingImageError(
   suggestionPath: string = filepath,
   exactMatches?: string[],
 ): Promise<ContinueError> {
+  if (isProtectedPath(filepath)) {
+    return buildProtectedPathError(filepath);
+  }
   const previous = getMissingPathRecord(sessionId, filepath, "image");
   if (previous) {
     return new ContinueError(

@@ -13,7 +13,7 @@ export const grepSearchTool: Tool = {
   function: {
     name: BuiltInToolNames.GrepSearch,
     description:
-      "Performs a regular expression (regex) search over the repository using ripgrep. Will not include results for many build, cache, secrets dirs/files. Output may be truncated, so use targeted queries. PDFs are skipped unless you pass filepath: then only that PDF is searched, and you get page numbers with short excerpts.",
+      "Performs a regular expression (regex) search over the repository using ripgrep. Will not include results for many build, cache, secrets dirs/files. Output may be truncated, so use targeted queries. Pass filepath to search only that single file (a text file, with line numbers, or a PDF, with page numbers); leave filepath out to search the whole workspace. PDFs are skipped in a whole-workspace search.",
     parameters: {
       type: "object",
       required: ["query"],
@@ -26,7 +26,7 @@ export const grepSearchTool: Tool = {
         filepath: {
           type: "string",
           description:
-            "Optional: the exact path of one PDF file to search inside. Leave it out to search all text files.",
+            "Optional: the exact path of one file to search inside, either a text file or a PDF. Only that file is searched. Leave it out to search the whole workspace.",
         },
       },
     },
