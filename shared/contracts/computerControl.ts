@@ -344,7 +344,6 @@ export interface ComputerControlAction {
   coordinateSpace?: "normalized-1000";
   /** Required for click; executor still fail-closes unattended clicks. */
   targetSensitivity?: ComputerControlTargetSensitivity;
-  /** Internal purpose marker, for example visit-url browser verification. */
   purpose?: "visit-url";
   reason?: string;
 }

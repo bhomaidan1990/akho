@@ -18,7 +18,6 @@ export function makeCall(name: string, args: Record<string, unknown>) {
   };
 }
 
-/** Recoverable validation error: goes through computer_control, never executes input. */
 export function invalidCall(message: string) {
   return makeCall("computer_control", {
     action: "invalid",
@@ -26,11 +25,6 @@ export function invalidCall(message: string) {
   });
 }
 
-// Scroll conversion: computer_use pixels positive means scroll up
-// (vertical) or right (horizontal, hscroll). computer_control
-// scrollY positive means down, scrollX positive means right.
-// Roughly 100 pixels per wheel step, minimum 1 step for any nonzero
-// pixels, clamped to the contract cap.
 const SCROLL_PIXELS_PER_STEP = 100;
 const DEFAULT_WAIT_MS = 1000;
 const MAX_VISIT_URL_LENGTH = 500;
@@ -122,13 +116,6 @@ function err(message: string): Translated {
   return { calls: [invalidCall(message)] };
 }
 
-/**
- * Translate a text `computer_use` call into existing `computer_control`,
- * so lease, action-class policy, per-action confirmation, and audit
- * still apply. Invalid or unsupported actions become a recoverable
- * computer_control validation error, never a silent drop and never
- * executed input.
- */
 export function translateComputerUse(
   args: Record<string, unknown>,
 ): Translated {
@@ -195,8 +182,6 @@ export function translateComputerUse(
         MAX_SCROLL_STEPS,
         Math.max(1, Math.round(Math.abs(pixels) / SCROLL_PIXELS_PER_STEP)),
       );
-      // Vertical: positive pixels = up = negative scrollY.
-      // Horizontal: positive pixels = right = positive scrollX.
       const steps = pixels > 0 ? magnitude : -magnitude;
       return {
         calls: [
@@ -245,11 +230,6 @@ export function translateComputerUse(
           "Invalid visit_url: only http/https URLs up to 500 characters, without credentials, whitespace, or control characters.",
         );
       }
-      // One prevalidated sequence, one confirmation and audit path.
-      // Assumes the focused window is a browser where Ctrl+L focuses
-      // the address bar (true on most browsers, not universal). The
-      // desktop executor preserves the resolved target window through
-      // every step and reports partial failure explicitly.
       return {
         calls: [
           control({
@@ -268,10 +248,6 @@ export function translateComputerUse(
     case "history_back":
       return { calls: [control({ action: "key", keys: ["alt", "left"] })] };
     case "wait": {
-      // Units are by field name only: seconds/time/durationSeconds are
-      // seconds, ms/waitMs/milliseconds/duration are milliseconds.
-      // Invalid or over-cap values are a recoverable error, never a
-      // silent default or clamp.
       const fields: Array<[string, unknown, number]> = [
         ["seconds", args.seconds, 1000],
         ["time", args.time, 1000],
@@ -293,8 +269,6 @@ export function translateComputerUse(
         waitMs = Math.round(value * factor);
         break;
       }
-      // Real bounded wait in the desktop executor, then the usual
-      // post-action screenshot verifies the visible state.
       return { calls: [control({ action: "wait", waitMs })] };
     }
     case "terminate": {
