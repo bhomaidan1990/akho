@@ -64,12 +64,15 @@ const labelGate = (label) =>
   `contains(github.event.pull_request.labels.*.name, '${label}'))`;
 
 it("reruns CI when a ci label is added or removed", () => {
-  for (const text of [prChecks, desktopRelease]) {
-    assert.match(
-      text,
-      /types: \[opened, synchronize, reopened, labeled, unlabeled\]/,
-    );
-  }
+  assert.match(
+    desktopRelease,
+    /types: \[opened, synchronize, reopened, labeled, unlabeled\]/,
+  );
+  // edited reruns pr-checks so a PR body fix needs no new push.
+  assert.match(
+    prChecks,
+    /types: \[opened, synchronize, reopened, labeled, unlabeled, edited\]/,
+  );
   assert.match(prChecks, /cancel-in-progress: true/);
   // A paths filter would block labeled reruns for non-matching PRs.
   assert.doesNotMatch(desktopRelease.split("\njobs:")[0], /^\s+paths:/m);
