@@ -330,6 +330,87 @@ describe("delegate_research decomposition plan path", () => {
     );
   });
 
+  it("blocks a remote task over its own cost budget before launching that worker", async () => {
+    const { delegateResearchImpl } = await import("./delegateResearch");
+    const state = extras(true, [], "Deny", true) as any;
+    const local = state.llm;
+    const remoteCalls: string[] = [];
+    const remoteVision = {
+      title: "Remote Vision",
+      model: "remote-vision",
+      providerName: "openai",
+      apiBase: "https://models.gpu-host.example/v1",
+      contextLength: 32768,
+      capabilities: { tools: true, uploadImage: true },
+      routing: {
+        tier: "strong",
+        pricing: {
+          inputPerMillion: 100,
+          outputPerMillion: 100,
+          source: "benchmark-config",
+          asOf: "2026-12-01",
+        },
+      },
+      getConfigurationStatus: () => LLMConfigurationStatuses.VALID,
+      countTokens: (text: string) => Math.ceil(text.length / 4),
+      async *streamChat() {
+        remoteCalls.push("remote");
+        yield { role: "assistant", content: "" };
+        return { role: "assistant", content: "" };
+      },
+    };
+    state.config.modelsByRole.chat = [local, remoteVision];
+    state.config.selectedModelByRole.chat = local;
+    state.config.experimental.enableModelRouting = true;
+    state.config.experimental.enableModelRoutingTrace = true;
+
+    const costBoundPlan = {
+      schemaVersion: 1,
+      objective: "Inspect an image and a separate text-only area",
+      subtasks: [
+        {
+          ...plan.subtasks[0],
+          id: "vision-over-budget",
+          objective: "Inspect the attached visual evidence",
+          dependencies: [],
+          requiresVision: true,
+          risk: "high",
+          budget: {
+            contextTokens: 8000,
+            toolCalls: 8,
+            timeSeconds: 180,
+            costUsd: 0.0001,
+          },
+        },
+        {
+          ...plan.subtasks[1],
+          id: "local-text",
+          objective: "Inspect a separate text-only area",
+          dependencies: [],
+          risk: "low",
+        },
+      ],
+    };
+
+    const items = await delegateResearchImpl({ plan: costBoundPlan }, state);
+    const parsed = JSON.parse(items[0].content);
+    const byId = new Map(
+      parsed.workers.map((worker: any) => [worker.workerId, worker]),
+    );
+    const rejected = byId.get("vision-over-budget") as any;
+
+    expect(rejected.status).toBe("blocked");
+    expect(rejected.decisionReason).toContain("no eligible model");
+    expect(rejected.decisionReason).toContain("estimated cost exceeds cap");
+    expect(rejected.modelTitle).toBe("Not assigned");
+    expect(remoteCalls).toEqual([]);
+
+    const localWorker = byId.get("local-text") as any;
+    expect(localWorker.status).toBe("blocked");
+    expect(localWorker.modelTitle).toBe("Fake");
+    expect(parsed.workersStarted).toBe(1);
+  });
+
   async function replanArg(requestedMode?: string) {
     const { validateDecompositionPlan } =
       await import("@continuedev/shared/subagents/decompositionPlan");
