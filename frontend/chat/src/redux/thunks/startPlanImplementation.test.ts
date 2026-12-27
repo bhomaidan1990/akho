@@ -214,7 +214,7 @@ describe("Plan research dispatch", () => {
       researchPlan,
       researchPlan.tasks,
     ) as any;
-    expect(args.waitForCompletion).toBe(true);
+    expect(args).not.toHaveProperty("waitForCompletion");
     expect(args.plan.schemaVersion).toBe(1);
     expect(args.plan.subtasks).toHaveLength(2);
     expect(args.plan.subtasks.map((task: any) => task.id)).toEqual([
@@ -238,7 +238,7 @@ describe("Plan research dispatch", () => {
     const args = buildResearchDispatchArguments(researchPlan, [
       researchPlan.tasks[0],
     ]) as any;
-    expect(args.waitForCompletion).toBe(true);
+    expect(args).not.toHaveProperty("waitForCompletion");
     expect(args.tasks).toHaveLength(1);
     expect(args.tasks[0].title).toBe("Update the reader");
     expect(args.tasks[0].prompt).toContain("Original user request");
