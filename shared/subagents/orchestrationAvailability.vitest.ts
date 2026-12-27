@@ -136,6 +136,89 @@ describe("deriveOrchestrationAvailability", () => {
     expect(availability.researchWorkerLimit).toBe(2);
   });
 
+  it("keeps every capability state aligned with the full feature-flag matrix", () => {
+    const keys = [
+      "enableSubagentsPhaseA",
+      "enableSubagentsPhaseB",
+      "enableDecompositionPlanning",
+      "enableParallelReadOnlyWorkers",
+      "enableSubagentsPhaseC",
+      "enableSubagentsPhaseBTestExecution",
+    ] as const;
+
+    for (let mask = 0; mask < 2 ** keys.length; mask++) {
+      const flags = Object.fromEntries(
+        keys.map((key, index) => [key, (mask & (1 << index)) !== 0]),
+      ) as NonNullable<Parameters<typeof deriveOrchestrationAvailability>[0]>;
+      const research = flags.enableSubagentsPhaseA;
+      const writes = flags.enableSubagentsPhaseB;
+      const decomposition = flags.enableDecompositionPlanning;
+      const parallel = flags.enableParallelReadOnlyWorkers;
+      const asyncRuns = flags.enableSubagentsPhaseC;
+      const hostTests = flags.enableSubagentsPhaseBTestExecution;
+      const actual = deriveOrchestrationAvailability(flags);
+
+      expect(actual.researchWorkers.active).toBe(research);
+      expect(actual.writeWorkers.active).toBe(writes);
+      expect(actual.researchBatchWorkers.active).toBe(research);
+      expect(actual.researchPlanDecomposition.active).toBe(
+        decomposition && research,
+      );
+      expect(actual.writePlanDecomposition.active).toBe(
+        decomposition && writes,
+      );
+      expect(actual.parallelResearchPlanSubtasks.active).toBe(
+        parallel && decomposition && research,
+      );
+      expect(actual.asynchronousResearchLaunch.active).toBe(
+        asyncRuns && research,
+      );
+      expect(actual.runTrackingAndControl.active).toBe(
+        asyncRuns && (research || writes),
+      );
+      expect(actual.parallelWriters.active).toBe(asyncRuns && writes);
+      expect(actual.hostTestExecution.active).toBe(hostTests && writes);
+
+      expect(actual.parallelResearchPlanSubtasks.status).toBe(
+        !decomposition || !research
+          ? "requires"
+          : parallel
+            ? "enabled"
+            : "serial",
+      );
+      expect(actual.researchPlanDecomposition.status).toBe(
+        !decomposition ? "disabled" : research ? "enabled" : "requires",
+      );
+      expect(actual.writePlanDecomposition.status).toBe(
+        !decomposition ? "disabled" : writes ? "enabled" : "requires",
+      );
+      expect(actual.asynchronousResearchLaunch.status).toBe(
+        !asyncRuns ? "disabled" : research ? "enabled" : "requires",
+      );
+      expect(actual.runTrackingAndControl.status).toBe(
+        !asyncRuns ? "disabled" : research || writes ? "enabled" : "requires",
+      );
+      expect(actual.hostTestExecution.status).toBe(
+        !hostTests ? "disabled" : writes ? "enabled" : "requires",
+      );
+
+      for (const state of [
+        actual.researchWorkers,
+        actual.writeWorkers,
+        actual.researchPlanDecomposition,
+        actual.writePlanDecomposition,
+        actual.parallelResearchPlanSubtasks,
+        actual.researchBatchWorkers,
+        actual.asynchronousResearchLaunch,
+        actual.runTrackingAndControl,
+        actual.parallelWriters,
+        actual.hostTestExecution,
+      ]) {
+        expect(state.explanation.trim().length).toBeGreaterThan(0);
+      }
+    }
+  });
+
   it("clamps configured caps to their backend limits", () => {
     const availability = deriveOrchestrationAvailability({
       subagentsMaxWorkers: 100,

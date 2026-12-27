@@ -73,7 +73,7 @@ it("explains unavailable orchestration capabilities when prerequisites are off",
   expect(status).toHaveTextContent("Research-plan decomposition");
   expect(status).toHaveTextContent("Task decomposition is off");
   expect(status).toHaveTextContent("Parallel research-plan subtasks");
-  expect(status).toHaveTextContent("Parallel research-plan subtasks are off");
+  expect(status).toHaveTextContent("Parallel research-plan subtasks require");
   expect(status).toHaveTextContent("Parallel write scheduling");
   expect(status).toHaveTextContent("Parallel writing is off");
 });
@@ -121,9 +121,79 @@ it("shows write-plan decomposition as available for a write-only configuration",
   ).toBeInTheDocument();
   expect(
     screen.getByText(
-      /Regular multi-task research batches can use up to 3 workers/,
+      /Regular multi-task research batches cannot start because read-only research workers are off/,
     ),
   ).toBeInTheDocument();
+});
+
+it("announces each effective capability independently and distinguishes serial execution from off", async () => {
+  const { user, store } = await renderWithProviders(<UserSettingsSection />);
+  await act(async () => {
+    const config = store.getState().config.config;
+    store.dispatch(
+      updateConfig({
+        ...config,
+        experimental: {
+          ...config.experimental,
+          enableSubagentsPhaseA: true,
+          enableDecompositionPlanning: true,
+          enableParallelReadOnlyWorkers: false,
+          enableSubagentsPhaseB: true,
+          enableSubagentsPhaseC: true,
+          enableSubagentsPhaseBTestExecution: true,
+          subagentsMaxWriters: 1,
+        },
+      }),
+    );
+  });
+  await user.click(screen.getByText("Show Experimental Settings"));
+
+  const statusList = screen.getByRole("list", {
+    name: "Orchestration capability states",
+  });
+  const rows = statusList.querySelectorAll('li[role="status"]');
+  expect(rows).toHaveLength(10);
+  for (const row of Array.from(rows)) {
+    expect(row).toHaveAttribute("aria-live", "polite");
+    expect(row).toHaveAttribute("aria-atomic", "true");
+  }
+
+  const parallelResearch = screen
+    .getByText("Parallel research-plan subtasks")
+    .closest("li");
+  const parallelWriters = screen
+    .getByText("Parallel write scheduling")
+    .closest("li");
+  expect(parallelResearch).toHaveTextContent("Serial");
+  expect(parallelResearch).toHaveTextContent(
+    "eligible independent subtasks still run serially",
+  );
+  expect(parallelWriters).toHaveTextContent("Serial");
+  expect(parallelWriters).toHaveTextContent("writer cap is 1");
+
+  expect(
+    screen.getByRole("switch", { name: "Enable isolated write workers" }),
+  ).toHaveAttribute(
+    "aria-describedby",
+    expect.stringContaining(
+      "orchestration-status-write-workers orchestration-status-write-plan-decomposition",
+    ),
+  );
+  expect(
+    screen.getByRole("switch", {
+      name: "Allow write workers to run tests (host execution)",
+    }),
+  ).toHaveAttribute("aria-describedby", "orchestration-status-host-tests");
+  expect(
+    screen.getByRole("switch", {
+      name: "Enable async research, run tracking, and parallel writers",
+    }),
+  ).toHaveAttribute(
+    "aria-describedby",
+    expect.stringContaining(
+      "orchestration-status-async-research orchestration-status-run-tracking",
+    ),
+  );
 });
 
 it("keeps web search out of the user settings page", async () => {
