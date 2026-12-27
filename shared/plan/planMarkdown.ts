@@ -490,8 +490,8 @@ export function parsePlanMarkdown(
         description: "",
         files: metaFiles ?? known?.files ?? [],
         execution:
-          meta.execution === "research"
-            ? "research"
+          meta.execution === "research" || meta.execution === "agent"
+            ? meta.execution
             : known?.execution ?? "agent",
         dependencies: metaDependencies ?? known?.dependencies,
         acceptanceCriteria: metaAcceptance ?? known?.acceptanceCriteria,
