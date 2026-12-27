@@ -6,6 +6,7 @@ import {
   PlanTaskStatus,
 } from "@continuedev/shared";
 import { BuiltInToolNames } from "@continuedev/shared/tools/builtIn";
+import { WRITE_CAPABILITIES } from "@continuedev/shared/subagents/decompositionPlan";
 import { v4 as uuidv4 } from "uuid";
 import { selectActiveTools } from "../../redux/selectors/selectActiveTools";
 import { setPlan } from "../../redux/slices/sessionSlice";
@@ -166,6 +167,43 @@ function planTitle(args: any, tasksInput: any[]): string {
   return derived;
 }
 
+function taskWriteBudget(value: any, field: string) {
+  if (value === undefined || value === null) return undefined;
+  if (typeof value !== "object" || Array.isArray(value)) {
+    throw new Error(`The plan field "${field}" must be a write_budget object.`);
+  }
+  const contextTokens = value.context_tokens;
+  const toolCalls = value.tool_calls;
+  const timeSeconds = value.time_seconds;
+  const costUsd = value.cost_usd;
+  if (
+    !Number.isInteger(contextTokens) ||
+    contextTokens < 1 ||
+    contextTokens > 200000 ||
+    !Number.isInteger(toolCalls) ||
+    toolCalls < 1 ||
+    toolCalls > 100 ||
+    !Number.isInteger(timeSeconds) ||
+    timeSeconds < 1 ||
+    timeSeconds > 3600 ||
+    (costUsd !== undefined &&
+      (typeof costUsd !== "number" ||
+        !Number.isFinite(costUsd) ||
+        costUsd < 0 ||
+        costUsd > 1000))
+  ) {
+    throw new Error(
+      `The plan field "${field}" must include context_tokens (1..200000), tool_calls (1..100), time_seconds (1..3600), and optional cost_usd (0..1000).`,
+    );
+  }
+  return {
+    contextTokens,
+    toolCalls,
+    timeSeconds,
+    ...(costUsd !== undefined ? { costUsd } : {}),
+  };
+}
+
 export function buildPlanDocument(args: any, now = Date.now()): PlanDocument {
   const tasksInput = taskList(args.tasks);
   if (tasksInput.length === 0) {
@@ -176,9 +214,57 @@ export function buildPlanDocument(args: any, now = Date.now()): PlanDocument {
   const taskIds = tasksInput.map(() => uuidv4());
   const tasks: PlanTask[] = tasksInput.map((task: any, index: number) => {
     const execution = task?.execution ?? "agent";
-    if (execution !== "agent" && execution !== "research") {
+    if (
+      execution !== "agent" &&
+      execution !== "research" &&
+      execution !== "write"
+    ) {
       throw new Error(
-        `The plan field "tasks[${index}].execution" must be "agent" or "research".`,
+        `The plan field "tasks[${index}].execution" must be "agent", "research", or "write".`,
+      );
+    }
+    let writeCapabilities: PlanTask["writeCapabilities"];
+    let writeBudget: PlanTask["writeBudget"];
+    let risk: PlanTask["risk"];
+    if (execution === "write") {
+      const provided = task?.write_capabilities;
+      if (
+        !Array.isArray(provided) ||
+        provided.length === 0 ||
+        provided.some(
+          (capability: unknown) =>
+            typeof capability !== "string" ||
+            !WRITE_CAPABILITIES.includes(capability as never),
+        ) ||
+        new Set(provided).size !== provided.length
+      ) {
+        throw new Error(
+          `The plan field "tasks[${index}].write_capabilities" must be a non-empty, duplicate-free list of write_file, edit_file, and/or delete_file.`,
+        );
+      }
+      writeCapabilities = [...provided];
+      writeBudget = taskWriteBudget(
+        task?.write_budget,
+        `tasks[${index}].write_budget`,
+      );
+      if (!writeBudget) {
+        throw new Error(
+          `The plan field "tasks[${index}].write_budget" is required for execution "write".`,
+        );
+      }
+      risk = task?.risk ?? "normal";
+      if (risk !== "low" && risk !== "normal" && risk !== "high") {
+        throw new Error(
+          `The plan field "tasks[${index}].risk" must be low, normal, or high.`,
+        );
+      }
+    } else if (
+      task?.write_capabilities !== undefined ||
+      task?.write_budget !== undefined ||
+      task?.risk !== undefined
+    ) {
+      throw new Error(
+        `Write capabilities, risk and write_budget are only valid when tasks[${index}].execution is "write".`,
       );
     }
     const dependencyNumbers = Array.isArray(task?.dependencies)
@@ -206,6 +292,9 @@ export function buildPlanDocument(args: any, now = Date.now()): PlanDocument {
       files: stringArray(task?.files),
       status: "pending" as const,
       execution,
+      ...(execution === "write"
+        ? { writeCapabilities, writeBudget, risk }
+        : {}),
       ...(dependencies.length
         ? { dependencies: [...new Set(dependencies)] }
         : {}),

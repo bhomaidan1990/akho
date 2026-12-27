@@ -200,6 +200,16 @@ export interface PlanTaskContextBudget {
   };
 }
 
+export interface PlanTaskWriteBudget {
+  contextTokens: number;
+  toolCalls: number;
+  timeSeconds: number;
+  costUsd?: number;
+}
+
+export type PlanTaskWriteApplyState =
+  "pending" | "applied" | "rejected" | "abandoned" | "conflict";
+
 export interface PlanTask {
   id: string;
   title: string;
@@ -208,10 +218,17 @@ export interface PlanTask {
   status: PlanTaskStatus;
   /**
    * Execution policy for Plan → Act. "research" dispatches through the
-   * read-only worker fleet; omitted/"agent" keeps the existing fresh
-   * Agent-session implementation path for backwards compatibility.
+   * read-only fleet; "write" uses the isolated Phase B worktree path;
+   * omitted/"agent" preserves the existing fresh Agent-session path.
+   * Declaring "write" expresses intent only and grants no permission.
    */
-  execution?: "agent" | "research";
+  execution?: "agent" | "research" | "write";
+  writeCapabilities?: ("write_file" | "edit_file" | "delete_file")[];
+  writeBudget?: PlanTaskWriteBudget;
+  risk?: "low" | "normal" | "high";
+  writeDispatchId?: string;
+  writeWorkerRunId?: string;
+  writeApplyState?: PlanTaskWriteApplyState;
   dependencies?: string[];
   acceptanceCriteria?: string[];
   contextBudget?: PlanTaskContextBudget;

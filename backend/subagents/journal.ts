@@ -1172,6 +1172,7 @@ export function validateCheckpoint(
 
 export interface ReconciledWorker {
   workerId: string;
+  runId?: string;
   title: string;
   status: string;
   applyState?: string;
@@ -1433,6 +1434,9 @@ export function reconcileJournal(journal: WorkerJournal): ReconciledRun[] {
             if (typeof entry.title === "string" && entry.title) {
               existing.title = entry.title;
             }
+            if (typeof entry.runId === "string" && entry.runId) {
+              existing.runId = entry.runId.slice(0, 128);
+            }
             if (typeof entry.applyState === "string") {
               existing.applyState = entry.applyState;
             }
@@ -1469,6 +1473,10 @@ export function reconcileJournal(journal: WorkerJournal): ReconciledRun[] {
           } else {
             run.workers.push({
               workerId: entry.workerId,
+              runId:
+                typeof entry.runId === "string" && entry.runId
+                  ? entry.runId.slice(0, 128)
+                  : undefined,
               title:
                 typeof entry.title === "string" && entry.title
                   ? entry.title

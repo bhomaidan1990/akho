@@ -145,6 +145,42 @@ describe("validateDecompositionPlan", () => {
     ).toBe(false);
   });
 
+  it("allows exactly one write task only for an explicitly approved Plan dispatch", () => {
+    const singleWrite = plan([
+      task("single-write", [], {
+        objective: "Implement the reviewed change",
+        kind: "write",
+        mode: "write",
+        writeCapabilities: ["edit_file"],
+        risk: "normal",
+      }),
+    ]);
+
+    expect(validateDecompositionPlan(singleWrite).ok).toBe(false);
+    expect(
+      validateDecompositionPlan(singleWrite, undefined, {
+        allowWriteTasks: true,
+      }).ok,
+    ).toBe(false);
+    const approved = validateDecompositionPlan(singleWrite, undefined, {
+      allowWriteTasks: true,
+      allowSingleWriteTask: true,
+    });
+    expect(approved.ok).toBe(true);
+    if (approved.ok) {
+      expect(approved.order).toEqual(["single-write"]);
+      expect(approved.plan.subtasks).toHaveLength(1);
+    }
+
+    const singleRead = plan([task("single-read")]);
+    expect(
+      validateDecompositionPlan(singleRead, undefined, {
+        allowWriteTasks: true,
+        allowSingleWriteTask: true,
+      }).ok,
+    ).toBe(false);
+  });
+
   it("rejects nested subtasks and unknown fields (issue #8)", () => {
     const nested = validateDecompositionPlan(
       plan([task("a", [], { subtasks: [task("inner")] }), task("b")]),
