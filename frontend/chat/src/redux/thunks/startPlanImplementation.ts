@@ -1397,13 +1397,23 @@ async function runPlanImplementation(
       // Editing writeDispatchId in PLAN.md is the explicit reset mechanism
       // for a failed/rejected attempt. The child id is derived from that
       // stable value so frontend and backend cannot assign different runs.
-      const attempt = task.writeDispatchId
-        ? Math.max(1, task.attempts ?? 1)
-        : Math.max(1, (task.attempts ?? 0) + 1);
-      const dispatchId =
+      const proposedDispatchId =
         task.writeDispatchId ??
-        planWriteDispatchId(plan, task, attempt);
-      const childRunId = phaseBWriteWorkerRunId(dispatchId, task.id);
+        planWriteDispatchId(plan, task, Math.max(1, (task.attempts ?? 0) + 1));
+      const childRunId = phaseBWriteWorkerRunId(
+        proposedDispatchId,
+        task.id,
+      );
+      const explicitReset =
+        !!task.writeDispatchId &&
+        !!task.writeWorkerRunId &&
+        task.writeWorkerRunId !== childRunId;
+      const attempt = explicitReset
+        ? Math.max(1, (task.attempts ?? 0) + 1)
+        : task.writeDispatchId
+          ? Math.max(1, task.attempts ?? 1)
+          : Math.max(1, (task.attempts ?? 0) + 1);
+      const dispatchId = proposedDispatchId;
 
       const persistWritePlan = async (
         nextPlan: PlanDocument,
