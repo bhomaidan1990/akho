@@ -316,6 +316,24 @@ describe("SubagentOrchestrator", () => {
     ).toBe(3);
   });
 
+  it("uses endpoint origin before provider fallback for locality", () => {
+    expect(
+      isLocalModel({
+        providerName: "ollama",
+        apiBase: "https://self-hosted.example.test/v1",
+      }),
+    ).toBe(false);
+    expect(
+      isLocalModel({
+        providerName: "custom-openai-compatible",
+        apiBase: "http://localhost:11434/v1",
+      }),
+    ).toBe(true);
+    // Provider metadata remains a fallback only when no endpoint is
+    // configured; the shared model-kind classifier owns this mapping.
+    expect(isLocalModel({ providerName: "ollama" })).toBe(true);
+  });
+
   it("blocks non-allowlisted tools with a typed blocker path, no dialog", async () => {
     const seen: string[] = [];
     const { orchestrator } = makeOrchestrator(
