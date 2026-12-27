@@ -1252,7 +1252,8 @@ class Ollama extends BaseLLM implements ModelInstaller {
           // server as a native call named computer_use. Translate it
           // before agent tool validation so it never errors as an
           // unavailable native tool.
-          const nativeCalls: NonNullable<ChatMessage["toolCalls"]> = [];
+          const nativeCalls: NonNullable<AssistantChatMessage["toolCalls"]> =
+            [];
           for (const tc of toolCalls) {
             if (tc.function.name === "computer_use") {
               const translated = translateNativeComputerUse(
@@ -1297,7 +1298,7 @@ class Ollama extends BaseLLM implements ModelInstaller {
       // Buffer XML text tool calls that arrive split across stream chunks
       let xmlPending = "";
       let pendingThinking = "";
-      let pendingUsage: ChatMessage["usage"];
+      let pendingUsage: AssistantChatMessage["usage"];
       const flushXml = function* (all = false): Generator<ChatMessage> {
         const split = all
           ? { complete: xmlPending, remainder: "" }
