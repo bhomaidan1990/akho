@@ -13,7 +13,7 @@ export const readFileTool: Tool = {
   function: {
     name: BuiltInToolNames.ReadFile,
     description:
-      "Use this tool if you need to view the contents of an existing file. Never invent or guess a filepath: only read paths given by the user or copied exactly from ls, file_glob_search, grep_search, or earlier tool results. If you do not already know the exact path, search first (file_glob_search, ls, or grep_search) and copy the exact path from the results. If read_file reports a file does not exist, do not guess another path or repeat the same path; search for the real file instead.",
+      "Use this tool if you need to view the contents of an existing file. Never invent or guess a filepath: only read paths given by the user or copied exactly from ls, file_glob_search, grep_search, or earlier tool results. If you do not already know the exact path, search first (file_glob_search, ls, or grep_search) and copy the exact path from the results. If read_file reports a file does not exist, do not guess another path or repeat the same path; search for the real file instead. Never read VCS metadata or protected files such as .git/HEAD or .git/config: for repository state use the view_diff tool or a safe git command such as git status.",
     parameters: {
       type: "object",
       required: ["filepath"],

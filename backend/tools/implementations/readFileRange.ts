@@ -7,6 +7,7 @@ import { getNumberArg, getStringArg } from "../parseArgs";
 import {
   buildMissingFileError,
   clearMissingPathRecord,
+  isDirectoryReadError,
 } from "./missingFileRecovery";
 import { throwIfFileExceedsHalfOfContext } from "./readFileLimit";
 import { hasPdfExtension, readPdfPages } from "./readPdf";
@@ -75,16 +76,26 @@ export const readFileRangeImpl: ToolImpl = async (args, extras) => {
   }
 
   // Use the IDE's readRangeInFile method with 0-based range (IDE expects 0-based internally)
-  const content = await extras.ide.readRangeInFile(resolvedPath.uri, {
-    start: {
-      line: startLine - 1, // Convert from 1-based to 0-based
-      character: 0,
-    },
-    end: {
-      line: endLine - 1, // Convert from 1-based to 0-based
-      character: MAX_CHAR_POSITION, // Read to end of line
-    },
-  });
+  let content: string;
+  try {
+    content = await extras.ide.readRangeInFile(resolvedPath.uri, {
+      start: {
+        line: startLine - 1, // Convert from 1-based to 0-based
+        character: 0,
+      },
+      end: {
+        line: endLine - 1, // Convert from 1-based to 0-based
+        character: MAX_CHAR_POSITION, // Read to end of line
+      },
+    });
+  } catch (error) {
+    if (isDirectoryReadError(error)) {
+      throw new Error(
+        `"${filepath}" is a directory, not a file, so read_file_range cannot read it. Use the ls tool to list that directory, then read a file path copied exactly from the listing.`,
+      );
+    }
+    throw error;
+  }
 
   await throwIfFileExceedsHalfOfContext(
     resolvedPath.displayPath,

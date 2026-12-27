@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, test, vi } from "vitest";
 
 import { readFileTool } from "@continuedev/shared/tools/definitions/readFile";
+import { grepSearchTool } from "@continuedev/shared/tools/definitions/grepSearch";
 import { readFileRangeTool } from "@continuedev/shared/tools/definitions/readFileRange";
 
 import type { ToolExtras } from "../..";
@@ -98,6 +99,18 @@ describe("rankPathSuggestions", () => {
     ]);
     expect(suggestions[0]).toBe("lib/helpers.ts");
   });
+
+  test("same directory alone does not make unrelated files suggestions", () => {
+    const dir = "frontend/chat/src/util";
+    const suggestions = rankPathSuggestions(`${dir}/planAssessment.ts`, [
+      `${dir}/planSuggestion.ts`,
+      `${dir}/cn.ts`,
+      `${dir}/index.ts`,
+      `${dir}/chatCsp.ts`,
+      `${dir}/navigation.ts`,
+    ]);
+    expect(suggestions).toEqual([`${dir}/planSuggestion.ts`]);
+  });
 });
 
 describe("findPathSuggestions", () => {
@@ -145,7 +158,70 @@ describe("read_file missing-path recovery", () => {
     expect(error.message).toContain("file_glob_search");
     expect(error.message).toContain("never invent file paths");
     expect(error.message).toContain("Do not guess another path");
+    // Existing parent directory listing replaces the root listing.
+    expect(error.message).toContain(
+      'Directory "shared/tools/definitions/" contains:',
+    );
+    expect(error.message).toContain("readSkill.ts");
+    expect(error.message).toContain("searchSkills.ts");
+    expect(error.message).toContain(
+      "do not invent another filename in that directory",
+    );
+    expect(error.message).not.toContain("Workspace root contains:");
+  });
+
+  test("second guessed name in same directory escalates with prior failure", async () => {
+    const { extras } = makeExtras();
+    const first = await buildMissingFileError(
+      extras.ide,
+      "shared/tools/definitions/skillAssessment.ts",
+      "session-1",
+    );
+    expect(first.message).toContain(
+      'Directory "shared/tools/definitions/" contains:',
+    );
+
+    const second = await buildMissingFileError(
+      extras.ide,
+      "shared/tools/definitions/skillRetry.ts",
+      "session-1",
+    );
+    expect(second.message).toContain("already failed in this session");
+    expect(second.message).toContain(
+      "shared/tools/definitions/skillAssessment.ts",
+    );
+    expect(second.message).toContain("stop guessing filenames");
+    expect(second.message).toContain(
+      'Directory "shared/tools/definitions/" contains:',
+    );
+    expect(second.message).toContain("readSkill.ts");
+  });
+
+  test("missing parent directories still get the workspace root listing", async () => {
+    const { extras } = makeExtras();
+    const error = await buildMissingFileError(
+      extras.ide,
+      "nope/deeper/skillMd.ts",
+      "session-1",
+    );
     expect(error.message).toContain("Workspace root contains:");
+    expect(error.message).not.toContain('Directory "nope/deeper/" contains:');
+  });
+
+  test("reading a directory gets ls guidance, not a raw policy error", async () => {
+    const { extras } = makeExtras();
+    (extras.ide as any).readFile = async () => {
+      throw new Error(
+        "Workspace filesystem policy denied access: not a regular file",
+      );
+    };
+    const error = (await readFileImpl(
+      { filepath: "shared/tools/definitions" },
+      extras,
+    ).catch((e: Error) => e)) as Error;
+    expect(error.message).toContain("is a directory");
+    expect(error.message).toContain("ls");
+    expect(error.message).not.toContain("filesystem policy denied");
   });
 
   test("identical repeat in same session is blocked with guidance", async () => {
@@ -304,8 +380,12 @@ describe("read_file absolute-path ENOENT recovery", () => {
     );
     expect(error.message).toContain("docs/skillGuide.ts");
     expect(error.message).not.toContain("readSkill.ts");
-    expect(error.message).toContain("two-only.txt");
+    // Parent docs/ exists in the matched root, so the listing is
+    // that directory in that root only, not the workspace root.
+    expect(error.message).toContain('Directory "docs/" contains:');
+    expect(error.message).toContain("skillGuide.ts");
     expect(error.message).not.toContain("one-only.txt");
+    expect(error.message).not.toContain("two-only.txt");
   });
 
   test("external absolute ENOENT gets guidance without external listing", async () => {
@@ -361,11 +441,20 @@ describe("tool prompt grounding", () => {
     expect(readFileTool.systemMessageDescription?.prefix).toContain(
       "Never invent file paths",
     );
+    expect(description).toContain(".git");
+    expect(description).toContain("view_diff");
+  });
+
+  test("grep_search filepath description forbids directories", () => {
+    expect(
+      grepSearchTool.function.parameters?.properties?.filepath.description,
+    ).toContain("never a directory");
   });
 
   test("read_file_range description forbids invented paths", () => {
     expect(readFileRangeTool.function.description).toContain(
       "Never invent or guess a filepath",
     );
+    expect(readFileRangeTool.function.description).toContain(".git");
   });
 });

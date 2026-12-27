@@ -12,7 +12,10 @@ import {
   prepareQueryForRipgrep,
 } from "../../util/regexValidator";
 import { getStringArg } from "../parseArgs";
-import { buildMissingFileError } from "./missingFileRecovery";
+import {
+  buildMissingFileError,
+  isDirectoryReadError,
+} from "./missingFileRecovery";
 import { hasPdfExtension, searchPdf } from "./readPdf";
 
 const DEFAULT_GREP_SEARCH_RESULTS_LIMIT = 100;
@@ -193,7 +196,8 @@ export const grepSearchImpl: ToolImpl = async (args, extras) => {
     } catch (error) {
       const code = (error as { code?: unknown })?.code;
       const message = error instanceof Error ? error.message : String(error);
-      if (code === "EISDIR" || /is a directory/i.test(message)) {
+      // Desktop policy says "not a regular file", not EISDIR, for a directory.
+      if (isDirectoryReadError(error)) {
         throw new Error(
           `"${filepath}" is a directory, and filepath scopes grep_search to one file. Pass a single text or PDF file as filepath, or leave filepath out to search the whole workspace.`,
         );

@@ -43,6 +43,12 @@ describe("grep_search filepath single-file scope", () => {
     const readFile = vi.fn(async (uri: string) => {
       const path = uri.replace("file:///workspace/", "");
       if (path === "docs") {
+        // The real desktop IDE error for a directory, not EISDIR.
+        throw new Error(
+          "Workspace filesystem policy denied access: not a regular file",
+        );
+      }
+      if (path === "src") {
         throw Object.assign(
           new Error("EISDIR: illegal operation on a directory"),
           { code: "EISDIR" },
@@ -56,7 +62,7 @@ describe("grep_search filepath single-file scope", () => {
         getWorkspaceDirs: async () => ["file:///workspace"],
         fileExists: async (uri: string) => {
           const path = uri.replace("file:///workspace/", "");
-          return path in FILES || path === "docs";
+          return path in FILES || path === "docs" || path === "src";
         },
         readFile,
         getFileResults: async () => Object.keys(FILES),
@@ -113,11 +119,21 @@ describe("grep_search filepath single-file scope", () => {
     ).rejects.toThrow(/does not exist/);
   });
 
-  test("directory filepath is rejected with guidance", async () => {
-    await expect(
-      grepSearchImpl({ query: "x", filepath: "docs" }, fileExtras()),
-    ).rejects.toThrow(/directory/i);
-  });
+  test.each(["docs", "src"])(
+    "directory filepath %s is rejected with guidance, not a raw policy error",
+    async (filepath) => {
+      const error = (await grepSearchImpl(
+        { query: "x", filepath },
+        fileExtras(),
+      ).catch((e: Error) => e)) as Error;
+      expect(error.message).toContain("is a directory");
+      expect(error.message).toContain(
+        "filepath scopes grep_search to one file",
+      );
+      expect(error.message).not.toContain("filesystem policy denied");
+      expect(error.message).not.toContain("not a regular file");
+    },
+  );
 
   test("binary named file is rejected, not searched as text", async () => {
     await expect(

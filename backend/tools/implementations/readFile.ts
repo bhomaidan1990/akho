@@ -8,6 +8,7 @@ import { hasImageExtension } from "./readImage";
 import {
   buildMissingFileError,
   clearMissingPathRecord,
+  isDirectoryReadError,
 } from "./missingFileRecovery";
 import { throwIfFileExceedsHalfOfContext } from "./readFileLimit";
 import { hasPdfExtension, readPdfPages } from "./readPdf";
@@ -71,6 +72,11 @@ export const readFileImpl: ToolImpl = async (args, extras) => {
     // path. Other errors (approval, permission) pass through as-is.
     if (isFileNotFoundError(error)) {
       throw await buildMissingFileError(extras.ide, filepath, extras.sessionId);
+    }
+    if (isDirectoryReadError(error)) {
+      throw new Error(
+        `"${filepath}" is a directory, not a file, so read_file cannot read it. Use the ls tool to list that directory, then read a file path copied exactly from the listing.`,
+      );
     }
     throw error;
   }

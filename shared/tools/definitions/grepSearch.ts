@@ -26,7 +26,7 @@ export const grepSearchTool: Tool = {
         filepath: {
           type: "string",
           description:
-            "Optional: the exact path of one file to search inside, either a text file or a PDF. Only that file is searched. Leave it out to search the whole workspace.",
+            "Optional: the exact path of one file to search inside, either a text file or a PDF, never a directory. Only that file is searched. Leave it out to search the whole workspace.",
         },
       },
     },
