@@ -513,10 +513,17 @@ export interface McpUiState {
   content: TextResourceContents;
 }
 
+export interface InternalToolCallOptions {
+  /** Keep an application-dispatched orchestration call open until workers settle. */
+  waitForCompletion?: boolean;
+}
+
 // Will exist only on "assistant" messages with tool calls
 export interface ToolCallState {
   toolCallId: string;
   toolCall: ToolCall;
+  /** Set only by application-generated calls; never populated from model output. */
+  internalOptions?: InternalToolCallOptions;
   status: ToolStatus;
   parsedArgs: any;
   processedArgs?: Record<string, any>; // Added in preprocesing step
