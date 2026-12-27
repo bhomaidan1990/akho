@@ -387,7 +387,79 @@ function storeWith(
   return { store, request };
 }
 
+const delegateResearch = serializeTool({
+  type: "function",
+  displayTitle: "Delegate Research",
+  readonly: true,
+  group: "BuiltIn",
+  function: {
+    name: "delegate_research",
+    description: "Research workers",
+    parameters: { type: "object", properties: {} },
+  },
+} as any);
+
 describe("callToolById repeated calls", () => {
+  it("forwards application-only settlement options separately from tool arguments", async () => {
+    const generated = {
+      ...call(
+        "plan-research",
+        "delegate_research",
+        { waitForCompletion: true, tasks: [{ title: "Trace", prompt: "Find evidence" }] },
+        "generated",
+      ),
+      internalOptions: { waitForCompletion: true },
+    };
+    const { store, request } = storeWith(
+      [user("run the approved research plan"), assistant(generated)],
+      [delegateResearch],
+    );
+    request.mockResolvedValue({
+      status: "success",
+      content: { contextItems: [] },
+    } as any);
+
+    await store.dispatch(
+      callToolById({ toolCallId: "plan-research", isAutoApproved: true }) as any,
+    );
+
+    const rpc = request.mock.calls.find(([type]) => type === "tools/call");
+    expect(rpc?.[1]).toMatchObject({
+      internalOptions: { waitForCompletion: true },
+    });
+    const data = rpc?.[1] as any;
+    expect(JSON.parse(data.toolCall.function.arguments)).toHaveProperty(
+      "waitForCompletion",
+      true,
+    );
+    expect(data.internalOptions).not.toBe(data.toolCall.function.arguments);
+  });
+
+  it("does not synthesize internal settlement options for model-generated calls", async () => {
+    const generated = call(
+      "model-research",
+      "delegate_research",
+      { waitForCompletion: true, tasks: [{ title: "Trace", prompt: "Find evidence" }] },
+      "generated",
+    );
+    const { store, request } = storeWith(
+      [user("research this"), assistant(generated)],
+      [delegateResearch],
+    );
+    request.mockResolvedValue({
+      status: "success",
+      content: { contextItems: [] },
+    } as any);
+
+    await store.dispatch(
+      callToolById({ toolCallId: "model-research", isAutoApproved: true }) as any,
+    );
+
+    const rpc = request.mock.calls.find(([type]) => type === "tools/call");
+    expect(rpc?.[1]).not.toHaveProperty("internalOptions");
+  });
+
+
   it("stops the task instead of running an unchanged call again", async () => {
     const next = call("next", "ls", { dirPath: "." }, "generated");
     const { store, request } = storeWith([
