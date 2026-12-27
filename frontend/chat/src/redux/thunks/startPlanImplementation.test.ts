@@ -373,6 +373,50 @@ describe("startPlanImplementation", () => {
     expect(session().userNotice?.kind).toBe("plan-failure");
   });
 
+  it("blocks research and settles the pending call when policy evaluation throws", async () => {
+    const { config, files, messenger, request, session, start, store } = setup(
+      undefined,
+      false,
+    );
+    const researchTask: PlanTask = {
+      ...plan.tasks[0],
+      execution: "research",
+    };
+    store.dispatch(
+      updateConfig({
+        ...config,
+        experimental: {
+          ...config.experimental,
+          enableSubagentsPhaseA: true,
+        },
+        tools: [delegateResearchTool],
+      }),
+    );
+    store.dispatch(setPlan({ ...plan, tasks: [researchTask] }));
+    messenger.responseHandlers["tools/evaluatePolicy"] = async () => {
+      throw new Error("policy transport unavailable");
+    };
+
+    await start();
+
+    const dispatchCall = session()
+      .history
+      .flatMap((item) => item.toolCallStates ?? [])
+      .find(
+        (call) =>
+          call.toolCall.function.name === BuiltInToolNames.DelegateResearch,
+      );
+    expect(dispatchCall?.status).toBe("errored");
+    expect(session().plan?.tasks[0]).toMatchObject({
+      status: "blocked",
+      result: expect.stringContaining("policy transport unavailable"),
+    });
+    expect(
+      request.mock.calls.filter(([type]) => type === "llm/compileChat"),
+    ).toHaveLength(1);
+    expect([...files.values()].at(-1)).toContain('"status":"blocked"');
+  });
+
   it("settles an explicitly denied research approval as blocked in PLAN.md", async () => {
     const { config, files, messenger, request, session, start, store } = setup();
     const researchTask: PlanTask = {
