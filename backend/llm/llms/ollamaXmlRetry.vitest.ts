@@ -190,3 +190,64 @@ describe("Ollama XML tool-call parse error", () => {
     expect(msgs[0].toolCalls[0].function.name).toBe("terminal_session");
   });
 });
+
+describe("computer_use terminate/question final semantics", () => {
+  const chunk = (content: string, done = true) =>
+    JSON.stringify({
+      message: { role: "assistant", content },
+      done,
+      done_reason: "stop",
+    }) + "\n";
+  it("non-streaming terminate is final text, no XML leak, no tool call", async () => {
+    const ollama = makeOllama([
+      [
+        chunk(
+          '<tool_call>{"name":"computer_use","arguments":{"action":"terminate","answer":"Cheapest 164 EUR"}}</tool_call>',
+        ),
+      ],
+    ]);
+    const msgs = await collect(
+      ollama._streamChat(history, new AbortController().signal, {
+        stream: false,
+      }),
+    );
+    expect(msgs[0].content).toBe("Cheapest 164 EUR");
+    expect(msgs[0].toolCalls).toBeUndefined();
+  });
+  it("streaming question split across marker chunks asks user, no leak", async () => {
+    const ollama = makeOllama([
+      [
+        chunk("Let me check. <tool_", false),
+        chunk(
+          'call>{"name":"computer_use","arguments":{"action":"ask_user_question","question":"Which April dates?"}}</tool_call>',
+        ),
+      ],
+    ]);
+    const msgs = await collect(
+      ollama._streamChat(history, new AbortController().signal, {
+        stream: true,
+      }),
+    );
+    const text = msgs.map((m: any) => m.content).join(" ");
+    expect(text).toContain("Which April dates?");
+    expect(text).not.toContain("computer_use");
+    expect(msgs.every((m: any) => !m.toolCalls?.length)).toBe(true);
+  });
+  it("streaming computer_use split at marker boundary executes as tool call", async () => {
+    const ollama = makeOllama([
+      [
+        chunk("<comp", false),
+        chunk("uter_use>BEGIN_ARG: action\nscreenshot\nEND_ARG</computer_use>"),
+      ],
+    ]);
+    const msgs = await collect(
+      ollama._streamChat(history, new AbortController().signal, {
+        stream: true,
+      }),
+    );
+    expect(msgs.at(-1).toolCalls[0].function.name).toBe("computer_control");
+    expect(JSON.parse(msgs.at(-1).toolCalls[0].function.arguments).action).toBe(
+      "screenshot",
+    );
+  });
+});

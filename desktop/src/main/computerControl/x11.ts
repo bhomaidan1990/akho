@@ -62,6 +62,23 @@ const KEYSYMS: Record<string, string> = {
   down: "Down",
   left: "Left",
   right: "Right",
+  capslock: "Caps_Lock",
+  numlock: "Num_Lock",
+  scrolllock: "Scroll_Lock",
+  printscreen: "Print",
+  pause: "Pause",
+  menu: "Menu",
+  minus: "minus",
+  equal: "equal",
+  bracketleft: "bracketleft",
+  bracketright: "bracketright",
+  semicolon: "semicolon",
+  apostrophe: "apostrophe",
+  comma: "comma",
+  period: "period",
+  slash: "slash",
+  backslash: "backslash",
+  grave: "grave",
 };
 
 export function keysymFor(key: string): string {
@@ -75,6 +92,9 @@ export function keysymFor(key: string): string {
 const BUTTONS = { left: "1", middle: "2", right: "3" } as const;
 const TYPE_CHUNK_LENGTH = 20;
 const SCROLL_CHUNK_STEPS = 10;
+// Mirrors MAX_WAIT_MS in shared/contracts/computerControl.ts; the
+// desktop Node test runner cannot resolve the shared runtime graph.
+const MAX_WAIT_MS = 5000;
 
 /** Canonical validation for every entry path, before any input. */
 export function validateX11Action(action: ComputerControlAction): void {
@@ -357,9 +377,11 @@ export class X11ComputerControlAdapter {
     point?: { x: number; y: number },
   ): Promise<InputTarget | undefined> {
     const firstStep = action.sequence?.find((step) => step.step !== "wait");
+    if (action.action === "wait") return undefined;
     const keyboard =
       action.action === "type" ||
       action.action === "key" ||
+      action.action === "sequence" ||
       (action.action === "raw" &&
         !["move", "click", "scroll"].includes(firstStep?.step ?? ""));
     if (keyboard) {
@@ -427,7 +449,9 @@ export class X11ComputerControlAdapter {
           String(p.x),
           String(p.y),
           "click",
-          ...(action.clickCount === 2 ? ["--repeat", "2"] : []),
+          ...((action.clickCount ?? 1) > 1
+            ? ["--repeat", String(action.clickCount)]
+            : []),
           button,
         ]);
         return;
@@ -510,6 +534,19 @@ export class X11ComputerControlAdapter {
         await this.assertFocus(found);
         return;
       }
+      case "wait": {
+        await this.pause(Math.min(action.waitMs ?? 0, MAX_WAIT_MS));
+        return;
+      }
+      case "sequence": {
+        if (target) await focusTarget();
+        for (const step of action.sequence ?? []) {
+          this.assertRunning();
+          await this.performStep(step as ComputerControlRawStep, target);
+          this.assertRunning();
+        }
+        return;
+      }
       case "raw": {
         if (target) await focusTarget();
         const steps: ComputerControlRawStep[] =
@@ -520,7 +557,7 @@ export class X11ComputerControlAdapter {
           }));
         for (const step of steps) {
           this.assertRunning();
-          await this.performStep(step);
+          await this.performStep(step, target);
           this.assertRunning();
         }
         await this.releaseKeycodes();
@@ -529,10 +566,13 @@ export class X11ComputerControlAdapter {
     }
   }
 
-  private async performStep(step: ComputerControlRawStep): Promise<void> {
+  private async performStep(
+    step: ComputerControlRawStep,
+    target?: InputTarget,
+  ): Promise<void> {
     switch (step.step) {
       case "wait":
-        return await this.pause(Math.min(step.ms, 2000));
+        return await this.pause(Math.min(step.ms, MAX_WAIT_MS));
       case "keycode": {
         const state = step.state ?? "tap";
         if (state !== "release") await this.assertFocus();
@@ -546,14 +586,26 @@ export class X11ComputerControlAdapter {
         ]);
       }
       case "key":
-        return await this.perform({ action: "key", keys: step.keys });
+        return await this.perform(
+          { action: "key", keys: step.keys },
+          undefined,
+          undefined,
+          target,
+        );
       case "type":
-        return await this.perform({ action: "type", text: step.text });
+        return await this.perform(
+          { action: "type", text: step.text },
+          undefined,
+          undefined,
+          target,
+        );
       default: {
         const { step: action, ...rest } = step;
         return await this.perform(
           { ...rest, action },
           { x: step.x, y: step.y },
+          undefined,
+          target,
         );
       }
     }

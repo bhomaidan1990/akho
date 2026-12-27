@@ -25,7 +25,12 @@ function describePointer(
 ): string {
   const at = `at ${step.x}, ${step.y}`;
   if (kind === "click") {
-    const count = step.clickCount === 2 ? "Double-click" : "Click";
+    const count =
+      step.clickCount === 3
+        ? "Triple-click"
+        : step.clickCount === 2
+          ? "Double-click"
+          : "Click";
     const risk =
       step.targetSensitivity === "submit"
         ? " (the agent says this submits or sends something)"
@@ -72,6 +77,10 @@ export function describeAction(
         `Drag with the ${action.button ?? "left"} button from ${action.x}, ${action.y} to ${action.toX}, ${action.toY}`,
       );
       break;
+    case "wait":
+      lines.push(`Wait ${action.waitMs ?? 0} ms, then take a screenshot`);
+      break;
+    case "sequence":
     case "raw":
       lines.push(
         ...(action.keycodes ?? []).map((keycode) =>

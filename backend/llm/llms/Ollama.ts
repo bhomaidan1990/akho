@@ -24,7 +24,11 @@ import {
   getTokenCountingBufferSafety,
   measureChatDemand,
 } from "../countTokens.js";
-import { parseXmlToolCalls } from "./parseXmlToolCalls.js";
+import {
+  couldBeToolMarker,
+  isCompleteToolBuffer,
+  parseXmlToolCalls,
+} from "./parseXmlToolCalls.js";
 import { recordFailure } from "../../diagnostics/failureLedger.js";
 import { describeError } from "@continuedev/shared/util/errorReport";
 
@@ -1226,9 +1230,13 @@ class Ollama extends BaseLLM implements ModelInstaller {
           typeof content === "string"
         ) {
           const parsed = parseXmlToolCalls(content);
-          if (parsed.toolCalls.length) {
+          if (parsed.toolCalls.length || parsed.transformed) {
+            // Terminate/question become final text with no tool call;
+            // never leak the raw computer_use block as content.
             chatMessage.content = parsed.text;
-            chatMessage.toolCalls = parsed.toolCalls;
+            if (parsed.toolCalls.length) {
+              chatMessage.toolCalls = parsed.toolCalls;
+            }
           }
         }
         if (toolCalls?.length) {
@@ -1313,18 +1321,38 @@ class Ollama extends BaseLLM implements ModelInstaller {
           // be masked as a parse error (nor as an empty reply:
           // throwIfEmpty rethrows aborts).
           {
+            // Buffer raw chunk text before conversion when a tool
+            // marker may be split across chunks: converting a
+            // fragment first would transform half a block and lose
+            // the assembled whole.
+            const rawContent =
+              "message" in j && j.message?.role === "assistant"
+                ? j.message.content
+                : undefined;
+            if (
+              !options.responseSchema &&
+              typeof rawContent === "string" &&
+              rawContent &&
+              !("message" in j && j.message?.tool_calls?.length) &&
+              (xmlPending || couldBeToolMarker(rawContent))
+            ) {
+              if ("done" in j && j.done) doneReason = j.done_reason;
+              xmlPending += rawContent;
+              if (isCompleteToolBuffer(xmlPending)) {
+                yield* flushXml();
+              }
+              continue;
+            }
             for (const msg of convertChatMessage(j)) {
               if (
                 !options.responseSchema &&
                 msg.role === "assistant" &&
                 typeof msg.content === "string" &&
                 !msg.toolCalls?.length &&
-                (xmlPending ||
-                  msg.content.includes("<tool_call") ||
-                  /<t(o(o(l(_(c(a(l(l)?)?)?)?)?)?)?)?$/.test(msg.content))
+                (xmlPending || couldBeToolMarker(msg.content))
               ) {
                 xmlPending += msg.content;
-                if (xmlPending.includes("</tool_call>")) {
+                if (isCompleteToolBuffer(xmlPending)) {
                   yield* flushXml();
                 }
                 continue;
