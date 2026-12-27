@@ -202,16 +202,11 @@ export interface PlanTaskWriteBudget {
   contextTokens: number;
   toolCalls: number;
   timeSeconds: number;
-  /** Unknown cost never counts as zero when a routing cost cap is active. */
   costUsd?: number;
 }
 
 export type PlanTaskWriteApplyState =
-  | "pending"
-  | "applied"
-  | "rejected"
-  | "abandoned"
-  | "conflict";
+  "pending" | "applied" | "rejected" | "abandoned" | "conflict";
 
 export interface PlanTask {
   id: string;
@@ -226,16 +221,11 @@ export interface PlanTask {
    * Declaring "write" expresses intent only and grants no permission.
    */
   execution?: "agent" | "research" | "write";
-  /** Explicit Phase B write allowlist. Required for execution "write". */
   writeCapabilities?: ("write_file" | "edit_file" | "delete_file")[];
-  /** Bounded per-task execution budget. Required for execution "write". */
   writeBudget?: PlanTaskWriteBudget;
   risk?: "low" | "normal" | "high";
-  /** Stable tool-run id for idempotent Plan → Act write dispatch across sessions. */
   writeDispatchId?: string;
-  /** Actual Phase B child run id, persisted before waiting for Apply/Reject. */
   writeWorkerRunId?: string;
-  /** Replayed Apply/Reject state for safe resume. */
   writeApplyState?: PlanTaskWriteApplyState;
   dependencies?: string[];
   acceptanceCriteria?: string[];

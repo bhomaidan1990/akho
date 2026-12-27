@@ -69,7 +69,8 @@ describe("buildPlanDocument", () => {
     const plan = buildPlanDocument({
       title: "Add worker dispatch",
       objective: "Implement an approved isolated write task.",
-      summary: "Plan intent remains separate from execution and Apply approvals.",
+      summary:
+        "Plan intent remains separate from execution and Apply approvals.",
       tasks: [
         {
           title: "Implement feature",

@@ -159,11 +159,6 @@ export interface DecompositionValidationOptions {
    * human approval before dispatch may pass true (issue #25).
    */
   allowWriteTasks?: boolean;
-  /**
-   * Permit exactly one write task for a Plan → Act task dispatch. Ordinary
-   * read decomposition still requires at least two subtasks, and this
-   * option never permits a single read-only task.
-   */
   allowSingleWriteTask?: boolean;
 }
 

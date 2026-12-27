@@ -132,8 +132,12 @@ describe("PLAN.md markdown handoff", () => {
     };
     const markdown = renderPlanMarkdown(writePlan);
     expect(markdown).toContain('"execution":"write"');
-    expect(markdown).toContain('"writeCapabilities":["edit_file","write_file"]');
-    expect(markdown).toContain('"writeDispatchId":"plan-write-plan-1-task-1-1"');
+    expect(markdown).toContain(
+      '"writeCapabilities":["edit_file","write_file"]',
+    );
+    expect(markdown).toContain(
+      '"writeDispatchId":"plan-write-plan-1-task-1-1"',
+    );
     const parsed = parsePlanMarkdown(markdown, writePlan);
 
     expect(parsed.tasks[0]).toMatchObject({
@@ -194,7 +198,7 @@ describe("PLAN.md markdown handoff", () => {
       {
         field: "writeBudget",
         value: { contextTokens: 0, toolCalls: 1, timeSeconds: 10 },
-        expected: /writeBudget is malformed/,
+        expected: /"writeBudget" is malformed/,
       },
       {
         field: "writeDispatchId",
@@ -209,7 +213,7 @@ describe("PLAN.md markdown handoff", () => {
       {
         field: "writeApplyState",
         value: "completed",
-        expected: /writeApplyState is malformed/,
+        expected: /"writeApplyState" is malformed/,
       },
     ];
     for (const testCase of cases) {

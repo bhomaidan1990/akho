@@ -45,7 +45,6 @@ export const createPlanTool: Tool = {
                 enum: ["agent", "research", "write"],
                 description:
                   'Execution policy: "research" for read-only inspection through the constrained fleet; "write" for implementation dispatched through isolated Phase B worktrees with separate approval and human Apply/Reject; "agent" for the normal fresh Agent-session path. Omit to use "agent".',
-
               },
               write_capabilities: {
                 type: "array",

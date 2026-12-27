@@ -170,7 +170,6 @@ export const delegateWriteImpl: ToolImpl = async (args, extras) => {
 
 interface RunOneWriteOptions {
   subtaskId?: string;
-  /** Stable run id for a Plan task, persisted before the worker starts. */
   runId?: string;
   attempt?: number;
   budget?: { toolCalls: number; timeSeconds: number };
@@ -587,11 +586,6 @@ async function delegateWritePlanImpl(
     );
   }
 
-  // Every Plan write task carries a stable dispatch id. Inspect the
-  // exact parent/child journal records before any approval or worker
-  // creation so a duplicate tool call, restart or retry cannot create
-  // a second worktree. Only an explicit durable Apply outcome may
-  // satisfy the task; a worker's "completed" status is insufficient.
   const journal = new WorkerJournal();
   let journalError: string | undefined;
   let priorCompletedIds: string[] = [];
@@ -659,9 +653,6 @@ async function delegateWritePlanImpl(
           );
         }
       }
-      // A dispatch with a durable parent record but no child or Apply
-      // evidence is interrupted or incomplete. Fail closed rather than
-      // starting a replacement worktree under the same id.
       if (
         parentRun &&
         priorCompletedIds.length !== validation.plan.subtasks.length

@@ -4,7 +4,10 @@ import { phaseBWriteWorkerRunId } from "./writeRunIdentity";
 
 describe("phaseBWriteWorkerRunId", () => {
   it("is deterministic and separates attempts, tasks and plans", () => {
-    const first = phaseBWriteWorkerRunId("plan-write-plan-a-task-b-1", "task-b");
+    const first = phaseBWriteWorkerRunId(
+      "plan-write-plan-a-task-b-1",
+      "task-b",
+    );
     expect(first).toBe(
       phaseBWriteWorkerRunId("plan-write-plan-a-task-b-1", "task-b"),
     );
@@ -26,8 +29,8 @@ describe("phaseBWriteWorkerRunId", () => {
     expect(() => phaseBWriteWorkerRunId("dispatch-1", "../task")).toThrow(
       /task id is invalid/,
     );
-    expect(() =>
-      phaseBWriteWorkerRunId("x".repeat(129), "task-1"),
-    ).toThrow(/parent dispatch id is invalid/);
+    expect(() => phaseBWriteWorkerRunId("x".repeat(129), "task-1")).toThrow(
+      /parent dispatch id is invalid/,
+    );
   });
 });

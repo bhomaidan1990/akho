@@ -13,10 +13,12 @@ import { fetchUrlContentTool } from "@continuedev/shared/tools/definitions/fetch
 import { loadToolsTool } from "@continuedev/shared/tools/definitions/loadTools";
 import { readSkillTool } from "@continuedev/shared/tools/definitions/readSkill";
 import { searchSkillsTool } from "@continuedev/shared/tools/definitions/searchSkills";
+import { delegateWriteTool } from "@continuedev/shared/tools/definitions/delegateWrite";
 import { describe, expect, it, vi } from "vitest";
 import { MockIdeMessenger } from "../../context/MockIdeMessenger";
 import { createMockStore, getEmptyRootState } from "../../util/test/mockStore";
 import { updateConfig } from "../slices/configSlice";
+import { addPermissionRule } from "../slices/uiSlice";
 import {
   newSession,
   setPlan,
@@ -294,19 +296,18 @@ describe("startPlanImplementation", () => {
           enableSubagentsPhaseB: true,
           enableDecompositionPlanning: true,
         },
-        tools: [
-          {
-            type: "function",
-            function: {
-              name: BuiltInToolNames.DelegateWrite,
-              description: "Isolated writer",
-              parameters: { type: "object", properties: {} },
-            },
-          } as Tool,
-        ],
+        tools: [delegateWriteTool],
       }),
     );
     store.dispatch(setPlan({ ...plan, tasks: [writeTask] }));
+    store.dispatch(
+      addPermissionRule({
+        id: "allow-delegate-write",
+        toolName: BuiltInToolNames.DelegateWrite,
+        decision: "allow",
+        createdAt: 1,
+      }),
+    );
 
     let applied = false;
     const toolCalls: any[] = [];
@@ -393,14 +394,17 @@ describe("startPlanImplementation", () => {
     expect(
       request.mock.calls.filter(([type]) => type === "tools/call"),
     ).toHaveLength(1);
-    // The only model completion is the separate final integration check.
+    // Dispatch precompile plus the separate final integration check.
     expect(
       request.mock.calls.filter(([type]) => type === "llm/compileChat"),
-    ).toHaveLength(1);
+    ).toHaveLength(2);
   });
 
   it("blocks write tasks when Phase B is disabled and never falls back to Agent", async () => {
-    const { request, session, start, store, messenger } = setup(undefined, false);
+    const { request, session, start, store, messenger } = setup(
+      undefined,
+      false,
+    );
     const writeTask: PlanTask = {
       ...plan.tasks[0],
       execution: "write",
@@ -412,13 +416,14 @@ describe("startPlanImplementation", () => {
         timeSeconds: 180,
       },
     };
-    messenger.responseHandlers["subagents/workerEvents"] = async () => ({
-      events: [],
-      headSeq: 0,
-      snapshotNeeded: false,
-      snapshot: { headSeq: 0, runs: [] },
-      journalHealth: { healthy: true },
-    } as any);
+    messenger.responseHandlers["subagents/workerEvents"] = async () =>
+      ({
+        events: [],
+        headSeq: 0,
+        snapshotNeeded: false,
+        snapshot: { headSeq: 0, runs: [] },
+        journalHealth: { healthy: true },
+      }) as any;
     messenger.responseHandlers["subagents/recoveredWriteRuns"] = async () =>
       ({ runs: [] }) as any;
     store.dispatch(setPlan({ ...plan, tasks: [writeTask] }));
@@ -427,9 +432,9 @@ describe("startPlanImplementation", () => {
 
     expect(session().plan?.tasks[0].status).toBe("blocked");
     expect(session().plan?.tasks[0].writeApplyState).toBe("pending");
-    expect(
-      request.mock.calls.some(([type]) => type === "tools/call"),
-    ).toBe(false);
+    expect(request.mock.calls.some(([type]) => type === "tools/call")).toBe(
+      false,
+    );
     expect(
       request.mock.calls.some(([type]) => type === "llm/compileChat"),
     ).toBe(false);
@@ -439,7 +444,10 @@ describe("startPlanImplementation", () => {
   });
 
   it("does not trust a checked write checkbox without a durable Apply event", async () => {
-    const { request, session, start, messenger, store } = setup(undefined, false);
+    const { request, session, start, messenger, store } = setup(
+      undefined,
+      false,
+    );
     const writeTask: PlanTask = {
       ...plan.tasks[0],
       status: "completed",
@@ -458,13 +466,14 @@ describe("startPlanImplementation", () => {
       ),
       writeApplyState: "pending",
     };
-    messenger.responseHandlers["subagents/workerEvents"] = async () => ({
-      events: [],
-      headSeq: 0,
-      snapshotNeeded: false,
-      snapshot: { headSeq: 0, runs: [] },
-      journalHealth: { healthy: true },
-    } as any);
+    messenger.responseHandlers["subagents/workerEvents"] = async () =>
+      ({
+        events: [],
+        headSeq: 0,
+        snapshotNeeded: false,
+        snapshot: { headSeq: 0, runs: [] },
+        journalHealth: { healthy: true },
+      }) as any;
     messenger.responseHandlers["subagents/recoveredWriteRuns"] = async () =>
       ({ runs: [] }) as any;
     store.dispatch(setPlan({ ...plan, tasks: [writeTask] }));
@@ -1056,12 +1065,17 @@ describe("Plan to Act review regressions", () => {
         costUsd: 0.75,
       },
     };
-    const writePlan = { ...richPlan, tasks: [...richPlan.tasks.slice(0, 2), task] };
+    const writePlan = {
+      ...richPlan,
+      tasks: [...richPlan.tasks.slice(0, 2), task],
+    };
     const packet = formatWriteTaskForWorker(writePlan, task, 2);
     expect(packet).toContain("Original user request");
     expect(packet).toContain("reader accepts both names");
     expect(packet).not.toContain("docs-only secret result");
-    expect(packet).toContain("Allowed write capabilities: edit_file, write_file");
+    expect(packet).toContain(
+      "Allowed write capabilities: edit_file, write_file",
+    );
     expect(packet).toContain("Do not apply, commit, push or merge changes.");
 
     const dispatchId = planWriteDispatchId(writePlan, task, 1);
@@ -1101,11 +1115,7 @@ describe("Plan to Act review regressions", () => {
       execution: "write",
     };
     expect(() =>
-      formatWriteTaskForWorker(
-        { ...richPlan, tasks: [task] },
-        task,
-        0,
-      ),
+      formatWriteTaskForWorker({ ...richPlan, tasks: [task] }, task, 0),
     ).toThrow(/explicit write capabilities and a bounded write budget/);
   });
 

@@ -98,11 +98,15 @@ export function renderPlanMarkdown(plan: PlanDocument): string {
         : {}),
       ...(task.writeBudget ? { writeBudget: task.writeBudget } : {}),
       ...(task.risk ? { risk: task.risk } : {}),
-      ...(task.writeDispatchId ? { writeDispatchId: task.writeDispatchId } : {}),
+      ...(task.writeDispatchId
+        ? { writeDispatchId: task.writeDispatchId }
+        : {}),
       ...(task.writeWorkerRunId
         ? { writeWorkerRunId: task.writeWorkerRunId }
         : {}),
-      ...(task.writeApplyState ? { writeApplyState: task.writeApplyState } : {}),
+      ...(task.writeApplyState
+        ? { writeApplyState: task.writeApplyState }
+        : {}),
       ...(task.dependencies?.length ? { dependencies: task.dependencies } : {}),
       ...(task.acceptanceCriteria?.length
         ? { acceptanceCriteria: task.acceptanceCriteria }
@@ -364,9 +368,7 @@ function metaWriteBudget(meta: any): PlanTask["writeBudget"] {
         budget.costUsd >= 0 &&
         budget.costUsd <= 1000));
   if (!valid) {
-    throw new Error(
-      'PLAN.md task metadata field "writeBudget" is malformed.',
-    );
+    throw new Error('PLAN.md task metadata field "writeBudget" is malformed.');
   }
   return {
     contextTokens: budget.contextTokens,
@@ -647,7 +649,8 @@ export function parsePlanMarkdown(
             ? meta.execution
             : known?.execution,
         writeCapabilities:
-          metaWriteCapabilities ?? known?.writeCapabilities,
+          (metaWriteCapabilities as PlanTask["writeCapabilities"]) ??
+          known?.writeCapabilities,
         writeBudget: metaWriteBudgetValue ?? known?.writeBudget,
         risk: metaRisk ?? known?.risk,
         writeDispatchId:
@@ -658,8 +661,7 @@ export function parsePlanMarkdown(
           typeof meta.writeWorkerRunId === "string"
             ? meta.writeWorkerRunId
             : known?.writeWorkerRunId,
-        writeApplyState:
-          metaWriteApplyStateValue ?? known?.writeApplyState,
+        writeApplyState: metaWriteApplyStateValue ?? known?.writeApplyState,
         dependencies: metaDependencies ?? known?.dependencies,
         acceptanceCriteria: metaAcceptance ?? known?.acceptanceCriteria,
         contextBudget: metaContextBudget(meta) ?? known?.contextBudget,
@@ -739,6 +741,12 @@ export function parsePlanMarkdown(
     task.id = known.id;
     if (!task.files.length) task.files = known.files;
     task.execution ??= known.execution;
+    task.writeCapabilities ??= known.writeCapabilities;
+    task.writeBudget ??= known.writeBudget;
+    task.risk ??= known.risk;
+    task.writeDispatchId ??= known.writeDispatchId;
+    task.writeWorkerRunId ??= known.writeWorkerRunId;
+    task.writeApplyState ??= known.writeApplyState;
     task.dependencies ??= known.dependencies;
     task.acceptanceCriteria ??= known.acceptanceCriteria;
     task.contextBudget ??= known.contextBudget;

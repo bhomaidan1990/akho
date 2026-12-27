@@ -1,16 +1,4 @@
-/**
- * Stable Phase B child-run identity for one Plan write dispatch.
- *
- * The parent dispatch id already includes plan, task and attempt. Hashing
- * the tuple keeps the child id bounded and deterministic across frontend,
- * backend and restarts without embedding workspace paths or user content.
- */
-const HASH_SEEDS = [
-  0x811c9dc5,
-  0x9e3779b9,
-  0x85ebca6b,
-  0xc2b2ae35,
-] as const;
+const HASH_SEEDS = [0x811c9dc5, 0x9e3779b9, 0x85ebca6b, 0xc2b2ae35] as const;
 
 function hashPart(input: string, seed: number): string {
   let hash = seed >>> 0;

@@ -168,7 +168,7 @@ describe("delegate_write approved write plan path (issue 25)", () => {
   test("accepts exactly one Plan write task but starts zero workers when approval is denied", async () => {
     const singleWritePlan = {
       ...writePlan,
-      subtasks: [writePlan.subtasks[1]],
+      subtasks: [{ ...writePlan.subtasks[1], dependencies: [] }],
     };
     const items = await delegateWriteImpl(
       { runId: "plan-write-single-task", attempt: 1, plan: singleWritePlan },
