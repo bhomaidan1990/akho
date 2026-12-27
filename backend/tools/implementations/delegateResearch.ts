@@ -90,10 +90,7 @@ export const delegateResearchImpl: ToolImpl = async (args, extras) => {
       `${availability.researchWorkers.explanation} No workers started.`,
     );
   }
-  const waitForCompletion =
-    args !== null &&
-    typeof args === "object" &&
-    (args as Record<string, unknown>).waitForCompletion === true;
+  const waitForCompletion = extras.internalOptions?.waitForCompletion === true;
   const replanArg =
     args !== null && typeof args === "object"
       ? (args as Record<string, unknown>).replan

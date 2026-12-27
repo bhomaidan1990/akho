@@ -530,10 +530,15 @@ export interface McpUiState {
   content: TextResourceContents;
 }
 
+export interface InternalToolCallOptions {
+  waitForCompletion?: boolean;
+}
+
 // Will exist only on "assistant" messages with tool calls
 export interface ToolCallState {
   toolCallId: string;
   toolCall: ToolCall;
+  internalOptions?: InternalToolCallOptions;
   status: ToolStatus;
   parsedArgs: any;
   processedArgs?: Record<string, any>; // Added in preprocesing step

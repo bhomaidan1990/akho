@@ -58,6 +58,7 @@ import type {
   Session,
   StreamDiffLinesPayload,
   ToolCall,
+  InternalToolCallOptions,
 } from "../index";
 import type {
   MemoryFact,
@@ -429,6 +430,7 @@ export type ToCoreFromIdeOrWebviewProtocol = {
       mcpSessionRecoveryApproved?: boolean;
       mcpSessionRecoveryApprovalBinding?: string;
       taskId?: string;
+      internalOptions?: InternalToolCallOptions;
       mode?: MessageModes;
       modelKey?: string;
     },
