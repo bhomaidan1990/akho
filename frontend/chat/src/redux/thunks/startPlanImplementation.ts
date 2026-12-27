@@ -411,11 +411,54 @@ export function readyResearchBatch(
   return batch;
 }
 
+export function researchSchedulingExplanation(
+  worker: WorkerSnapshot,
+): string | undefined {
+  const messages: string[] = [];
+  if (
+    (worker.status === "queued" || worker.status === "blocked") &&
+    worker.waitingReason
+  ) {
+    messages.push(
+      `${worker.status === "queued" ? "Queued" : "Blocked"}: ${worker.waitingReason}`,
+    );
+  } else if (worker.status === "queued") {
+    messages.push("Queued: waiting for an available worker slot.");
+  }
+  const scheduling = worker.scheduling;
+  if (scheduling) {
+    if (!scheduling.parallelEnabled) {
+      messages.push(
+        "Execution mode: serial because parallel research-plan subtasks are disabled; regular multi-task research is a separate capability.",
+      );
+    } else if (scheduling.resourceLimit <= 1) {
+      messages.push(
+        `Execution mode: serial because trusted ${scheduling.origin} model-host capacity currently permits only ${scheduling.resourceLimit} concurrent research worker.`,
+      );
+    } else {
+      messages.push(
+        `Execution mode: parallel scheduling enabled with an effective limit of ${scheduling.resourceLimit} concurrent workers on the selected ${scheduling.origin} model host (capacity status: ${scheduling.capacityStatus}).`,
+      );
+    }
+  }
+  if (worker.routing?.reason) {
+    messages.push(`Model routing: ${worker.routing.reason}`);
+  }
+  return messages.length ? messages.join(" ") : undefined;
+}
+
 function researchWorkerSummary(worker: WorkerSnapshot): string {
   const result = worker.result;
-  if (!result) return worker.error ?? "Worker returned no typed result.";
+  const scheduling = researchSchedulingExplanation(worker);
+  if (!result) {
+    return (
+      [worker.error, scheduling].filter(Boolean).join("\n") ||
+      "Worker returned no typed result."
+    );
+  }
   return [
     result.summary,
+    ...(scheduling ? [`Dispatch: ${scheduling}`] : []),
     ...result.blockers.map((blocker) => `Blocker: ${blocker}`),
     ...(result.truncated
       ? [
@@ -426,6 +469,44 @@ function researchWorkerSummary(worker: WorkerSnapshot): string {
     .filter(Boolean)
     .join("\n")
     .slice(0, 3000);
+}
+
+export function researchWorkerDispatchFallbackReason(
+  toolCallState: ToolCallState | undefined,
+): string | undefined {
+  const content = toolCallState?.output?.find(
+    (item) =>
+      typeof item.content === "string" && item.content.trim().startsWith("{"),
+  )?.content;
+  if (typeof content !== "string") return undefined;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(content);
+  } catch {
+    return undefined;
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    return undefined;
+  }
+  const record = parsed as Record<string, unknown>;
+  if (
+    record.mode === "single-agent" &&
+    typeof record.notice === "string" &&
+    record.notice.trim()
+  ) {
+    return `Research workers were not dispatched: ${record.notice.trim()}`;
+  }
+  if (record.async === true) {
+    return "Research workers were launched asynchronously instead of returning settled results. Plan cannot continue until the run is inspected and settled.";
+  }
+  if (
+    record.workersStarted === 0 &&
+    typeof record.notice === "string" &&
+    record.notice.trim()
+  ) {
+    return `No research worker started: ${record.notice.trim()}`;
+  }
+  return undefined;
 }
 
 export function researchWorkerSnapshots(
@@ -1518,7 +1599,8 @@ async function runPlanImplementation(
                   "The research dispatch was denied or failed before producing worker results.")
                 : delegateCall.status !== "done"
                   ? `The research dispatch ended with status "${delegateCall.status}" before workers settled.`
-                  : (researchDispatchNotice(delegateCall) ??
+                  : (researchWorkerDispatchFallbackReason(delegateCall) ??
+                    researchDispatchNotice(delegateCall) ??
                     "The research tool did not return a valid typed worker snapshot. No task was marked completed.");
         } else {
           if (
