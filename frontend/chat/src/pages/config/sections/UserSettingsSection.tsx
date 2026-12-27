@@ -44,7 +44,15 @@ export function UserSettingsSection() {
           title: selectedChatModel.title,
           model: selectedChatModel.model,
           providerName: selectedChatModel.providerName,
-          apiBase: selectedChatModel.apiBase,
+          apiHost: (() => {
+            try {
+              return selectedChatModel.apiBase
+                ? new URL(selectedChatModel.apiBase).host
+                : undefined;
+            } catch {
+              return "invalid-api-base";
+            }
+          })(),
           origin: selectedChatModel.origin,
           originName: selectedChatModel.originName,
         }
