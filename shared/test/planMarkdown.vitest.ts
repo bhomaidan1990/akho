@@ -162,13 +162,7 @@ describe("PLAN.md markdown handoff", () => {
     expect(restored.markdownWarnings?.join(" ")).toMatch(/metadata/i);
   });
 
-  it.each([
-    ['"writeCapabilities":["run_terminal_command"]', /invalid writeCapabilities/],
-    ['"writeBudget":{"contextTokens":0,"toolCalls":1,"timeSeconds":10}', /writeBudget is malformed/],
-    ['"writeDispatchId":"../escape"', /malformed writeDispatchId/],
-    ['"writeWorkerRunId":"../escape"', /malformed writeWorkerRunId/],
-    ['"writeApplyState":"completed"', /writeApplyState is malformed/],
-  ])("rejects malformed Phase B metadata %s", (metadata, expected) => {
+  it("rejects malformed Phase B write metadata", () => {
     const writePlan: PlanDocument = {
       ...plan,
       tasks: [
@@ -188,11 +182,46 @@ describe("PLAN.md markdown handoff", () => {
       ],
     };
     const markdown = renderPlanMarkdown(writePlan);
-    const broken = markdown.replace(
-      /"write(?:Capabilities|Budget|DispatchId|WorkerRunId|ApplyState)":[^,}]+/,
-      metadata,
-    );
-    expect(() => parsePlanMarkdown(broken, writePlan)).toThrow(expected);
+    const metadata = markdown.match(/<!-- continue-task: (\{.*?\}) -->/);
+    if (!metadata) throw new Error("Expected task metadata comment");
+    const base = JSON.parse(metadata[1]);
+    const cases = [
+      {
+        field: "writeCapabilities",
+        value: ["run_terminal_command"],
+        expected: /invalid writeCapabilities/,
+      },
+      {
+        field: "writeBudget",
+        value: { contextTokens: 0, toolCalls: 1, timeSeconds: 10 },
+        expected: /writeBudget is malformed/,
+      },
+      {
+        field: "writeDispatchId",
+        value: "../escape",
+        expected: /malformed writeDispatchId/,
+      },
+      {
+        field: "writeWorkerRunId",
+        value: "../escape",
+        expected: /malformed writeWorkerRunId/,
+      },
+      {
+        field: "writeApplyState",
+        value: "completed",
+        expected: /writeApplyState is malformed/,
+      },
+    ];
+    for (const testCase of cases) {
+      const replacement = `<!-- continue-task: ${JSON.stringify({
+        ...base,
+        [testCase.field]: testCase.value,
+      })} -->`;
+      const broken = markdown.replace(metadata[0], replacement);
+      expect(() => parsePlanMarkdown(broken, writePlan)).toThrow(
+        testCase.expected,
+      );
+    }
   });
 
   it("honors user edits in the file over the stored plan", () => {
