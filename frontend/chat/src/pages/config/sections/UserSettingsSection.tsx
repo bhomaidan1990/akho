@@ -7,6 +7,7 @@ import {
   MIN_AUTO_COMPACT_THRESHOLD_PERCENT,
   resolveAutoCompactSettings,
 } from "@continuedev/shared/util/compactionPolicy";
+import { deriveOrchestrationAvailability } from "@continuedev/shared/subagents/orchestrationAvailability";
 import { useContext, useEffect, useState } from "react";
 import { Card, Toggle, useFontSize } from "../../../components/ui";
 import { IdeMessengerContext } from "../../../context/IdeMessenger";
@@ -93,6 +94,9 @@ export function UserSettingsSection() {
     config.experimental?.enableSubagentsPhaseBTestExecution ?? false;
   const enableSubagentsPhaseC =
     config.experimental?.enableSubagentsPhaseC ?? false;
+  const orchestration = deriveOrchestrationAvailability(
+    config.experimental ?? {},
+  );
   const onlyUseSystemMessageTools =
     config.experimental?.onlyUseSystemMessageTools ?? false;
   const codebaseToolCallingOnly =
@@ -118,6 +122,60 @@ export function UserSettingsSection() {
   };
 
   const disableTelemetryToggle = false;
+  const availabilityRows = [
+    {
+      id: "orchestration-status-research-workers",
+      label: "Read-only research workers",
+      state: orchestration.researchWorkers,
+    },
+    {
+      id: "orchestration-status-write-workers",
+      label: "Isolated write workers",
+      state: orchestration.writeWorkers,
+    },
+    {
+      id: "orchestration-status-research-plan-decomposition",
+      label: "Research-plan decomposition",
+      state: orchestration.researchPlanDecomposition,
+    },
+    {
+      id: "orchestration-status-write-plan-decomposition",
+      label: "Write-plan decomposition",
+      state: orchestration.writePlanDecomposition,
+    },
+    {
+      id: "orchestration-status-parallel-plan-research",
+      label: "Parallel research-plan subtasks",
+      state: orchestration.parallelResearchPlanSubtasks,
+    },
+    {
+      id: "orchestration-status-research-batches",
+      label: "Regular multi-task research batches",
+      state: orchestration.researchBatchWorkers,
+    },
+    {
+      id: "orchestration-status-async-research",
+      label: "Asynchronous research launch",
+      state: orchestration.asynchronousResearchLaunch,
+    },
+    {
+      id: "orchestration-status-run-tracking",
+      label: "Run tracking and control",
+      state: orchestration.runTrackingAndControl,
+    },
+    {
+      id: "orchestration-status-parallel-writers",
+      label: "Parallel write scheduling",
+      state: orchestration.parallelWriters,
+    },
+    {
+      id: "orchestration-status-host-tests",
+      label: "Host test execution",
+      state: orchestration.hostTestExecution,
+    },
+  ] as const;
+
+
 
   return (
     <div>
@@ -320,8 +378,9 @@ export function UserSettingsSection() {
                   <UserSetting
                     type="toggle"
                     title="Enable read-only research workers"
-                    description=" lets the model delegate independent research to read-only workers with typed evidence results and per-worker cancel. Workers cannot edit files, run commands, or browse."
+                    description={`Allows read-only workers for independent research. Regular multi-task research batches and validated research plans can use up to ${orchestration.researchWorkerLimit} workers, subject to trusted host capacity.`}
                     value={enableSubagentsPhaseA}
+                    ariaDescribedBy="orchestration-status-research-workers orchestration-status-research-batches orchestration-status-research-plan-decomposition"
                     onChange={(value) =>
                       handleUpdate({ enableSubagentsPhaseA: value })
                     }
@@ -329,17 +388,19 @@ export function UserSettingsSection() {
                   <UserSetting
                     type="toggle"
                     title="Enable task decomposition"
-                    description=" allows delegated research and isolated write workers to execute schema-validated multi-task plans with dependencies and budgets. This does not yet automatically dispatch Plan to Act tasks; that integration is tracked separately."
+                    description="Allows validated multi-step plans. Research plans require read-only research workers; write plans require isolated write workers. This does not automatically dispatch Plan to Act tasks."
                     value={enableDecompositionPlanning}
+                    ariaDescribedBy="orchestration-status-research-plan-decomposition orchestration-status-write-plan-decomposition"
                     onChange={(value) =>
                       handleUpdate({ enableDecompositionPlanning: value })
                     }
                   />
                   <UserSetting
                     type="toggle"
-                    title="Run independent research tasks in parallel"
-                    description=" schedules ready read-only subtasks concurrently when decomposition and research workers are enabled. Actual concurrency is limited by trusted host/provider capacity; local hosts remain serial without a measured override."
+                    title="Run independent research-plan subtasks in parallel"
+                    description="Only affects validated research plans: independent ready subtasks may run concurrently, bounded by the research worker cap and trusted host capacity. This does not control regular multi-task research batches."
                     value={enableParallelReadOnlyWorkers}
+                    ariaDescribedBy="orchestration-status-parallel-plan-research"
                     onChange={(value) =>
                       handleUpdate({ enableParallelReadOnlyWorkers: value })
                     }
@@ -347,17 +408,19 @@ export function UserSettingsSection() {
                   <UserSetting
                     type="toggle"
                     title="Enable isolated write workers"
-                    description=" lets the model delegate one write task to a worker in an isolated git worktree. You review the diff and explicitly apply or reject it. Main tree is untouched until you apply."
+                    description={`Allows one-task writes in isolated git worktrees with human Apply/Reject. Phase C batches are capped at ${orchestration.writerLimit} concurrent writers by defaulting to 2 (hard maximum 3), and trusted host capacity can lower that limit.`}
                     value={enableSubagentsPhaseB}
+                    ariaDescribedBy="orchestration-status-write-workers orchestration-status-write-plan-decomposition"
                     onChange={(value) =>
                       handleUpdate({ enableSubagentsPhaseB: value })
                     }
                   />
                   <UserSetting
                     type="toggle"
-                    title="Allow write worker to run tests (host execution)"
-                    description=" lets the write worker run the repository test script (npm test). This executes repository code with your user permissions and is not sandboxed. Leave off unless you trust the repository code."
+                    title="Allow write workers to run tests (host execution)"
+                    description="Allows repository test scripts to execute with your user permissions. This is not an OS sandbox; leave off unless you trust the repository code."
                     value={enableSubagentsPhaseBTestExecution}
+                    ariaDescribedBy="orchestration-status-host-tests"
                     onChange={(value) =>
                       handleUpdate({
                         enableSubagentsPhaseBTestExecution: value,
@@ -366,68 +429,61 @@ export function UserSettingsSection() {
                   />
                   <UserSetting
                     type="toggle"
-                    title="Enable asynchronous runs and parallel write workers"
-                    description=" enables durable asynchronous run tracking. Parallel writing additionally requires isolated write workers and remains constrained by model-host origin and capacity."
+                    title="Enable async research, run tracking, and parallel writers"
+                    description="Enables asynchronous return for regular research batches, durable run inspection/cancel/retry controls, and parallel write scheduling when isolated write workers and trusted host capacity allow it."
                     value={enableSubagentsPhaseC}
+                    ariaDescribedBy="orchestration-status-async-research orchestration-status-run-tracking orchestration-status-parallel-writers"
                     onChange={(value) =>
                       handleUpdate({ enableSubagentsPhaseC: value })
                     }
                   />
-                  <div
-                    role="status"
-                    aria-label="Orchestration availability"
-                    className="rounded border border-border p-3 text-xs"
+                  <section
+                    role="region"
+                    aria-labelledby="orchestration-availability-title"
+                    className="rounded border border-border p-3"
                   >
-                    <p className="mb-2 font-medium">
-                      Orchestration availability
-                    </p>
-                    <p>
-                      Research workers:{" "}
-                      {enableSubagentsPhaseA ? "enabled" : "disabled"}
-                    </p>
-                    <p>
-                      Task decomposition:{" "}
-                      {enableSubagentsPhaseA
-                        ? enableDecompositionPlanning
-                          ? "enabled"
-                          : "disabled; structured plans fall back to single-agent execution"
-                        : "unavailable until read-only research workers are enabled"}
-                    </p>
-                    <p>
-                      Parallel research:{" "}
-                      {enableParallelReadOnlyWorkers &&
-                      enableSubagentsPhaseA &&
-                      enableDecompositionPlanning
-                        ? "enabled when trusted host/provider capacity is available"
-                        : enableParallelReadOnlyWorkers
-                          ? "configured but requires research workers and task decomposition"
-                          : "disabled"}
-                    </p>
-                    <p>
-                      Write workers:{" "}
-                      {enableSubagentsPhaseB ? "enabled" : "disabled"}
-                    </p>
-                    <p>
-                      Asynchronous runs:{" "}
-                      {enableSubagentsPhaseC &&
-                      (enableSubagentsPhaseA || enableSubagentsPhaseB)
-                        ? "enabled"
-                        : "disabled"}
-                    </p>
-                    <p>
-                      Parallel writers:{" "}
-                      {enableSubagentsPhaseC && enableSubagentsPhaseB
-                        ? "available subject to origin and capacity policy"
-                        : enableSubagentsPhaseC
-                          ? "requires isolated write workers"
-                          : "disabled"}
-                    </p>
-                    <p className="mt-2 text-description">
-                      Missing, stale or untrusted capacity keeps workers serial.
-                      Local model hosts also remain serial unless a measured
-                      concurrency override is configured.
-                    </p>
-                  </div>
+                    <h3
+                      id="orchestration-availability-title"
+                      className="mb-2 text-sm font-medium"
+                    >
+                      Effective orchestration state
+                    </h3>
+                    <ul
+                      aria-label="Orchestration capability states"
+                      className="space-y-2"
+                    >
+                      {availabilityRows.map((row) => {
+                        const stateLabel =
+                          row.state.status === "enabled"
+                            ? "Available"
+                            : row.state.status === "requires"
+                              ? "Needs prerequisite"
+                              : row.state.status === "serial"
+                                ? "Serial"
+                                : "Off";
+                        return (
+                          <li
+                            key={row.id}
+                            id={row.id}
+                            role="status"
+                            aria-live="polite"
+                            aria-atomic="true"
+                            className="rounded bg-list-active-background px-2 py-1.5 text-xs"
+                          >
+                            <div className="flex flex-wrap items-baseline justify-between gap-x-2">
+                              <span className="font-medium">{row.label}</span>
+                              <span className="shrink-0 font-semibold">
+                                {stateLabel}
+                              </span>
+                            </div>
+                            <p className="mt-0.5 text-description leading-relaxed">
+                              {row.state.explanation}
+                            </p>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  </section>
                   <UserSetting
                     type="toggle"
                     title="Only use system message tools"
