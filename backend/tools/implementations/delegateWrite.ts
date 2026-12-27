@@ -168,9 +168,12 @@ const runOneWriteWorker = async (
   extras: Parameters<ToolImpl>[1],
   options: RunOneWriteOptions = {},
 ): Promise<ContextItem[]> => {
-  if (extras.config.experimental?.enableSubagentsPhaseB !== true) {
+  const availability = deriveOrchestrationAvailability(
+    extras.config.experimental ?? {},
+  );
+  if (!availability.writeWorkers.active) {
     throw new Error(
-      "Subagent Phase B is disabled. Enable experimental.enableSubagentsPhaseB to delegate a write task.",
+      `${availability.writeWorkers.explanation} No worker started.`,
     );
   }
   const tasks = normalizeDelegateWriteTasks(args);
