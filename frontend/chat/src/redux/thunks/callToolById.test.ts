@@ -442,7 +442,10 @@ describe("callToolById repeated calls", () => {
     const generated = call(
       "model-research",
       "delegate_research",
-      { waitForCompletion: true, tasks: [{ title: "Trace", prompt: "Find evidence" }] },
+      {
+        waitForCompletion: true,
+        tasks: [{ title: "Trace", prompt: "Find evidence" }],
+      },
       "generated",
     );
     const { store, request } = storeWith(
@@ -465,7 +468,6 @@ describe("callToolById repeated calls", () => {
     const rpc = request.mock.calls.find(([type]) => type === "tools/call");
     expect(rpc?.[1]).not.toHaveProperty("internalOptions");
   });
-
 
   it("stops the task instead of running an unchanged call again", async () => {
     const next = call("next", "ls", { dirPath: "." }, "generated");

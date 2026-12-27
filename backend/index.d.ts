@@ -18,7 +18,6 @@ export interface ToolExtras {
   fetch: FetchFunction;
   tool: Tool;
   toolCallId?: string;
-  /** Application-only options; not part of model-authored tool arguments. */
   internalOptions?: InternalToolCallOptions;
   modelKey?: string;
   abortSignal?: AbortSignal;

@@ -514,7 +514,6 @@ export interface McpUiState {
 }
 
 export interface InternalToolCallOptions {
-  /** Keep an application-dispatched orchestration call open until workers settle. */
   waitForCompletion?: boolean;
 }
 
@@ -522,7 +521,6 @@ export interface InternalToolCallOptions {
 export interface ToolCallState {
   toolCallId: string;
   toolCall: ToolCall;
-  /** Set only by application-generated calls; never populated from model output. */
   internalOptions?: InternalToolCallOptions;
   status: ToolStatus;
   parsedArgs: any;
