@@ -8,8 +8,7 @@
  * This is containment for paths core constructs itself (session files,
  * config, history, index, audit log, …). It is NOT a sandbox: most core
  * direct-fs sites still resolve by name with no fd pinning, several take
- * workspace/config-derived paths that are not routed through here at all
- * (see docs/security-fs-coverage.md for the audited list), and a symlink
+ * workspace/config-derived paths that are not routed through here at all, and a symlink
  * swapped after the check can still redirect a later open. Do not
  * describe core as fully sandboxed on the basis of this guard.
  */
