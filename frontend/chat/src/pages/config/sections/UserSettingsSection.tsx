@@ -31,8 +31,7 @@ export function UserSettingsSection() {
   const config = useAppSelector((state) => state.config.config);
 
   const [showExperimental, setShowExperimental] = useState(false);
-  const [runtimeState, setRuntimeState] =
-    useState<OrchestrationRuntimeState>();
+  const [runtimeState, setRuntimeState] = useState<OrchestrationRuntimeState>();
   const [runtimeStateStatus, setRuntimeStateStatus] = useState<
     "idle" | "loading" | "ready" | "error"
   >("idle");
@@ -571,7 +570,9 @@ export function UserSettingsSection() {
                           aria-live="polite"
                           className="text-xs text-description"
                         >
-                          Effective capacity could not be loaded. Dispatch remains fail-closed when trusted capacity is unavailable.
+                          Effective capacity could not be loaded. Dispatch
+                          remains fail-closed when trusted capacity is
+                          unavailable.
                         </p>
                       )}
                       {runtimeStateStatus === "ready" && runtimeState && (
@@ -582,12 +583,14 @@ export function UserSettingsSection() {
                             aria-live="polite"
                             className="rounded border border-border px-2 py-1.5 text-xs"
                           >
-                            <span className="font-medium">Selected chat model</span>
-                            <p className="mt-0.5 text-description leading-relaxed">
+                            <span className="font-medium">
+                              Selected chat model
+                            </span>
+                            <p className="mt-0.5 leading-relaxed text-description">
                               {runtimeState.selectedModel
                                 ? `${runtimeState.selectedModel.title} · origin ${runtimeState.selectedModel.origin}`
-                                : runtimeState.unavailableReason ??
-                                  "No chat model is selected."}
+                                : (runtimeState.unavailableReason ??
+                                  "No chat model is selected.")}
                             </p>
                           </li>
                           <li
@@ -597,8 +600,10 @@ export function UserSettingsSection() {
                             aria-atomic="true"
                             className="rounded border border-border px-2 py-1.5 text-xs"
                           >
-                            <span className="font-medium">Research worker capacity</span>
-                            <p className="mt-0.5 text-description leading-relaxed">
+                            <span className="font-medium">
+                              Research worker capacity
+                            </span>
+                            <p className="mt-0.5 leading-relaxed text-description">
                               {runtimeState.research?.explanation ??
                                 runtimeState.unavailableReason ??
                                 "Research capacity is unavailable."}
@@ -611,8 +616,10 @@ export function UserSettingsSection() {
                             aria-atomic="true"
                             className="rounded border border-border px-2 py-1.5 text-xs"
                           >
-                            <span className="font-medium">Isolated write capacity</span>
-                            <p className="mt-0.5 text-description leading-relaxed">
+                            <span className="font-medium">
+                              Isolated write capacity
+                            </span>
+                            <p className="mt-0.5 leading-relaxed text-description">
                               {runtimeState.writes?.explanation ??
                                 runtimeState.unavailableReason ??
                                 "Write capacity is unavailable."}
@@ -622,7 +629,8 @@ export function UserSettingsSection() {
                       )}
                       {runtimeStateStatus === "idle" && (
                         <p className="text-xs text-description">
-                          Open Experimental Settings to inspect the selected model’s effective capacity.
+                          Open Experimental Settings to inspect the selected
+                          model’s effective capacity.
                         </p>
                       )}
                     </div>

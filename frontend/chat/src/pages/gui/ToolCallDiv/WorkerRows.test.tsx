@@ -73,7 +73,9 @@ describe("WorkerRows", () => {
     const capacity = screen.getByTestId("worker-capacity-reason");
     expect(capacity).toHaveTextContent("Run capacity: 2 effective lane(s)");
     expect(capacity).toHaveTextContent("model-host:ssh:remote-host");
-    expect(capacity).toHaveTextContent("Capacity from fresh provider or host limits");
+    expect(capacity).toHaveTextContent(
+      "Capacity from fresh provider or host limits",
+    );
   });
 
   it("renders a running worker with cancel that requests cancellation", async () => {

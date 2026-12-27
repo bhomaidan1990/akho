@@ -46,7 +46,11 @@ export function buildOrchestrationRuntimeState(
   const writeCapacity = capacitySnapshotForModel(model, config);
 
   const researchConcurrency = availability.researchWorkers.active
-    ? providerConcurrency(model, availability.researchWorkerLimit, researchCapacity)
+    ? providerConcurrency(
+        model,
+        availability.researchWorkerLimit,
+        researchCapacity,
+      )
     : 0;
   const writerConcurrency = !availability.writeWorkers.active
     ? 0

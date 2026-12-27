@@ -59,8 +59,12 @@ describe("buildOrchestrationRuntimeState", () => {
     expect(state.writes?.effectiveConcurrency).toBe(2);
     expect(state.research?.capacity.status).toBe("trusted");
     expect(state.writes?.capacity.status).toBe("trusted");
-    expect(state.research?.explanation).toContain("Effective research concurrency: 3 of 3");
-    expect(state.writes?.explanation).toContain("Effective write concurrency: 2 of 2");
+    expect(state.research?.explanation).toContain(
+      "Effective research concurrency: 3 of 3",
+    );
+    expect(state.writes?.explanation).toContain(
+      "Effective write concurrency: 2 of 2",
+    );
   });
 
   it("distinguishes the configured research-worker cap from missing Phase C host capacity", () => {
@@ -94,9 +98,7 @@ describe("buildOrchestrationRuntimeState", () => {
     expect(state.writes?.explanation).toContain(
       "Effective write concurrency: 1 of 2",
     );
-    expect(state.writes?.explanation).toContain(
-      "Parallel writing is off",
-    );
+    expect(state.writes?.explanation).toContain("Parallel writing is off");
   });
 
   it("reports SSH origin and uses its configured remote host capacity", () => {
@@ -127,9 +129,7 @@ describe("buildOrchestrationRuntimeState", () => {
     expect(serial.selectedModel?.origin).toBe("local");
     expect(serial.research?.effectiveConcurrency).toBe(1);
     expect(serial.research?.capacity.status).toBe("inconsistent");
-    expect(serial.research?.capacity.explanation).toContain(
-      "inconsistent",
-    );
+    expect(serial.research?.capacity.explanation).toContain("inconsistent");
 
     const measured = buildOrchestrationRuntimeState(
       config(localModel, {

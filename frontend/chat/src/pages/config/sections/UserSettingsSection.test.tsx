@@ -42,7 +42,9 @@ it("exposes decomposition and parallel research settings and persists them", asy
   );
   expect(parallelResearch).toHaveAttribute(
     "aria-describedby",
-    "orchestration-status-parallel-plan-research",
+    expect.stringContaining(
+      "orchestration-status-parallel-plan-research orchestration-runtime-research-capacity",
+    ),
   );
 
   await user.click(parallelResearch);
@@ -212,7 +214,6 @@ it("complex requests preference saves globally, legacy off defaults to Ask", asy
   );
 });
 
-
 it("displays selected-model origin and effective capacities returned by dispatch policy", async () => {
   const mockIdeMessenger = new MockIdeMessenger();
   const remoteCapacity = {
@@ -254,16 +255,16 @@ it("displays selected-model origin and effective capacities returned by dispatch
   });
   await user.click(screen.getByText("Show Experimental Settings"));
 
-  expect(await screen.findByText("Remote Ollama · origin ssh")).toBeInTheDocument();
+  expect(
+    await screen.findByText("Remote Ollama · origin ssh"),
+  ).toBeInTheDocument();
   expect(
     screen.getByText(/Effective research concurrency: 2 of 3/),
   ).toBeInTheDocument();
   expect(
     screen.getByText(/Effective write concurrency: 2 of 2/),
   ).toBeInTheDocument();
-  expect(
-    screen.getAllByText(/model-host:ssh:remote-host/).length,
-  ).toBe(2);
+  expect(screen.getAllByText(/model-host:ssh:remote-host/).length).toBe(2);
   expect(
     screen.getByRole("switch", { name: "Enable read-only research workers" }),
   ).toHaveAttribute(

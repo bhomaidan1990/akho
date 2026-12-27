@@ -117,8 +117,7 @@ export function planOffered(a: ComplexityAssessment): boolean {
  * sole explanation for a policy decision.
  */
 export function explainAgentRoute(a: ComplexityAssessment): string {
-  const shape =
-    `Assessment: ${a.band}, dependency depth ${a.dependencyDepth}, ${a.independentSubtasks} independent subtask(s), confidence ${a.confidence.toFixed(2)}.`;
+  const shape = `Assessment: ${a.band}, dependency depth ${a.dependencyDepth}, ${a.independentSubtasks} independent subtask(s), confidence ${a.confidence.toFixed(2)}.`;
   if (
     (a.band === "trivial" || a.band === "single_step") &&
     a.dependencyDepth < 3 &&
