@@ -1,6 +1,7 @@
 import { ContextItem } from "../..";
 
 import { clampMaxWriters } from "@continuedev/shared/subagents/workerResult";
+import { deriveOrchestrationAvailability } from "@continuedev/shared/subagents/orchestrationAvailability";
 import { validateDecompositionPlan } from "@continuedev/shared/subagents/decompositionPlan";
 import {
   ApprovalState,
@@ -97,9 +98,12 @@ export const delegateWriteImpl: ToolImpl = async (args, extras) => {
   if (!phaseC) {
     return runOneWriteWorker(args, extras);
   }
-  if (extras.config.experimental?.enableSubagentsPhaseB !== true) {
+  const availability = deriveOrchestrationAvailability(
+    extras.config.experimental ?? {},
+  );
+  if (!availability.writeWorkers.active) {
     throw new Error(
-      "Subagent Phase B is disabled. Enable experimental.enableSubagentsPhaseB to delegate a write task.",
+      `${availability.writeWorkers.explanation} No worker started.`,
     );
   }
   const cap = clampMaxWriters(extras.config.experimental?.subagentsMaxWriters);
@@ -528,14 +532,12 @@ async function delegateWritePlanImpl(
     },
   ];
 
-  if (extras.config.experimental?.enableSubagentsPhaseB !== true) {
+  const availability = deriveOrchestrationAvailability(
+    extras.config.experimental ?? {},
+  );
+  if (!availability.writePlanDecomposition.active) {
     return blocked(
-      "Subagent Phase B is disabled. Enable experimental.enableSubagentsPhaseB to delegate a write plan. No workers started.",
-    );
-  }
-  if (extras.config.experimental?.enableDecompositionPlanning !== true) {
-    return blocked(
-      "Decomposition planning is disabled. Enable experimental.enableDecompositionPlanning to delegate a write plan. No workers started.",
+      `${availability.writePlanDecomposition.explanation} No workers started.`,
     );
   }
   const validation = validateDecompositionPlan(planInput, undefined, {
