@@ -6,6 +6,7 @@ import {
   Tool,
 } from "@continuedev/shared";
 import { modelSelectionKey } from "@continuedev/shared/llm/modelSelection";
+import { BuiltInToolNames } from "@continuedev/shared/tools/builtIn";
 import { fetchUrlContentTool } from "@continuedev/shared/tools/definitions/fetchUrlContent";
 import { loadToolsTool } from "@continuedev/shared/tools/definitions/loadTools";
 import { readSkillTool } from "@continuedev/shared/tools/definitions/readSkill";
@@ -24,6 +25,9 @@ import {
   approveChangedPlan,
   findPlanRequest,
   buildResearchDispatchArguments,
+  buildPlanWriteDispatchArguments,
+  formatWriteTaskForWorker,
+  planWriteDispatchId,
   formatResearchTaskForAgent,
   formatResearchTaskForWorker,
   formatTaskForImplementation,
@@ -262,6 +266,45 @@ describe("Plan research dispatch", () => {
 });
 
 describe("startPlanImplementation", () => {
+  it("blocks write tasks when Phase B is disabled and never falls back to Agent", async () => {
+    const { request, session, start, store, messenger } = setup(undefined, false);
+    const writeTask: PlanTask = {
+      ...plan.tasks[0],
+      execution: "write",
+      writeCapabilities: ["edit_file"],
+      risk: "normal",
+      writeBudget: {
+        contextTokens: 10000,
+        toolCalls: 10,
+        timeSeconds: 180,
+      },
+    };
+    messenger.responseHandlers["subagents/workerEvents"] = async () => ({
+      events: [],
+      headSeq: 0,
+      snapshotNeeded: false,
+      snapshot: { headSeq: 0, runs: [] },
+      journalHealth: { healthy: true },
+    } as any);
+    messenger.responseHandlers["subagents/recoveredWriteRuns"] = async () =>
+      ({ runs: [] }) as any;
+    store.dispatch(setPlan({ ...plan, tasks: [writeTask] }));
+
+    await start();
+
+    expect(session().plan?.tasks[0].status).toBe("blocked");
+    expect(session().plan?.tasks[0].writeApplyState).toBe("pending");
+    expect(
+      request.mock.calls.some(([type]) => type === "tools/call"),
+    ).toBe(false);
+    expect(
+      request.mock.calls.some(([type]) => type === "llm/compileChat"),
+    ).toBe(false);
+    expect(session().userNotice?.message).toContain(
+      "normal Agent path was not used",
+    );
+  });
+
   it("sends a task packet with the original request but without planning messages", async () => {
     const { request, session, start } = setup();
     await start();
@@ -822,6 +865,72 @@ describe("Plan to Act review regressions", () => {
     expect(
       Object.values(budget.sources).reduce((a, b) => a + b, 0),
     ).toBeLessThanOrEqual(packet.length);
+  });
+
+  it("builds a bounded one-task Phase B dispatch from the reviewed Plan packet", () => {
+    const task: PlanTask = {
+      ...richPlan.tasks[2],
+      execution: "write",
+      writeCapabilities: ["edit_file", "write_file"],
+      risk: "high",
+      writeBudget: {
+        contextTokens: 12000,
+        toolCalls: 18,
+        timeSeconds: 240,
+        costUsd: 0.75,
+      },
+    };
+    const writePlan = { ...richPlan, tasks: [...richPlan.tasks.slice(0, 2), task] };
+    const packet = formatWriteTaskForWorker(writePlan, task, 2);
+    expect(packet).toContain("Original user request");
+    expect(packet).toContain("reader accepts both names");
+    expect(packet).not.toContain("docs-only secret result");
+    expect(packet).toContain("Allowed write capabilities: edit_file, write_file");
+    expect(packet).toContain("Do not apply, commit, push or merge changes.");
+
+    const dispatchId = planWriteDispatchId(writePlan, task, 1);
+    expect(dispatchId).toBe("plan-write-plan-1-task-3-1");
+    expect(planWriteDispatchId(writePlan, task, 1)).toBe(dispatchId);
+    expect(planWriteDispatchId(writePlan, task, 2)).not.toBe(dispatchId);
+
+    const args = buildPlanWriteDispatchArguments(
+      writePlan,
+      task,
+      2,
+      dispatchId,
+      1,
+    ) as any;
+    expect(args.runId).toBe(dispatchId);
+    expect(args.attempt).toBe(1);
+    expect(args.plan.subtasks).toHaveLength(1);
+    expect(args.plan.subtasks[0]).toMatchObject({
+      id: "task-3",
+      kind: "write",
+      mode: "write",
+      writeCapabilities: ["edit_file", "write_file"],
+      risk: "high",
+      budget: {
+        contextTokens: 12000,
+        toolCalls: 18,
+        timeSeconds: 240,
+        costUsd: 0.75,
+      },
+    });
+    expect(args.plan.subtasks[0].context).toBe(packet);
+  });
+
+  it("rejects a write task without an explicit allowlist or bounded budget", () => {
+    const task: PlanTask = {
+      ...richPlan.tasks[2],
+      execution: "write",
+    };
+    expect(() =>
+      formatWriteTaskForWorker(
+        { ...richPlan, tasks: [task] },
+        task,
+        0,
+      ),
+    ).toThrow(/explicit write capabilities and a bounded write budget/);
   });
 
   it("validation packet carries original plan, acceptance, decisions, files, checks and diff instruction", () => {
