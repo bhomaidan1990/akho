@@ -21,7 +21,12 @@ import {
   writePlanMarkdown,
 } from "../../util/planMarkdownFile";
 import { originalRequestFromHistory } from "../../util/planRequest";
-import { newSession, setPlan, setUserNotice } from "../slices/sessionSlice";
+import {
+  errorToolCall,
+  newSession,
+  setPlan,
+  setUserNotice,
+} from "../slices/sessionSlice";
 import {
   AppThunkDispatch,
   RootState,
@@ -1232,52 +1237,56 @@ async function runPlanImplementation(
 
       let streamError: unknown;
       try {
-        const directToolCall = workerToolAvailable
-          ? {
-              name: BuiltInToolNames.DelegateResearch,
-              arguments: JSON.stringify(
-                buildResearchDispatchArguments(plan, tasksToRun),
-              ),
-              internalOptions: { waitForCompletion: true },
-            }
-          : undefined;
-        if (!workerToolAvailable) {
-          dispatch(
-            setUserNotice({
-              message:
-                "Read-only research workers are disabled or unavailable. This research task will use the normal read-only Plan path.",
-              level: "warning",
-            }),
-          );
-        }
+        const directToolCall = {
+          name: BuiltInToolNames.DelegateResearch,
+          arguments: JSON.stringify(
+            buildResearchDispatchArguments(plan, tasksToRun),
+          ),
+          internalOptions: { waitForCompletion: true },
+        };
         await dispatch(
           streamResponseThunk({
             editorState: {
               type: "doc",
               content: [
                 textParagraph(
-                  workerToolAvailable
-                    ? `Dispatching ${tasksToRun.length} approved read-only research task(s) through the worker fleet.`
-                    : formatResearchTaskForAgent(
-                        plan,
-                        tasksToRun[0],
-                        Math.max(0, index),
-                      ),
+                  `Dispatching ${tasksToRun.length} approved read-only research task(s) through the worker fleet.`,
                 ),
               ],
             },
             modifiers: {},
             hiddenFromDisplay: true,
-            ...(directToolCall
-              ? {
-                  directToolCall,
-                  suppressToolContinuation: true,
-                }
-              : {}),
+            directToolCall,
+            suppressToolContinuation: true,
           }),
         ).unwrap();
       } catch (error) {
         streamError = error;
+        const reason = `The research dispatch did not settle: ${error instanceof Error ? error.message : String(error)}. No worker result will be treated as complete.`;
+        const unfinishedCalls = getState().session.history
+          .filter((item) => !item.displayOnly)
+          .flatMap((item) => item.toolCallStates ?? [])
+          .filter(
+            (call) =>
+              call.toolCall.function.name === BuiltInToolNames.DelegateResearch &&
+              (call.status === "generated" || call.status === "calling"),
+          );
+        for (const call of unfinishedCalls) {
+          dispatch(
+            errorToolCall({
+              toolCallId: call.toolCallId,
+              output: [
+                {
+                  icon: "problems",
+                  name: "Research dispatch failed",
+                  description: "Worker result unavailable",
+                  content: reason,
+                  hidden: false,
+                },
+              ],
+            }),
+          );
+        }
       }
       await waitThroughApprovalPause(() => owns(taskSessionId), getState);
       if (!owns(taskSessionId)) return;
@@ -1339,23 +1348,6 @@ async function runPlanImplementation(
               researchFailed = true;
               failureReason ||= `Research worker for "${candidate.title}" did not complete successfully.`;
             }
-          }
-        }
-      } else if (!workerToolAvailable && !streamError) {
-        const fallbackPlan = after.plan ?? taskPlan;
-        for (const candidate of tasksToRun) {
-          const outcome = fallbackPlan.tasks.find(
-            (entry) => entry.id === candidate.id,
-          );
-          updates.set(candidate.id, {
-            status: outcome?.status === "completed" ? "completed" : "blocked",
-            result:
-              outcome?.result ??
-              "The read-only single-agent research task did not mark itself completed.",
-          });
-          if (outcome?.status !== "completed") {
-            researchFailed = true;
-            failureReason ||= `Read-only research task "${candidate.title}" was not marked completed.`;
           }
         }
       }
