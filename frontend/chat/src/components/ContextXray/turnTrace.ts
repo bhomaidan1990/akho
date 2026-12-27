@@ -471,7 +471,11 @@ export function buildTurnTrace(input: TurnTraceInput): TurnTrace | undefined {
       message: `${imageCount} image${imageCount === 1 ? "" : "s"} in this turn, but model "${model.title}" declares uploadImage: false (no vision). The image was likely dropped or ignored.`,
     });
   }
-  if (tools.length > 0 && model?.capabilities?.tools === false) {
+  if (
+    tools.length > 0 &&
+    model?.capabilities?.tools === false &&
+    !tools.every((tool) => tool.name === "computer_control")
+  ) {
     warnings.push({
       code: "tools-not-supported",
       message: `${tools.length} tool call${tools.length === 1 ? "" : "s"} in this turn, but model "${model.title}" declares tools: false.`,
