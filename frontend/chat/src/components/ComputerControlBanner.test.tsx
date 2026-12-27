@@ -3,9 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { ComputerControlPublicState } from "@continuedev/shared/contracts/computerControl";
 
 import { IdeMessengerContext } from "../context/IdeMessenger";
-import ComputerControlBanner, {
-  computerControlBannerText,
-} from "./ComputerControlBanner";
+import ComputerControlBanner from "./ComputerControlBanner";
 
 const capability = {
   platform: "linux" as const,
@@ -16,91 +14,73 @@ const capability = {
   permissionState: "not-applicable" as const,
   unsupportedReasons: [],
 };
+const off: ComputerControlPublicState = {
+  state: "off",
+  capability,
+  stopShortcut: "Ctrl+Alt+Esc",
+};
+const active: ComputerControlPublicState = {
+  state: "active",
+  capability,
+  stopShortcut: "Ctrl+Alt+Esc",
+  lease: {
+    sessionId: "s1",
+    workspaceId: "w1",
+    grantedClasses: ["observe"],
+    runKind: "interactive",
+    debugDumpEnabled: false,
+    expiresAt: Date.now() + 522000,
+    remainingMs: 522000,
+  },
+};
 
-describe("computerControlBannerText", () => {
-  it("states off by default with enable guidance", () => {
-    const state: ComputerControlPublicState = {
-      state: "off",
-      capability,
-      stopShortcut: "Ctrl+Alt+Esc",
-    };
-    expect(computerControlBannerText(state, "s1")).toMatch(/off/);
-    expect(computerControlBannerText(state, "s1")).toMatch(/10 minutes/);
-  });
-
-  it("names control, remaining time, and stop shortcut when active", () => {
-    const state: ComputerControlPublicState = {
-      state: "active",
-      capability,
-      stopShortcut: "Ctrl+Alt+Esc",
-      lease: {
-        sessionId: "s1",
-        workspaceId: "w1",
-        grantedClasses: ["observe"],
-        runKind: "interactive",
-        debugDumpEnabled: false,
-        expiresAt: Date.now() + 9 * 60000,
-        remainingMs: 9 * 60000,
-      },
-    };
-    const text = computerControlBannerText(state, "s1");
-    expect(text).toMatch(/controlling mouse and keyboard/);
-    expect(text).toMatch(/9 min left/);
-    expect(text).toMatch(/Ctrl\+Alt\+Esc/);
-    expect(computerControlBannerText(state, "other")).toMatch(
-      /another session/,
-    );
-  });
-
-  it("shows unsupported reason instead of pretending control works", () => {
-    const state: ComputerControlPublicState = {
-      state: "off",
-      capability: {
-        ...capability,
-        availableClasses: [],
-        unsupportedReasons: ["No input route yet."],
-      },
-      stopShortcut: "Ctrl+Alt+Esc",
-    };
-    expect(computerControlBannerText(state, "s1")).toMatch(
-      /No input route yet/,
-    );
-  });
-  it("does not crash on a malformed state payload", () => {
-    const malformed = { done: true, status: "success" } as never;
-    expect(computerControlBannerText(malformed, "s1")).toMatch(/off/);
-  });
-});
+function show(initial: ComputerControlPublicState) {
+  const request = vi.fn(async (type: string, _data: unknown) => ({
+    status: "success",
+    content:
+      type === "desktop/computerControlEnable"
+        ? { ok: true, state: active }
+        : type === "desktop/computerControlStop"
+          ? off
+          : initial,
+  }));
+  render(
+    <IdeMessengerContext.Provider value={{ request } as never}>
+      <ComputerControlBanner sessionId="s1" sessionTitle="New Session" />
+    </IdeMessengerContext.Provider>,
+  );
+  return request;
+}
 
 describe("ComputerControlBanner", () => {
-  function show(state: ComputerControlPublicState) {
-    const request = vi.fn(async (type: string, _data: unknown) => ({
-      status: "success",
-      content: type === "desktop/computerControlEnable" ? { state } : state,
-    }));
-    render(
-      <IdeMessengerContext.Provider value={{ request } as never}>
-        <ComputerControlBanner sessionId="s1" />
-      </IdeMessengerContext.Provider>,
-    );
-    return request;
-  }
-  const off: ComputerControlPublicState = {
-    state: "off",
-    capability,
-    stopShortcut: "Ctrl+Alt+Esc",
-  };
-
-  it("asks for keyboard control only when the user ticks it", async () => {
+  it("shows one off strip, then one consent card, Cancel enables nothing", async () => {
     const request = show(off);
-    const typing = await screen.findByLabelText("Type and press keys");
-    expect(typing).not.toBeChecked();
-    fireEvent.click(typing);
+    expect(await screen.findByText("Computer control is off")).toBeTruthy();
+    expect(screen.queryByLabelText("Type and press keys")).toBeNull();
+    fireEvent.click(screen.getByText("Enable"));
+    expect(
+      screen.getByText("Allow computer control for this session?"),
+    ).toBeTruthy();
+    expect(screen.getByLabelText("Type and press keys")).not.toBeChecked();
+    expect(screen.getByText(/no OS consent prompt/)).toBeTruthy();
+    expect(screen.getByText(/Nothing is enabled until you allow/)).toBeTruthy();
+    fireEvent.click(screen.getByText("Cancel"));
+    expect(screen.getByText("Computer control is off")).toBeTruthy();
+    expect(request).not.toHaveBeenCalledWith(
+      "desktop/computerControlEnable",
+      expect.anything(),
+    );
+  });
+
+  it("asks for keyboard control only when ticked, then shows active and stopped", async () => {
+    const request = show(off);
+    fireEvent.click(await screen.findByText("Enable"));
+    fireEvent.click(screen.getByLabelText("Type and press keys"));
     fireEvent.click(screen.getByText("Allow computer control"));
     await waitFor(() =>
       expect(request).toHaveBeenCalledWith("desktop/computerControlEnable", {
         sessionId: "s1",
-        sessionTitle: undefined,
+        sessionTitle: "New Session",
         grantedClasses: [
           "observe",
           "pointer-move",
@@ -111,6 +91,23 @@ describe("ComputerControlBanner", () => {
         ],
       }),
     );
+    expect(await screen.findByText("Computer control active")).toBeTruthy();
+    expect(screen.getByText(/8:42 left/)).toBeTruthy();
+    fireEvent.click(screen.getByText("Stop"));
+    expect(await screen.findByText("Computer control stopped")).toBeTruthy();
+    expect(screen.getByText("Enable again")).toBeTruthy();
+  });
+
+  it("shows expired lease as stopped strip with Enable again", async () => {
+    show({
+      ...off,
+      lastError: { error: "lease-expired", message: "expired" },
+    });
+    expect(await screen.findByText("Computer control stopped")).toBeTruthy();
+    fireEvent.click(screen.getByText("Enable again"));
+    expect(
+      screen.getByText("Allow computer control for this session?"),
+    ).toBeTruthy();
   });
 
   it("stays hidden where control is unsupported", async () => {
