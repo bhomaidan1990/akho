@@ -109,6 +109,15 @@ export function validateX11Action(action: ComputerControlAction): void {
 export interface InputTarget {
   id: string;
   title: string;
+  windowClass?: string;
+  isBrowser?: boolean;
+}
+
+const BROWSER_WINDOW_CLASS =
+  /(chrom|firefox|brave|vivaldi|opera|edge|arc|epiphany|midori|falkon|qutebrowser|librewolf|waterfox|floorp|zen)/i;
+
+export function isBrowserWindowClass(windowClass: string | undefined): boolean {
+  return !!windowClass && BROWSER_WINDOW_CLASS.test(windowClass);
 }
 
 function inputError(
@@ -184,7 +193,8 @@ else:
             found = tree(found)[0]
 if found:
     title = prop(found, "_NET_WM_NAME") or prop(found, "WM_NAME") or ""
-    print(found, prop(found, "_NET_WM_PID") or 0, title)
+    wm_class = (prop(found, "WM_CLASS") or "").replace("\x00", " ").split()
+    print(found, prop(found, "_NET_WM_PID") or 0, wm_class[-1] if wm_class else "-", title)
 `;
 
 export interface X11AdapterOptions {
@@ -317,11 +327,17 @@ export class X11ComputerControlAdapter {
       ["-c", WINDOW_HELPER, which],
       this.env,
     );
-    const match = /^(\d+) (\d+) (.*)/.exec(stdout);
+    const match =
+      /^(\d+) (\d+) (\S+) (.*)/.exec(stdout) ??
+      /^(\d+) (\d+) (.*)/.exec(stdout);
     if (!match) return undefined;
+    const hasClass = match.length === 5;
+    const windowClass = hasClass && match[3] !== "-" ? match[3] : undefined;
     return {
       id: match[1],
-      title: match[3],
+      title: hasClass ? match[4] : match[3],
+      windowClass,
+      isBrowser: isBrowserWindowClass(windowClass),
       own: Number(match[2]) === this.ownPid,
     };
   }
@@ -393,11 +409,23 @@ export class X11ComputerControlAdapter {
           "No target window has keyboard focus. Click or focus the target field first.",
         );
       }
-      return { id: target.id, title: target.title };
+      return {
+        id: target.id,
+        title: target.title,
+        windowClass: target.windowClass,
+        isBrowser: target.isBrowser,
+      };
     }
     if (!point || action.action === "move") return undefined;
     const found = await this.windowAt(point);
-    return found && { id: found.id, title: found.title };
+    return (
+      found && {
+        id: found.id,
+        title: found.title,
+        windowClass: found.windowClass,
+        isBrowser: found.isBrowser,
+      }
+    );
   }
 
   async trackFocus(): Promise<void> {
@@ -540,8 +568,17 @@ export class X11ComputerControlAdapter {
       }
       case "sequence": {
         if (target) await focusTarget();
+        let firstStep = true;
         for (const step of action.sequence ?? []) {
           this.assertRunning();
+          if (
+            !firstStep &&
+            target &&
+            step.step !== "wait" &&
+            action.purpose === "visit-url"
+          )
+            await this.assertFocus(target);
+          firstStep = false;
           await this.performStep(step as ComputerControlRawStep, target);
           this.assertRunning();
         }

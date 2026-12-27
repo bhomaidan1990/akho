@@ -82,6 +82,13 @@ const DEFAULT_MOCK_CORE_RESPONSES: MockResponses = {
     total: 0,
     verification: { ok: true, checked: 0 },
   },
+  "subagents/getOrchestrationState": {
+    selectedModel: null,
+    research: null,
+    writes: null,
+    unavailableReason:
+      "No chat model is selected. Select a chat model to inspect its execution capacity.",
+  },
   "history/save": undefined,
   "config/getSerializedProfileInfo": {
     profileId: "local",

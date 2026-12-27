@@ -16,6 +16,7 @@ import type {
   ComputerControlRunKind,
 } from "@continuedev/shared/contracts/computerControl";
 import {
+  actionClassFor,
   isForbiddenInput,
   pressesEnter,
 } from "@continuedev/shared/contracts/computerControlKeys";
@@ -77,42 +78,7 @@ const PILOT_DENIED: readonly ComputerControlActionClass[] = [
   "file-dialog",
 ];
 
-export function actionClassOf(
-  action: ComputerControlAction,
-): ComputerControlActionClass {
-  switch (action.action) {
-    case "screenshot":
-      return "observe";
-    case "move":
-      return "pointer-move";
-    case "click":
-      return action.targetSensitivity === "destructive"
-        ? "destructive"
-        : action.targetSensitivity === "submit"
-          ? "submit-confirm"
-          : "click";
-    case "drag":
-      return "drag";
-    case "scroll":
-      return "scroll";
-    case "type":
-      return "type-text";
-    case "key":
-      return "key-chord";
-    case "raw":
-      return "raw-event";
-    case "sequence":
-      return (action.sequence ?? []).some((x) => x.step === "type")
-        ? "type-text"
-        : (action.sequence ?? []).some((x) => x.step === "key")
-          ? "key-chord"
-          : "observe";
-    case "wait":
-      return "observe";
-    case "focus":
-      return "focus-window";
-  }
-}
+export const actionClassOf = actionClassFor;
 
 interface Geometry {
   displayId: string;
@@ -196,14 +162,14 @@ export class ComputerControlExecutor {
     };
   }
 
-  private lastCaptureDisplayIds: string[] = [];
+  private lastCaptureDisplayIds = new Map<string, string[]>();
 
-  remember(screens: CapturedScreen[]): void {
+  remember(screens: CapturedScreen[], bindingKey = "unbound"): void {
     const seen: string[] = [];
     for (const s of screens) {
       if (!s.displayId || s.logicalWidth === undefined) continue;
       seen.push(s.displayId);
-      this.geometries.set(s.displayId, {
+      this.geometries.set(`${bindingKey}|${s.displayId}`, {
         primary: s.isPrimary ?? /\(primary\)\s*$/.test(s.label ?? ""),
         displayId: s.displayId,
         screenshotWidth: s.width,
@@ -215,10 +181,13 @@ export class ComputerControlExecutor {
         layoutFingerprint: s.layoutFingerprint,
       });
     }
-    if (seen.length) {
-      this.lastCaptureDisplayIds = seen;
-      for (const id of [...this.geometries.keys()]) {
-        if (!seen.includes(id)) this.geometries.delete(id);
+    this.lastCaptureDisplayIds.set(bindingKey, seen);
+    for (const id of [...this.geometries.keys()]) {
+      if (
+        id.startsWith(`${bindingKey}|`) &&
+        !seen.includes(id.slice(bindingKey.length + 1))
+      ) {
+        this.geometries.delete(id);
       }
     }
   }
@@ -228,6 +197,7 @@ export class ComputerControlExecutor {
     x: number | undefined,
     y: number | undefined,
     geometryFingerprint?: string,
+    bindingKey = "unbound",
   ): { x: number; y: number } | undefined {
     if (!displayId || x === undefined || y === undefined) return undefined;
     if (
@@ -235,7 +205,9 @@ export class ComputerControlExecutor {
       geometryFingerprint !== this.deps.currentLayoutFingerprint()
     )
       return undefined;
-    const g = this.geometries.get(displayId);
+    const g =
+      this.geometries.get(`${bindingKey}|${displayId}`) ??
+      this.geometries.get(`unbound|${displayId}`);
     if (!g) return undefined;
     if (g.layoutFingerprint !== geometryFingerprint) {
       return undefined;
@@ -258,13 +230,14 @@ export class ComputerControlExecutor {
   private mapNormalizedPoint(
     x: number | undefined,
     y: number | undefined,
+    bindingKey: string,
   ): { x: number; y: number } | undefined {
     if (x === undefined || y === undefined) return undefined;
     if (x < 0 || x > 1000 || y < 0 || y > 1000) return undefined;
-    const last = this.lastCaptureDisplayIds
-      .map((id) => this.geometries.get(id))
+    const last = (this.lastCaptureDisplayIds.get(bindingKey) ?? [])
+      .map((id) => this.geometries.get(`${bindingKey}|${id}`))
       .filter((g): g is Geometry => Boolean(g));
-    const g = last.find((entry) => entry.primary) ?? last[0];
+    const g = last.find((entry) => entry.primary);
     if (!g) return undefined;
     if (g.layoutFingerprint !== this.deps.currentLayoutFingerprint()) {
       return undefined;
@@ -522,12 +495,13 @@ export class ComputerControlExecutor {
     if (needsPoint) {
       const normalized = action.coordinateSpace === "normalized-1000";
       point = normalized
-        ? this.mapNormalizedPoint(action.x, action.y)
+        ? this.mapNormalizedPoint(action.x, action.y, lease.leaseId)
         : this.mapPoint(
             action.displayId,
             action.x,
             action.y,
             action.geometryFingerprint,
+            lease.leaseId,
           );
       if (!point) {
         return this.fail(
@@ -541,12 +515,13 @@ export class ComputerControlExecutor {
       }
       if (action.action === "drag") {
         toPoint = normalized
-          ? this.mapNormalizedPoint(action.toX, action.toY)
+          ? this.mapNormalizedPoint(action.toX, action.toY, lease.leaseId)
           : this.mapPoint(
               action.displayId,
               action.toX,
               action.toY,
               action.geometryFingerprint,
+              lease.leaseId,
             );
         if (!toPoint) {
           return this.fail(
@@ -576,6 +551,7 @@ export class ComputerControlExecutor {
             step.x,
             step.y,
             step.geometryFingerprint,
+            lease.leaseId,
           );
           if (!mapped) {
             return this.fail(
@@ -607,6 +583,14 @@ export class ComputerControlExecutor {
       }
     } catch (error) {
       return this.failInput(error, lease.leaseId, actionClass, request);
+    }
+    if (action.purpose === "visit-url" && !target?.isBrowser) {
+      return this.fail(
+        "target-uncertain",
+        "visit_url needs a browser window focused so Ctrl+L opens the address bar. Focus the browser, take a screenshot, and retry. No input was sent.",
+        actionClass,
+        request,
+      );
     }
 
     if (!unattended && PER_ACTION.includes(actionClass)) {
@@ -714,7 +698,7 @@ export class ComputerControlExecutor {
     let screenshots: CapturedScreen[] = [];
     try {
       screenshots = await this.deps.capture();
-      this.remember(screenshots);
+      this.remember(screenshots, lease.leaseId);
     } catch {
       screenshots = [];
     }

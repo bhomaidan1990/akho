@@ -13,6 +13,7 @@ import {
   LLMOptions,
   ModelInstaller,
   ThinkingChatMessage,
+  AssistantChatMessage,
 } from "../../index.js";
 import { DEFAULT_MAX_TOKENS } from "@continuedev/shared/llm/constants";
 import { parseMistralToolCalls } from "@continuedev/shared/tools/systemMessageTools/mistralToolCalls";
@@ -26,7 +27,8 @@ import {
 } from "../countTokens.js";
 import {
   couldBeToolMarker,
-  isCompleteToolBuffer,
+  splitCompleteToolBuffer,
+  translateNativeComputerUse,
   parseXmlToolCalls,
 } from "./parseXmlToolCalls.js";
 import { recordFailure } from "../../diagnostics/failureLedger.js";
@@ -1247,14 +1249,31 @@ class Ollama extends BaseLLM implements ModelInstaller {
           }
           // Continue handles the response as a tool call delta but
           // But ollama returns the full object in one response with no streaming
-          chatMessage.toolCalls = toolCalls.map((tc) => ({
-            type: "function",
-            id: `tc_${uuidv4()}`, // Generate a proper UUID with a prefix
-            function: {
-              name: tc.function.name,
-              arguments: JSON.stringify(tc.function.arguments),
-            },
-          }));
+          // A tools-false text model can still surface through the
+          // server as a native call named computer_use. Translate it
+          // before agent tool validation so it never errors as an
+          // unavailable native tool.
+          const nativeCalls: NonNullable<AssistantChatMessage["toolCalls"]> =
+            [];
+          for (const tc of toolCalls) {
+            if (tc.function.name === "computer_use") {
+              const translated = translateNativeComputerUse(
+                (tc.function.arguments ?? {}) as Record<string, unknown>,
+              );
+              nativeCalls.push(...translated.toolCalls);
+              if (translated.text) chatMessage.content = translated.text;
+            } else {
+              nativeCalls.push({
+                type: "function",
+                id: `tc_${uuidv4()}`,
+                function: {
+                  name: tc.function.name,
+                  arguments: JSON.stringify(tc.function.arguments),
+                },
+              });
+            }
+          }
+          if (nativeCalls.length) chatMessage.toolCalls = nativeCalls;
         }
 
         // Return both thinking and chat messages if applicable
@@ -1279,22 +1298,41 @@ class Ollama extends BaseLLM implements ModelInstaller {
       let buffer = "";
       // Buffer XML text tool calls that arrive split across stream chunks
       let xmlPending = "";
-      const flushXml = function* (): Generator<ChatMessage> {
-        const parsed = parseXmlToolCalls(xmlPending);
-        xmlPending = "";
+      let pendingThinking = "";
+      let pendingUsage: AssistantChatMessage["usage"];
+      const flushXml = function* (all = false): Generator<ChatMessage> {
+        const split = all
+          ? { complete: xmlPending, remainder: "" }
+          : splitCompleteToolBuffer(xmlPending);
+        if (!split.complete) return;
+        xmlPending = split.remainder;
+        const parsed = parseXmlToolCalls(split.complete);
+        if (pendingThinking) {
+          const thinkingMsg: ChatMessage = {
+            role: "thinking",
+            content: pendingThinking,
+          } as ChatMessage;
+          pendingThinking = "";
+          noteMessage(thinkingMsg);
+          yield thinkingMsg;
+        }
         if (parsed.toolCalls.length) {
           const msg: ChatMessage = {
             role: "assistant",
             content: parsed.text,
             toolCalls: parsed.toolCalls,
+            ...(pendingUsage ? { usage: pendingUsage } : {}),
           };
+          pendingUsage = undefined;
           noteMessage(msg);
           yield msg;
         } else if (parsed.text) {
           const msg: ChatMessage = {
             role: "assistant",
             content: parsed.text,
+            ...(pendingUsage ? { usage: pendingUsage } : {}),
           };
+          pendingUsage = undefined;
           noteMessage(msg);
           yield msg;
         }
@@ -1337,10 +1375,21 @@ class Ollama extends BaseLLM implements ModelInstaller {
               (xmlPending || couldBeToolMarker(rawContent))
             ) {
               if ("done" in j && j.done) doneReason = j.done_reason;
-              xmlPending += rawContent;
-              if (isCompleteToolBuffer(xmlPending)) {
-                yield* flushXml();
+              if ("message" in j && j.message?.thinking)
+                pendingThinking += j.message.thinking;
+              if (
+                "done" in j &&
+                j.done &&
+                Number.isSafeInteger(j.prompt_eval_count) &&
+                Number.isSafeInteger(j.eval_count)
+              ) {
+                pendingUsage = {
+                  promptTokens: j.prompt_eval_count,
+                  completionTokens: j.eval_count,
+                };
               }
+              xmlPending += rawContent;
+              yield* flushXml();
               continue;
             }
             for (const msg of convertChatMessage(j)) {
@@ -1352,9 +1401,7 @@ class Ollama extends BaseLLM implements ModelInstaller {
                 (xmlPending || couldBeToolMarker(msg.content))
               ) {
                 xmlPending += msg.content;
-                if (isCompleteToolBuffer(xmlPending)) {
-                  yield* flushXml();
-                }
+                yield* flushXml();
                 continue;
               }
               noteMessage(msg);
@@ -1364,7 +1411,7 @@ class Ollama extends BaseLLM implements ModelInstaller {
         }
       }
       if (xmlPending) {
-        yield* flushXml();
+        yield* flushXml(true);
       }
       throwIfEmpty();
     }
