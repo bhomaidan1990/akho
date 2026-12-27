@@ -15,11 +15,12 @@ import { loadToolsTool } from "@continuedev/shared/tools/definitions/loadTools";
 import { readSkillTool } from "@continuedev/shared/tools/definitions/readSkill";
 import { searchSkillsTool } from "@continuedev/shared/tools/definitions/searchSkills";
 import { delegateWriteTool } from "@continuedev/shared/tools/definitions/delegateWrite";
+import { delegateResearchTool } from "@continuedev/shared/tools/definitions/delegateResearch";
 import { describe, expect, it, vi } from "vitest";
 import { MockIdeMessenger } from "../../context/MockIdeMessenger";
 import { createMockStore, getEmptyRootState } from "../../util/test/mockStore";
 import { updateConfig } from "../slices/configSlice";
-import { addPermissionRule } from "../slices/uiSlice";
+import { addPermissionRule, setToolPolicy } from "../slices/uiSlice";
 import {
   newSession,
   setPlan,
@@ -290,6 +291,51 @@ describe("Plan research dispatch", () => {
 });
 
 describe("startPlanImplementation", () => {
+  it("blocks research when Delegate Research is configured but disabled by tool policy", async () => {
+    const { config, files, request, session, start, store } = setup(
+      undefined,
+      false,
+    );
+    const researchTask: PlanTask = {
+      ...plan.tasks[0],
+      execution: "research",
+    };
+    store.dispatch(
+      updateConfig({
+        ...config,
+        experimental: {
+          ...config.experimental,
+          enableSubagentsPhaseA: true,
+        },
+        tools: [delegateResearchTool],
+      }),
+    );
+    store.dispatch(
+      setToolPolicy({
+        toolName: BuiltInToolNames.DelegateResearch,
+        policy: "disabled",
+      }),
+    );
+    store.dispatch(setPlan({ ...plan, tasks: [researchTask] }));
+
+    await start();
+
+    expect(session().plan?.tasks[0]).toMatchObject({
+      status: "blocked",
+      result: expect.stringContaining("disabled by the active tool"),
+    });
+    expect(session().plan?.status).toBe("in_progress");
+    expect(
+      request.mock.calls.some(([type]) => type === "llm/compileChat"),
+    ).toBe(false);
+    expect(
+      request.mock.calls.some(([type]) => type === "tools/call"),
+    ).toBe(false);
+    const markdown = [...files.values()].at(-1) ?? "";
+    expect(markdown).toContain('"status":"blocked"');
+    expect(session().userNotice?.message).toContain("No single-agent fallback");
+  });
+
   it("dispatches a Plan write task once and completes only after its child Apply event", async () => {
     const { config, files, messenger, request, session, start, store } = setup(
       undefined,
