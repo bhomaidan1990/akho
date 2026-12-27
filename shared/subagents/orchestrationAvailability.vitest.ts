@@ -92,6 +92,17 @@ describe("deriveOrchestrationAvailability", () => {
     expect(writeOnlyAsync.parallelWriters.active).toBe(true);
   });
 
+  it("enables asynchronous research only with both research workers and async launch", () => {
+    const availability = deriveOrchestrationAvailability({
+      enableSubagentsPhaseA: true,
+      enableSubagentsPhaseC: true,
+    });
+    expect(availability.asynchronousResearchLaunch.active).toBe(true);
+    expect(availability.runTrackingAndControl.active).toBe(true);
+    expect(availability.parallelWriters.active).toBe(false);
+    expect(availability.parallelWriters.status).toBe("requires");
+  });
+
   it("treats test execution as configured but inert until write workers are on", () => {
     const availability = deriveOrchestrationAvailability({
       enableSubagentsPhaseBTestExecution: true,
