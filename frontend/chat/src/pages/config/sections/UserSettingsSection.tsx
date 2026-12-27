@@ -408,7 +408,7 @@ export function UserSettingsSection() {
                   <UserSetting
                     type="toggle"
                     title="Enable isolated write workers"
-                    description={`Allows one-task writes in isolated git worktrees with human Apply/Reject. Phase C batches are capped at ${orchestration.writerLimit} concurrent writer(s) (default 2, hard maximum 3); trusted host capacity can lower the effective limit.`}
+                    description={`Allows one-task writes in isolated git worktrees with human Apply/Reject. Parallel write batches are capped at ${orchestration.writerLimit} concurrent writer(s) (default 2, hard maximum 3); trusted host capacity can lower the effective limit.`}
                     value={enableSubagentsPhaseB}
                     ariaDescribedBy="orchestration-status-write-workers orchestration-status-write-plan-decomposition"
                     onChange={(value) =>
