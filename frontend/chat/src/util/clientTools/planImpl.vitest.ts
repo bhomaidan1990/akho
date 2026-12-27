@@ -45,6 +45,35 @@ describe("buildPlanDocument", () => {
     expect(plan.tasks[0].id).toBeTruthy();
   });
 
+  it("defaults plan tasks to Agent execution and preserves explicit research execution", () => {
+    const plan = buildPlanDocument({
+      title: "Investigate then implement",
+      objective: "Investigate a defect and then fix it.",
+      summary: "Separate read-only investigation from implementation.",
+      tasks: [
+        { title: "Trace the defect", description: "Find the cause.", execution: "research" },
+        { title: "Fix the defect", description: "Implement the repair." },
+      ],
+    });
+    expect(plan.tasks.map((task) => task.execution)).toEqual([
+      "research",
+      "agent",
+    ]);
+  });
+
+  it("rejects unknown task execution policies", () => {
+    expect(() =>
+      buildPlanDocument({
+        title: "Plan",
+        objective: "Objective",
+        summary: "Summary",
+        tasks: [
+          { title: "Task", description: "Description", execution: "custom" },
+        ],
+      }),
+    ).toThrow(/tasks\[0\]\.execution/);
+  });
+
   it("trims and removes blank values from optional string arrays", () => {
     const plan = buildPlanDocument({
       title: "Plan",

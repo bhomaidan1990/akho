@@ -23,6 +23,9 @@ import { loadSession } from "./session";
 import {
   approveChangedPlan,
   findPlanRequest,
+  buildResearchDispatchArguments,
+  formatResearchTaskForAgent,
+  formatResearchTaskForWorker,
   formatTaskForImplementation,
   formatValidationForImplementation,
   measurePlanTaskContext,
@@ -181,6 +184,75 @@ function setup(
     store,
   };
 }
+
+describe("Plan research dispatch", () => {
+  const researchPlan: PlanDocument = {
+    ...plan,
+    originalRequest: REQUEST,
+    tasks: [
+      {
+        ...plan.tasks[0],
+        execution: "research",
+        acceptanceCriteria: ["Identify the caller", "Cite file and line evidence"],
+      },
+      {
+        id: "task-2",
+        title: "Trace tests",
+        description: "Find regression coverage.",
+        files: ["src/settings.test.ts"],
+        status: "pending",
+        execution: "research",
+      },
+    ],
+  };
+
+  it("builds a validated read-only decomposition for multiple independent research tasks", () => {
+    const args = buildResearchDispatchArguments(
+      researchPlan,
+      researchPlan.tasks,
+    ) as any;
+    expect(args.waitForCompletion).toBe(true);
+    expect(args.plan.schemaVersion).toBe(1);
+    expect(args.plan.subtasks).toHaveLength(2);
+    expect(args.plan.subtasks.map((task: any) => task.id)).toEqual([
+      "task-1",
+      "task-2",
+    ]);
+    for (const task of args.plan.subtasks) {
+      expect(task.kind).toBe("read");
+      expect(task.mode).toBe("read-only");
+      expect(task.writeCapabilities).toEqual([]);
+      expect(task.requiredReadCapabilities).toContain("read_file");
+      expect(task.budget.toolCalls).toBe(8);
+    }
+  });
+
+  it("uses the direct Phase A task shape for a single research task", () => {
+    const args = buildResearchDispatchArguments(
+      researchPlan,
+      [researchPlan.tasks[0]],
+    ) as any;
+    expect(args.waitForCompletion).toBe(true);
+    expect(args.tasks).toHaveLength(1);
+    expect(args.tasks[0].title).toBe("Update the reader");
+    expect(args.tasks[0].prompt).toContain("Original user request");
+    expect(args.tasks[0].prompt).toContain("Acceptance criteria");
+    expect(args.tasks[0].prompt).toContain("Do not edit or create files");
+  });
+
+  it("gives the single-agent fallback an explicit PLAN update completion contract", () => {
+    const packet = formatResearchTaskForAgent(
+      researchPlan,
+      researchPlan.tasks[0],
+      0,
+    );
+    expect(packet).toContain("read-only worker fleet is unavailable");
+    expect(packet).toContain("call update_plan");
+    expect(packet).toContain("mark only task_id task-1 completed");
+    expect(formatResearchTaskForWorker(researchPlan, researchPlan.tasks[0], 0))
+      .not.toContain("call update_plan");
+  });
+});
 
 describe("startPlanImplementation", () => {
   it("sends a task packet with the original request but without planning messages", async () => {
