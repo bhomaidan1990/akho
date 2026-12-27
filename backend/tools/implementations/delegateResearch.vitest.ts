@@ -411,6 +411,85 @@ describe("delegate_research decomposition plan path", () => {
     expect(parsed.workersStarted).toBe(1);
   });
 
+  it("keeps an unconfigured remote host serial instead of treating the default worker cap as capacity", async () => {
+    const { delegateResearchImpl } = await import("./delegateResearch");
+    const state = extras(true, [], "Deny", true) as any;
+    let active = 0;
+    let maxActive = 0;
+    const remote = {
+      ...state.llm,
+      title: "Remote self-hosted",
+      model: "remote-worker",
+      providerName: "openai",
+      apiBase: "https://research-host.example.test/v1",
+      origin: undefined,
+      originName: undefined,
+      async *streamChat() {
+        active += 1;
+        maxActive = Math.max(maxActive, active);
+        try {
+          await new Promise((resolve) => setTimeout(resolve, 5));
+          yield {
+            role: "assistant",
+            content: "",
+            toolCalls: [
+              {
+                id: "remote-submit",
+                type: "function",
+                function: {
+                  name: "submit_result",
+                  arguments: JSON.stringify({
+                    status: "blocked",
+                    summary: "",
+                    findings: [],
+                    filesRead: [],
+                    blockers: ["evidence unavailable"],
+                  }),
+                },
+              },
+            ],
+          };
+          return { role: "assistant", content: "" };
+        } finally {
+          active -= 1;
+        }
+      },
+    };
+    state.config.modelsByRole.chat = [remote];
+    state.config.selectedModelByRole.chat = remote;
+    state.llm = remote;
+    delete state.config.experimental.subagentsMaxWorkers;
+    delete state.config.experimental.workerCapacity;
+
+    const independentPlan = {
+      schemaVersion: 1,
+      objective: "Inspect two independent remote areas",
+      subtasks: [
+        { ...plan.subtasks[0], dependencies: [] },
+        { ...plan.subtasks[1], dependencies: [] },
+      ],
+    };
+
+    const items = await delegateResearchImpl(
+      { plan: independentPlan },
+      state,
+    );
+    const parsed = JSON.parse(items[0].content);
+
+    expect(parsed.workersStarted).toBe(2);
+    expect(maxActive).toBe(1);
+    expect(
+      parsed.workers.every(
+        (worker: any) =>
+          worker.scheduling.origin === "remote" &&
+          worker.scheduling.capacityStatus === "unknown" &&
+          worker.scheduling.resourceLimit === 1 &&
+          worker.scheduling.poolKey ===
+            "model-host:remote:research-host.example.test",
+      ),
+    ).toBe(true);
+  });
+
   async function replanArg(requestedMode?: string) {
     const { validateDecompositionPlan } =
       await import("@continuedev/shared/subagents/decompositionPlan");
