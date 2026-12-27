@@ -358,6 +358,11 @@ test("stale bundle detected when a source input is newer than output", () => {
     walk: (path) => [path],
   };
   assert.deepEqual(staleBundles(bundles, io), []);
+  // The GUI imports @continuedev/shared directly, so shared source changes
+  // must invalidate both the GUI and engine bundles.
+  times.set("/repo/shared", 200);
+  assert.deepEqual(staleBundles(bundles, io).map((b) => b.name), ["gui", "engine"]);
+  times.delete("/repo/shared");
   times.set("/repo/backend", 200);
   assert.deepEqual(staleBundles(bundles, io).map((b) => b.name), ["engine"]);
   times.set("/repo/desktop/out/main.cjs", null);
