@@ -405,7 +405,7 @@ describe("callToolById repeated calls", () => {
       ...call(
         "plan-research",
         "delegate_research",
-        { waitForCompletion: true, tasks: [{ title: "Trace", prompt: "Find evidence" }] },
+        { tasks: [{ title: "Trace", prompt: "Find evidence" }] },
         "generated",
       ),
       internalOptions: { waitForCompletion: true },
@@ -428,11 +428,10 @@ describe("callToolById repeated calls", () => {
       internalOptions: { waitForCompletion: true },
     });
     const data = rpc?.[1] as any;
-    expect(JSON.parse(data.toolCall.function.arguments)).toHaveProperty(
+    expect(JSON.parse(data.toolCall.function.arguments)).not.toHaveProperty(
       "waitForCompletion",
-      true,
     );
-    expect(data.internalOptions).not.toBe(data.toolCall.function.arguments);
+    expect(data.toolCall).not.toHaveProperty("internalOptions");
   });
 
   it("does not synthesize internal settlement options for model-generated calls", async () => {
