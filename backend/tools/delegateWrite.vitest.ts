@@ -6,6 +6,7 @@ import { pendingDiffCount } from "../subagents/worktree";
 import {
   delegateWriteImpl,
   normalizeDelegateWriteTasks,
+  phaseCWriteConcurrency,
 } from "./implementations/delegateWrite";
 
 const one = { title: "Add file", prompt: "Create hello.txt" };
@@ -361,5 +362,117 @@ describe("delegate_write approved plan integration (issue 25)", () => {
     } finally {
       fs.rmSync(tmp, { recursive: true, force: true });
     }
+  });
+});
+
+
+describe("Phase C writer capacity policy", () => {
+  const sshModel = {
+    title: "SSH model",
+    model: "model-a",
+    providerName: "ollama",
+    apiBase: "http://127.0.0.1:11435",
+    origin: "ssh",
+    originName: "remote-host",
+  };
+  const config = (workerCapacity?: Record<string, unknown>) =>
+    ({
+      experimental: {
+        enableSubagentsPhaseB: true,
+        enableSubagentsPhaseC: true,
+        subagentsMaxWriters: 3,
+        workerCapacity,
+      },
+    }) as never;
+
+  test("trusted SSH host capacity bounds writers independently of forwarded loopback URL", () => {
+    expect(
+      phaseCWriteConcurrency(
+        sshModel as never,
+        config({ providerConcurrencyLimit: 2 }),
+        3,
+      ),
+    ).toBe(2);
+  });
+
+  test("SSH origin alone does not permit parallel writers", () => {
+    expect(phaseCWriteConcurrency(sshModel as never, config(), 3)).toBe(1);
+  });
+
+  test("untrusted capacity values fail closed", () => {
+    expect(
+      phaseCWriteConcurrency(
+        sshModel as never,
+        config({ providerConcurrencyLimit: 0 }),
+        3,
+      ),
+    ).toBe(1);
+  });
+
+  test("local models remain serial unless a measured override is configured", () => {
+    const localModel = {
+      ...sshModel,
+      apiBase: "http://[::1]:11434",
+      origin: undefined,
+    };
+    expect(
+      phaseCWriteConcurrency(
+        localModel as never,
+        config({ providerConcurrencyLimit: 3 }),
+        3,
+      ),
+    ).toBe(1);
+    expect(
+      phaseCWriteConcurrency(
+        localModel as never,
+        config({
+          localConcurrencyOverride: 2,
+          localOverrideMeasurementRef: "measurement:local-host",
+        }),
+        3,
+      ),
+    ).toBe(2);
+  });
+
+  test("cloud capacity is explicit and bounded by configured writer cap", () => {
+    const cloudModel = {
+      title: "Cloud model",
+      model: "model-b",
+      providerName: "custom-compatible",
+      apiBase: "https://api.example.test/v1",
+    };
+    expect(
+      phaseCWriteConcurrency(
+        cloudModel as never,
+        config({ providerConcurrencyLimit: 4 }),
+        2,
+      ),
+    ).toBe(2);
+  });
+
+  test("missing or malformed model origin stays serial", () => {
+    for (const llm of [
+      { providerName: "ollama" },
+      { providerName: "ollama", apiBase: "not a URL" },
+    ]) {
+      expect(
+        phaseCWriteConcurrency(
+          llm as never,
+          config({ providerConcurrencyLimit: 3 }),
+          3,
+        ),
+      ).toBe(1);
+    }
+  });
+
+  test("rejects a batch larger than trusted host capacity before starting any worker", async () => {
+    const extras = {
+      config: config({ providerConcurrencyLimit: 1 }),
+      llm: sshModel,
+    } as never;
+    await expect(
+      delegateWriteImpl({ tasks: [one, one] }, extras),
+    ).rejects.toThrow(/trusted capacity for only 1 concurrent writer.*No workers started/);
+    expect(pendingDiffCount()).toBe(0);
   });
 });
