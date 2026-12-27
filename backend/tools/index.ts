@@ -1,4 +1,5 @@
 import { ConfigDependentToolParams, Tool } from "..";
+import { deriveOrchestrationAvailability } from "@continuedev/shared/subagents/orchestrationAvailability";
 import { modelSupportsMultiEdit } from "@continuedev/shared/llm/toolSupport";
 import * as toolDefinitions from "./definitions";
 import { computerControlTool } from "@continuedev/shared/tools/definitions/computerControl";
@@ -84,18 +85,21 @@ export const getConfigDependentToolDefinitions = async (
     );
   }
 
-  // Phase A subagents (issue #418): advertised only when the flag is
-  // on, so the parent pays zero context for delegation by default.
-  if (params.enableSubagentsPhaseA) {
+  // The same pure capability matrix drives Settings status and the
+  // backend advertisement gates; stale tool lists are checked again by
+  // each implementation before starting work.
+  const orchestration = deriveOrchestrationAvailability({
+    enableSubagentsPhaseA: params.enableSubagentsPhaseA,
+    enableSubagentsPhaseB: params.enableSubagentsPhaseB,
+    enableSubagentsPhaseC: params.enableSubagentsPhaseC,
+  });
+  if (orchestration.researchWorkers.active) {
     tools.push(toolDefinitions.delegateResearchTool);
   }
-  if (params.enableSubagentsPhaseB) {
+  if (orchestration.writeWorkers.active) {
     tools.push(toolDefinitions.delegateWriteTool);
   }
-  if (
-    params.enableSubagentsPhaseC &&
-    (params.enableSubagentsPhaseA || params.enableSubagentsPhaseB)
-  ) {
+  if (orchestration.runTrackingAndControl.active) {
     tools.push(toolDefinitions.delegateStatusTool);
   }
 

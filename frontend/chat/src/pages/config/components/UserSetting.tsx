@@ -17,6 +17,7 @@ interface BaseUserSettingProps {
   title: string;
   description: React.ReactNode;
   disabled?: boolean;
+  ariaDescribedBy?: string;
 }
 
 interface ToggleUserSettingProps extends BaseUserSettingProps {
@@ -59,7 +60,7 @@ type UserSettingProps =
   | InputUserSettingProps;
 
 export function UserSetting(props: UserSettingProps) {
-  const { title, description, disabled = false } = props;
+  const { title, description, disabled = false, ariaDescribedBy } = props;
 
   const renderControl = () => {
     switch (props.type) {
@@ -69,6 +70,7 @@ export function UserSetting(props: UserSettingProps) {
             ariaLabel={title}
             isToggled={props.value}
             disabled={disabled}
+            ariaDescribedBy={ariaDescribedBy}
             onToggle={() => props.onChange(!props.value)}
             text=""
           />
@@ -79,6 +81,7 @@ export function UserSetting(props: UserSettingProps) {
           <div className="flex w-20 items-center rounded-md border border-solid border-command-border bg-vsc-input-background focus-within:border-border-focus focus-within:ring-1 focus-within:ring-border-focus">
             <input
               aria-label={title}
+              aria-describedby={ariaDescribedBy}
               type="number"
               value={props.value}
               onChange={(e) => {
@@ -130,7 +133,10 @@ export function UserSetting(props: UserSettingProps) {
             onChange={props.onChange}
             disabled={disabled}
           >
-            <ListboxButton className="!w-20 w-20 !flex-none justify-between !rounded-md border-command-border px-2 py-1">
+            <ListboxButton
+              aria-describedby={ariaDescribedBy}
+              className="!w-20 w-20 !flex-none justify-between !rounded-md border-command-border px-2 py-1"
+            >
               {props.options.find((opt) => opt.value === props.value)?.label ||
                 props.value}
               <ChevronDownIcon className="h-3 w-3" />
