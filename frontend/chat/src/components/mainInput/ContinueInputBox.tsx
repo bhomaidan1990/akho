@@ -34,6 +34,7 @@ interface ContinueInputBoxProps {
   contextItems?: ContextItemWithId[];
   appliedRules?: RuleMetadata[];
   hidden?: boolean;
+  queuedCount?: number;
   inputId: string; // used to keep track of things per input in redux
   bubble?: boolean;
 }
@@ -123,6 +124,7 @@ function ContinueInputBox(props: ContinueInputBoxProps) {
               availableSlashCommands={filteredSlashCommands}
               historyKey={historyKey}
               toolbarOptions={toolbarOptions}
+              queuedCount={props.queuedCount}
               inputId={props.inputId}
             />
           </Suspense>
