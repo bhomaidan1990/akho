@@ -126,7 +126,10 @@ export const delegateResearchImpl: ToolImpl = async (args, extras) => {
     // preserving their original worker ids; completed workers and
     // their results stay in the previous attempt, never repeated.
     const attemptTasks = tasks
-      .map((task, index) => ({ ...task, workerId: `w${index + 1}` }))
+      .map((task, index) => ({
+        ...task,
+        workerId: task.workerId ?? `w${index + 1}`,
+      }))
       .filter(
         (task) => !onlyWorkerIds || onlyWorkerIds.includes(task.workerId),
       );
@@ -1240,6 +1243,19 @@ export function parseDelegateTasks(args: unknown): WorkerTask[] {
   for (const candidate of candidates) {
     const list = coerceTaskList(candidate);
     if (list.length > 0) {
+      const workerIds = list
+        .map((task) => task.workerId)
+        .filter((workerId): workerId is string => workerId !== undefined);
+      if (
+        new Set(workerIds).size !== workerIds.length ||
+        workerIds.some(
+          (workerId) =>
+            workerId.length > 64 ||
+            !/^[A-Za-z0-9][A-Za-z0-9_-]*$/.test(workerId),
+        )
+      ) {
+        return [];
+      }
       return list;
     }
   }
@@ -1298,10 +1314,19 @@ function coerceTaskList(candidate: unknown): WorkerTask[] {
         typeof task === "object" &&
         typeof (task as { title?: unknown }).title === "string" &&
         typeof (task as { prompt?: unknown }).prompt === "string" &&
-        (task as { prompt: string }).prompt.trim().length > 0,
+        (task as { prompt: string }).prompt.trim().length > 0 &&
+        ((task as Record<string, unknown>).workerId === undefined ||
+          (typeof (task as Record<string, unknown>).workerId === "string" &&
+            /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.test(
+              (task as Record<string, unknown>).workerId as string,
+            ))),
     )
-    .map((task) => ({
-      title: task.title.slice(0, 80),
-      prompt: task.prompt.slice(0, 4000),
-    }));
+    .map((task) => {
+      const workerId = (task as Record<string, unknown>).workerId;
+      return {
+        title: task.title.slice(0, 80),
+        prompt: task.prompt,
+        ...(typeof workerId === "string" ? { workerId } : {}),
+      };
+    });
 }
