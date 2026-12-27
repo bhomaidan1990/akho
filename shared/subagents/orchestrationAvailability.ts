@@ -182,7 +182,7 @@ export function deriveOrchestrationAvailability(
 
   const parallelWriters = !asyncEnabled
     ? disabled(
-        "Writes remain single-worker. Enable “Enable async research, run tracking, and parallel writers” to activate Phase C writer scheduling.",
+        "Writes remain single-worker. Enable “Enable async research, run tracking, and parallel writers” to activate parallel write scheduling.",
       )
     : !writeEnabled
       ? requires(
