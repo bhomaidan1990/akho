@@ -898,9 +898,15 @@ async function runPlanImplementation(
       }),
     );
   }
+  // Research and Agent checkbox completion remains part of the reviewed
+  // plan contract. A write checkbox is not proof of completion: Phase B
+  // tasks must be reconciled against their exact durable Apply event below.
   const allAlreadyCompleted =
     reviewed.tasks.length > 0 &&
-    reviewed.tasks.every((task) => task.status === "completed");
+    reviewed.tasks.every(
+      (task) =>
+        task.status === "completed" && task.execution !== "write",
+    );
   const now = Date.now();
   let plan: PlanDocument = {
     ...reviewed,
