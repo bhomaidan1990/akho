@@ -93,6 +93,19 @@ describe("capacitySnapshotForModel", () => {
     expect(remote.poolKey).toBe("model-host:remote:models.gpu-host.example");
   });
 
+  it("normalizes remote endpoint hosts when the URL scheme is omitted", () => {
+    const remote = capacitySnapshotForModel(
+      llm({
+        providerName: "custom-compatible",
+        apiBase: "models.gpu-host.example/v1",
+      }),
+      config(),
+      { now: NOW, explicitMaxWorkers: 2 },
+    );
+    expect(remote.origin).toBe("remote");
+    expect(remote.poolKey).toBe("model-host:remote:models.gpu-host.example");
+  });
+
   it("fresh supplied telemetry supersedes, stale supplied stays one", () => {
     const freshSignal = {
       kind: "model-host" as const,
