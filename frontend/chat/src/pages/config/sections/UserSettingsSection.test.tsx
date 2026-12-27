@@ -102,16 +102,23 @@ it("shows write-plan decomposition as available for a write-only configuration",
     .getByText("Research-plan decomposition")
     .closest("li");
 
-  expect(writePlan).not.toBeNull();
+  if (!writePlan || !researchPlan) {
+    throw new Error("Expected both write-plan and research-plan status rows");
+  }
   expect(writePlan).toHaveTextContent("Available");
   expect(writePlan).toHaveTextContent(
     "Validated write plans can use isolated worktrees",
   );
-  expect(researchPlan).not.toBeNull();
   expect(researchPlan).toHaveTextContent("Needs prerequisite");
   expect(researchPlan).toHaveTextContent("requires read-only research workers");
   expect(status).toHaveTextContent("Host test execution");
   expect(status).toHaveTextContent("Parallel write scheduling");
+  expect(
+    screen.getByText(/Phase C batches are capped at 2 concurrent writer/),
+  ).toBeInTheDocument();
+  expect(
+    screen.getByText(/Regular multi-task research batches can use up to 3 workers/),
+  ).toBeInTheDocument();
 });
 
 it("keeps web search out of the user settings page", async () => {
