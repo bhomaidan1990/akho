@@ -204,7 +204,7 @@ jobs:
       - name: Test CI checker scripts
         if: always()
         run: npm run test:ci-checkers
-      - name: Check new files earn their place
+      - name: Check new files and diff discipline
         if: always() && github.event_name == 'pull_request'
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
@@ -212,10 +212,12 @@ jobs:
         run: |
           git diff --name-only --diff-filter=A "$BASE_SHA...$HEAD_SHA" \
             > "${RUNNER_TEMP}/added-files.txt"
+          git diff "$BASE_SHA...$HEAD_SHA" > "${RUNNER_TEMP}/pr.diff"
           cat "${RUNNER_TEMP}/added-files.txt"
           node .github/scripts/check-new-files.mjs \
             --event "${GITHUB_EVENT_PATH}" \
-            --added-files "${RUNNER_TEMP}/added-files.txt"
+            --added-files "${RUNNER_TEMP}/added-files.txt" \
+            --diff "${RUNNER_TEMP}/pr.diff"
       - name: Check MCP live GUI gate document and template
         if: always()
         run: npm run check:mcp-gui-gate

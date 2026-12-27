@@ -20,6 +20,100 @@ const ALLOWED_MARKDOWN_PATTERNS = [
 
 const PLACEHOLDER = /^(?:tbd|todo|n\/?a|none|pending|-+|\?+)$/i;
 
+const CODE_FILE = /\.(?:ts|tsx|js|jsx|mjs|cjs)$/;
+
+function fieldValue(body, name) {
+  const match = body.match(new RegExp(`^[-*]?\\s*${name}:\\s*(.*)$`, "m"));
+  return match ? match[1].trim() : null;
+}
+
+const isPlaceholder = (value) =>
+  !value || value.length < 3 || PLACEHOLDER.test(value) || value[0] === "<";
+
+function checkDiffDiscipline(body, diff, errors) {
+  const need = (bad, message) => bad && errors.push(message);
+  const skill = fieldValue(body, "Skill used");
+  need(
+    isPlaceholder(skill) || !skill.includes("/"),
+    "Skill used: give name plus path, read it in full first.",
+  );
+  need(
+    isPlaceholder(fieldValue(body, "Completion criterion")),
+    "Completion criterion: state the checkable done condition.",
+  );
+  const budget = fieldValue(body, "Diff budget");
+  const declared = isPlaceholder(budget) ? null : budget.match(/(\d+)\s+added/);
+  need(
+    !declared,
+    'Diff budget: declare first, e.g. "2 files, 120 added lines".',
+  );
+  const lean = fieldValue(body, "Lean review");
+  const removable = isPlaceholder(lean) ? null : lean.match(/\d+/);
+  need(
+    !removable,
+    'Lean review: state lines removable, e.g. "0 lines removable".',
+  );
+  need(
+    removable && Number(removable[0]) > 0,
+    `Lean review: ${removable?.[0]} removable is not ready. Delete, retest, state 0.`,
+  );
+  const documentation = fieldValue(body, "Documentation requested by Belal");
+  const documentationYes = /^yes$/i.test(documentation ?? "");
+  need(
+    !/^(yes|no)$/i.test(documentation ?? ""),
+    "Documentation requested by Belal: yes or no, yes only if he asked.",
+  );
+  const linked =
+    /\b(?:closes|fixes|resolves)\s+#\d+/i.test(body) ||
+    (/\brefs\s+#\d+/i.test(body) &&
+      !isPlaceholder(fieldValue(body, "Issue stays open because"))) ||
+    !isPlaceholder(fieldValue(body, "No issue"));
+  need(
+    !linked,
+    "Issue link: start with Closes #N per issue fully solved, or Refs #N " +
+      "plus Issue stays open because: reason, or No issue: reason. " +
+      "A bare #N mention is not a link.",
+  );
+  if (!diff) return;
+  const docFix =
+    " Delete it, or set Documentation requested by Belal: yes only if he asked.";
+  let file = "";
+  let commentRun = 0;
+  let addedLines = 0;
+  for (const line of diff.split("\n")) {
+    if (line.startsWith("+++ b/")) {
+      file = line.slice(6);
+      commentRun = 0;
+    } else if (line.startsWith("+") && !line.startsWith("+++")) {
+      addedLines += 1;
+      const text = line.slice(1).trim();
+      const kind =
+        !documentationYes &&
+        CODE_FILE.test(file) &&
+        (text.startsWith("/**")
+          ? "JSDoc or docstring block"
+          : text.startsWith("/*") && "block comment");
+      if (kind) errors.push(`${file}: added ${kind}.${docFix}`);
+      commentRun =
+        !documentationYes && CODE_FILE.test(file) && text.startsWith("//")
+          ? commentRun + 1
+          : 0;
+      if (commentRun === 3) {
+        errors.push(`${file}: added run of 3 or more comment lines.${docFix}`);
+      }
+    } else {
+      commentRun = 0;
+    }
+  }
+  need(
+    declared &&
+      addedLines > 1.5 * Number(declared[1]) &&
+      isPlaceholder(fieldValue(body, "Budget exceeded reason")),
+    `Diff budget: ${addedLines} added lines exceeds 1.5 times the declared ` +
+      `${declared?.[1]}. Trim or split, or state a Budget exceeded reason.`,
+  );
+}
+
 function normalize(file) {
   return String(file).trim().replace(/^\.\//, "");
 }
@@ -55,7 +149,12 @@ function listedRows(section) {
   return rows;
 }
 
-export function checkNewFiles({ body = "", addedFiles = [] } = {}) {
+export function checkNewFiles({
+  body = "",
+  addedFiles = [],
+  diff = "",
+  author = "",
+} = {}) {
   const errors = [];
   const added = [...new Set(addedFiles.map(normalize).filter(Boolean))];
   const section = newFilesSection(body);
@@ -115,6 +214,10 @@ export function checkNewFiles({ body = "", addedFiles = [] } = {}) {
     }
   }
 
+  if (!/\[bot\]$/i.test(author)) {
+    checkDiffDiscipline(body, diff, errors);
+  }
+
   return { ok: errors.length === 0, errors };
 }
 
@@ -123,10 +226,10 @@ function main(argv) {
   for (let index = 0; index < argv.length; index += 2) {
     args[argv[index]] = argv[index + 1];
   }
-  if (!args["--event"] || !args["--added-files"]) {
+  if (!args["--event"] || !args["--added-files"] || !args["--diff"]) {
     console.error(
       "usage: check-new-files.mjs --event <github-event.json> " +
-        "--added-files <file>",
+        "--added-files <file> --diff <patch-file>",
     );
     process.exit(2);
   }
@@ -137,6 +240,8 @@ function main(argv) {
   const result = checkNewFiles({
     body: event.pull_request?.body ?? "",
     addedFiles,
+    diff: readFileSync(args["--diff"], "utf8"),
+    author: event.pull_request?.user?.login ?? "",
   });
   if (!result.ok) {
     console.error("New files check failed:");
