@@ -21,9 +21,11 @@ function screenshotItem(
         `logical ${screenshot.logicalWidth ?? "?"}x${screenshot.logicalHeight ?? "?"} ` +
         `at ${screenshot.logicalX ?? 0},${screenshot.logicalY ?? 0}, ` +
         `layoutFingerprint ${screenshot.layoutFingerprint}. ` +
-        `Coordinates are screenshot pixels on this display. Pass ` +
-        `geometryFingerprint exactly as shown for every coordinate ` +
-        `action, and targetSensitivity for every click.`
+        `Native coordinates are screenshot pixels on this display: pass ` +
+        `displayId and geometryFingerprint exactly as shown. Text ` +
+        `computer_use normalized coordinates are 0 to 1000 on the ` +
+        `primary display only, with no displayId or fingerprint. ` +
+        `Pass targetSensitivity for every click, unknown when unsure.`
       : "";
   const kind =
     action.action === "screenshot"

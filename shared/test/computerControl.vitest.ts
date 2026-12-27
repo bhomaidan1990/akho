@@ -624,3 +624,25 @@ describe("review fixes contract", () => {
     if (!p.ok) expect(p.message).toContain("hyperdrive");
   });
 });
+
+describe("followup contract issues 112 113", () => {
+  it("unknown sensitivity is submit-confirm class, never ordinary", () => {
+    const p = parseComputerControlAction({action:"click",x:1,y:2,coordinateSpace:"normalized-1000",targetSensitivity:"unknown"});
+    expect(p.ok).toBe(true);
+    if (p.ok) expect(actionClassFor(p.value)).toBe("submit-confirm");
+  });
+  it("aggregate sequence caps and visit-url purpose", () => {
+    expect(parseComputerControlAction({action:"sequence",purpose:"visit-url",sequence:[{step:"key",keys:["ctrl","l"]},{step:"type",text:"https://example.com/"},{step:"key",keys:["enter"]}]}).ok).toBe(true);
+    expect(parseComputerControlAction({action:"sequence",sequence:[{step:"type",text:"a".repeat(400)},{step:"type",text:"b".repeat(200)}]}).ok).toBe(false);
+    expect(parseComputerControlAction({action:"sequence",sequence:[{step:"wait",ms:4000},{step:"wait",ms:2000}]}).ok).toBe(false);
+    expect(parseComputerControlAction({action:"raw",sequence:[{step:"type",text:"a".repeat(400)},{step:"type",text:"b".repeat(200)}]}).ok).toBe(false);
+  });
+  it("coordinate fields rejected on non-point and contradictory normalized binding", () => {
+    expect(parseComputerControlAction({action:"type",text:"hi",x:1,y:2,coordinateSpace:"normalized-1000"}).ok).toBe(false);
+    expect(parseComputerControlAction({action:"click",x:1,y:2,coordinateSpace:"normalized-1000",displayId:"d",targetSensitivity:"unknown"}).ok).toBe(false);
+    expect(parseComputerControlAction({action:"focus",x:1,y:2,coordinateSpace:"normalized-1000"}).ok).toBe(false);
+    const badKey = parseComputerControlAction({action:"key",keys:["hyperdrive"]});
+    expect(badKey.ok).toBe(false);
+    if (!badKey.ok) expect(badKey.error).toBe("invalid-action");
+  });
+});
