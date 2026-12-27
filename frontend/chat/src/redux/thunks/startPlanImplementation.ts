@@ -238,7 +238,6 @@ export function buildResearchDispatchArguments(
 
   if (workerTasks.length > 1) {
     return {
-      waitForCompletion: true,
       plan: {
         schemaVersion: 1,
         objective: plan.objective.slice(0, 600),
@@ -274,7 +273,6 @@ export function buildResearchDispatchArguments(
   }
 
   return {
-    waitForCompletion: true,
     tasks: workerTasks.map(({ title, prompt }) => ({ title, prompt })),
   };
 }
@@ -726,6 +724,7 @@ async function runPlanImplementation(
               arguments: JSON.stringify(
                 buildResearchDispatchArguments(plan, tasksToRun),
               ),
+              internalOptions: { waitForCompletion: true },
             }
           : undefined;
         if (!workerToolAvailable) {
