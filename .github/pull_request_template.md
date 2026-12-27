@@ -1,3 +1,6 @@
+Closes #<issue number>
+<!-- Partial: Refs #N, Issue stays open because: <reason>. Issueless: No issue: <reason>. Bots exempt. -->
+
 ## Summary
 
 <!-- What changed and why. Link the issue. -->
@@ -14,6 +17,15 @@ tests, snapshots, and lockfiles do not need a row. -->
 | ---- | -------- | ---------------------------------- |
 
 None, or delete this line and fill the table.
+
+## Diff discipline
+
+- Skill used: <name plus path>
+- Completion criterion: <checkable done condition>
+- Diff budget: <files and added lines declared before editing>
+- Lean review: <lines removable, must be 0>
+- Documentation requested by Belal: <yes or no>
+- Budget exceeded reason: <only when over budget, else None>
 
 ## Verification
 
