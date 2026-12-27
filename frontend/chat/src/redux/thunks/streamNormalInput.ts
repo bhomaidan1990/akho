@@ -1236,6 +1236,24 @@ export const streamNormalInput = createAsyncThunk<
       previousCalls.every(unavailable) &&
       originalToolCalls.every(unavailable)
     ) {
+      for (const call of originalToolCalls) {
+        if (call.status === "canceled" || call.status === "errored") continue;
+        const name = call.toolCall.function.name;
+        dispatch(
+          errorToolCall({
+            toolCallId: call.toolCallId,
+            output: [
+              {
+                icon: "problems",
+                name: "Tool unavailable",
+                description: "Tool not active",
+                content: `Tool "${name}" is not active in this session. Enable it in the current tool settings or choose an available tool.`,
+                hidden: false,
+              },
+            ],
+          }),
+        );
+      }
       dispatch(setInactive());
     } else if (needsApprovalPolicies.length > 0) {
       // Only pre-run auto-approved read-only calls that precede the
@@ -1271,7 +1289,7 @@ export const streamNormalInput = createAsyncThunk<
       }
       if (autoApprovedPolicies.length > 0) {
         await executeAutoApproved(autoApprovedPolicies);
-      } else {
+      } else if (!suppressToolContinuation) {
         for (const { toolCallId } of originalToolCalls) {
           unwrapResult(
             await dispatch(
