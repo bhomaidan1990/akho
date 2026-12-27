@@ -451,8 +451,10 @@ function researchWorkerSummary(worker: WorkerSnapshot): string {
   const result = worker.result;
   const scheduling = researchSchedulingExplanation(worker);
   if (!result) {
-    return [worker.error, scheduling].filter(Boolean).join("\n") ||
-      "Worker returned no typed result.";
+    return (
+      [worker.error, scheduling].filter(Boolean).join("\n") ||
+      "Worker returned no typed result."
+    );
   }
   return [
     result.summary,
