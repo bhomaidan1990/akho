@@ -47,12 +47,8 @@ it("explains why decomposition and parallel research are ineffective when prereq
   expect(status).toHaveTextContent(
     "Task decomposition: unavailable until read-only research workers are enabled",
   );
-  expect(status).toHaveTextContent(
-    "Parallel research: disabled",
-  );
-  expect(status).toHaveTextContent(
-    "Parallel writers: disabled",
-  );
+  expect(status).toHaveTextContent("Parallel research: disabled");
+  expect(status).toHaveTextContent("Parallel writers: disabled");
 });
 
 it("keeps web search out of the user settings page", async () => {

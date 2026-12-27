@@ -378,7 +378,9 @@ export function UserSettingsSection() {
                     aria-label="Orchestration availability"
                     className="rounded border border-border p-3 text-xs"
                   >
-                    <p className="mb-2 font-medium">Orchestration availability</p>
+                    <p className="mb-2 font-medium">
+                      Orchestration availability
+                    </p>
                     <p>
                       Research workers:{" "}
                       {enableSubagentsPhaseA ? "enabled" : "disabled"}
@@ -421,9 +423,9 @@ export function UserSettingsSection() {
                           : "disabled"}
                     </p>
                     <p className="mt-2 text-description">
-                      Missing, stale or untrusted capacity keeps workers
-                      serial. Local model hosts also remain serial unless a
-                      measured concurrency override is configured.
+                      Missing, stale or untrusted capacity keeps workers serial.
+                      Local model hosts also remain serial unless a measured
+                      concurrency override is configured.
                     </p>
                   </div>
                   <UserSetting
