@@ -692,3 +692,47 @@ test("a grant for typing alone cannot press Enter through a newline", async () =
   assert.equal(result.error, "class-not-granted");
   assert.equal(executed.length, 0);
 });
+
+test("normalized click resolves against last screenshot, fails closed before it", async () => {
+  const { manager, executor, executed } = setup();
+  await manager.enable({
+    sessionId: "s1",
+    workspaceId: "ws1",
+    engineGeneration: 1,
+    runKind: "interactive",
+    layoutFingerprint: "fp1",
+  });
+  const early = await executor.execute({
+    action: {
+      action: "click",
+      x: 500,
+      y: 500,
+      coordinateSpace: "normalized-1000",
+      targetSensitivity: "ordinary",
+    },
+    sessionId: "s1",
+    ...binding,
+  });
+  assert.equal(early.ok, false);
+  assert.equal(early.error, "stale-geometry");
+  await executor.execute({
+    action: { action: "screenshot" },
+    sessionId: "s1",
+    ...binding,
+  });
+  const click = await executor.execute({
+    action: {
+      action: "click",
+      x: 500,
+      y: 500,
+      coordinateSpace: "normalized-1000",
+      targetSensitivity: "ordinary",
+    },
+    sessionId: "s1",
+    ...binding,
+  });
+  assert.equal(click.ok, true);
+  // Screen is 1000x500 logical, normalized center maps to 500,250.
+  assert.deepEqual(click.point, { x: 500, y: 250 });
+  assert.equal(executed.length, 1);
+});

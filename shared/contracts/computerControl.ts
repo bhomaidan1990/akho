@@ -320,6 +320,14 @@ export interface ComputerControlAction {
   sequence?: ComputerControlRawStep[];
   /** Layout fingerprint of the screenshot coordinates were grounded in. */
   geometryFingerprint?: string;
+  /**
+   * "normalized-1000": x/y (and toX/toY) are 0-1000 coordinates on the
+   * primary display, as text computer-use models emit. The desktop
+   * executor resolves them against the last screenshot geometry and
+   * refuses when no screenshot has been taken in the lease yet.
+   * Absent means screenshot pixels with displayId and fingerprint.
+   */
+  coordinateSpace?: "normalized-1000";
   /** Required for click; executor still fail-closes unattended clicks. */
   targetSensitivity?: ComputerControlTargetSensitivity;
   reason?: string;
@@ -463,7 +471,15 @@ export function parseComputerControlAction(
     action === "drag" ||
     action === "scroll" ||
     action === "focus";
-  if (needsPoint || (action === "screenshot" && raw.displayId !== undefined)) {
+  const normalized = raw.coordinateSpace === "normalized-1000";
+  if (raw.coordinateSpace !== undefined && !normalized) {
+    return fail("invalid-action", "Unknown coordinateSpace.");
+  }
+  if (normalized) value.coordinateSpace = "normalized-1000";
+  if (
+    (needsPoint && !normalized) ||
+    (action === "screenshot" && raw.displayId !== undefined)
+  ) {
     if (typeof raw.displayId !== "string" || !raw.displayId.trim()) {
       return fail(
         "invalid-action",
@@ -479,18 +495,26 @@ export function parseComputerControlAction(
         "Screenshot pixel coordinates x and y are required.",
       );
     }
-    if (
-      typeof raw.geometryFingerprint !== "string" ||
-      !raw.geometryFingerprint.trim()
-    ) {
+    if (normalized && (raw.x > 1000 || raw.y > 1000)) {
       return fail(
-        "stale-geometry",
-        "geometryFingerprint from the screenshot is required for coordinate actions.",
+        "invalid-action",
+        "Normalized coordinates must be within 0 to 1000.",
       );
+    }
+    if (!normalized) {
+      if (
+        typeof raw.geometryFingerprint !== "string" ||
+        !raw.geometryFingerprint.trim()
+      ) {
+        return fail(
+          "stale-geometry",
+          "geometryFingerprint from the screenshot is required for coordinate actions.",
+        );
+      }
+      value.geometryFingerprint = raw.geometryFingerprint;
     }
     value.x = raw.x;
     value.y = raw.y;
-    value.geometryFingerprint = raw.geometryFingerprint;
   }
 
   switch (action) {
@@ -529,6 +553,12 @@ export function parseComputerControlAction(
     case "drag": {
       if (!isFiniteNonNegative(raw.toX) || !isFiniteNonNegative(raw.toY)) {
         return fail("invalid-action", "Drag target toX and toY are required.");
+      }
+      if (normalized && (raw.toX > 1000 || raw.toY > 1000)) {
+        return fail(
+          "invalid-action",
+          "Normalized coordinates must be within 0 to 1000.",
+        );
       }
       value.toX = raw.toX;
       value.toY = raw.toY;

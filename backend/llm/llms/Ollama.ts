@@ -1321,10 +1321,14 @@ class Ollama extends BaseLLM implements ModelInstaller {
                 !msg.toolCalls?.length &&
                 (xmlPending ||
                   msg.content.includes("<tool_call") ||
+                  msg.content.includes("<computer_use") ||
                   /<t(o(o(l(_(c(a(l(l)?)?)?)?)?)?)?)?$/.test(msg.content))
               ) {
                 xmlPending += msg.content;
-                if (xmlPending.includes("</tool_call>")) {
+                if (
+                  xmlPending.includes("</tool_call>") ||
+                  xmlPending.includes("</computer_use>")
+                ) {
                   yield* flushXml();
                 }
                 continue;

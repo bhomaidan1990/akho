@@ -40,6 +40,29 @@ describe("computer control action schema", () => {
     }
   });
 
+  it("accepts normalized-1000 click without display binding, rejects out of range", () => {
+    const parsed = parseComputerControlAction({
+      action: "click",
+      x: 499.2,
+      y: 934.7,
+      coordinateSpace: "normalized-1000",
+      targetSensitivity: "ordinary",
+    });
+    expect(parsed.ok).toBe(true);
+    if (parsed.ok) {
+      expect(parsed.value.coordinateSpace).toBe("normalized-1000");
+    }
+    expect(
+      parseComputerControlAction({
+        action: "click",
+        x: 1500,
+        y: 10,
+        coordinateSpace: "normalized-1000",
+        targetSensitivity: "ordinary",
+      }).ok,
+    ).toBe(false);
+  });
+
   it("rejects unknown actions, raw keycodes, and missing coordinates", () => {
     expect(parseComputerControlAction({ action: "shell" }).ok).toBe(false);
     expect(parseComputerControlAction({ action: "key", keys: [36] }).ok).toBe(

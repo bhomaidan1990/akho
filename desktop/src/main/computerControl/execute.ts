@@ -227,6 +227,29 @@ export class ComputerControlExecutor {
     };
   }
 
+  /**
+   * Normalized 0-1000 coordinates from text computer-use models,
+   * resolved on the primary display against the last screenshot
+   * geometry remembered in this executor. No remembered screenshot,
+   * or a layout change since it, fails closed as stale geometry.
+   */
+  private mapNormalizedPoint(
+    x: number | undefined,
+    y: number | undefined,
+  ): { x: number; y: number } | undefined {
+    if (x === undefined || y === undefined) return undefined;
+    if (x < 0 || x > 1000 || y < 0 || y > 1000) return undefined;
+    const g = this.geometries.values().next().value as Geometry | undefined;
+    if (!g) return undefined;
+    if (g.layoutFingerprint !== this.deps.currentLayoutFingerprint()) {
+      return undefined;
+    }
+    return {
+      x: g.logicalX + Math.round((x / 1000) * g.logicalWidth),
+      y: g.logicalY + Math.round((y / 1000) * g.logicalHeight),
+    };
+  }
+
   private failInput(
     error: unknown,
     leaseId: string,
@@ -450,27 +473,34 @@ export class ComputerControlExecutor {
     let point: { x: number; y: number } | undefined;
     let toPoint: { x: number; y: number } | undefined;
     if (needsPoint) {
-      point = this.mapPoint(
-        action.displayId,
-        action.x,
-        action.y,
-        action.geometryFingerprint,
-      );
+      const normalized = action.coordinateSpace === "normalized-1000";
+      point = normalized
+        ? this.mapNormalizedPoint(action.x, action.y)
+        : this.mapPoint(
+            action.displayId,
+            action.x,
+            action.y,
+            action.geometryFingerprint,
+          );
       if (!point) {
         return this.fail(
           "stale-geometry",
-          "Display layout changed or point is outside the screenshot. Take a new screenshot.",
+          normalized
+            ? "Normalized coordinates need a screenshot first in this session, and the display layout must not have changed since it. Take a new screenshot."
+            : "Display layout changed or point is outside the screenshot. Take a new screenshot.",
           actionClass,
           request,
         );
       }
       if (action.action === "drag") {
-        toPoint = this.mapPoint(
-          action.displayId,
-          action.toX,
-          action.toY,
-          action.geometryFingerprint,
-        );
+        toPoint = normalized
+          ? this.mapNormalizedPoint(action.toX, action.toY)
+          : this.mapPoint(
+              action.displayId,
+              action.toX,
+              action.toY,
+              action.geometryFingerprint,
+            );
         if (!toPoint) {
           return this.fail(
             "stale-geometry",
