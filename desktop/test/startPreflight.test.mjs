@@ -17,6 +17,9 @@ import {
   sandboxHelperState,
   sandboxMissingMessage,
   shellQuote,
+  devBundles,
+  ensureFreshBundles,
+  staleBundles,
 } from "../scripts/startPreflight.mjs";
 
 test("sandbox helper ok only when root-owned mode 4755", () => {
@@ -345,4 +348,49 @@ test("probeUnixSocket against a real Unix socket server", async () => {
     server.close();
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("stale bundle detected when a source input is newer than output", () => {
+  const bundles = devBundles("/repo", "/repo/desktop");
+  const times = new Map();
+  const io = {
+    mtime: (path) => (times.has(path) ? times.get(path) : 100),
+    walk: (path) => [path],
+  };
+  assert.deepEqual(staleBundles(bundles, io), []);
+  times.set("/repo/backend", 200);
+  assert.deepEqual(staleBundles(bundles, io).map((b) => b.name), ["engine"]);
+  times.set("/repo/desktop/out/main.cjs", null);
+  assert.ok(staleBundles(bundles, io).map((b) => b.name).includes("shell"));
+});
+
+test("ensureFreshBundles rebuilds stale in order and cascades gui to shell", () => {
+  const bundles = devBundles("/repo", "/repo/desktop");
+  const times = new Map([["/repo/frontend/chat/src", 200]]);
+  const io = {
+    mtime: (path) => (times.has(path) ? times.get(path) : 100),
+    walk: (path) => [path],
+  };
+  const ran = [];
+  const rebuilt = ensureFreshBundles(bundles, io, (bundle) => {
+    ran.push(bundle.name);
+    times.set(bundle.output, 300);
+    if (bundle.name === "gui") times.set("/repo/frontend/chat/dist", 300);
+    return 0;
+  }, {});
+  assert.deepEqual(ran, ["gui", "shell"]);
+  assert.deepEqual(rebuilt, ["gui", "shell"]);
+  assert.deepEqual(
+    ensureFreshBundles(bundles, io, () => 1, { CONTINUE_ALLOW_STALE_BUNDLES: "1" }),
+    [],
+  );
+});
+
+test("ensureFreshBundles fails fast with exact rebuild command", () => {
+  const bundles = devBundles("/repo", "/repo/desktop");
+  const io = { mtime: () => null, walk: (path) => [path] };
+  assert.throws(
+    () => ensureFreshBundles(bundles, io, () => 1, {}),
+    /npm run build -w frontend\/chat/,
+  );
 });

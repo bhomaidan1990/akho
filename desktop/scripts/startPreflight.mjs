@@ -240,3 +240,56 @@ export async function linuxInputMethodEnv(
     fellBack: true,
   };
 }
+
+export function devBundles(repoDir, desktopDir) {
+  const inRepo = (paths) => paths.map((path) => join(repoDir, path));
+  const inDesktop = (paths) => paths.map((path) => join(desktopDir, path));
+  const bundle = (name, output, inputs, cwd, args) => ({
+    name, output, inputs, cwd, args, command: `npm ${args.join(" ")}`,
+  });
+  return [
+    bundle("gui", join(repoDir, "frontend/chat/dist/index.html"),
+      inRepo(["frontend/chat/src", "frontend/chat/index.html",
+        "frontend/chat/package.json", "frontend/chat/vite.config.ts",
+        "frontend/chat/tailwind.config.cjs", "frontend/chat/postcss.config.cjs"]),
+      repoDir, ["run", "build", "-w", "frontend/chat"]),
+    bundle("engine", join(desktopDir, "out/engine.cjs"),
+      [...inRepo(["backend", "shared"]),
+       ...inDesktop(["src/engine", "src/ipc", "src/security",
+         "scripts/build-engine.mjs", "scripts/installedVersion.mjs",
+         "scripts/importMetaUrl.js", "package.json"])],
+      desktopDir, ["run", "build:engine"]),
+    bundle("shell", join(desktopDir, "out/main.cjs"),
+      [...inDesktop(["src/main", "src/ipc", "src/security", "src/nativeHost",
+         "skills", "resources", "scripts/build-shell.mjs"]),
+       ...inRepo(["frontend/editor", "frontend/chat/dist",
+         "browser-extension/dist"])],
+      desktopDir, ["run", "build:shell"]),
+  ];
+}
+
+export function staleBundles(bundles, io) {
+  return bundles.filter((bundle) => {
+    const output = io.mtime(bundle.output);
+    if (output == null) return true;
+    return bundle.inputs.some((input) =>
+      io.walk(input).some((file) => (io.mtime(file) ?? 0) > output),
+    );
+  });
+}
+
+export function ensureFreshBundles(bundles, io, run, env, log = () => {}) {
+  if (env.CONTINUE_ALLOW_STALE_BUNDLES === "1") return [];
+  const rebuilt = [];
+  for (const bundle of bundles) {
+    if (!staleBundles([bundle], io).length) continue;
+    log(`Stale ${bundle.name} bundle; rebuilding: ${bundle.command}`);
+    if (run(bundle) !== 0) {
+      throw new Error(
+        `Stale ${bundle.name} bundle and rebuild failed. Run: cd ${bundle.cwd} && ${bundle.command}`,
+      );
+    }
+    rebuilt.push(bundle.name);
+  }
+  return rebuilt;
+}
