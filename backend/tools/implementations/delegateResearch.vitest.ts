@@ -31,9 +31,7 @@ describe("parseDelegateTasks", () => {
       parseDelegateTasks({
         tasks: [{ workerId: "plan-task-7", title: "C", prompt: "find c" }],
       }),
-    ).toEqual([
-      { workerId: "plan-task-7", title: "C", prompt: "find c" },
-    ]);
+    ).toEqual([{ workerId: "plan-task-7", title: "C", prompt: "find c" }]);
   });
 
   it("rejects duplicate or invalid stable worker ids instead of remapping them by position", () => {

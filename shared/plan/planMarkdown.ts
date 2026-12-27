@@ -8,10 +8,7 @@ import {
   DECOMPOSITION_CAPS,
   WRITE_CAPABILITIES,
 } from "../subagents/decompositionPlan";
-import {
-  RESULT_CAPS,
-  workerResultSchema,
-} from "../subagents/workerResult";
+import { RESULT_CAPS, workerResultSchema } from "../subagents/workerResult";
 
 /**
  * PLAN.md is the handoff artifact between Plan and Act.
@@ -344,7 +341,9 @@ function metaContextBudget(meta: any): PlanTaskContextBudget | undefined {
         truncatedSections.length <= 8 &&
         truncatedSections.every(
           (section: unknown) =>
-            typeof section === "string" && section.length > 0 && section.length <= 100,
+            typeof section === "string" &&
+            section.length > 0 &&
+            section.length <= 100,
         ))) &&
     sources &&
     ["objective", "decisions", "dependencies", "task"].every(
@@ -377,13 +376,13 @@ function metaTaskContext(meta: any): PlanTask["context"] {
   return meta.context;
 }
 
-function metaResearchResult(
-  meta: any,
-): PlanTask["researchResult"] {
+function metaResearchResult(meta: any): PlanTask["researchResult"] {
   if (meta.researchResult === undefined) return undefined;
   const parsed = workerResultSchema.safeParse(meta.researchResult);
   if (!parsed.success) {
-    throw new Error('PLAN.md task metadata field "researchResult" is malformed.');
+    throw new Error(
+      'PLAN.md task metadata field "researchResult" is malformed.',
+    );
   }
   const historicalEvidenceNotice =
     "Evidence was loaded from editable PLAN.md and is historical; reopen the source before treating it as verified.";

@@ -1,12 +1,3 @@
-/**
- * Shared read-only worker prompt assembly.
- *
- * The frontend uses this contract to budget Plan research dispatches before
- * starting workers. The backend uses the same builder at execution time, so
- * the context budget is checked against the exact prompt structure sent to
- * the worker rather than a caller-side approximation.
- */
-
 export interface ReadOnlyWorkerPromptInput {
   overallObjective: string;
   taskId: string;
@@ -23,7 +14,6 @@ export type ReadOnlyWorkerPromptResult =
   | {
       ok: true;
       prompt: string;
-      /** The exact bounded context field that callers should persist/send. */
       context: string;
       promptChars: number;
       truncatedSections: string[];
@@ -83,8 +73,7 @@ export function buildReadOnlyWorkerPrompt(
   if (mandatory.length > maxChars) {
     return {
       ok: false,
-      error:
-        `Required worker instructions for task "${input.taskId}" need ${mandatory.length} characters, exceeding the ${maxChars}-character prompt budget. Narrow the task objective, file list, or acceptance criteria in PLAN.md; required task instructions will not be truncated.`,
+      error: `Required worker instructions for task "${input.taskId}" need ${mandatory.length} characters, exceeding the ${maxChars}-character prompt budget. Narrow the task objective, file list, or acceptance criteria in PLAN.md; required task instructions will not be truncated.`,
       requiredChars: mandatory.length,
       maxChars,
     };
@@ -127,7 +116,10 @@ export function buildReadOnlyWorkerPrompt(
       maxChars,
     };
   }
-  const contextError = appendOptional("Plan context and user constraints", input.context);
+  const contextError = appendOptional(
+    "Plan context and user constraints",
+    input.context,
+  );
   if (contextError) {
     return {
       ok: false,

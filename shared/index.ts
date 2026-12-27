@@ -191,7 +191,6 @@ export interface PlanTaskContextBudget {
   packetChars: number;
   estimatedTokens: number;
   dependencyResults: number;
-  /** Optional context sections explicitly shortened to fit the worker prompt budget. */
   truncatedSections?: string[];
   sources: {
     originalRequest: number;
@@ -216,7 +215,6 @@ export interface PlanTask {
   id: string;
   title: string;
   description: string;
-  /** Bounded task-specific context, separate from the task description. */
   context?: string;
   files: string[];
   status: PlanTaskStatus;
@@ -239,7 +237,6 @@ export interface PlanTask {
   check?: PlanTaskCheck;
   /** Concise handoff result for later tasks and validation. */
   result?: string;
-  /** Full bounded typed worker evidence retained for dependent research tasks. */
   researchResult?: import("./subagents/workerResult").WorkerResult;
   attempts?: number;
   checkResult?: {

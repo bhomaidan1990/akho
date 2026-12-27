@@ -139,7 +139,9 @@ describe("PLAN.md markdown handoff", () => {
     expect(parsed.tasks[0].context).toBe(
       "Keep this task-specific context separate.",
     );
-    expect(parsed.tasks[0].researchResult?.findings[0].evidence[0]).toMatchObject({
+    expect(
+      parsed.tasks[0].researchResult?.findings[0].evidence[0],
+    ).toMatchObject({
       path: "src/settings.ts",
       line: 42,
       verified: false,

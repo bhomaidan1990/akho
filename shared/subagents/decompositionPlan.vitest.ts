@@ -116,7 +116,10 @@ describe("validateDecompositionPlan", () => {
     const result = validateDecompositionPlan(
       plan([
         task("a", [], { context, files }),
-        task("b", [], { context: "Inspect related tests.", files: ["src/b.ts"] }),
+        task("b", [], {
+          context: "Inspect related tests.",
+          files: ["src/b.ts"],
+        }),
       ]),
     );
     expect(result.ok).toBe(true);
@@ -148,7 +151,12 @@ describe("validateDecompositionPlan", () => {
     expect(valid.ok).toBe(true);
     expect(
       validateDecompositionPlan(
-        plan([task("a", [], { files: Array.from({ length: 41 }, () => "src/a.ts") }), task("b")]),
+        plan([
+          task("a", [], {
+            files: Array.from({ length: 41 }, () => "src/a.ts"),
+          }),
+          task("b"),
+        ]),
       ).ok,
     ).toBe(false);
     expect(

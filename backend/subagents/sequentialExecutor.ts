@@ -120,18 +120,24 @@ export function buildSubtaskPrompt(
       [
         `Dependency ${dependencyId} typed result (${result.status}):`,
         result.summary,
-        ...result.findings.map((finding) => [
-          `- ${finding.claim}`,
-          ...finding.evidence.map(
-            (evidence) =>
-              `  - ${evidence.path}${evidence.line ? `:${evidence.line}` : ""} (${evidence.verified === true ? "verified" : "unverified"}): ${evidence.observation}`,
-          ),
-        ].join("\n")),
+        ...result.findings.map((finding) =>
+          [
+            `- ${finding.claim}`,
+            ...finding.evidence.map(
+              (evidence) =>
+                `  - ${evidence.path}${evidence.line ? `:${evidence.line}` : ""} (${evidence.verified === true ? "verified" : "unverified"}): ${evidence.observation}`,
+            ),
+          ].join("\n"),
+        ),
         ...(result.filesRead.length
           ? [`Files read: ${result.filesRead.join(", ")}`]
           : []),
         ...result.blockers.map((blocker) => `Blocker: ${blocker}`),
-        ...(result.truncated ? ["Dependency result was visibly truncated by the worker result contract."] : []),
+        ...(result.truncated
+          ? [
+              "Dependency result was visibly truncated by the worker result contract.",
+            ]
+          : []),
       ].join("\n"),
     ];
   });

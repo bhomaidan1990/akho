@@ -47,7 +47,9 @@ describe("buildReadOnlyWorkerPrompt", () => {
     });
     expect(result.ok).toBe(true);
     if (!result.ok) return;
-    expect(result.truncatedSections).toContain("Plan context and user constraints");
+    expect(result.truncatedSections).toContain(
+      "Plan context and user constraints",
+    );
     expect(result.context).toContain("TRUNCATED");
     expect(result.prompt).toContain("TRUNCATED");
     expect(result.prompt.length).toBeLessThanOrEqual(700);
@@ -63,7 +65,9 @@ describe("buildReadOnlyWorkerPrompt", () => {
     expect(result.ok).toBe(true);
     if (!result.ok) return;
     expect(result.prompt).toContain("Verified dependency claim");
-    expect(result.truncatedSections).toContain("Plan context and user constraints");
+    expect(result.truncatedSections).toContain(
+      "Plan context and user constraints",
+    );
     expect(result.prompt.length).toBeLessThanOrEqual(820);
   });
 

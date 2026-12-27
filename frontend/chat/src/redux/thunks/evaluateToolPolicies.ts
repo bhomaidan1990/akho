@@ -1373,16 +1373,24 @@ export async function evaluateToolPolicy(
     );
   }
 
-  const result = await ideMessenger.request("tools/evaluatePolicy", {
-    toolName,
-    basePolicy,
-    parsedArgs: parsedArgs ?? {},
-    processedArgs,
-  });
+  let result: Awaited<ReturnType<IIdeMessenger["request"]>> | undefined;
+  let policyError: string | undefined;
+  try {
+    result = await ideMessenger.request("tools/evaluatePolicy", {
+      toolName,
+      basePolicy,
+      parsedArgs: parsedArgs ?? {},
+      processedArgs,
+    });
+    if (result.status === "error") {
+      policyError = result.error;
+    }
+  } catch (error) {
+    policyError = error instanceof Error ? error.message : String(error);
+  }
 
-  // Evaluate the policy dynamically
-  if (result.status === "error") {
-    console.error(`Error evaluating tool policy for ${toolName}`, result.error);
+  if (!result || result.status === "error") {
+    console.error(`Error evaluating tool policy for ${toolName}`, policyError);
     const loop = await recordPolicyDenial(
       mcpPolicyIdentity(resolvedTool),
       "dynamic-policy-error",
@@ -1395,7 +1403,10 @@ export async function evaluateToolPolicy(
         reason: "dynamic-policy-deny",
         autoApproved: false,
       }),
-      withLoopGuidance(displayValue ?? toolName, loop),
+      withLoopGuidance(
+        `Policy evaluation failed for ${toolName}: ${policyError}`,
+        loop,
+      ),
       !!loop.stopSummary,
     );
   }
