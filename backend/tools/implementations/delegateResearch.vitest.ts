@@ -140,20 +140,35 @@ describe("delegate_research decomposition plan path", () => {
     expect(parsed.notice).toContain("disabled");
   });
 
-  it("waitForCompletion keeps Phase C research dispatch open until workers settle", async () => {
+  it("trusted application metadata keeps Phase C research dispatch open until workers settle", async () => {
     const { delegateResearchImpl } = await import("./delegateResearch");
+    const trustedExtras = extras(false, [], "Deny", false, true, "-phase-c-wait") as any;
+    trustedExtras.internalOptions = { waitForCompletion: true };
     const items = await delegateResearchImpl(
       {
-        waitForCompletion: true,
         tasks: [{ title: "Trace a", prompt: "Find evidence." }],
       },
-      extras(false, [], "Deny", false, true, "-phase-c-wait"),
+      trustedExtras,
     );
     const parsed = JSON.parse(items[0].content);
     expect(parsed.async).toBeUndefined();
     expect(parsed.workers).toHaveLength(1);
     expect(parsed.workers[0].status).toBe("blocked");
     expect(parsed.workers[0].result.status).toBe("blocked");
+  });
+
+  it("ignores model-supplied waitForCompletion and keeps Phase C dispatch asynchronous", async () => {
+    const { delegateResearchImpl } = await import("./delegateResearch");
+    const items = await delegateResearchImpl(
+      {
+        waitForCompletion: true,
+        tasks: [{ title: "Trace a", prompt: "Find evidence." }],
+      },
+      extras(false, [], "Deny", false, true, "-phase-c-model-flag"),
+    );
+    const parsed = JSON.parse(items[0].content);
+    expect(parsed.async).toBe(true);
+    expect(parsed.ref).toBeDefined();
   });
 
   it("invalid plan falls back with zero workers", async () => {
