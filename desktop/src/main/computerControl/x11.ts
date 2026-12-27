@@ -557,7 +557,7 @@ export class X11ComputerControlAdapter {
         let firstStep = true;
         for (const step of action.sequence ?? []) {
           this.assertRunning();
-          if (!firstStep && target && step.step !== "wait") await this.assertFocus(target);
+          if (!firstStep && target && step.step !== "wait" && action.purpose === "visit-url") await this.assertFocus(target);
           firstStep = false;
           await this.performStep(step as ComputerControlRawStep, target);
           this.assertRunning();
