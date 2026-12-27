@@ -768,12 +768,11 @@ async function delegateReplanImpl(
     },
   ];
   if (!enabled) {
-    state.decisionReason =
-      "Decomposition planning is disabled, so no replan workers started.";
+    state.decisionReason = availability.researchPlanDecomposition.explanation;
     state.blocked = {
       evidenceCheckIds: originatingCheckIds,
       nextAction:
-        "Enable decomposition planning or continue as a single agent.",
+        "Enable the required research-plan capabilities in Settings > Experimental, or continue as a single agent.",
     };
     return blockedItem(state.decisionReason);
   }
