@@ -177,6 +177,11 @@ export interface SessionUsage extends Usage {
 export type PlanTaskStatus =
   "pending" | "in_progress" | "completed" | "blocked";
 
+/** Maximum number of independent research tasks grouped in one Plan → Act dispatch.
+ * This product-level limit is intentionally separate from the generic decomposition schema cap.
+ */
+export const MAX_PLAN_RESEARCH_BATCH_SIZE = 3;
+
 export type PlanStatus = "draft" | "approved" | "in_progress" | "completed";
 
 export interface PlanTaskCheck {
