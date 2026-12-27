@@ -218,9 +218,13 @@ export const LOCAL_PROVIDERS = new Set([
 export function isLocalModel(llm: {
   providerName?: string;
   apiBase?: string;
+  origin?: "ssh";
 }): boolean {
-  if (llm.providerName && LOCAL_PROVIDERS.has(llm.providerName.toLowerCase())) {
-    return true;
+  // A loopback API base on an SSH model is the forwarded endpoint, not
+  // the worker's machine. Explicit origin must win over provider/host
+  // heuristics so remote Ollama workers are not treated as local GPU work.
+  if (llm.origin === "ssh") {
+    return false;
   }
   if (llm.apiBase) {
     try {
@@ -230,7 +234,7 @@ export function isLocalModel(llm: {
       return false;
     }
   }
-  return false;
+  return !!llm.providerName && LOCAL_PROVIDERS.has(llm.providerName.toLowerCase());
 }
 
 export function modelLocation(llm: {
@@ -257,7 +261,13 @@ export function providerConcurrency(
   if (!capacitySnapshot || capacitySnapshot.status !== "trusted") {
     return 1;
   }
-  if (isLocalModel(llm) && !capacitySnapshot.overrideMeasurementRef) {
+  // Capacity telemetry already carries the canonical model-host origin.
+  // Do not reclassify SSH Ollama as local from its provider name: its
+  // localhost API URL is only the forwarded tunnel endpoint.
+  if (
+    capacitySnapshot.origin === "local" &&
+    !capacitySnapshot.overrideMeasurementRef
+  ) {
     return 1;
   }
   return Math.max(
