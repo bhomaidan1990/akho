@@ -37,8 +37,17 @@ export function capacitySnapshotForModel(
   const now = options.now ?? Date.now();
   let endpointHost: string | undefined;
   try {
-    endpointHost = llm.apiBase
-      ? new URL(llm.apiBase).hostname.toLowerCase()
+    const rawEndpoint = llm.apiBase?.trim();
+    const endpoint = rawEndpoint
+      ? /^[a-z][a-z0-9+.-]*:\/\//i.test(rawEndpoint)
+        ? rawEndpoint
+        : `http://${rawEndpoint}`
+      : undefined;
+    endpointHost = endpoint
+      ? new URL(endpoint).hostname
+          .toLowerCase()
+          .replace(/^\[(.*)\]$/, "$1")
+          .replace(/\.$/, "")
       : undefined;
   } catch {
     endpointHost = undefined;
