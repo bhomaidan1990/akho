@@ -329,16 +329,17 @@ describe("startPlanImplementation", () => {
     expect(
       request.mock.calls.some(([type]) => type === "llm/compileChat"),
     ).toBe(false);
-    expect(
-      request.mock.calls.some(([type]) => type === "tools/call"),
-    ).toBe(false);
+    expect(request.mock.calls.some(([type]) => type === "tools/call")).toBe(
+      false,
+    );
     const markdown = [...files.values()].at(-1) ?? "";
     expect(markdown).toContain('"status":"blocked"');
     expect(session().userNotice?.message).toContain("No single-agent fallback");
   });
 
   it("blocks a policy-denied research dispatch without continuing the parent model", async () => {
-    const { config, files, messenger, request, session, start, store } = setup();
+    const { config, files, messenger, request, session, start, store } =
+      setup();
     const researchTask: PlanTask = {
       ...plan.tasks[0],
       execution: "research",
@@ -366,9 +367,9 @@ describe("startPlanImplementation", () => {
     expect(
       request.mock.calls.filter(([type]) => type === "llm/compileChat"),
     ).toHaveLength(1);
-    expect(
-      request.mock.calls.some(([type]) => type === "tools/call"),
-    ).toBe(false);
+    expect(request.mock.calls.some(([type]) => type === "tools/call")).toBe(
+      false,
+    );
     expect([...files.values()].at(-1)).toContain('"status":"blocked"');
     expect(session().userNotice?.kind).toBe("plan-failure");
   });
@@ -400,8 +401,7 @@ describe("startPlanImplementation", () => {
     await start();
 
     const dispatchCall = session()
-      .history
-      .flatMap((item) => item.toolCallStates ?? [])
+      .history.flatMap((item) => item.toolCallStates ?? [])
       .find(
         (call) =>
           call.toolCall.function.name === BuiltInToolNames.DelegateResearch,
@@ -418,7 +418,8 @@ describe("startPlanImplementation", () => {
   });
 
   it("settles an explicitly denied research approval as blocked in PLAN.md", async () => {
-    const { config, files, messenger, request, session, start, store } = setup();
+    const { config, files, messenger, request, session, start, store } =
+      setup();
     const researchTask: PlanTask = {
       ...plan.tasks[0],
       execution: "research",
@@ -465,9 +466,9 @@ describe("startPlanImplementation", () => {
     expect(
       request.mock.calls.filter(([type]) => type === "llm/compileChat"),
     ).toHaveLength(1);
-    expect(
-      request.mock.calls.some(([type]) => type === "tools/call"),
-    ).toBe(false);
+    expect(request.mock.calls.some(([type]) => type === "tools/call")).toBe(
+      false,
+    );
     expect([...files.values()].at(-1)).toContain('"status":"blocked"');
     expect(session().userNotice?.kind).toBe("plan-failure");
   });

@@ -1114,7 +1114,9 @@ async function runPlanImplementation(
         getState().config.config.experimental?.enableSubagentsPhaseA === true;
       const researchToolConfigured = (
         getState().config.config.tools ?? []
-      ).some((tool) => tool.function.name === BuiltInToolNames.DelegateResearch);
+      ).some(
+        (tool) => tool.function.name === BuiltInToolNames.DelegateResearch,
+      );
       const researchToolActive = selectActiveTools(getState()).some(
         (tool) => tool.function.name === BuiltInToolNames.DelegateResearch,
       );
@@ -1263,12 +1265,13 @@ async function runPlanImplementation(
       } catch (error) {
         streamError = error;
         const reason = `The research dispatch did not settle: ${error instanceof Error ? error.message : String(error)}. No worker result will be treated as complete.`;
-        const unfinishedCalls = getState().session.history
-          .filter((item) => !item.displayOnly)
+        const unfinishedCalls = getState()
+          .session.history.filter((item) => !item.displayOnly)
           .flatMap((item) => item.toolCallStates ?? [])
           .filter(
             (call) =>
-              call.toolCall.function.name === BuiltInToolNames.DelegateResearch &&
+              call.toolCall.function.name ===
+                BuiltInToolNames.DelegateResearch &&
               ["generating", "generated", "calling"].includes(call.status),
           );
         for (const call of unfinishedCalls) {
@@ -1321,8 +1324,8 @@ async function runPlanImplementation(
             : delegateCall.status === "canceled"
               ? "The research dispatch was denied or cancelled. No worker result was accepted."
               : delegateCall.status === "errored"
-                ? delegateCall.output?.[0]?.content ??
-                  "The research dispatch was denied or failed before producing worker results."
+                ? (delegateCall.output?.[0]?.content ??
+                  "The research dispatch was denied or failed before producing worker results.")
                 : delegateCall.status !== "done"
                   ? `The research dispatch ended with status "${delegateCall.status}" before workers settled.`
                   : "The research tool returned no settled worker snapshot. No task was marked completed.";

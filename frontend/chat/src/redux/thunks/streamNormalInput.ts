@@ -1237,9 +1237,7 @@ export const streamNormalInput = createAsyncThunk<
       originalToolCalls.every(unavailable)
     ) {
       for (const call of originalToolCalls) {
-        if (
-          !["generating", "generated", "calling"].includes(call.status)
-        ) {
+        if (!["generating", "generated", "calling"].includes(call.status)) {
           continue;
         }
         const name = call.toolCall.function.name;
