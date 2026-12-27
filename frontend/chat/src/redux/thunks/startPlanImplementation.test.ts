@@ -218,6 +218,10 @@ describe("Plan research dispatch", () => {
       "task-1",
       "task-2",
     ]);
+    expect(args.plan.subtasks[0].context).toContain(REQUEST);
+    expect(args.plan.subtasks[0].context).toContain(
+      "Relevant files: src/settings.ts",
+    );
     for (const task of args.plan.subtasks) {
       expect(task.kind).toBe("read");
       expect(task.mode).toBe("read-only");
