@@ -102,6 +102,62 @@ describe("buildPlanDocument", () => {
     );
   });
 
+  it.each([undefined, "", "   ", null])(
+    "derives the plan title when title is %s",
+    (title) => {
+      const plan = buildPlanDocument({
+        title,
+        objective: "Fix the login redirect loop for expired sessions.",
+        summary: "Trace the redirect and guard it.",
+        tasks: [{ title: "Trace redirect", description: "Find the loop" }],
+      });
+      expect(plan.title).toBe(
+        "Fix the login redirect loop for expired sessions",
+      );
+    },
+  );
+
+  it("derives a bounded title from a markdown heading in the summary", () => {
+    const plan = buildPlanDocument({
+      objective: "Make Plan mode produce a checklist.",
+      summary: "# Add structured plan support\nMore detail follows.",
+      tasks: [{ title: "Add types", description: "Define data" }],
+    });
+    expect(plan.title).toBe("Add structured plan support");
+  });
+
+  it("preserves an explicit title unchanged", () => {
+    const plan = buildPlanDocument({
+      title: "My Exact Title",
+      objective: "Something else entirely.",
+      summary: "Summary.",
+      tasks: [{ title: "Task", description: "Do it" }],
+    });
+    expect(plan.title).toBe("My Exact Title");
+  });
+
+  it.each([42, { text: "Title" }, ["Title"], true])(
+    "rejects a wrong-type title %s without coercing it",
+    (title) => {
+      expect(() =>
+        buildPlanDocument({
+          title,
+          objective: "Objective.",
+          summary: "Summary.",
+          tasks: [{ title: "Task", description: "Do it" }],
+        } as any),
+      ).toThrow(/"title" must be a non-empty string/);
+    },
+  );
+
+  it("shows the corrected argument shape when no title can be derived", () => {
+    expect(() =>
+      buildPlanDocument({
+        tasks: [{ description: "No titles anywhere" }],
+      } as any),
+    ).toThrow(/"title": "Fix login redirect"/);
+  });
+
   it("rejects plans without actionable tasks", () => {
     expect(() =>
       buildPlanDocument({

@@ -92,11 +92,86 @@ function taskCheck(value: any, field: string): PlanTaskCheck | undefined {
   return { command: value.command.trim(), exitCode };
 }
 
+const MAX_DERIVED_TITLE_CHARS = 80;
+const TITLE_SHAPE_EXAMPLE =
+  'Send create_plan arguments like {"title": "Fix login redirect", ' +
+  '"objective": "...", "summary": "...", "tasks": [{"title": "...", ' +
+  '"description": "..."}]}.';
+
+function boundedTitle(text: string): string {
+  const collapsed = text.replace(/\s+/g, " ").trim();
+  if (collapsed.length <= MAX_DERIVED_TITLE_CHARS) return collapsed;
+  const cut = collapsed.slice(0, MAX_DERIVED_TITLE_CHARS);
+  const lastSpace = cut.lastIndexOf(" ");
+  return (lastSpace > 20 ? cut.slice(0, lastSpace) : cut).trim();
+}
+
+function titleCandidate(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined;
+  for (const line of value.split("\n")) {
+    const trimmed = line.trim();
+    if (!trimmed) continue;
+    // First meaningful line: strip markdown heading/list markers and
+    // keep the first sentence, so an objective sentence becomes a title.
+    const cleaned = trimmed
+      .replace(/^#{1,6}\s+/, "")
+      .replace(/^[-*]\s+/, "")
+      .trim();
+    if (!cleaned) continue;
+    const sentence = cleaned.split(/(?<=[.!?])\s+/)[0].replace(/[.!?]+$/, "");
+    return boundedTitle(sentence) || undefined;
+  }
+  return undefined;
+}
+
+function headingCandidate(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined;
+  for (const line of value.split("\n")) {
+    const match = line.trim().match(/^#{1,6}\s+(.+)$/);
+    if (match) return boundedTitle(match[1]) || undefined;
+  }
+  return undefined;
+}
+
+/**
+ * Plan title recovery, following the empty check.command precedent:
+ * a missing, empty, whitespace, or null title is derived
+ * deterministically from the plan content instead of dead-ending a
+ * usable plan. A wrong type is never coerced; it fails with the exact
+ * argument shape so a small model can retry once correctly.
+ */
+function planTitle(args: any, tasksInput: any[]): string {
+  const value = args?.title;
+  if (typeof value === "string" && value.trim().length > 0) {
+    return value.trim();
+  }
+  if (value !== undefined && value !== null && typeof value !== "string") {
+    throw new Error(
+      `The plan field "title" must be a non-empty string. ${TITLE_SHAPE_EXAMPLE}`,
+    );
+  }
+  const derived =
+    headingCandidate(args?.objective) ??
+    headingCandidate(args?.summary) ??
+    titleCandidate(args?.objective) ??
+    titleCandidate(args?.summary) ??
+    titleCandidate(tasksInput[0]?.title);
+  if (!derived) {
+    throw new Error(
+      `The plan field "title" must be a non-empty string, and no title ` +
+        `could be derived from the objective, summary, or first task. ` +
+        TITLE_SHAPE_EXAMPLE,
+    );
+  }
+  return derived;
+}
+
 export function buildPlanDocument(args: any, now = Date.now()): PlanDocument {
   const tasksInput = taskList(args.tasks);
   if (tasksInput.length === 0) {
     throw new Error("A plan must contain at least one task.");
   }
+  const title = planTitle(args, tasksInput);
 
   const taskIds = tasksInput.map(() => uuidv4());
   const tasks: PlanTask[] = tasksInput.map((task: any, index: number) => {
@@ -136,7 +211,7 @@ export function buildPlanDocument(args: any, now = Date.now()): PlanDocument {
 
   return {
     id: uuidv4(),
-    title: stringValue(args.title, "title"),
+    title,
     objective: stringValue(args.objective, "objective"),
     summary: stringValue(args.summary, "summary"),
     tasks,

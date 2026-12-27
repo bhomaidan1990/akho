@@ -674,13 +674,16 @@ describe("PDF search with grep_search", () => {
     expect(item.content).toContain("PDF files were not searched");
   });
 
-  it("rejects a file that is not a PDF", async () => {
-    await expect(
-      grepSearchImpl(
-        { query: "x", filepath: "notes.txt" },
-        extras(textModel, buildPdf(["text"])).extras,
-      ),
-    ).rejects.toThrow("Leave filepath out to search all text files");
+  it("searches a text file named by filepath instead of rejecting it", async () => {
+    const { extras: toolExtras } = extras(textModel, buildPdf(["text"]));
+    Object.assign(toolExtras.ide, {
+      readFile: async () => "first line\nneedle here\n",
+    });
+    const [item] = await grepSearchImpl(
+      { query: "needle", filepath: "notes.txt" },
+      toolExtras,
+    );
+    expect(item.content).toContain("notes.txt:2: needle here");
   });
 
   it("refuses a PDF in a protected location", async () => {

@@ -89,29 +89,142 @@ export function McpStatus() {
   const statuses = useAppSelector(
     (state) => state.config.config.mcpServerStatuses,
   );
+  const [open, setOpen] = useState(false);
+  const [anchor, setAnchor] = useState<{ left: number; bottom: number }>();
+  const rootRef = useRef<HTMLDivElement>(null);
+  const buttonRef = useRef<HTMLButtonElement>(null);
+  // Used means activated: disabled servers are not in use and stay out
+  // of the list. Activated servers show their real connection status.
   const servers = statuses.filter((server) => server.status !== "disabled");
-  if (!servers.length) return null;
   const connected = servers.filter(
     (server) => server.status === "connected",
   ).length;
   const failing = servers.some((server) => server.status === "error");
+
+  useEffect(() => {
+    if (!open) {
+      return;
+    }
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setOpen(false);
+        buttonRef.current?.focus();
+      }
+    };
+    const onMouseDown = (event: MouseEvent) => {
+      if (rootRef.current && !rootRef.current.contains(event.target as Node)) {
+        setOpen(false);
+      }
+    };
+    const onResize = () => setOpen(false);
+    document.addEventListener("keydown", onKeyDown);
+    document.addEventListener("mousedown", onMouseDown);
+    window.addEventListener("resize", onResize);
+    return () => {
+      document.removeEventListener("keydown", onKeyDown);
+      document.removeEventListener("mousedown", onMouseDown);
+      window.removeEventListener("resize", onResize);
+    };
+  }, [open]);
+
+  const toggle = (event: React.MouseEvent<HTMLButtonElement>) => {
+    const rect = event.currentTarget.getBoundingClientRect();
+    // Fixed positioning above the button, like the Web engine picker,
+    // so the list opens in place without covering the prompt controls
+    // beside it or navigating to Settings.
+    setAnchor({
+      left: Math.max(8, Math.min(rect.left, window.innerWidth - 308)),
+      bottom: window.innerHeight - rect.top + 8,
+    });
+    setOpen((value) => !value);
+  };
+
+  const statusDot = (status: string) =>
+    status === "connected"
+      ? "bg-[#42c47c]"
+      : status === "error"
+        ? "bg-error"
+        : status === "connecting" || status === "authenticating"
+          ? "bg-[#e8b34b]"
+          : "bg-description opacity-50";
+
   return (
-    <button
-      type="button"
-      data-testid="mcp-status"
-      aria-label={`MCP servers: ${connected} of ${servers.length} connected`}
-      title={servers
-        .map((server) => `${server.name}: ${server.status}`)
-        .join("\n")}
-      onClick={() => navigate("/config?tab=mcp")}
-      className="flex w-fit shrink-0 cursor-pointer items-center gap-1 rounded border-none bg-transparent p-1 text-xs text-description hover:text-link focus-visible:outline"
-    >
-      <ServerIcon
-        className={`h-4 w-4 ${failing ? "text-warning" : connected ? "text-[#b7791f] dark:text-[#ffbf69]" : ""}`}
-        aria-hidden="true"
-      />
-      MCP {connected}/{servers.length}
-    </button>
+    <div ref={rootRef} className="relative flex shrink-0">
+      <button
+        type="button"
+        ref={buttonRef}
+        data-testid="mcp-status"
+        aria-haspopup="dialog"
+        aria-expanded={open}
+        aria-label={`MCP servers: ${connected} of ${servers.length} connected. Show used MCP servers`}
+        title="Used MCP servers"
+        onClick={toggle}
+        className="flex w-fit shrink-0 cursor-pointer items-center gap-1 rounded border-none bg-transparent p-1 text-xs text-description hover:text-link focus-visible:outline"
+      >
+        <ServerIcon
+          className={`h-4 w-4 ${failing ? "text-warning" : connected ? "text-[#b7791f] dark:text-[#ffbf69]" : ""}`}
+          aria-hidden="true"
+        />
+        MCP {connected}/{servers.length}
+      </button>
+      {open && anchor && (
+        <div
+          role="dialog"
+          aria-label="Used MCP servers"
+          data-testid="mcp-used-list"
+          style={{ left: anchor.left, bottom: anchor.bottom }}
+          className="fixed z-[1000] flex max-h-[min(420px,calc(100vh-32px))] w-[300px] max-w-[calc(100vw-16px)] flex-col gap-1 overflow-y-auto rounded-xl border border-solid border-border bg-vsc-input-background p-2 text-foreground shadow-lg"
+        >
+          <p className="m-0 px-2 pb-1 pt-1 text-[11px] font-semibold uppercase tracking-[0.08em] text-description">
+            Used MCP servers
+          </p>
+          {servers.length === 0 ? (
+            <p
+              data-testid="mcp-used-empty"
+              className="m-0 px-2 py-1 text-xs text-description"
+            >
+              No MCP servers in use.
+            </p>
+          ) : (
+            servers.map((server) => (
+              <div
+                key={server.id ?? server.name}
+                data-testid={`mcp-used-${server.name}`}
+                className="flex items-center gap-2 rounded-lg px-2 py-2 text-xs"
+              >
+                <span
+                  aria-hidden="true"
+                  className={`h-1.5 w-1.5 shrink-0 rounded-full ${statusDot(server.status)}`}
+                />
+                <span className="min-w-0 flex-1 truncate font-semibold">
+                  {server.name}
+                </span>
+                <span className="shrink-0 text-description">
+                  {server.status}
+                </span>
+                {Array.isArray(server.tools) && (
+                  <span className="shrink-0 tabular-nums text-description">
+                    {server.tools.length}{" "}
+                    {server.tools.length === 1 ? "tool" : "tools"}
+                  </span>
+                )}
+              </div>
+            ))
+          )}
+          <button
+            type="button"
+            data-testid="mcp-open-settings"
+            onClick={() => {
+              setOpen(false);
+              navigate("/config?tab=mcp");
+            }}
+            className="hover:bg-foreground/5 cursor-pointer rounded-lg border-none bg-transparent px-2 py-2 text-left text-xs text-description hover:text-link"
+          >
+            MCP settings
+          </button>
+        </div>
+      )}
+    </div>
   );
 }
 

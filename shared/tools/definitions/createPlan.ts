@@ -13,12 +13,16 @@ export const createPlanTool: Tool = {
   function: {
     name: BuiltInToolNames.CreatePlan,
     description:
-      "Create or replace the structured plan for the current conversation. Use this in Plan mode after inspecting the workspace. Include an objective, concise summary, ordered tasks with relevant file paths, risks, and a testing strategy. This changes only the conversation plan; it does not edit project files.",
+      'Create or replace the structured plan for the current conversation. Use this in Plan mode after inspecting the workspace. Always include a short non-empty title (for example "Fix login redirect"), an objective, concise summary, ordered tasks with relevant file paths, risks, and a testing strategy. This changes only the conversation plan; it does not edit project files.',
     parameters: {
       type: "object",
       required: ["title", "objective", "summary", "tasks"],
       properties: {
-        title: { type: "string", description: "Short descriptive plan title." },
+        title: {
+          type: "string",
+          description:
+            'Required short descriptive plan title, a non-empty string such as "Fix login redirect". Never omit it or send an empty string.',
+        },
         objective: {
           type: "string",
           description: "What the user wants to achieve.",
