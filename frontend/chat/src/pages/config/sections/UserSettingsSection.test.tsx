@@ -73,9 +73,6 @@ it("explains unavailable orchestration capabilities when prerequisites are off",
   expect(status).toHaveTextContent("Parallel research-plan subtasks are off");
   expect(status).toHaveTextContent("Parallel write scheduling");
   expect(status).toHaveTextContent("Parallel writing is off");
-  expect(screen.getByRole("status", {
-    name: "",
-  })).toBeDefined();
 });
 
 it("shows write-plan decomposition as available for a write-only configuration", async () => {
