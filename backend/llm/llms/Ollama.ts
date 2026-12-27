@@ -1321,6 +1321,28 @@ class Ollama extends BaseLLM implements ModelInstaller {
           // be masked as a parse error (nor as an empty reply:
           // throwIfEmpty rethrows aborts).
           {
+            // Buffer raw chunk text before conversion when a tool
+            // marker may be split across chunks: converting a
+            // fragment first would transform half a block and lose
+            // the assembled whole.
+            const rawContent =
+              "message" in j && j.message?.role === "assistant"
+                ? j.message.content
+                : undefined;
+            if (
+              !options.responseSchema &&
+              typeof rawContent === "string" &&
+              rawContent &&
+              !("message" in j && j.message?.tool_calls?.length) &&
+              (xmlPending || couldBeToolMarker(rawContent))
+            ) {
+              if ("done" in j && j.done) doneReason = j.done_reason;
+              xmlPending += rawContent;
+              if (isCompleteToolBuffer(xmlPending)) {
+                yield* flushXml();
+              }
+              continue;
+            }
             for (const msg of convertChatMessage(j)) {
               if (
                 !options.responseSchema &&
