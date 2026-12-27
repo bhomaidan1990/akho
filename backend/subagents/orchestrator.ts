@@ -209,6 +209,8 @@ export function raceAbort<T>(
 }
 
 type WorkerModelOriginInput = {
+  /** Accepted for compatibility, but never used to infer execution origin. */
+  providerName?: string;
   apiBase?: string;
   origin?: string;
 };
