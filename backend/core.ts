@@ -1928,6 +1928,7 @@ export class Core {
           fetchwithRequestOptions(url, init, config.requestOptions),
         tool,
         toolCallId: toolCall.id,
+        modelKey,
         abortSignal: registration.signal,
         onPartialOutput,
         codeBaseIndexer: this.codeBaseIndexer,

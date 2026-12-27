@@ -325,6 +325,24 @@ describe("SubagentOrchestrator", () => {
     ).toBe(3);
   });
 
+  it("uses endpoint origin before provider fallback for locality", () => {
+    expect(
+      isLocalModel({
+        providerName: "ollama",
+        apiBase: "https://self-hosted.example.test/v1",
+      }),
+    ).toBe(false);
+    expect(
+      isLocalModel({
+        providerName: "custom-openai-compatible",
+        apiBase: "http://localhost:11434/v1",
+      }),
+    ).toBe(true);
+    // Provider metadata remains a fallback only when no endpoint is
+    // configured; the shared model-kind classifier owns this mapping.
+    expect(isLocalModel({ providerName: "ollama" })).toBe(true);
+  });
+
   it("blocks non-allowlisted tools with a typed blocker path, no dialog", async () => {
     const seen: string[] = [];
     const { orchestrator } = makeOrchestrator(
@@ -1105,7 +1123,7 @@ describe("shared orchestrator registry issue 15", () => {
 
 describe("canonical worker origin and capacity contract", () => {
   const capacity = (
-    origin: "local" | "ssh" | "cloud" | "unknown",
+    origin: "local" | "ssh" | "remote" | "cloud" | "unknown",
     overrides: Partial<CapacitySnapshot> = {},
   ): CapacitySnapshot => ({
     schemaVersion: 1 as const,
@@ -1157,9 +1175,9 @@ describe("canonical worker origin and capacity contract", () => {
       providerName: "ollama",
       apiBase: "https://self-hosted.example.test:11434",
     };
-    expect(resolveModelOrigin(remote)).toBe("cloud");
+    expect(resolveModelOrigin(remote)).toBe("remote");
     expect(isLocalModel(remote)).toBe(false);
-    expect(providerConcurrency(remote, 4, capacity("cloud"))).toBe(3);
+    expect(providerConcurrency(remote, 4, capacity("remote"))).toBe(3);
   });
 
   it.each([

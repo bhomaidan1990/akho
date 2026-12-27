@@ -1,4 +1,9 @@
-import { ContextItem } from "../..";
+import { ContextItem, ILLM } from "../..";
+import type {
+  CloudApprovalRequest,
+  RoutingRequirements,
+} from "@continuedev/shared/llm/modelRouter";
+import { modelSelectionKey } from "@continuedev/shared/llm/modelSelection";
 import { validateDecompositionPlan } from "@continuedev/shared/subagents/decompositionPlan";
 import { deriveOrchestrationAvailability } from "@continuedev/shared/subagents/orchestrationAvailability";
 import {
@@ -20,6 +25,8 @@ import {
   clampMaxWorkers,
   emptyWorkerResult,
   WorkerRunSnapshot,
+  WorkerRoutingTrace,
+  WorkerSchedulingState,
   WorkerSnapshot,
   WorkerStatus,
 } from "@continuedev/shared/subagents/workerResult";
@@ -28,16 +35,27 @@ import {
   modelLocation,
   registerOrchestrator,
   SubagentOrchestrator,
+  WORKER_MAX_OUTPUT_TOKENS,
   WorkerTask,
 } from "../../subagents/orchestrator";
 import {
+  buildSubtaskPrompt,
   createPhaseASubtaskRunner,
   executeSequentialPlan,
+  PhaseASubtaskModelAssignment,
 } from "../../subagents/sequentialExecutor";
 import { WorkerJournal } from "../../subagents/journal";
-import { ReservationManager } from "@continuedev/shared/subagents/admission";
+import {
+  ReservationManager,
+  requirementFromSnapshot,
+} from "@continuedev/shared/subagents/admission";
 
 import { capacitySnapshotForModel } from "../../config/capacityTelemetry";
+import {
+  cloudApprovalPrompt,
+  modelOrigin,
+  selectRoutedChatConfigWithApproval,
+} from "../../config/chatModelRouting";
 import { asyncRunRegistry, AsyncRunRef } from "../../subagents/registry";
 import {
   createWorkerToolExecutor,
@@ -290,15 +308,166 @@ async function delegatePlanImpl(
   const runId = options.runId ?? `plan-${extras.toolCallId ?? Date.now()}`;
   const planVersion = options.planVersion ?? 1;
   const createdAt = Date.now();
-  // Parallel read-only admission is independently flaggable and
-  // safe-default off (issue #23): without the flag the plan runs
-  // serially exactly as in M2, whatever the capacity snapshot says.
+  // The feature flag controls concurrency; each worker is admitted
+  // against the host pool of the model selected for that exact task.
   const parallelEnabled =
     extras.config.experimental?.enableParallelReadOnlyWorkers === true;
-  const capacity = capacitySnapshotForModel(extras.llm, extras.config, {
-    explicitMaxWorkers: extras.config.experimental?.subagentsMaxWorkers,
-  });
-  const effectiveLimit = parallelEnabled ? capacity.capacity : 1;
+  const explicitWorkerLimit = extras.config.experimental?.subagentsMaxWorkers;
+  const configuredWorkerLimit = clampMaxWorkers(explicitWorkerLimit);
+  const perRunWorkerLimit = parallelEnabled ? configuredWorkerLimit : 1;
+  const taskAssignments = new Map<string, PhaseASubtaskModelAssignment>();
+
+  const approvalResults = new Map<string, boolean>();
+  let approvalQueue: Promise<void> = Promise.resolve();
+  const requestCloudApproval = async (
+    request: CloudApprovalRequest,
+  ): Promise<boolean> => {
+    const cached = approvalResults.get(request.modelId);
+    if (cached !== undefined) {
+      return cached;
+    }
+    const decision = approvalQueue.then(async () => {
+      const queuedCache = approvalResults.get(request.modelId);
+      if (queuedCache !== undefined) {
+        return queuedCache;
+      }
+      let approved = false;
+      try {
+        approved =
+          (await extras.ide.showToast(
+            "warning",
+            cloudApprovalPrompt(request),
+            "Allow",
+            "Deny",
+          )) === "Allow";
+      } catch {
+        approved = false;
+      }
+      approvalResults.set(request.modelId, approved);
+      return approved;
+    });
+    approvalQueue = decision.then(
+      () => undefined,
+      () => undefined,
+    );
+    return decision;
+  };
+
+  const resolveTaskAssignment = async (
+    task: (typeof validation.plan.subtasks)[number],
+    records: ReadonlyMap<string, SubtaskExecutionRecord>,
+  ): Promise<PhaseASubtaskModelAssignment> => {
+    const existing = taskAssignments.get(task.id);
+    if (existing) {
+      return existing;
+    }
+    if (extras.abortSignal?.aborted) {
+      const error = new Error(
+        "Cancelled before model selection; no worker started.",
+      );
+      error.name = "AbortError";
+      throw error;
+    }
+
+    if (task.requiresVision) {
+      throw new Error(
+        `Subtask ${task.id} requires image input, but Phase A workers currently support text-only task and tool payloads. No worker started. Dispatch this vision step through a vision-capable Agent task until multimodal worker transport is available.`,
+      );
+    }
+
+    const taskPrompt = buildSubtaskPrompt(validation.plan, task, records);
+    const estimatedInputTokens = Math.max(1, Math.ceil(taskPrompt.length / 4));
+    const outputReserveTokens = WORKER_MAX_OUTPUT_TOKENS;
+    const taskType =
+      task.risk === "high"
+        ? "complex"
+        : task.risk === "low"
+          ? "simple"
+          : "standard";
+    const requirements: RoutingRequirements = {
+      requiresTools: true,
+      requiresVision: task.requiresVision,
+      estimatedInputTokens,
+      outputReserveTokens,
+      taskType,
+      risk: task.risk,
+      maxCost: task.budget.costUsd,
+    };
+
+    const selection = await selectRoutedChatConfigWithApproval(
+      extras.config,
+      extras.modelKey,
+      requirements,
+      requestCloudApproval,
+    );
+    if (extras.abortSignal?.aborted) {
+      const error = new Error(
+        "Cancelled before model selection completed; no worker started.",
+      );
+      error.name = "AbortError";
+      throw error;
+    }
+    const llm = selection.config.selectedModelByRole.chat;
+    if (!llm) {
+      throw new Error(
+        "Task model routing returned no selected model. No worker started.",
+      );
+    }
+
+    const capacitySnapshot = capacitySnapshotForModel(llm, extras.config, {
+      explicitMaxWorkers: explicitWorkerLimit,
+    });
+    const resourceLimit =
+      parallelEnabled && capacitySnapshot.status === "trusted"
+        ? Math.min(configuredWorkerLimit, capacitySnapshot.capacity)
+        : 1;
+    const origin = modelOrigin(llm) ?? "unknown";
+    const decision = selection.decision;
+    const routing: WorkerRoutingTrace = {
+      traceVersion: 1,
+      policyVersion: 1,
+      modelSetVersion: decision?.trace.modelSetVersion ?? "routing-disabled",
+      modelId: (decision?.modelId ?? modelSelectionKey(llm)).slice(0, 200),
+      source: decision?.source ?? (extras.modelKey ? "pinned" : "default"),
+      origin,
+      ...(decision?.trace.chosenTier
+        ? { tier: decision.trace.chosenTier }
+        : {}),
+      ...(decision?.estimatedCost !== undefined
+        ? { estimatedCost: decision.estimatedCost }
+        : {}),
+      reason: (
+        decision?.reason ??
+        (extras.modelKey
+          ? "Kept the user's explicitly selected chat model; automatic task routing is disabled."
+          : "Kept the parent chat model; automatic task routing is disabled.")
+      ).slice(0, 240),
+      excluded: (decision?.trace.excluded ?? []).slice(0, 2).map((entry) => ({
+        modelId: entry.id.slice(0, 128),
+        reasons: entry.reasons.slice(0, 2).map((reason) => reason.slice(0, 80)),
+      })),
+    };
+    const scheduling: WorkerSchedulingState = {
+      parallelEnabled,
+      origin: capacitySnapshot.origin,
+      resourceLimit,
+      poolKey: capacitySnapshot.poolKey,
+      capacityStatus: capacitySnapshot.status,
+      usage: {
+        contextTokens: 0,
+        toolCalls: 0,
+        tokens: 0,
+      },
+    };
+    const assignment: PhaseASubtaskModelAssignment = {
+      llm,
+      capacitySnapshot,
+      routing,
+      scheduling,
+    };
+    taskAssignments.set(task.id, assignment);
+    return assignment;
+  };
   // Durable plan state (issue #18): with Phase C on, the plan
   // version and every worker state are journaled before the UI is
   // notified, so a disconnect or restart can reconstruct the plan
@@ -366,6 +535,8 @@ async function delegatePlanImpl(
     const workers = validation.plan.subtasks.map((task) => {
       const record = records.find((r) => r.id === task.id);
       const live = liveWorkers.get(task.id);
+      const assignment = taskAssignments.get(task.id);
+      const workerLlm = assignment?.llm;
       const status: WorkerStatus =
         record?.status === "pending" || record?.status === "waiting"
           ? "queued"
@@ -377,8 +548,14 @@ async function delegatePlanImpl(
         runId,
         title: task.objective.slice(0, 80),
         status: live && record?.status === "running" ? live.status : status,
-        modelTitle: extras.llm.title ?? extras.llm.model,
-        modelLocation: modelLocation(extras.llm),
+        modelTitle:
+          live?.modelTitle ??
+          workerLlm?.title ??
+          workerLlm?.model ??
+          "Not assigned",
+        modelLocation:
+          live?.modelLocation ??
+          (workerLlm ? modelLocation(workerLlm) : "Not assigned"),
         elapsedMs: live?.elapsedMs ?? record?.usage.wallMs ?? 0,
         tokensUsed: live?.tokensUsed ?? record?.usage.tokens ?? 0,
         contextTokens: live?.contextTokens ?? record?.usage.contextTokens ?? 0,
@@ -386,20 +563,24 @@ async function delegatePlanImpl(
         toolsCalled: live?.toolsCalled ?? [],
         validationFailures: live?.validationFailures ?? 0,
         waitingReason: record?.waitingReason,
-        scheduling: {
-          parallelEnabled,
-          origin: capacity.origin,
-          resourceLimit: effectiveLimit,
-          poolKey: capacity.poolKey,
-          capacityStatus: capacity.status,
-          usage: {
-            contextTokens:
-              live?.contextTokens ?? record?.usage.contextTokens ?? 0,
-            toolCalls: record?.usage.toolCalls ?? live?.toolsCalled.length ?? 0,
-            tokens: live?.tokensUsed ?? record?.usage.tokens ?? 0,
-            costUsd: record?.usage.costUsd,
-          },
-        },
+        ...((live?.scheduling ?? assignment?.scheduling)
+          ? {
+              scheduling: {
+                ...(live?.scheduling ?? assignment?.scheduling!),
+                usage: {
+                  contextTokens:
+                    live?.contextTokens ?? record?.usage.contextTokens ?? 0,
+                  toolCalls:
+                    record?.usage.toolCalls ?? live?.toolsCalled.length ?? 0,
+                  tokens: live?.tokensUsed ?? record?.usage.tokens ?? 0,
+                  costUsd: record?.usage.costUsd,
+                },
+              },
+            }
+          : {}),
+        ...((live?.routing ?? assignment?.routing)
+          ? { routing: live?.routing ?? assignment?.routing }
+          : {}),
         repairAttempts: record?.repairTurns ?? 0,
         decisionReason: record?.decisionReason,
         result: record?.result ?? live?.result,
@@ -428,7 +609,6 @@ async function delegatePlanImpl(
           ? { durable: false, degraded: true, error: journalError }
           : { durable: true, degraded: false }
         : undefined,
-      capacity,
       checks: verification?.checks,
       verificationOutcome: verification?.outcome,
       repairReplan: {
@@ -456,16 +636,8 @@ async function delegatePlanImpl(
               tokensUsed: worker.tokensUsed,
               contextTokens: worker.contextTokens,
               scheduling: worker.scheduling,
+              routing: worker.routing,
             })),
-            capacity: snapshot.capacity
-              ? {
-                  capacity: snapshot.capacity.capacity,
-                  origin: snapshot.capacity.origin,
-                  poolKey: snapshot.capacity.poolKey,
-                  status: snapshot.capacity.status,
-                  source: snapshot.capacity.source,
-                }
-              : undefined,
           },
         });
       } catch (error) {
@@ -488,6 +660,7 @@ async function delegatePlanImpl(
 
   const runner = createPhaseASubtaskRunner({
     llm: extras.llm,
+    modelForSubtask: (task) => taskAssignments.get(task.id),
     executeTool: createWorkerToolExecutor(extras),
     sessionId: extras.sessionId,
     runId,
@@ -509,7 +682,13 @@ async function delegatePlanImpl(
       return undefined;
     },
     onWorkerSnapshot: (worker) => {
-      liveWorkers.set(worker.workerId, worker);
+      const workerId = worker.subtaskId ?? worker.workerId;
+      const assignment = taskAssignments.get(workerId);
+      if (assignment) {
+        worker.routing = assignment.routing;
+        worker.scheduling = assignment.scheduling;
+      }
+      liveWorkers.set(workerId, worker);
       emit();
     },
   });
@@ -518,23 +697,23 @@ async function delegatePlanImpl(
     enabled: true,
     planInput,
     runSubtask: runner,
-    // Dependency-aware admission (issue #22): independent ready
-    // subtasks run concurrently only within trusted capacity.
-    // Local and unknown capacity resolve to one in the snapshot,
-    // so they stay serial. Phase A read tools exclude MCP, so no
-    // MCP pool is required here; the executor constrains MCP
-    // pools whenever a subtask declares one.
-    admission: parallelEnabled
-      ? {
-          pools: [capacity],
-          perRunLimit: extras.config.experimental?.subagentsMaxWorkers,
-          globalLimit:
-            extras.config.experimental?.workerCapacity?.globalConcurrencyLimit,
-          globalManager: globalAdmissionManager,
+    admission: {
+      pools: [],
+      perRunLimit: perRunWorkerLimit,
+      globalLimit:
+        extras.config.experimental?.workerCapacity?.globalConcurrencyLimit,
+      globalManager: globalAdmissionManager,
+      prepareRequirementsFor: async (task, records) => {
+        const assignment = await resolveTaskAssignment(task, records);
+        if (!assignment.capacitySnapshot) {
+          throw new Error(
+            `No capacity snapshot for selected worker model ${assignment.llm.title ?? assignment.llm.model}.`,
+          );
         }
-      : undefined,
+        return [requirementFromSnapshot(assignment.capacitySnapshot)];
+      },
+    },
     parentSignal: extras.abortSignal,
-    modelId: extras.llm.title ?? extras.llm.model,
     onRepairHistory: (entry) => {
       // Persist repair provenance before the UI is notified.
       if (journal && !journalError) {

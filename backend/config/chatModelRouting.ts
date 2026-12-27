@@ -65,7 +65,8 @@ export function toRoutableModel(model: ILLM): RoutableModel {
     },
     tier: model.routing?.tier,
     pricing: model.routing?.pricing,
-    healthy: modelHealthy(model),
+    // Unknown configuration health is not proof of eligibility.
+    healthy: modelHealthy(model) === true,
   };
 }
 
@@ -329,6 +330,6 @@ export function cloudApprovalPrompt(request: CloudApprovalRequest): string {
   return (
     `Model routing wants to use ${request.modelId} ` +
     `(origin ${request.origin}, cost class ${request.costClass}). ` +
-    `${request.reason}.${cost} Allow this cloud or paid model for this request?`
+    `${request.reason}.${cost} Allow this remote or paid model for this request?`
   );
 }

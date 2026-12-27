@@ -747,3 +747,133 @@ describe("admission scheduling", () => {
     expect(globalManager.activeCount()).toBe(0);
   });
 });
+
+describe("per-task model resource admission", () => {
+  it("reserves each task against its selected model host, not the parent host", async () => {
+    const hostByTask: Record<string, string> = {
+      t0: "ssh:host-a",
+      t1: "ssh:host-a",
+      t2: "remote:host-b",
+      t3: "remote:host-b",
+    };
+    const activeByHost = new Map<string, number>();
+    const maxByHost = new Map<string, number>();
+    let totalActive = 0;
+    let maxTotal = 0;
+
+    const result = await executeSequentialPlan({
+      enabled: true,
+      planInput: independentPlan(4),
+      runSubtask: async ({ subtask }) => {
+        const host = hostByTask[subtask.id];
+        const active = (activeByHost.get(host) ?? 0) + 1;
+        activeByHost.set(host, active);
+        maxByHost.set(host, Math.max(maxByHost.get(host) ?? 0, active));
+        totalActive++;
+        maxTotal = Math.max(maxTotal, totalActive);
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        totalActive--;
+        activeByHost.set(host, (activeByHost.get(host) ?? 1) - 1);
+        return { result: goodResult(), usage };
+      },
+      admission: {
+        pools: [],
+        perRunLimit: 4,
+        prepareRequirementsFor: async (subtask) => [
+          {
+            poolKey: `model-host:${hostByTask[subtask.id]}`,
+            capacity: 1,
+          },
+        ],
+      },
+    });
+
+    expect(result.synthesis?.status).toBe("completed");
+    expect(maxByHost.get("ssh:host-a")).toBe(1);
+    expect(maxByHost.get("remote:host-b")).toBe(1);
+    // Different selected hosts can execute concurrently.
+    expect(maxTotal).toBe(2);
+  });
+
+  it("blocks a subtask when model selection cannot produce an eligible worker", async () => {
+    let workerCalls = 0;
+    const result = await executeSequentialPlan({
+      enabled: true,
+      planInput: independentPlan(2),
+      runSubtask: async () => {
+        workerCalls++;
+        return { result: goodResult(), usage };
+      },
+      admission: {
+        pools: [],
+        perRunLimit: 2,
+        prepareRequirementsFor: async (subtask) => {
+          if (subtask.id === "t0") {
+            throw new Error(
+              "Model routing found no eligible model: tool-use capability missing or unknown.",
+            );
+          }
+          return [{ poolKey: "model-host:eligible", capacity: 1 }];
+        },
+      },
+    });
+
+    expect(workerCalls).toBe(1);
+    expect(result.records.find((record) => record.id === "t0")?.status).toBe(
+      "blocked",
+    );
+    expect(
+      result.records.find((record) => record.id === "t0")?.decisionReason,
+    ).toContain("no eligible model");
+    expect(result.records.find((record) => record.id === "t1")?.status).toBe(
+      "completed",
+    );
+  });
+
+  it("caches a worker model assignment across repair retries", async () => {
+    let preparationCalls = 0;
+    let executionCalls = 0;
+    let executor: SequentialPlanExecutor | undefined;
+    const running = executeSequentialPlan({
+      enabled: true,
+      planInput: independentPlan(2),
+      runSubtask: async () => {
+        executionCalls++;
+        if (executionCalls === 1) {
+          return {
+            result: {
+              schemaVersion: 1,
+              status: "failed",
+              summary: "transient",
+              findings: [],
+              filesRead: [],
+              blockers: ["transient"],
+            } as WorkerResult,
+            usage,
+          };
+        }
+        return { result: goodResult(), usage };
+      },
+      admission: {
+        pools: [],
+        perRunLimit: 1,
+        prepareRequirementsFor: async () => {
+          preparationCalls++;
+          return [{ poolKey: "model-host:pinned-worker", capacity: 1 }];
+        },
+      },
+      onExecutor: (created) => {
+        executor = created;
+      },
+    });
+    const first = await running;
+    expect(first.records.find((record) => record.id === "t0")?.status).toBe(
+      "failed",
+    );
+    expect(preparationCalls).toBe(2);
+    await executor?.retrySubtask("t0");
+    // t1 was prepared once by the first run; t0 reuses its cached
+    // assignment on retry and does not ask the router to reselect.
+    expect(preparationCalls).toBe(2);
+  });
+});

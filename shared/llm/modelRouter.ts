@@ -1,5 +1,5 @@
 export type ModelTier = "fast" | "balanced" | "strong";
-export type ModelOrigin = "local" | "ssh" | "cloud" | "unknown";
+export type ModelOrigin = "local" | "ssh" | "remote" | "cloud" | "unknown";
 
 /**
  * Adapter contract: integration code must populate this from the existing
@@ -284,7 +284,10 @@ function normalizedTier(m: RoutableModel): ModelTier | undefined {
     : undefined;
 }
 function normalizedOrigin(m: RoutableModel): ModelOrigin {
-  return m.origin === "local" || m.origin === "ssh" || m.origin === "cloud"
+  return m.origin === "local" ||
+    m.origin === "ssh" ||
+    m.origin === "remote" ||
+    m.origin === "cloud"
     ? m.origin
     : "unknown";
 }
@@ -301,10 +304,9 @@ export function cloudApprovalState(r: RoutingRequirements): CloudApprovalState {
   return r.cloudApproved ? "approved" : "pending";
 }
 
-/** Paid or possibly paid: cloud, or origin unknown so free is unproven. */
 function needsCloudApproval(m: RoutableModel): boolean {
   const origin = normalizedOrigin(m);
-  return origin === "cloud" || origin === "unknown";
+  return origin === "cloud" || origin === "remote" || origin === "unknown";
 }
 
 const validTier = (t: unknown): t is ModelTier =>

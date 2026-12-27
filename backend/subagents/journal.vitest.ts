@@ -709,6 +709,7 @@ describe("WorkerJournal issue 18 durable replay", () => {
           mode: "read-only" as const,
           kind: "read" as const,
           writeCapabilities: [],
+          requiresVision: false,
         },
         {
           id: "b",
@@ -722,6 +723,7 @@ describe("WorkerJournal issue 18 durable replay", () => {
           mode: "read-only" as const,
           kind: "read" as const,
           writeCapabilities: [],
+          requiresVision: false,
         },
       ],
     };
@@ -837,6 +839,24 @@ describe("WorkerJournal issue 18 durable replay", () => {
             tokensUsed: 120,
             contextTokens: 900,
             scheduling,
+            routing: {
+              traceVersion: 1,
+              policyVersion: 1,
+              modelSetVersion: "v1-12345678",
+              modelId: "ssh:gpu-host:model-a",
+              source: "automatic",
+              origin: "ssh",
+              tier: "strong",
+              estimatedCost: 0,
+              reason:
+                "Selected the eligible SSH model for this high-risk task.",
+              excluded: [
+                {
+                  modelId: "local-text",
+                  reasons: ["tool-use capability missing or unknown"],
+                },
+              ],
+            },
           },
           {
             workerId: "b",
@@ -849,12 +869,39 @@ describe("WorkerJournal issue 18 durable replay", () => {
         ],
       },
     });
+    journal.append({
+      runId: "r1",
+      type: "worker_state",
+      payload: {
+        workers: [
+          {
+            workerId: "a",
+            title: "Trace a",
+            status: "running",
+            routing: {
+              traceVersion: 1,
+              policyVersion: 1,
+              modelSetVersion: "v1-12345678",
+              modelId: "ssh:gpu-host:model-a-v2",
+              source: "pinned",
+              origin: "ssh",
+              reason: "User-pinned model was retained for this task.",
+              excluded: [],
+            },
+          },
+        ],
+      },
+    });
     const runs = reconcileJournal(journal);
     expect(runs[0].settled).toBe(false);
     expect(runs[0].workers[0].status).toBe("running");
     expect(runs[0].workers[0].status).not.toBe("completed");
     expect(runs[0].workers[0].scheduling?.resourceLimit).toBe(3);
     expect(runs[0].workers[0].scheduling?.origin).toBe("cloud");
+    expect(runs[0].workers[0].routing?.modelId).toBe("ssh:gpu-host:model-a-v2");
+    expect(runs[0].workers[0].routing?.source).toBe("pinned");
+    expect(runs[0].workers[0].routing?.origin).toBe("ssh");
+    expect(runs[0].workers[0].routing?.excluded[0].modelId).toBe("local-text");
     expect(runs[0].workers[0].elapsedMs).toBe(5000);
     expect(runs[0].workers[1].status).toBe("queued");
     expect(runs[0].workers[1].waitingReason).toContain("full (3/3)");

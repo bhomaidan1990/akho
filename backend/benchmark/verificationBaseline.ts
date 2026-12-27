@@ -38,6 +38,7 @@ const subtask: DecompositionSubtask = {
   mode: "read-only",
   kind: "read",
   writeCapabilities: [],
+  requiresVision: false,
 };
 
 const goodResult: WorkerResult = {

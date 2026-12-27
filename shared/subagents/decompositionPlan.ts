@@ -80,6 +80,7 @@ export const decompositionSubtaskSchema = z
       .array(z.enum(READ_CAPABILITIES))
       .min(1)
       .max(READ_CAPABILITIES.length),
+    requiresVision: z.boolean().default(false),
     // Explicit task kind (issue #25). Default read: a planner that
     // omits kind gets read-only work, never write access.
     kind: z.enum(["read", "write"]).default("read"),

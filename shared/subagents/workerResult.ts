@@ -452,7 +452,7 @@ export interface WorkerIsolationState {
 export interface WorkerSchedulingState {
   /** Parallel read-only admission enabled for this run. */
   parallelEnabled: boolean;
-  origin: "local" | "ssh" | "cloud" | "unknown";
+  origin: "local" | "ssh" | "remote" | "cloud" | "unknown";
   /** Effective resource limit governing this worker. */
   resourceLimit: number;
   poolKey: string;
@@ -466,6 +466,22 @@ export interface WorkerSchedulingState {
   };
 }
 
+export interface WorkerRoutingTrace {
+  traceVersion: 1;
+  policyVersion: 1;
+  modelSetVersion: string;
+  modelId: string;
+  source: "explicit" | "pinned" | "automatic" | "default" | "none";
+  origin: "local" | "ssh" | "remote" | "cloud" | "unknown";
+  tier?: "fast" | "balanced" | "strong";
+  estimatedCost?: number;
+  reason: string;
+  excluded: Array<{
+    modelId: string;
+    reasons: string[];
+  }>;
+}
+
 export interface WorkerSnapshot {
   workerId: string;
   /** Execution attempt, 1-based. Retry creates a new attempt (442). */
@@ -477,6 +493,7 @@ export interface WorkerSnapshot {
   /** Explicit dependency or budget waiting reason, issue #17. */
   waitingReason?: string;
   scheduling?: WorkerSchedulingState;
+  routing?: WorkerRoutingTrace;
   repairAttempts?: number;
   decisionReason?: string;
   title: string;
@@ -539,7 +556,7 @@ export const workerSnapshotSchema = z.object({
   scheduling: z
     .object({
       parallelEnabled: z.boolean(),
-      origin: z.enum(["local", "ssh", "cloud", "unknown"]),
+      origin: z.enum(["local", "ssh", "remote", "cloud", "unknown"]),
       resourceLimit: z.number().int().min(1).max(64),
       poolKey: z.string().max(256),
       capacityStatus: z.string().max(64),
@@ -549,6 +566,27 @@ export const workerSnapshotSchema = z.object({
         tokens: z.number().min(0).max(10_000_000),
         costUsd: z.number().min(0).max(1_000_000).optional(),
       }),
+    })
+    .optional(),
+  routing: z
+    .object({
+      traceVersion: z.literal(1),
+      policyVersion: z.literal(1),
+      modelSetVersion: z.string().max(32),
+      modelId: z.string().max(128),
+      source: z.enum(["explicit", "pinned", "automatic", "default", "none"]),
+      origin: z.enum(["local", "ssh", "remote", "cloud", "unknown"]),
+      tier: z.enum(["fast", "balanced", "strong"]).optional(),
+      estimatedCost: z.number().nonnegative().optional(),
+      reason: z.string().max(240),
+      excluded: z
+        .array(
+          z.object({
+            modelId: z.string().max(128),
+            reasons: z.array(z.string().max(80)).max(2),
+          }),
+        )
+        .max(2),
     })
     .optional(),
   repairAttempts: z.number().int().min(0).max(32).optional(),

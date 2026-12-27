@@ -226,6 +226,8 @@ export function modelLocation(llm: WorkerModelOriginInput): string {
       return "Local";
     case "ssh":
       return "SSH";
+    case "remote":
+      return "Remote self-hosted";
     case "cloud":
       return "Cloud";
     default:
@@ -282,6 +284,8 @@ function renderContent(content: ChatMessage["content"]): string {
     .join("");
 }
 
+export const WORKER_MAX_OUTPUT_TOKENS = 4096;
+
 interface CollectedTurn {
   text: string;
   toolCalls: { id: string; name: string; arguments: string }[];
@@ -304,7 +308,7 @@ async function collectTurn(
 
   const gen = llm.streamChat(messages, signal, {
     tools,
-    maxTokens: 4096,
+    maxTokens: WORKER_MAX_OUTPUT_TOKENS,
   });
   const iterator = gen[Symbol.asyncIterator]();
   for (;;) {

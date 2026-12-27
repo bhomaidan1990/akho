@@ -1852,7 +1852,7 @@ export interface ExperimentalConfig {
     preferredTier?: "fast" | "balanced" | "strong";
     taskType?: "simple" | "standard" | "complex";
     risk?: "low" | "normal" | "high";
-    allowedOrigins?: Array<"local" | "ssh" | "cloud" | "unknown">;
+    allowedOrigins?: Array<"local" | "ssh" | "remote" | "cloud" | "unknown">;
     maxCost?: number;
     maxPricingAgeDays?: number;
   };

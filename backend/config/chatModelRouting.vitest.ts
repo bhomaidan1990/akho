@@ -16,6 +16,7 @@ function fakeModel(overrides: Record<string, unknown> = {}): ILLM {
   return {
     title: "Local A",
     model: "model-a",
+    providerName: "openai",
     apiBase: "http://127.0.0.1:11434/",
     contextLength: 32768,
     capabilities: { tools: true, uploadImage: true },
@@ -76,15 +77,55 @@ describe("toRoutableModel", () => {
         .origin,
     ).toBe("ssh");
     expect(
-      toRoutableModel(fakeModel({ apiBase: "https://api.example.com/" }))
+      toRoutableModel(fakeModel({ apiBase: "https://api.openai.com/v1" }))
         .origin,
     ).toBe("cloud");
-    expect(toRoutableModel(fakeModel({ apiBase: undefined })).origin).toBe(
-      "unknown",
-    );
-    expect(toRoutableModel(fakeModel({ apiBase: "not a url" })).origin).toBe(
-      "unknown",
-    );
+    expect(
+      toRoutableModel(
+        fakeModel({
+          providerName: "custom-openai-compatible",
+          apiBase: "https://self-hosted.example.test/v1",
+        }),
+      ).origin,
+    ).toBe("remote");
+    expect(
+      toRoutableModel(
+        fakeModel({
+          providerName: "openai",
+          apiBase: "https://api.openai.com/v1",
+        }),
+      ).origin,
+    ).toBe("cloud");
+    expect(
+      toRoutableModel(
+        fakeModel({
+          providerName: "custom-provider",
+          apiBase: undefined,
+        }),
+      ).origin,
+    ).toBe("unknown");
+    expect(
+      toRoutableModel(
+        fakeModel({
+          providerName: "custom-provider",
+          apiBase: "not a url",
+        }),
+      ).origin,
+    ).toBe("unknown");
+  });
+
+  it("treats missing or failed configuration health checks as ineligible", () => {
+    const missingStatus = fakeModel({
+      getConfigurationStatus: undefined,
+    });
+    const throwingStatus = fakeModel({
+      getConfigurationStatus: () => {
+        throw new Error("status unavailable");
+      },
+    });
+
+    expect(toRoutableModel(missingStatus).healthy).toBe(false);
+    expect(toRoutableModel(throwingStatus).healthy).toBe(false);
   });
 
   it("keeps unknown capability and context metadata unknown", () => {
@@ -204,7 +245,7 @@ describe("selectRoutedChatConfig flag on", () => {
   });
 
   it("cloud automatic selection requires approval before use", () => {
-    const cloud = fakeModel({ apiBase: "https://api.example.com/" });
+    const cloud = fakeModel({ apiBase: "https://api.openai.com/v1" });
     const config = fakeConfig([cloud], { routing: true });
     expect(() =>
       selectRoutedChatConfig(config, undefined, plainRequirements),
@@ -247,7 +288,7 @@ describe("routing policy, budgets and cloud approval", () => {
     fakeModel({
       title: "Cloud Strong",
       model: "cloud-model",
-      apiBase: "https://api.example.com/",
+      apiBase: "https://api.openai.com/v1",
       contextLength: 200000,
       routing: {
         tier: "strong",
@@ -320,6 +361,54 @@ describe("routing policy, budgets and cloud approval", () => {
       );
       expect(result.config.selectedModelByRole.chat).toBe(local);
     }
+  });
+
+  it("remote self-hosted OpenAI-compatible models require explicit approval and deny safely", async () => {
+    const remote = fakeModel({
+      title: "Self-hosted server",
+      model: "remote-model",
+      providerName: "openai",
+      apiBase: "https://models.gpu-host.example/v1",
+      contextLength: 65536,
+      routing: { tier: "strong" },
+    });
+    const local = fakeModel({
+      title: "Local fallback",
+      model: "local-model",
+      providerName: "ollama",
+      apiBase: "http://localhost:11434",
+      routing: { tier: "fast" },
+    });
+    const config = fakeConfig([remote, local], {
+      routing: true,
+      policy: { preferredTier: "strong" },
+    });
+    const requests: string[] = [];
+    const result = await selectRoutedChatConfigWithApproval(
+      config,
+      undefined,
+      plainRequirements,
+      async (request) => {
+        requests.push(cloudApprovalPrompt(request));
+        expect(request.modelId).toBe("Self-hosted server");
+        expect(request.origin).toBe("remote");
+        expect(request.costClass).toBe("unknown");
+        return false;
+      },
+    );
+
+    expect(requests).toHaveLength(1);
+    expect(requests[0]).toContain("origin remote");
+    expect(requests[0]).toContain("cost class unknown");
+    expect(requests[0]).toContain("Cost is unknown");
+    expect(result.config.selectedModelByRole.chat).toBe(local);
+    expect(result.decision?.trace.approvalState).toBe("denied");
+    expect(result.decision?.excluded).toEqual([
+      {
+        id: "Self-hosted server",
+        reasons: ["cloud approval denied"],
+      },
+    ]);
   });
 
   it("denial with no local fallback blocks with reason", async () => {

@@ -230,9 +230,7 @@ function deriveLocation(input: ModelKindInput): ModelKindLocation {
     // can point at this machine, another machine, or a cloud API.
     if (isLoopbackHost(host)) return "local";
     if (isPrivateHost(host)) return "remote";
-    if (CLOUD_HOSTS.has(host) || CLOUD_PROVIDERS.has(provider)) {
-      return "cloud";
-    }
+    if (CLOUD_HOSTS.has(host)) return "cloud";
     return "remote";
   }
   if (LOCAL_PROVIDERS.has(provider)) return "local";

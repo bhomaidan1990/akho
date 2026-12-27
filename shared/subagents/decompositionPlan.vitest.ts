@@ -94,6 +94,21 @@ describe("validateDecompositionPlan", () => {
     }
   });
 
+  it("preserves explicit vision requirements and defaults them off", () => {
+    const withVision = validateDecompositionPlan(
+      plan([task("a", [], { requiresVision: true }), task("b")]),
+    );
+    expect(withVision.ok).toBe(true);
+    if (withVision.ok) {
+      expect(withVision.plan.subtasks[0].requiresVision).toBe(true);
+      expect(withVision.plan.subtasks[1].requiresVision).toBe(false);
+    }
+    const malformed = validateDecompositionPlan(
+      plan([task("a", [], { requiresVision: "yes" }), task("b")]),
+    );
+    expect(malformed.ok).toBe(false);
+  });
+
   it("preserves bounded task-specific context through validation and PlanDocument conversion", () => {
     const context =
       "Original request constraints and relevant workspace file paths.";

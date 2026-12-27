@@ -98,6 +98,70 @@ describe("WorkerRows", () => {
     });
   });
 
+  it("shows a per-worker model decision trace and selected host reservation", () => {
+    render(
+      <IdeMessengerContext.Provider value={{ request: vi.fn() } as never}>
+        <WorkerRows
+          toolCallState={stateWithSnapshot([
+            {
+              ...baseWorker,
+              status: "running",
+              routing: {
+                traceVersion: 1,
+                policyVersion: 1,
+                modelSetVersion: "v1-12345678",
+                modelId: "ssh:gpu-host:model-a",
+                source: "automatic",
+                origin: "ssh",
+                tier: "strong",
+                estimatedCost: 0,
+                reason:
+                  "Selected the strongest eligible SSH model with sufficient context and tool support.",
+                excluded: [
+                  {
+                    modelId: "text-only",
+                    reasons: ["tool-use capability missing or unknown"],
+                  },
+                ],
+              },
+              scheduling: {
+                parallelEnabled: true,
+                origin: "ssh",
+                resourceLimit: 2,
+                poolKey: "model-host:ssh:gpu-host",
+                capacityStatus: "trusted",
+                usage: {
+                  contextTokens: 900,
+                  toolCalls: 1,
+                  tokens: 120,
+                },
+              },
+            },
+          ])}
+        />
+      </IdeMessengerContext.Provider>,
+    );
+
+    const routing = screen.getByTestId("worker-routing-w1");
+    expect(routing).toHaveTextContent(
+      "Model selection: automatic · ssh · strong",
+    );
+    fireEvent.click(screen.getByText(/Model selection:/));
+    expect(routing).toHaveTextContent("ssh:gpu-host:model-a");
+    expect(routing).toHaveTextContent(
+      "Selected the strongest eligible SSH model",
+    );
+    expect(routing).toHaveTextContent(
+      "text-only: tool-use capability missing or unknown",
+    );
+    expect(screen.getByTestId("worker-scheduling-w1")).toHaveTextContent(
+      "model-host:ssh:gpu-host",
+    );
+    expect(screen.getByTestId("worker-scheduling-w1")).toHaveTextContent(
+      "origin ssh",
+    );
+  });
+
   it("shows cancelled workers gray, never as completed", () => {
     render(
       <IdeMessengerContext.Provider value={{ request: vi.fn() } as never}>

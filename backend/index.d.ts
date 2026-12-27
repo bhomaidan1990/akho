@@ -17,6 +17,7 @@ export interface ToolExtras {
   fetch: FetchFunction;
   tool: Tool;
   toolCallId?: string;
+  modelKey?: string;
   abortSignal?: AbortSignal;
   sessionId?: string;
   /**
