@@ -81,6 +81,24 @@ describe("buildOrchestrationRuntimeState", () => {
     );
   });
 
+  it("keeps Phase B writes serial when parallel-write scheduling is off", () => {
+    const state = buildOrchestrationRuntimeState(
+      config(model(), {
+        enableSubagentsPhaseC: false,
+        workerCapacity: { providerConcurrencyLimit: 3 },
+      }),
+    );
+
+    expect(state.writes?.capacity.capacity).toBe(3);
+    expect(state.writes?.effectiveConcurrency).toBe(1);
+    expect(state.writes?.explanation).toContain(
+      "Effective write concurrency: 1 of 2",
+    );
+    expect(state.writes?.explanation).toContain(
+      "Parallel writing is off",
+    );
+  });
+
   it("reports SSH origin and uses its configured remote host capacity", () => {
     const sshModel = model({
       apiBase: "http://127.0.0.1:11435",
@@ -123,7 +141,7 @@ describe("buildOrchestrationRuntimeState", () => {
     expect(measured.research?.capacity.status).toBe("trusted");
   });
 
-  it("honors disabled feature flags while still reporting model host capacity", () => {
+  it("reports zero usable concurrency when worker capabilities are disabled", () => {
     const state = buildOrchestrationRuntimeState(
       config(model(), {
         enableSubagentsPhaseA: false,
@@ -132,9 +150,17 @@ describe("buildOrchestrationRuntimeState", () => {
       }),
     );
 
-    // Capacity is reported independently from feature availability. The
-    // feature matrix explains whether the resource may actually be used.
-    expect(state.research?.effectiveConcurrency).toBe(3);
-    expect(state.writes?.effectiveConcurrency).toBe(2);
+    // A configured host limit is not executable capacity when the
+    // corresponding worker capability is disabled.
+    expect(state.research?.capacity.capacity).toBe(3);
+    expect(state.writes?.capacity.capacity).toBe(3);
+    expect(state.research?.effectiveConcurrency).toBe(0);
+    expect(state.writes?.effectiveConcurrency).toBe(0);
+    expect(state.research?.explanation).toContain(
+      "Read-only research workers are off",
+    );
+    expect(state.writes?.explanation).toContain(
+      "Isolated write workers are off",
+    );
   });
 });
