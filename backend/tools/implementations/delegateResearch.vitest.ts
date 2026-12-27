@@ -330,6 +330,52 @@ describe("delegate_research decomposition plan path", () => {
     );
   });
 
+  it("excludes a model that cannot fit the actual worker output reserve", async () => {
+    const { delegateResearchImpl } = await import("./delegateResearch");
+    const state = extras(true, [], "Deny", true) as any;
+    const smallContext = {
+      ...state.llm,
+      title: "Small Context",
+      model: "small-context",
+      contextLength: 4096,
+      routing: { tier: "fast" },
+      async *streamChat() {
+        throw new Error("An ineligible model must never execute");
+      },
+    };
+    const parent = {
+      ...state.llm,
+      title: "Parent Balanced",
+      model: "parent-balanced",
+      contextLength: 32768,
+      routing: { tier: "balanced" },
+    };
+    state.config.modelsByRole.chat = [smallContext, parent];
+    state.config.selectedModelByRole.chat = parent;
+    state.llm = parent;
+    state.config.experimental.enableModelRouting = true;
+    state.config.experimental.enableModelRoutingTrace = true;
+
+    const items = await delegateResearchImpl(
+      { plan: { ...plan, subtasks: [plan.subtasks[0], { ...plan.subtasks[1], dependencies: [] }] } },
+      state,
+    );
+    const parsed = JSON.parse(items[0].content);
+
+    expect(parsed.workers).toHaveLength(2);
+    expect(parsed.workers[0].modelTitle).toBe("Parent Balanced");
+    expect(parsed.workers[0].routing.excluded).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          modelId: "Small Context",
+          reasons: expect.arrayContaining([
+            expect.stringContaining("context too small"),
+          ]),
+        }),
+      ]),
+    );
+  });
+
   it("blocks a remote task over its own cost budget before launching that worker", async () => {
     const { delegateResearchImpl } = await import("./delegateResearch");
     const state = extras(true, [], "Deny", true) as any;
