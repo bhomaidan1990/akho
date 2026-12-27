@@ -49,6 +49,7 @@ function subtask(
     mode: "read-only",
     kind: "read",
     writeCapabilities: [],
+    requiresVision: false,
   };
 }
 

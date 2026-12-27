@@ -709,6 +709,7 @@ describe("WorkerJournal issue 18 durable replay", () => {
           mode: "read-only" as const,
           kind: "read" as const,
           writeCapabilities: [],
+          requiresVision: false,
         },
         {
           id: "b",
@@ -722,6 +723,7 @@ describe("WorkerJournal issue 18 durable replay", () => {
           mode: "read-only" as const,
           kind: "read" as const,
           writeCapabilities: [],
+          requiresVision: false,
         },
       ],
     };
@@ -846,7 +848,8 @@ describe("WorkerJournal issue 18 durable replay", () => {
               origin: "ssh",
               tier: "strong",
               estimatedCost: 0,
-              reason: "Selected the eligible SSH model for this high-risk task.",
+              reason:
+                "Selected the eligible SSH model for this high-risk task.",
               excluded: [
                 {
                   modelId: "local-text",
