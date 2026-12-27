@@ -109,29 +109,53 @@ describe("validateDecompositionPlan", () => {
     expect(malformed.ok).toBe(false);
   });
 
-  it("preserves bounded task-specific context through validation and PlanDocument conversion", () => {
+  it("preserves bounded task context and required file scope through validation and PlanDocument conversion", () => {
     const context =
       "Original request constraints and relevant workspace file paths.";
+    const files = ["src/a.ts", "test/a.test.ts"];
     const result = validateDecompositionPlan(
       plan([
-        task("a", [], { context }),
-        task("b", [], { context: "Inspect related tests." }),
+        task("a", [], { context, files }),
+        task("b", [], { context: "Inspect related tests.", files: ["src/b.ts"] }),
       ]),
     );
     expect(result.ok).toBe(true);
     if (result.ok) {
       expect(result.plan.subtasks[0].context).toBe(context);
+      expect(result.plan.subtasks[0].files).toEqual(files);
       const doc = decompositionToPlanDocument(result.plan, {
         id: "plan-context",
         title: "Context handoff",
         now: 123,
       });
-      expect(doc.tasks[0].description).toContain(context);
+      expect(doc.tasks[0].description).toBe("Investigate a");
+      expect(doc.tasks[0].context).toBe(context);
+      expect(doc.tasks[0].files).toEqual(files);
     }
     const tooLong = validateDecompositionPlan(
       plan([task("a", [], { context: "x".repeat(12001) }), task("b")]),
     );
     expect(tooLong.ok).toBe(false);
+  });
+
+  it("bounds and validates the required workspace file list", () => {
+    const valid = validateDecompositionPlan(
+      plan([
+        task("a", [], { files: ["src/a.ts", "test/a.test.ts"] }),
+        task("b"),
+      ]),
+    );
+    expect(valid.ok).toBe(true);
+    expect(
+      validateDecompositionPlan(
+        plan([task("a", [], { files: Array.from({ length: 41 }, () => "src/a.ts") }), task("b")]),
+      ).ok,
+    ).toBe(false);
+    expect(
+      validateDecompositionPlan(
+        plan([task("a", [], { files: [""] }), task("b")]),
+      ).ok,
+    ).toBe(false);
   });
 
   it("rejects malformed output", () => {
