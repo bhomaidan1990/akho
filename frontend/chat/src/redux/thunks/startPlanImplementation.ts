@@ -440,6 +440,23 @@ export function researchWorkerSnapshots(
     : undefined;
 }
 
+export function researchDispatchNotice(
+  toolCallState: ToolCallState | undefined,
+): string | undefined {
+  const content = toolCallState?.output?.find(
+    (item) =>
+      typeof item.content === "string" && item.content.trim().startsWith("{"),
+  )?.content;
+  if (typeof content !== "string") return undefined;
+  try {
+    const parsed = JSON.parse(content);
+    const notice = parsed?.notice ?? parsed?.message ?? parsed?.error;
+    return typeof notice === "string" && notice.trim() ? notice : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 export interface PlanResearchTaskOutcome {
   status: "completed" | "blocked";
   result: string;
@@ -1501,7 +1518,8 @@ async function runPlanImplementation(
                   "The research dispatch was denied or failed before producing worker results.")
                 : delegateCall.status !== "done"
                   ? `The research dispatch ended with status "${delegateCall.status}" before workers settled.`
-                  : "The research tool did not return a valid typed worker snapshot. No task was marked completed.";
+                  : (researchDispatchNotice(delegateCall) ??
+                    "The research tool did not return a valid typed worker snapshot. No task was marked completed.");
         } else {
           if (
             snapshot.repairReplan?.blocked ||
