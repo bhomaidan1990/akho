@@ -1798,7 +1798,19 @@ function renderProjectTabs(state: ProjectState) {
   byId("home").classList.toggle("active", !state.activeId);
 }
 
+function syncModeSegmented(mode: string | undefined) {
+  for (const button of document.querySelectorAll<HTMLButtonElement>(
+    "#mode-segmented button",
+  )) {
+    button.setAttribute(
+      "aria-pressed",
+      String(button.dataset.mode === (mode ?? "agent")),
+    );
+  }
+}
+
 async function switchProject(state: ProjectState) {
+  syncModeSegmented(state.mode);
   if (state.activeId !== activeProjectId) {
     if (!settings.hidden) setOverlay(undefined, true);
     if (activeProjectId) {
@@ -3176,6 +3188,14 @@ async function init() {
       closeReview(state);
     }
   });
+  for (const button of document.querySelectorAll<HTMLButtonElement>(
+    "#mode-segmented button",
+  )) {
+    button.onclick = () => {
+      syncModeSegmented(button.dataset.mode);
+      desktop.sendToChat("desktop/setMode", { mode: button.dataset.mode });
+    };
+  }
   desktop.onCommand(runShortcut);
   desktop.onProjects((state) => {
     renderProjectTabs(state);

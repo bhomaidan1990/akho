@@ -442,6 +442,35 @@ function ParallelListeners() {
     }
   }, [ideMessenger, sessionId, plan, isStreaming]);
 
+  const sessionMode = useAppSelector((store) => store.session.mode);
+  useEffect(() => {
+    if (isDesktopShell()) {
+      ideMessenger.post("desktop/modeState", { mode: sessionMode });
+    }
+  }, [ideMessenger, sessionMode]);
+
+  useWebviewListener("desktop/setMode", async ({ mode: nextMode }) => {
+    if (!isDesktopShell()) return;
+    const state = store.getState();
+    if (nextMode === state.session.mode) return;
+    if (nextMode === "agent") {
+      const plan = state.session.plan;
+      if (
+        state.session.mode === "plan" &&
+        plan &&
+        plan.tasks.length > 0 &&
+        plan.tasks.some((task) => task.status !== "completed") &&
+        !state.session.isStreaming
+      ) {
+        void dispatch(startPlanImplementation());
+        return;
+      }
+      dispatch(setMode("agent"));
+    } else if (nextMode === "chat" || nextMode === "plan") {
+      dispatch(setMode(nextMode));
+    }
+  });
+
   useWebviewListener(
     "desktop/planAction",
     async ({ sessionId: actionSessionId, action, taskId, snapshot }) => {

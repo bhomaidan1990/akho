@@ -23,14 +23,16 @@
   --text: #e6e9ef;
   --muted: #a3adc2;
   --faint: #909bb2;
-  --accent: #7c8cff;
-  --accent-soft: #7c8cff21;
+  --accent: #2fbf8f;
+  --accent-soft: #2fbf8f21;
+  --primary: #159a72;
+  --primary-hover: #0f7a5a;
   --success: #3ecf8e;
   --warning: #f5b74f;
   --error: #f26d6d;
   --radius: 10px;
   --rail-width: 80px;
-  --topbar-height: 40px;
+  --topbar-height: 48px;
   --shadow: 0 24px 60px -20px #000d, 0 0 0 1px #ffffff0a inset;
   --chrome: #0c0e12;
   --card: #12151b;
@@ -179,6 +181,8 @@ code {
     --faint: #687187;
     --accent: #5b6cf0;
     --accent-soft: #5b6cf01f;
+    --primary: #159a72;
+    --primary-hover: #0f7a5a;
     --success: #1f9d63;
     --warning: #b7791f;
     --error: #d64545;
@@ -395,7 +399,37 @@ code {
   user-select: text;
 }
 
+#mode-segmented {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  gap: 4px;
+  padding: 4px;
+  border-radius: 8px;
+  background: var(--surface);
+  margin: 0 auto;
+}
+#mode-segmented button {
+  border: 0;
+  border-radius: 6px;
+  padding: 4px 22px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 13px;
+  cursor: pointer;
+}
+#mode-segmented button[aria-pressed="true"] {
+  background: var(--primary);
+  color: #ffffff;
+  font-weight: 600;
+}
+#mode-segmented button:hover:not([aria-pressed="true"]) {
+  background: var(--raised);
+  color: var(--text);
+}
 #topbar {
+  position: relative;
   grid-area: top;
   display: flex;
   align-items: center;
@@ -575,7 +609,7 @@ code {
   grid-area: welcome;
   overflow: auto;
   background:
-    radial-gradient(ellipse at 50% 0%, #7c8cff14, transparent 58%), var(--bg);
+    radial-gradient(ellipse at 50% 0%, #2fbf8f14, transparent 58%), var(--bg);
 }
 
 .welcome-inner {

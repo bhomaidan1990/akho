@@ -225,7 +225,7 @@ body {
   display: block;
   height: 100%;
   border-radius: 999px;
-  background: var(--vscode-button-background, #7c8cff);
+  background: var(--vscode-button-background, #159a72);
   transition: width 0.3s ease-out;
 }
 

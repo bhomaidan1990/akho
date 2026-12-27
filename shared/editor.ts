@@ -78,6 +78,7 @@ export interface ProjectState {
   activeId: string | null;
   reviewState?: ReviewState;
   planState?: PlanPanelState;
+  mode?: string;
   projects: ProjectInfo[];
 }
 
