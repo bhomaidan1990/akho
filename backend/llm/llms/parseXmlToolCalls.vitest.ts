@@ -172,11 +172,8 @@ describe("computer_use review fixes", () => {
         .waitMs,
     ).toBe(2000);
     expect(
-      args(
-        parseXmlToolCalls(wrap({ action: "wait", duration: 99999 }))
-          .toolCalls[0],
-      ).waitMs,
-    ).toBe(5000);
+      args(parseXmlToolCalls(wrap({ action: "wait", duration: 99999 })).toolCalls[0]).action,
+    ).toBe("invalid");
     expect(
       args(parseXmlToolCalls(wrap({ action: "wait" })).toolCalls[0]).waitMs,
     ).toBe(1000);
