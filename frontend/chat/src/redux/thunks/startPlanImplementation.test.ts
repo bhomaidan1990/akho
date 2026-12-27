@@ -268,6 +268,134 @@ describe("Plan research dispatch", () => {
 });
 
 describe("startPlanImplementation", () => {
+  it("dispatches a Plan write task once and completes only after its child Apply event", async () => {
+    const { config, messenger, request, session, start, store } = setup(
+      undefined,
+      true,
+    );
+    const writeTask: PlanTask = {
+      ...plan.tasks[0],
+      execution: "write",
+      writeCapabilities: ["edit_file"],
+      risk: "normal",
+      writeBudget: {
+        contextTokens: 10000,
+        toolCalls: 10,
+        timeSeconds: 180,
+      },
+    };
+    const dispatchId = "plan-write-plan-1-task-1-1";
+    const childRunId = phaseBWriteWorkerRunId(dispatchId, "task-1");
+    store.dispatch(
+      updateConfig({
+        ...config,
+        experimental: {
+          ...config.experimental,
+          enableSubagentsPhaseB: true,
+          enableDecompositionPlanning: true,
+        },
+        tools: [
+          {
+            type: "function",
+            function: {
+              name: BuiltInToolNames.DelegateWrite,
+              description: "Isolated writer",
+              parameters: { type: "object", properties: {} },
+            },
+          } as Tool,
+        ],
+      }),
+    );
+    store.dispatch(setPlan({ ...plan, tasks: [writeTask] }));
+
+    let applied = false;
+    const toolCalls: any[] = [];
+    messenger.responseHandlers["subagents/workerEvents"] = async () => {
+      const events = applied
+        ? [
+            {
+              eventId: "apply-event-1",
+              seq: 1,
+              runId: childRunId,
+              workerId: "task-1",
+              attempt: 1,
+              type: "apply_outcome",
+              ts: Date.now(),
+              payload: { outcome: "applied" },
+            },
+          ]
+        : [];
+      return {
+        events,
+        headSeq: events.length,
+        snapshotNeeded: false,
+        snapshot: { headSeq: events.length, runs: [] },
+        journalHealth: { healthy: true },
+      } as any;
+    };
+    messenger.responseHandlers["subagents/recoveredWriteRuns"] = async () =>
+      ({ runs: [] }) as any;
+    messenger.responseHandlers["tools/call"] = async ({ toolCall }) => {
+      toolCalls.push(toolCall);
+      expect(toolCall.function.name).toBe(BuiltInToolNames.DelegateWrite);
+      expect(JSON.parse(toolCall.function.arguments)).toMatchObject({
+        runId: dispatchId,
+        attempt: 1,
+        plan: {
+          subtasks: [
+            {
+              id: "task-1",
+              kind: "write",
+              mode: "write",
+              writeCapabilities: ["edit_file"],
+            },
+          ],
+        },
+      });
+      applied = true;
+      return {
+        contextItems: [
+          {
+            name: "Delegate Write",
+            description: "Write plan result",
+            content: JSON.stringify({
+              mode: "write-plan",
+              status: "pending-diff",
+              runId: dispatchId,
+              records: [
+                {
+                  id: "task-1",
+                  status: "pending-diff",
+                  diffRunId: childRunId,
+                  applyState: "pending",
+                },
+              ],
+            }),
+          },
+        ],
+      } as any;
+    };
+
+    await start();
+
+    expect(toolCalls).toHaveLength(1);
+    expect(session().plan?.tasks[0]).toMatchObject({
+      status: "completed",
+      execution: "write",
+      writeDispatchId: dispatchId,
+      writeWorkerRunId: childRunId,
+      writeApplyState: "applied",
+    });
+    expect(session().plan?.status).toBe("completed");
+    const finalPlanMarkdown = [...(await Promise.resolve([] as string[]))];
+    expect(
+      request.mock.calls.some(([type]) => type === "tools/call"),
+    ).toBe(true);
+    expect(request.mock.calls.some(([type]) => type === "llm/compileChat")).toBe(
+      true,
+    );
+  });
+
   it("blocks write tasks when Phase B is disabled and never falls back to Agent", async () => {
     const { request, session, start, store, messenger } = setup(undefined, false);
     const writeTask: PlanTask = {
