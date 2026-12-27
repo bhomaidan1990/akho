@@ -487,6 +487,7 @@ export interface PlanWriteDispatchState {
   parentFound: boolean;
   parentWorkerFound: boolean;
   parentWorkerStatus?: string;
+  parentWorkerRunId?: string;
   childRunStarted: boolean;
   childWorkerStatus?: string;
   childApplyState?: string;
@@ -537,6 +538,20 @@ export async function inspectPlanWriteDispatch(
   const recovered = recoveredResponse.content.runs.find(
     (run) => run.runId === childRunId,
   );
+  const parentStateEvents = content.events
+    .filter(
+      (event) =>
+        event.runId === dispatchId &&
+        event.type === "worker_state" &&
+        Array.isArray(event.payload.workers),
+    )
+    .sort((a, b) => a.seq - b.seq);
+  const latestParentWorkers = parentStateEvents.at(-1)?.payload.workers as
+    | { workerId?: string; runId?: string }[]
+    | undefined;
+  const parentWorkerRunId = latestParentWorkers?.find(
+    (worker) => worker.workerId === taskId,
+  )?.runId;
   const childEvents = content.events.filter(
     (event) => event.runId === childRunId,
   );
@@ -555,8 +570,12 @@ export async function inspectPlanWriteDispatch(
     parentFound: !!parentRun,
     parentWorkerFound: !!parentWorker,
     parentWorkerStatus: parentWorker?.status,
+    parentWorkerRunId,
     childRunStarted:
-      !!childRun || !!recovered || childEvents.length > 0,
+      !!childRun ||
+      !!recovered ||
+      childEvents.length > 0 ||
+      !!parentWorkerRunId,
     childWorkerStatus: childWorker?.status,
     childApplyState: childWorker?.applyState,
     recoveredWorktree: recovered
