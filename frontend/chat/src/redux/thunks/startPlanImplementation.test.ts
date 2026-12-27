@@ -32,6 +32,7 @@ import {
   approveChangedPlan,
   findPlanRequest,
   buildResearchDispatchArguments,
+  mapPlanResearchWorkerResults,
   buildPlanWriteDispatchArguments,
   formatWriteTaskForWorker,
   planWriteDispatchId,
@@ -252,8 +253,21 @@ describe("Plan research dispatch", () => {
       "task-2",
     ]);
     expect(args.plan.subtasks[0].context).toContain(REQUEST);
-    expect(args.plan.subtasks[0].context).toContain(
-      "Relevant files: src/settings.ts",
+    expect(args.plan.subtasks[0].context).not.toContain(
+      "Task: Update the reader",
+    );
+    expect(args.plan.subtasks[0].context).not.toContain("Acceptance criteria:");
+    expect(args.plan.subtasks[0].files).toEqual(["src/settings.ts"]);
+    const firstPrompt = formatResearchTaskForWorker(
+      researchPlan,
+      researchPlan.tasks[0],
+      0,
+    );
+    expect(firstPrompt.length).toBeLessThanOrEqual(
+      DECOMPOSITION_CAPS.maxTaskContextChars,
+    );
+    expect(args.plan.subtasks[0].budget.contextTokens).toBeGreaterThanOrEqual(
+      Math.ceil(firstPrompt.length / 4) + 600,
     );
     for (const task of args.plan.subtasks) {
       expect(task.kind).toBe("read");
@@ -264,16 +278,300 @@ describe("Plan research dispatch", () => {
     }
   });
 
+  it("prioritizes typed dependency evidence when long historical context reaches the packet budget", () => {
+    const dependencyResult = {
+      schemaVersion: 1 as const,
+      status: "completed" as const,
+      summary: "Verified dependency outcome.",
+      findings: [
+        {
+          claim: "Dependency claim.",
+          evidence: [
+            {
+              path: "src/dep.ts",
+              line: 19,
+              observation: "The dependency path was read and verified.",
+              verified: true,
+            },
+          ],
+        },
+      ],
+      filesRead: ["src/dep.ts"],
+      blockers: [],
+    };
+    const planWithDependency: PlanDocument = {
+      ...researchPlan,
+      originalRequest: `Original request context. ${"historical details ".repeat(600)}`,
+      tasks: [
+        {
+          ...researchPlan.tasks[0],
+          status: "completed",
+          result: "Dependency complete.",
+          researchResult: dependencyResult,
+        },
+        {
+          ...researchPlan.tasks[1],
+          dependencies: [researchPlan.tasks[0].id],
+        },
+      ],
+    };
+
+    const prompt = formatResearchTaskForWorker(
+      planWithDependency,
+      planWithDependency.tasks[1],
+      1,
+    );
+    expect(prompt).toContain("Dependency task task-1");
+    expect(prompt).toContain("Dependency claim.");
+    expect(prompt).toContain("src/dep.ts:19");
+    expect(prompt).toContain("verified in originating run");
+    expect(prompt).toContain("TRUNCATED");
+    expect(prompt.length).toBeLessThanOrEqual(
+      DECOMPOSITION_CAPS.maxTaskContextChars,
+    );
+  });
+
+  it("fails visibly instead of clipping required task acceptance criteria", () => {
+    const oversizedTask: PlanTask = {
+      ...researchPlan.tasks[0],
+      acceptanceCriteria: ["Required criterion ".repeat(25)],
+    };
+    expect(() =>
+      buildResearchDispatchArguments(researchPlan, [oversizedTask]),
+    ).toThrow(/acceptance criteria/);
+  });
+
   it("uses the direct Phase A task shape for a single research task", () => {
     const args = buildResearchDispatchArguments(researchPlan, [
       researchPlan.tasks[0],
     ]) as any;
     expect(args).not.toHaveProperty("waitForCompletion");
     expect(args.tasks).toHaveLength(1);
+    expect(args.tasks[0].workerId).toBe("task-1");
     expect(args.tasks[0].title).toBe("Update the reader");
+    expect(args.tasks[0].prompt.length).toBeLessThanOrEqual(
+      DECOMPOSITION_CAPS.maxTaskContextChars,
+    );
     expect(args.tasks[0].prompt).toContain("Original user request");
     expect(args.tasks[0].prompt).toContain("Acceptance criteria");
-    expect(args.tasks[0].prompt).toContain("Do not edit or create files");
+    expect(args.tasks[0].prompt).toContain(
+      "writes, and nested delegation are unavailable",
+    );
+    expect(args.tasks[0].prompt).toContain("nested delegation");
+  });
+
+  it("maps out-of-order workers by stable Plan task id and preserves full typed evidence", () => {
+    const evidence = {
+      path: "src/settings.ts",
+      line: 42,
+      observation: "The active model is selected here.",
+      verified: true,
+    };
+    const worker = (workerId: string) => ({
+      workerId,
+      subtaskId: workerId,
+      title: workerId,
+      status: "completed",
+      modelTitle: "Model",
+      modelLocation: "Local",
+      elapsedMs: 1,
+      tokensUsed: 1,
+      contextTokens: 1,
+      toolsAllowed: ["read_file", "submit_result"],
+      toolsCalled: ["read_file", "submit_result"],
+      validationFailures: 0,
+      result: {
+        schemaVersion: 1,
+        status: "completed",
+        summary: `Evidence for ${workerId}`,
+        findings: [{ claim: `Claim for ${workerId}`, evidence: [evidence] }],
+        filesRead: ["src/settings.ts"],
+        blockers: [],
+      },
+    });
+    const mapped = mapPlanResearchWorkerResults(researchPlan.tasks, {
+      runId: "run-1",
+      createdAt: 1,
+      workers: [worker("task-2"), worker("task-1")],
+    } as any);
+
+    expect(mapped.get("task-1")?.status).toBe("completed");
+    expect(mapped.get("task-2")?.status).toBe("completed");
+    expect(
+      mapped.get("task-1")?.researchResult?.findings[0].evidence[0],
+    ).toEqual(evidence);
+  });
+
+  it("blocks missing or duplicate worker identities instead of falling back to array position", () => {
+    const worker = (workerId: string) => ({
+      workerId,
+      status: "completed",
+      modelTitle: "Model",
+      modelLocation: "Local",
+      elapsedMs: 1,
+      tokensUsed: 1,
+      contextTokens: 1,
+      toolsAllowed: [],
+      toolsCalled: [],
+      validationFailures: 0,
+      result: {
+        schemaVersion: 1,
+        status: "completed",
+        summary: "done",
+        findings: [
+          {
+            claim: "Claim",
+            evidence: [
+              {
+                path: "src/settings.ts",
+                line: 42,
+                observation: "Verified evidence.",
+                verified: true,
+              },
+            ],
+          },
+        ],
+        filesRead: ["src/settings.ts"],
+        blockers: [],
+      },
+    });
+    const snapshot = {
+      runId: "run-2",
+      createdAt: 1,
+      workers: [worker("task-2"), worker("task-2")],
+    } as any;
+    const mapped = mapPlanResearchWorkerResults(researchPlan.tasks, snapshot);
+    expect(mapped.get("task-1")?.status).toBe("blocked");
+    expect(mapped.get("task-1")?.result).toContain("No worker result");
+    expect(mapped.get("task-2")?.status).toBe("blocked");
+    expect(mapped.get("task-2")?.result).toContain("duplicate entries");
+  });
+
+  it("preserves independently verified tasks when another task fails aggregate verification", () => {
+    const makeWorker = (workerId: string, verified: boolean) => ({
+      workerId,
+      subtaskId: workerId,
+      title: workerId,
+      status: "completed",
+      modelTitle: "Model",
+      modelLocation: "Local",
+      elapsedMs: 1,
+      tokensUsed: 1,
+      contextTokens: 1,
+      toolsAllowed: [],
+      toolsCalled: [],
+      validationFailures: 0,
+      result: {
+        schemaVersion: 1,
+        status: "completed",
+        summary: workerId,
+        findings: [
+          {
+            claim: workerId,
+            evidence: [
+              {
+                path: `src/${workerId}.ts`,
+                line: 12,
+                observation: "Evidence from the worker run.",
+                verified,
+              },
+            ],
+          },
+        ],
+        filesRead: [`src/${workerId}.ts`],
+        blockers: [],
+      },
+    });
+    const partial = mapPlanResearchWorkerResults(researchPlan.tasks, {
+      runId: "run-partial",
+      createdAt: 1,
+      verificationOutcome: "FAIL",
+      workers: [makeWorker("task-2", false), makeWorker("task-1", true)],
+    } as any);
+
+    expect(partial.get("task-1")?.status).toBe("completed");
+    expect(
+      partial.get("task-1")?.researchResult?.findings[0].evidence[0].verified,
+    ).toBe(true);
+    expect(partial.get("task-2")?.status).toBe("blocked");
+    expect(partial.get("task-2")?.result).toContain("independently verified");
+  });
+
+  it("does not accept completed claims without verified evidence or after run verification blocks", () => {
+    const worker = {
+      workerId: "task-1",
+      status: "completed",
+      modelTitle: "Model",
+      modelLocation: "Local",
+      elapsedMs: 1,
+      tokensUsed: 1,
+      contextTokens: 1,
+      toolsAllowed: [],
+      toolsCalled: [],
+      validationFailures: 0,
+      result: {
+        schemaVersion: 1,
+        status: "completed",
+        summary: "Model claimed completion.",
+        findings: [
+          {
+            claim: "Unverified claim",
+            evidence: [
+              {
+                path: "src/settings.ts",
+                line: 42,
+                observation: "Model-reported only.",
+                verified: false,
+              },
+            ],
+          },
+        ],
+        filesRead: [],
+        blockers: [],
+      },
+    };
+    const noVerifiedEvidence = mapPlanResearchWorkerResults(
+      [researchPlan.tasks[0]],
+      { runId: "run-3", createdAt: 1, workers: [worker] } as any,
+    );
+    expect(noVerifiedEvidence.get("task-1")?.status).toBe("blocked");
+    expect(noVerifiedEvidence.get("task-1")?.result).toContain(
+      "independently verified",
+    );
+
+    const failedVerification = mapPlanResearchWorkerResults(
+      [researchPlan.tasks[0]],
+      {
+        runId: "run-4",
+        createdAt: 1,
+        verificationOutcome: "NOT RUN",
+        workers: [
+          {
+            ...worker,
+            result: {
+              ...worker.result,
+              findings: [
+                {
+                  claim: "Verified claim",
+                  evidence: [
+                    {
+                      path: "src/settings.ts",
+                      line: 42,
+                      observation: "Verified.",
+                      verified: true,
+                    },
+                  ],
+                },
+              ],
+            },
+          },
+        ],
+      } as any,
+    );
+    expect(failedVerification.get("task-1")?.status).toBe("blocked");
+    expect(failedVerification.get("task-1")?.result).toContain(
+      "verification is NOT RUN",
+    );
   });
 
   it("gives the single-agent fallback an explicit PLAN update completion contract", () => {
@@ -1626,7 +1924,7 @@ describe("Plan to Act review regressions", () => {
     );
     expect(budget.sessionId).toBe("fresh-session-3");
     expect(budget.packetChars).toBe(packet.length);
-    expect(budget.estimatedTokens).toBe(Math.ceil(packet.length / 4));
+    expect(budget.estimatedTokens).toBe(Math.ceil(packet.length / 4) + 600);
     expect(budget.dependencyResults).toBe(1);
     expect(budget.sources.originalRequest).toBeGreaterThan(0);
     expect(budget.sources.dependencies).toBeGreaterThan(0);

@@ -26,6 +26,30 @@ describe("parseDelegateTasks", () => {
     ).toEqual([{ title: "B", prompt: "find b" }]);
   });
 
+  it("preserves an application-provided worker id for exact Plan task mapping", () => {
+    expect(
+      parseDelegateTasks({
+        tasks: [{ workerId: "plan-task-7", title: "C", prompt: "find c" }],
+      }),
+    ).toEqual([{ workerId: "plan-task-7", title: "C", prompt: "find c" }]);
+  });
+
+  it("rejects duplicate or invalid stable worker ids instead of remapping them by position", () => {
+    expect(
+      parseDelegateTasks({
+        tasks: [
+          { workerId: "same", title: "A", prompt: "find a" },
+          { workerId: "same", title: "B", prompt: "find b" },
+        ],
+      }),
+    ).toEqual([]);
+    expect(
+      parseDelegateTasks({
+        tasks: [{ workerId: "../escape", title: "C", prompt: "find c" }],
+      }),
+    ).toEqual([]);
+  });
+
   it("accepts a single title and prompt pair", () => {
     expect(parseDelegateTasks({ title: "C", prompt: "find c" })).toEqual([
       { title: "C", prompt: "find c" },

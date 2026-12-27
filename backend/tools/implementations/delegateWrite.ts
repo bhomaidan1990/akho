@@ -140,7 +140,7 @@ export const delegateWriteImpl: ToolImpl = async (args, extras) => {
   );
   if (tasks.length > effectiveConcurrency) {
     throw new Error(
-      `Phase C write batch requests ${tasks.length} workers, but the selected model host has trusted capacity for only ${effectiveConcurrency} concurrent writer(s). No workers started and no files changed. Split the batch or configure a trusted workerCapacity.providerConcurrencyLimit or measured local override.`,
+      `Parallel write scheduling received ${tasks.length} tasks, but the selected model host currently supports trusted capacity for only ${effectiveConcurrency} concurrent writer(s) (configured writer cap: ${cap}). No workers started and no files changed. Split the batch or review the selected model's trusted capacity in Settings > Experimental.`,
     );
   }
   setMaxWriteSlots(effectiveConcurrency, extras.sessionId ?? "__phase_c__");

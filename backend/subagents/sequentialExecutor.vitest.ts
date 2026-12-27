@@ -91,6 +91,7 @@ describe("buildSubtaskPrompt", () => {
       id: "research",
       objective: "Trace the affected call path",
       context,
+      files: ["src/a.ts", "test/a.test.ts"],
       acceptanceCriteria: ["Return file and line evidence"],
       dependencies: [],
       requiredReadCapabilities: ["read_file"],
@@ -103,6 +104,9 @@ describe("buildSubtaskPrompt", () => {
     };
     const prompt = buildSubtaskPrompt(plan as any, subtask as any, new Map());
     expect(prompt).toContain(context);
+    expect(prompt).toContain("Relevant files (required task scope)");
+    expect(prompt).toContain("- src/a.ts");
+    expect(prompt).toContain("- test/a.test.ts");
     expect(prompt).toContain("Allowed read tools only: read_file");
   });
 });
@@ -140,8 +144,10 @@ describe("executeSequentialPlan", () => {
       maxActive = Math.max(maxActive, active);
       order.push(subtask.id);
       if (subtask.id === "b") {
-        expect(prompt).toContain("Dependency a typed findings");
+        expect(prompt).toContain("Dependency a typed result (completed):");
         expect(prompt).toContain("Claim");
+        expect(prompt).toContain("backend/a.ts:3");
+        expect(prompt).toContain("(verified): seen");
       }
       await new Promise((resolve) => setTimeout(resolve, 5));
       active--;
