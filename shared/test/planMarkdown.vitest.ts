@@ -107,6 +107,94 @@ describe("PLAN.md markdown handoff", () => {
     expect(restored.markdownWarnings?.join(" ")).toMatch(/metadata/i);
   });
 
+  it("round-trips Phase B write intent, bounds, dispatch identity and Apply state", () => {
+    const writePlan: PlanDocument = {
+      ...plan,
+      tasks: [
+        {
+          ...plan.tasks[0],
+          status: "in_progress",
+          execution: "write",
+          writeCapabilities: ["edit_file", "write_file"],
+          risk: "high",
+          writeBudget: {
+            contextTokens: 12000,
+            toolCalls: 18,
+            timeSeconds: 240,
+            costUsd: 0.75,
+          },
+          writeDispatchId: "plan-write-plan-1-task-1-1",
+          writeWorkerRunId: "write-0123456789abcdef0123456789abcdef",
+          writeApplyState: "pending",
+          attempts: 1,
+        },
+      ],
+    };
+    const markdown = renderPlanMarkdown(writePlan);
+    expect(markdown).toContain('"execution":"write"');
+    expect(markdown).toContain('"writeCapabilities":["edit_file","write_file"]');
+    expect(markdown).toContain('"writeDispatchId":"plan-write-plan-1-task-1-1"');
+    const parsed = parsePlanMarkdown(markdown, writePlan);
+
+    expect(parsed.tasks[0]).toMatchObject({
+      execution: "write",
+      writeCapabilities: ["edit_file", "write_file"],
+      risk: "high",
+      writeBudget: {
+        contextTokens: 12000,
+        toolCalls: 18,
+        timeSeconds: 240,
+        costUsd: 0.75,
+      },
+      writeDispatchId: "plan-write-plan-1-task-1-1",
+      writeWorkerRunId: "write-0123456789abcdef0123456789abcdef",
+      writeApplyState: "pending",
+    });
+
+    const stripped = markdown.replace(/<!-- continue-task: .*? -->/g, "");
+    const restored = parsePlanMarkdown(stripped, writePlan);
+    expect(restored.tasks[0]).toMatchObject({
+      execution: "write",
+      writeCapabilities: ["edit_file", "write_file"],
+      writeDispatchId: "plan-write-plan-1-task-1-1",
+      writeApplyState: "pending",
+    });
+    expect(restored.markdownWarnings?.join(" ")).toMatch(/metadata/i);
+  });
+
+  it.each([
+    ['"writeCapabilities":["run_terminal_command"]', /invalid writeCapabilities/],
+    ['"writeBudget":{"contextTokens":0,"toolCalls":1,"timeSeconds":10}', /writeBudget is malformed/],
+    ['"writeDispatchId":"../escape"', /malformed writeDispatchId/],
+    ['"writeWorkerRunId":"../escape"', /malformed writeWorkerRunId/],
+    ['"writeApplyState":"completed"', /writeApplyState is malformed/],
+  ])("rejects malformed Phase B metadata %s", (metadata, expected) => {
+    const writePlan: PlanDocument = {
+      ...plan,
+      tasks: [
+        {
+          ...plan.tasks[0],
+          execution: "write",
+          writeCapabilities: ["edit_file"],
+          writeBudget: {
+            contextTokens: 1000,
+            toolCalls: 5,
+            timeSeconds: 60,
+          },
+          writeDispatchId: "plan-write-plan-1-task-1-1",
+          writeWorkerRunId: "write-0123456789abcdef0123456789abcdef",
+          writeApplyState: "pending",
+        },
+      ],
+    };
+    const markdown = renderPlanMarkdown(writePlan);
+    const broken = markdown.replace(
+      /"write(?:Capabilities|Budget|DispatchId|WorkerRunId|ApplyState)":[^,}]+/,
+      metadata,
+    );
+    expect(() => parsePlanMarkdown(broken, writePlan)).toThrow(expected);
+  });
+
   it("honors user edits in the file over the stored plan", () => {
     const edited = renderPlanMarkdown(plan)
       .replace("# Rename port", "# Rename port safely")
