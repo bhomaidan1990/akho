@@ -19,6 +19,7 @@ import {
   ContextItem,
   ContextItemWithId,
   ContextTokenBreakdown,
+  InternalToolCallOptions,
   FileSymbolMap,
   McpUiState,
   MessageModes,
@@ -1125,6 +1126,21 @@ export const sessionSlice = createSlice({
         );
       }
     },
+    setInternalToolCallOptions: (
+      state,
+      action: PayloadAction<{
+        toolCallId: string;
+        options: InternalToolCallOptions;
+      }>,
+    ) => {
+      const toolCallState = findToolCallById(
+        state.history,
+        action.payload.toolCallId,
+      );
+      if (toolCallState) {
+        toolCallState.internalOptions = action.payload.options;
+      }
+    },
     setProcessedToolCallArgs: (
       state,
       action: PayloadAction<{
@@ -1486,6 +1502,7 @@ export const {
   repairToolCall,
   updateToolCallOutput,
   setProcessedToolCallArgs,
+  setInternalToolCallOptions,
   setMode,
   beginPlanAssessment,
   offerPlanAssessment,
