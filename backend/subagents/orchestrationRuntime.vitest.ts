@@ -126,7 +126,10 @@ describe("buildOrchestrationRuntimeState", () => {
     );
     expect(serial.selectedModel?.origin).toBe("local");
     expect(serial.research?.effectiveConcurrency).toBe(1);
-    expect(serial.research?.capacity.status).toBe("serial-default");
+    expect(serial.research?.capacity.status).toBe("inconsistent");
+    expect(serial.research?.capacity.explanation).toContain(
+      "inconsistent",
+    );
 
     const measured = buildOrchestrationRuntimeState(
       config(localModel, {
