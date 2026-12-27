@@ -473,6 +473,387 @@ describe("startPlanImplementation", () => {
     expect(session().userNotice?.kind).toBe("plan-failure");
   });
 
+  function researchWorker(
+    workerId: string,
+    status: "completed" | "blocked" = "completed",
+  ) {
+    return {
+      workerId,
+      subtaskId: workerId,
+      title: workerId,
+      status,
+      modelTitle: "Model",
+      modelLocation: "Local",
+      elapsedMs: 12,
+      tokensUsed: 120,
+      contextTokens: 300,
+      toolsAllowed: ["read_file", "grep_search", "submit_result"],
+      toolsCalled: ["read_file", "submit_result"],
+      validationFailures: 0,
+      result: {
+        schemaVersion: 1,
+        status,
+        summary: status === "completed" ? `Verified ${workerId}` : "",
+        findings:
+          status === "completed"
+            ? [
+                {
+                  claim: `Finding for ${workerId}`,
+                  evidence: [
+                    {
+                      path: "src/settings.ts",
+                      line: 42,
+                      observation: "The worker read and checked this source line.",
+                      verified: true,
+                    },
+                  ],
+                },
+              ]
+            : [],
+        filesRead: status === "completed" ? ["src/settings.ts"] : [],
+        blockers: status === "blocked" ? ["Required source was unavailable."] : [],
+      },
+    };
+  }
+
+  function enableResearchWorkers(config: any, store: any, parallel = true) {
+    store.dispatch(
+      updateConfig({
+        ...config,
+        experimental: {
+          ...config.experimental,
+          enableSubagentsPhaseA: true,
+          enableDecompositionPlanning: true,
+          enableParallelReadOnlyWorkers: parallel,
+          enableSubagentsPhaseC: true,
+        },
+        tools: [delegateResearchTool],
+      }),
+    );
+  }
+
+  it("settles grouped Phase C research through the internal wait option and does not continue the parent model", async () => {
+    const { config, files, messenger, session, start, store } = setup(
+      undefined,
+      false,
+    );
+    const tasks: PlanTask[] = [
+      { ...plan.tasks[0], execution: "research" },
+      {
+        id: "task-2",
+        title: "Trace related tests",
+        description: "Find the regression coverage.",
+        files: ["src/settings.test.ts"],
+        status: "pending",
+        execution: "research",
+      },
+    ];
+    enableResearchWorkers(config, store);
+    store.dispatch(setPlan({ ...plan, tasks }));
+
+    let modelTurns = 0;
+    messenger.llmStreamChat = async function* () {
+      modelTurns++;
+      const current = session();
+      if (
+        current.plan &&
+        !current.plan.currentTaskId &&
+        current.plan.tasks.every((task) => task.status === "completed")
+      ) {
+        store.dispatch(setPlan({ ...current.plan, status: "completed" }));
+      }
+      yield [{ role: "assistant", content: "Plan dispatch turn" }] as any;
+      return undefined;
+    };
+
+    const dispatches: any[] = [];
+    messenger.responseHandlers["tools/call"] = async (data) => {
+      dispatches.push(data);
+      return {
+        contextItems: [
+          {
+            name: "Delegate Research",
+            description: "Settled Phase C worker snapshot",
+            content: JSON.stringify({
+              runId: "run-plan-research-1",
+              createdAt: 1,
+              verificationOutcome: "PASS",
+              workers: [researchWorker("task-1"), researchWorker("task-2")],
+            }),
+          },
+        ],
+      } as any;
+    };
+
+    await start();
+
+    expect(dispatches).toHaveLength(1);
+    expect(dispatches[0].internalOptions).toEqual({ waitForCompletion: true });
+    const args = JSON.parse(dispatches[0].toolCall.function.arguments);
+    expect(args).not.toHaveProperty("waitForCompletion");
+    expect(args.plan.subtasks.map((task: any) => task.id)).toEqual([
+      "task-1",
+      "task-2",
+    ]);
+    expect(session().plan?.tasks.map((task) => task.status)).toEqual([
+      "completed",
+      "completed",
+    ]);
+    expect(session().plan?.status).toBe("completed");
+    expect([...files.values()].at(-1)).toContain("- [x] Update the reader");
+    expect([...files.values()].at(-1)).toContain("- [x] Trace related tests");
+    // One dispatch turn plus one Plan validation turn. There is no
+    // intervening parent-model continuation after the worker tool result.
+    expect(modelTurns).toBe(2);
+  });
+
+  it("persists partial research failure and never starts dependent or later tasks", async () => {
+    const { config, files, messenger, session, start, store } = setup(
+      undefined,
+      false,
+    );
+    const tasks: PlanTask[] = [
+      { ...plan.tasks[0], execution: "research" },
+      {
+        id: "task-2",
+        title: "Trace unavailable tests",
+        description: "Inspect test infrastructure.",
+        files: ["test/"],
+        status: "pending",
+        execution: "research",
+      },
+      {
+        id: "task-3",
+        title: "Summarize findings",
+        description: "Synthesize completed research.",
+        files: [],
+        status: "pending",
+        execution: "agent",
+        dependencies: ["task-1", "task-2"],
+      },
+    ];
+    enableResearchWorkers(config, store);
+    store.dispatch(setPlan({ ...plan, tasks }));
+
+    const dispatches: any[] = [];
+    messenger.responseHandlers["tools/call"] = async (data) => {
+      dispatches.push(data);
+      return {
+        contextItems: [
+          {
+            name: "Delegate Research",
+            description: "Partial worker snapshot",
+            content: JSON.stringify({
+              runId: "run-plan-research-partial",
+              createdAt: 1,
+              workers: [
+                researchWorker("task-1"),
+                researchWorker("task-2", "blocked"),
+              ],
+            }),
+          },
+        ],
+      } as any;
+    };
+
+    await start();
+
+    expect(dispatches).toHaveLength(1);
+    expect(session().plan?.tasks.map((task) => task.status)).toEqual([
+      "completed",
+      "blocked",
+      "pending",
+    ]);
+    expect(session().plan?.tasks[1].result).toContain(
+      "Required source was unavailable",
+    );
+    expect(session().userNotice?.kind).toBe("plan-failure");
+    const markdown = [...files.values()].at(-1) ?? "";
+    expect(markdown).toContain("- [x] Update the reader");
+    expect(markdown).toContain("- [ ] Trace unavailable tests (blocked)");
+    expect(markdown).toContain("- [ ] Summarize findings");
+  });
+
+  it("blocks a backend single-agent fallback result instead of claiming workers completed", async () => {
+    const { config, files, messenger, session, start, store } = setup(
+      undefined,
+      false,
+    );
+    const tasks: PlanTask[] = [
+      { ...plan.tasks[0], execution: "research" },
+      {
+        id: "task-2",
+        title: "Trace related tests",
+        description: "Find the regression coverage.",
+        files: ["src/settings.test.ts"],
+        status: "pending",
+        execution: "research",
+      },
+    ];
+    enableResearchWorkers(config, store);
+    store.dispatch(setPlan({ ...plan, tasks }));
+
+    const dispatches: any[] = [];
+    messenger.responseHandlers["tools/call"] = async (data) => {
+      dispatches.push(data);
+      return {
+        contextItems: [
+          {
+            name: "Delegate Research",
+            description: "Backend single-agent fallback",
+            content: JSON.stringify({
+              mode: "single-agent",
+              notice: "Backend decomposition capability is unavailable.",
+              workersStarted: 0,
+            }),
+          },
+        ],
+      } as any;
+    };
+
+    await start();
+
+    expect(dispatches).toHaveLength(1);
+    expect(session().plan?.tasks.map((task) => task.status)).toEqual([
+      "blocked",
+      "blocked",
+    ]);
+    expect(session().plan?.tasks[0].result).toContain(
+      "Backend decomposition capability is unavailable",
+    );
+    expect(session().userNotice?.kind).toBe("plan-failure");
+    expect([...files.values()].at(-1)).toContain(
+      "- [ ] Update the reader (blocked)",
+    );
+  });
+
+  it("keeps research tasks incomplete when the settled result cannot be persisted to PLAN.md", async () => {
+    const { config, files, messenger, session, start, store } = setup(
+      undefined,
+      false,
+    );
+    enableResearchWorkers(config, store, false);
+    store.dispatch(
+      setPlan({
+        ...plan,
+        tasks: [{ ...plan.tasks[0], execution: "research" }],
+      }),
+    );
+
+    let workerSettled = false;
+    messenger.responseHandlers["tools/call"] = async () => {
+      workerSettled = true;
+      return {
+        contextItems: [
+          {
+            name: "Delegate Research",
+            description: "Settled worker result",
+            content: JSON.stringify({
+              runId: "run-plan-research-write-failure",
+              createdAt: 1,
+              workers: [researchWorker("task-1")],
+            }),
+          },
+        ],
+      } as any;
+    };
+    messenger.responseHandlers["writeFile"] = async ({ path, contents }) => {
+      if (workerSettled) {
+        throw new Error("PLAN.md disk full");
+      }
+      files.set(path, contents);
+    };
+
+    await start();
+
+    expect(session().plan?.tasks[0].status).toBe("in_progress");
+    expect(session().plan?.tasks[0].status).not.toBe("completed");
+    expect(session().userNotice?.message).toContain(
+      "could not be saved",
+    );
+    expect(session().userNotice?.details).toContain("PLAN.md disk full");
+    expect([...files.values()].at(-1)).not.toContain("- [x] Update the reader");
+  });
+
+  it("resumes a research Plan without redispatching completed tasks", async () => {
+    const { config, messenger, session, start, store } = setup(
+      undefined,
+      false,
+    );
+    const tasks: PlanTask[] = [
+      {
+        ...plan.tasks[0],
+        execution: "research",
+        status: "completed",
+        result: "Already completed and persisted.",
+      },
+      {
+        id: "task-2",
+        title: "Trace tests",
+        description: "Find regression coverage.",
+        files: ["src/settings.test.ts"],
+        status: "pending",
+        execution: "research",
+      },
+    ];
+    enableResearchWorkers(config, store, false);
+    store.dispatch(
+      setPlan({
+        ...plan,
+        status: "in_progress",
+        planningSessionId: "planning",
+        tasks,
+      }),
+    );
+    messenger.llmStreamChat = async function* () {
+      const current = session();
+      if (
+        current.plan &&
+        !current.plan.currentTaskId &&
+        current.plan.tasks.every((task) => task.status === "completed")
+      ) {
+        store.dispatch(setPlan({ ...current.plan, status: "completed" }));
+      }
+      yield [{ role: "assistant", content: "Plan validation" }] as any;
+      return undefined;
+    };
+
+    const dispatches: any[] = [];
+    messenger.responseHandlers["tools/call"] = async (data) => {
+      dispatches.push(data);
+      return {
+        contextItems: [
+          {
+            name: "Delegate Research",
+            description: "Settled single worker snapshot",
+            content: JSON.stringify({
+              runId: "run-plan-research-resume",
+              createdAt: 1,
+              workers: [researchWorker("task-2")],
+            }),
+          },
+        ],
+      } as any;
+    };
+
+    await start();
+
+    expect(dispatches).toHaveLength(1);
+    expect(dispatches[0].internalOptions).toEqual({ waitForCompletion: true });
+    const args = JSON.parse(dispatches[0].toolCall.function.arguments);
+    expect(args.tasks).toHaveLength(1);
+    expect(args.tasks[0].workerId).toBe("task-2");
+    expect(args.tasks.some((task: any) => task.workerId === "task-1")).toBe(
+      false,
+    );
+    expect(session().plan?.tasks.map((task) => task.status)).toEqual([
+      "completed",
+      "completed",
+    ]);
+  });
+
+
+
   it("dispatches a Plan write task once and completes only after its child Apply event", async () => {
     const { config, files, messenger, request, session, start, store } = setup(
       undefined,
