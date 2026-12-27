@@ -29,6 +29,7 @@ import {
   WorkerRoutingTrace,
   WorkerSchedulingState,
 } from "@continuedev/shared/subagents/workerResult";
+import { buildReadOnlyWorkerPrompt } from "@continuedev/shared/subagents/workerPrompt";
 
 import {
   PoolRequirement,
@@ -112,33 +113,49 @@ export function buildSubtaskPrompt(
   subtask: DecompositionSubtask,
   records: ReadonlyMap<string, SubtaskExecutionRecord>,
 ): string {
-  const lines = [
-    `Overall objective: ${plan.objective}`,
-    `Subtask ${subtask.id}: ${subtask.objective}`,
-    ...(subtask.context ? ["Task-specific context:", subtask.context] : []),
-    "Acceptance criteria:",
-    ...subtask.acceptanceCriteria.map((criterion) => `- ${criterion}`),
-    `Allowed read tools only: ${subtask.requiredReadCapabilities.join(", ")}. Terminal, MCP, browser, web, screenshots, external reads, writes, and nested delegation are unavailable. If a needed tool or evidence is unavailable, submit a blocked result naming the blocker instead of guessing.`,
-  ];
-  for (const dep of subtask.dependencies) {
-    const record = records.get(dep);
-    if (record?.result) {
-      lines.push(`Dependency ${dep} typed findings:`);
-      for (const finding of record.result.findings.slice(0, 4)) {
-        const evidence = finding.evidence[0];
-        lines.push(
-          `- ${finding.claim}${evidence ? ` (${evidence.path}${evidence.line ? `:${evidence.line}` : ""})` : ""}`,
-        );
-      }
-    }
+  const dependencyResults = subtask.dependencies.flatMap((dependencyId) => {
+    const result = records.get(dependencyId)?.result;
+    if (!result) return [];
+    return [
+      [
+        `Dependency ${dependencyId} typed result (${result.status}):`,
+        result.summary,
+        ...result.findings.map((finding) =>
+          [
+            `- ${finding.claim}`,
+            ...finding.evidence.map(
+              (evidence) =>
+                `  - ${evidence.path}${evidence.line ? `:${evidence.line}` : ""} (${evidence.verified === true ? "verified" : "unverified"}): ${evidence.observation}`,
+            ),
+          ].join("\n"),
+        ),
+        ...(result.filesRead.length
+          ? [`Files read: ${result.filesRead.join(", ")}`]
+          : []),
+        ...result.blockers.map((blocker) => `Blocker: ${blocker}`),
+        ...(result.truncated
+          ? [
+              "Dependency result was visibly truncated by the worker result contract.",
+            ]
+          : []),
+      ].join("\n"),
+    ];
+  });
+  const built = buildReadOnlyWorkerPrompt({
+    overallObjective: plan.objective,
+    taskId: subtask.id,
+    taskObjective: subtask.objective,
+    relevantFiles: subtask.files ?? [],
+    context: subtask.context,
+    acceptanceCriteria: subtask.acceptanceCriteria,
+    requiredReadCapabilities: subtask.requiredReadCapabilities,
+    dependencyResults,
+    maxChars: subtask.budget.contextTokens * 4,
+  });
+  if (!built.ok) {
+    throw new Error(built.error);
   }
-  const prompt = lines.join("\n");
-  // Context budget is in tokens, roughly 4 chars per token. The
-  // objective and criteria come first, dependency evidence is cut.
-  const maxChars = Math.max(400, subtask.budget.contextTokens * 4);
-  return prompt.length > maxChars
-    ? prompt.slice(0, maxChars - 14) + "\n[truncated]"
-    : prompt;
+  return built.prompt;
 }
 
 export class SequentialPlanExecutor {

@@ -5,6 +5,7 @@ import {
   PlanTaskContextBudget,
   MAX_PLAN_RESEARCH_BATCH_SIZE,
   PlanTaskWriteApplyState,
+  ToolCallState,
 } from "@continuedev/shared";
 import { BuiltInToolNames } from "@continuedev/shared/tools/builtIn";
 import { phaseBWriteWorkerRunId } from "@continuedev/shared/subagents/writeRunIdentity";
@@ -12,6 +13,13 @@ import {
   DECOMPOSITION_CAPS,
   READ_CAPABILITIES,
 } from "@continuedev/shared/subagents/decompositionPlan";
+import {
+  parseWorkerRunSnapshot,
+  type WorkerResult,
+  type WorkerRunSnapshot,
+  type WorkerSnapshot,
+} from "@continuedev/shared/subagents/workerResult";
+import { buildReadOnlyWorkerPrompt } from "@continuedev/shared/subagents/workerPrompt";
 import { JSONContent } from "@tiptap/react";
 import { v4 as uuidv4 } from "uuid";
 import { snapshotPlanWorkspace } from "../../util/clientTools/planCheck";
@@ -21,7 +29,12 @@ import {
   writePlanMarkdown,
 } from "../../util/planMarkdownFile";
 import { originalRequestFromHistory } from "../../util/planRequest";
-import { newSession, setPlan, setUserNotice } from "../slices/sessionSlice";
+import {
+  errorToolCall,
+  newSession,
+  setPlan,
+  setUserNotice,
+} from "../slices/sessionSlice";
 import {
   AppThunkDispatch,
   RootState,
@@ -30,6 +43,7 @@ import {
 } from "../store";
 import { saveCurrentSession, selectChatModelForProfile } from "./session";
 import { streamResponseThunk } from "./streamResponse";
+import { selectActiveTools } from "../selectors/selectActiveTools";
 
 export { findPlanRequest } from "../../util/planRequest";
 
@@ -73,6 +87,9 @@ function taskPacketParts(plan: PlanDocument, task: PlanTask, index: number) {
     task: [
       `Task: ${task.title} (task_id: ${task.id})`,
       task.description,
+      ...(task.context?.trim()
+        ? ["Task-specific context:", task.context.trim()]
+        : []),
       ...(task.files.length
         ? [`Relevant files: ${task.files.join(", ")}`]
         : []),
@@ -124,13 +141,15 @@ export function measurePlanTaskContext(
   index: number,
   sessionId: string,
   packet: string,
+  truncatedSections: string[] = [],
 ): PlanTaskContextBudget {
   const parts = taskPacketParts(plan, task, index);
   return {
     sessionId,
     packetChars: packet.length,
-    estimatedTokens: Math.ceil(packet.length / 4),
+    estimatedTokens: Math.ceil(packet.length / 4) + 600,
     dependencyResults: parts.dependencies.length,
+    ...(truncatedSections.length ? { truncatedSections } : {}),
     sources: {
       originalRequest: parts.originalRequest.length,
       objective: parts.objective.length,
@@ -163,60 +182,153 @@ export function formatResearchTaskForAgent(
   ].join("\n");
 }
 
-export function formatResearchTaskForWorker(
+interface ResearchTaskPacket {
+  prompt: string;
+  context: string;
+  objective: string;
+  acceptanceCriteria: string[];
+  truncatedSections: string[];
+}
+
+function formatResearchDependencyResult(task: PlanTask): string {
+  const result = task.researchResult;
+  if (!result) {
+    return `Dependency task ${task.id} (${task.title}) prior result: ${task.result ?? "completed; no typed evidence was retained."}`;
+  }
+  return [
+    `Dependency task ${task.id} (${task.title}) typed result, status ${result.status}:`,
+    result.summary,
+    ...(result.filesRead.length
+      ? [`Files actually read: ${result.filesRead.join(", ")}`]
+      : []),
+    "Findings and evidence:",
+    ...result.findings.map((finding) =>
+      [
+        `- ${finding.claim}`,
+        ...finding.evidence.map(
+          (evidence) =>
+            `  - ${evidence.path}${evidence.line ? `:${evidence.line}` : ""} [${evidence.verified === true ? "verified in originating run" : "unverified or historical"}] ${evidence.observation}`,
+        ),
+      ].join("\n"),
+    ),
+    ...result.blockers.map((blocker) => `Blocker: ${blocker}`),
+    ...(result.truncated
+      ? [
+          "The originating worker result was visibly truncated by the shared result budget.",
+        ]
+      : []),
+    "Recheck the source file before relying on historical evidence.",
+  ].join("\n");
+}
+
+function buildResearchTaskPacket(
   plan: PlanDocument,
   task: PlanTask,
   index: number,
-): string {
+): ResearchTaskPacket {
+  if (
+    !plan.objective.trim() ||
+    plan.objective.length > DECOMPOSITION_CAPS.objectiveChars
+  ) {
+    throw new Error(
+      `Plan objective must be 1 to ${DECOMPOSITION_CAPS.objectiveChars} characters before research dispatch; no worker was started.`,
+    );
+  }
+  if (!/^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.test(task.id)) {
+    throw new Error(
+      `Research task "${task.title}" has an invalid stable task id. Shorten it to 64 letters, numbers, underscores, or hyphens; no worker was started.`,
+    );
+  }
+  const objective = `${task.title}: ${task.description}`;
+  if (
+    !objective.trim() ||
+    objective.length > DECOMPOSITION_CAPS.objectiveChars
+  ) {
+    throw new Error(
+      `Research task "${task.title}" needs a non-empty task objective no longer than ${DECOMPOSITION_CAPS.objectiveChars} characters. Shorten the task description in PLAN.md; no worker was started.`,
+    );
+  }
+  if (
+    task.files.length > 40 ||
+    task.files.some((file) => !file.trim() || file.length > 300)
+  ) {
+    throw new Error(
+      `Research task "${task.title}" has more than 40 relevant paths or a path longer than 300 characters. Narrow its file scope in PLAN.md; no worker was started.`,
+    );
+  }
+  const acceptanceCriteria = task.acceptanceCriteria?.length
+    ? task.acceptanceCriteria
+    : [
+        "Return verified findings with file and line evidence, or explicit blockers.",
+      ];
+  if (
+    acceptanceCriteria.length > DECOMPOSITION_CAPS.maxAcceptanceCriteria ||
+    acceptanceCriteria.some(
+      (criterion) =>
+        !criterion.trim() ||
+        criterion.length > DECOMPOSITION_CAPS.acceptanceChars,
+    )
+  ) {
+    throw new Error(
+      `Research task "${task.title}" needs 1 to ${DECOMPOSITION_CAPS.maxAcceptanceCriteria} acceptance criteria, each no longer than ${DECOMPOSITION_CAPS.acceptanceChars} characters. No worker was started.`,
+    );
+  }
+
   const dependencies = plan.tasks.filter(
     (candidate) =>
       (task.dependencies ?? []).includes(candidate.id) &&
       candidate.status === "completed",
   );
-  return [
-    `Fresh read-only research context for plan task ${index + 1} of ${plan.tasks.length}.`,
+  const context = [
+    `Plan task ${index + 1} of ${plan.tasks.length}.`,
+    ...(task.context?.trim()
+      ? ["Task-specific context:", task.context.trim()]
+      : []),
+    // Dependency evidence is first because the shared prompt assembler
+    // preserves optional context from the front when the budget is tight.
+    ...dependencies.map(formatResearchDependencyResult),
     ...(plan.originalRequest?.trim()
       ? [
-          "",
-          `Original user request (historical context; product constraints still apply):\n${plan.originalRequest.trim()}`,
+          "Original user request (historical context; product constraints still apply):",
+          plan.originalRequest.trim(),
         ]
       : []),
-    "",
-    `Plan objective: ${plan.objective}`,
     `Plan constraints: ${plan.summary}`,
     ...(plan.decisions?.length
       ? [
-          "",
           "Architectural decisions:",
           ...plan.decisions.map((value) => `- ${value}`),
         ]
       : []),
-    ...(dependencies.length
-      ? [
-          "",
-          "Verified dependency results (do not repeat this work):",
-          ...dependencies.map(
-            (dependency) =>
-              `- ${dependency.title}: ${dependency.result ?? "completed"}`,
-          ),
-        ]
-      : []),
-    "",
-    `Task: ${task.title} (task_id: ${task.id})`,
-    task.description,
-    ...(task.files.length ? [`Relevant files: ${task.files.join(", ")}`] : []),
-    ...(task.acceptanceCriteria?.length
-      ? [
-          "Acceptance criteria:",
-          ...task.acceptanceCriteria.map((value) => `- ${value}`),
-        ]
-      : [
-          "Acceptance criteria: return verified, relevant findings or explicit blockers.",
-        ]),
-    "",
-    "Investigate only. Use only the read-only tools provided to you. Do not edit or create files, run terminal commands, use MCP or browser tools, access external services, or delegate further.",
-    "Return concise typed findings with workspace-relative file paths, line numbers and observations from tools you actually used. Separate verified evidence from inference. If evidence is unavailable or the task cannot be completed, report a blocker instead of guessing.",
-  ].join("\n");
+  ].join("\n\n");
+  const built = buildReadOnlyWorkerPrompt({
+    overallObjective: plan.objective,
+    taskId: task.id,
+    taskObjective: objective,
+    relevantFiles: task.files,
+    context,
+    acceptanceCriteria,
+    requiredReadCapabilities: [...READ_CAPABILITIES],
+    maxChars: DECOMPOSITION_CAPS.maxTaskContextChars,
+  });
+  if (!built.ok) {
+    throw new Error(built.error);
+  }
+  return {
+    prompt: built.prompt,
+    context: built.context,
+    objective,
+    acceptanceCriteria,
+    truncatedSections: built.truncatedSections,
+  };
+}
+
+export function formatResearchTaskForWorker(
+  plan: PlanDocument,
+  task: PlanTask,
+  index: number,
+): string {
+  return buildResearchTaskPacket(plan, task, index).prompt;
 }
 
 /** Build the existing Phase A contract from ready PlanDocument tasks. */
@@ -224,19 +336,13 @@ export function buildResearchDispatchArguments(
   plan: PlanDocument,
   tasks: PlanTask[],
 ): Record<string, unknown> {
-  const workerTasks = tasks.map((task, index) => {
+  const workerTasks = tasks.map((task) => {
     const planIndex = plan.tasks.findIndex(
       (candidate) => candidate.id === task.id,
     );
-    const prompt = formatResearchTaskForWorker(
-      plan,
-      task,
-      Math.max(0, planIndex),
-    );
     return {
       task,
-      prompt,
-      title: task.title.slice(0, 80),
+      packet: buildResearchTaskPacket(plan, task, Math.max(0, planIndex)),
     };
   });
 
@@ -244,18 +350,13 @@ export function buildResearchDispatchArguments(
     return {
       plan: {
         schemaVersion: 1,
-        objective: plan.objective.slice(0, 600),
-        subtasks: workerTasks.map(({ task, prompt }) => ({
+        objective: plan.objective,
+        subtasks: workerTasks.map(({ task, packet }) => ({
           id: task.id,
-          objective: `${task.title}: ${task.description}`.slice(0, 600),
-          context: prompt.slice(0, DECOMPOSITION_CAPS.maxTaskContextChars),
-          acceptanceCriteria: task.acceptanceCriteria?.length
-            ? task.acceptanceCriteria
-                .slice(0, 6)
-                .map((value) => value.slice(0, 300))
-            : [
-                "Return verified findings with file and line evidence, or explicit blockers.",
-              ],
+          objective: packet.objective,
+          context: packet.context,
+          files: [...task.files],
+          acceptanceCriteria: packet.acceptanceCriteria,
           dependencies: [],
           requiredReadCapabilities: [...READ_CAPABILITIES],
           kind: "read",
@@ -263,8 +364,8 @@ export function buildResearchDispatchArguments(
           risk: "normal",
           budget: {
             contextTokens: Math.max(
-              2_000,
-              Math.min(20_000, Math.ceil(prompt.length / 4)),
+              1,
+              Math.ceil(packet.prompt.length / 4) + 600,
             ),
             toolCalls: 8,
             timeSeconds: 180,
@@ -277,7 +378,11 @@ export function buildResearchDispatchArguments(
   }
 
   return {
-    tasks: workerTasks.map(({ title, prompt }) => ({ title, prompt })),
+    tasks: workerTasks.map(({ task, packet }) => ({
+      workerId: task.id,
+      title: task.title.slice(0, 80),
+      prompt: packet.prompt,
+    })),
   };
 }
 
@@ -306,34 +411,128 @@ export function readyResearchBatch(
   return batch;
 }
 
-function researchWorkerSummary(worker: any): string {
-  const result = worker?.result ?? {};
-  const findings = Array.isArray(result.findings) ? result.findings : [];
-  const findingLines = findings.slice(0, 4).map((finding: any) => {
-    const evidence = Array.isArray(finding.evidence)
-      ? finding.evidence
-          .slice(0, 3)
-          .map(
-            (item: any) =>
-              `${item.path ?? "unknown"}${item.line ? `:${item.line}` : ""}${item.verified === false ? " (unverified)" : ""}`,
-          )
-          .join(", ")
-      : "";
-    return `- ${String(finding.claim ?? "Finding").slice(0, 240)}${evidence ? ` [${evidence}]` : ""}`;
-  });
-  const blockers = Array.isArray(result.blockers)
-    ? result.blockers
-        .slice(0, 3)
-        .map((value: unknown) => `- Blocker: ${String(value).slice(0, 240)}`)
-    : [];
+function researchWorkerSummary(worker: WorkerSnapshot): string {
+  const result = worker.result;
+  if (!result) return worker.error ?? "Worker returned no typed result.";
   return [
-    typeof result.summary === "string" ? result.summary.slice(0, 500) : "",
-    ...findingLines,
-    ...blockers,
+    result.summary,
+    ...result.blockers.map((blocker) => `Blocker: ${blocker}`),
+    ...(result.truncated
+      ? [
+          "Additional findings or evidence were omitted by the shared result budget; inspect the retained typed evidence.",
+        ]
+      : []),
   ]
     .filter(Boolean)
     .join("\n")
-    .slice(0, 1_500);
+    .slice(0, 3000);
+}
+
+export function researchWorkerSnapshots(
+  toolCallState: ToolCallState | undefined,
+): WorkerRunSnapshot | undefined {
+  const content = toolCallState?.output?.find(
+    (item) =>
+      typeof item.content === "string" && item.content.trim().startsWith("{"),
+  )?.content;
+  return typeof content === "string"
+    ? parseWorkerRunSnapshot(content)
+    : undefined;
+}
+
+export interface PlanResearchTaskOutcome {
+  status: "completed" | "blocked";
+  result: string;
+  researchResult?: WorkerResult;
+}
+
+export function mapPlanResearchWorkerResults(
+  tasks: PlanTask[],
+  snapshot: WorkerRunSnapshot,
+): Map<string, PlanResearchTaskOutcome> {
+  const updates = new Map<string, PlanResearchTaskOutcome>();
+  const runBlocker = snapshot.repairReplan?.blocked
+    ? `Research run verification/repair is blocked: ${snapshot.repairReplan.decisionReason ?? snapshot.repairReplan.blocked.nextAction}`
+    : snapshot.verificationOutcome && snapshot.verificationOutcome !== "PASS"
+      ? `Research run verification is ${snapshot.verificationOutcome}; the result is not accepted as completed.`
+      : undefined;
+
+  for (const task of tasks) {
+    const matches = snapshot.workers.filter(
+      (worker) => worker.workerId === task.id || worker.subtaskId === task.id,
+    );
+    if (matches.length !== 1) {
+      updates.set(task.id, {
+        status: "blocked",
+        result:
+          matches.length === 0
+            ? `No worker result with stable task id "${task.id}" was returned. Positional mapping is not used.`
+            : `Worker snapshot contains duplicate entries for task id "${task.id}". Results are ambiguous and were not applied.`,
+      });
+      continue;
+    }
+    const worker = matches[0];
+    const result = worker.result;
+    const verifiedEvidence =
+      result?.findings.some((finding) =>
+        finding.evidence.some((evidence) => evidence.verified === true),
+      ) ?? false;
+    const workerVerificationFailed =
+      worker.verificationOutcome !== undefined &&
+      worker.verificationOutcome !== "PASS";
+    const completed =
+      worker.status === "completed" &&
+      result?.status === "completed" &&
+      result.blockers.length === 0 &&
+      result.truncated !== true &&
+      verifiedEvidence &&
+      !workerVerificationFailed;
+    const reason =
+      worker.status !== "completed"
+        ? (worker.error ??
+          worker.waitingReason ??
+          `Worker ended with status "${worker.status}".`)
+        : result?.status !== "completed"
+          ? result?.blockers.join("; ") ||
+            `Worker result status was "${result?.status ?? "missing"}".`
+          : result.blockers.length > 0
+            ? result.blockers.join("; ")
+            : result.truncated === true
+              ? "Worker evidence was truncated by the bounded result contract. Review or split the task before accepting completion."
+              : !verifiedEvidence
+                ? "Worker did not return independently verified file evidence. Re-run or narrow the task; its completion claim is not accepted."
+                : workerVerificationFailed
+                  ? `Worker verification is ${worker.verificationOutcome}; its result is not accepted as completed.`
+                  : "";
+    updates.set(task.id, {
+      status: completed ? "completed" : "blocked",
+      result: completed
+        ? researchWorkerSummary(worker)
+        : [researchWorkerSummary(worker), reason].filter(Boolean).join("\n"),
+      ...(result ? { researchResult: result } : {}),
+    });
+  }
+
+  if (runBlocker) {
+    const hasTaskSpecificFailure = [...updates.values()].some(
+      (outcome) => outcome.status === "blocked",
+    );
+    if (!hasTaskSpecificFailure) {
+      // The aggregate verifier failed without identifying a worker that
+      // failed its own evidence checks. Do not guess which task passed.
+      for (const task of tasks) {
+        const previous = updates.get(task.id);
+        updates.set(task.id, {
+          status: "blocked",
+          result: [previous?.result, runBlocker].filter(Boolean).join("\n"),
+          ...(previous?.researchResult
+            ? { researchResult: previous.researchResult }
+            : {}),
+        });
+      }
+    }
+  }
+  return updates;
 }
 
 export const MAX_WRITE_TASK_PACKET_CHARS = 12_000;
@@ -700,20 +899,6 @@ export function parsePlanWriteToolResult(
   return undefined;
 }
 
-function researchWorkerSnapshots(toolCallState: any): any[] {
-  const content = toolCallState?.output?.find(
-    (item: any) =>
-      typeof item.content === "string" && item.content.trim().startsWith("{"),
-  )?.content;
-  if (typeof content !== "string") return [];
-  try {
-    const parsed = JSON.parse(content);
-    return parsed && Array.isArray(parsed.workers) ? parsed.workers : [];
-  } catch {
-    return [];
-  }
-}
-
 export function formatValidationForImplementation(plan: PlanDocument): string {
   const changedFiles = [...new Set(plan.tasks.flatMap((task) => task.files))];
   return [
@@ -984,7 +1169,14 @@ async function runPlanImplementation(
       updatedAt: Date.now(),
       tasks: currentPlan.tasks.map((candidate) =>
         candidate.id === taskId
-          ? { ...candidate, status, result, writeApplyState: applyState }
+          ? {
+              ...candidate,
+              status,
+              result,
+              ...(candidate.execution === "write"
+                ? { writeApplyState: applyState }
+                : {}),
+            }
           : candidate,
       ),
     };
@@ -1099,11 +1291,45 @@ async function runPlanImplementation(
     if (task.execution === "research") {
       const phaseAEnabled =
         getState().config.config.experimental?.enableSubagentsPhaseA === true;
+      const researchToolConfigured = (
+        getState().config.config.tools ?? []
+      ).some(
+        (tool) => tool.function.name === BuiltInToolNames.DelegateResearch,
+      );
+      const researchToolActive = selectActiveTools(getState()).some(
+        (tool) => tool.function.name === BuiltInToolNames.DelegateResearch,
+      );
       const workerToolAvailable =
-        phaseAEnabled &&
-        (getState().config.config.tools ?? []).some(
-          (tool) => tool.function.name === BuiltInToolNames.DelegateResearch,
+        phaseAEnabled && researchToolConfigured && researchToolActive;
+      if (!workerToolAvailable) {
+        const reason = !phaseAEnabled
+          ? "Read-only research workers are disabled in orchestration settings."
+          : !researchToolConfigured
+            ? "The Delegate Research tool is not configured."
+            : "Delegate Research is disabled by the active tool or tool-group policy.";
+        const message = `Plan stopped at research task ${index + 1} of ${plan.tasks.length}: "${task.title}" was not dispatched. ${reason} Enable the required capability and resume the Plan. No single-agent fallback was started because its tool surface cannot be guaranteed to match the worker allowlist.`;
+        const persisted = await persistTaskState(
+          task.id,
+          "blocked",
+          message,
+          "pending",
         );
+        if (!persisted) return;
+        dispatch(
+          setUserNotice({
+            kind: "plan-failure",
+            title: `Plan stopped at research task ${index + 1} of ${plan.tasks.length}`,
+            progressDone: plan.tasks.filter(
+              (entry) => entry.status === "completed",
+            ).length,
+            progressTotal: plan.tasks.length,
+            message,
+            details: "No research worker or single-agent fallback was started.",
+            level: "error",
+          }),
+        );
+        return;
+      }
       const parallelResearchEnabled =
         workerToolAvailable &&
         getState().config.config.experimental?.enableDecompositionPlanning ===
@@ -1124,7 +1350,7 @@ async function runPlanImplementation(
         const candidateIndex = plan.tasks.findIndex(
           (entry) => entry.id === candidate.id,
         );
-        const packet = formatResearchTaskForWorker(
+        const packet = buildResearchTaskPacket(
           plan,
           candidate,
           Math.max(0, candidateIndex),
@@ -1137,7 +1363,8 @@ async function runPlanImplementation(
             candidate,
             Math.max(0, candidateIndex),
             taskSessionId,
-            packet,
+            packet.prompt,
+            packet.truncatedSections,
           ),
         };
       });
@@ -1192,52 +1419,57 @@ async function runPlanImplementation(
 
       let streamError: unknown;
       try {
-        const directToolCall = workerToolAvailable
-          ? {
-              name: BuiltInToolNames.DelegateResearch,
-              arguments: JSON.stringify(
-                buildResearchDispatchArguments(plan, tasksToRun),
-              ),
-              internalOptions: { waitForCompletion: true },
-            }
-          : undefined;
-        if (!workerToolAvailable) {
-          dispatch(
-            setUserNotice({
-              message:
-                "Read-only research workers are disabled or unavailable. This research task will use the normal read-only Plan path.",
-              level: "warning",
-            }),
-          );
-        }
+        const directToolCall = {
+          name: BuiltInToolNames.DelegateResearch,
+          arguments: JSON.stringify(
+            buildResearchDispatchArguments(plan, tasksToRun),
+          ),
+          internalOptions: { waitForCompletion: true },
+        };
         await dispatch(
           streamResponseThunk({
             editorState: {
               type: "doc",
               content: [
                 textParagraph(
-                  workerToolAvailable
-                    ? `Dispatching ${tasksToRun.length} approved read-only research task(s) through the worker fleet.`
-                    : formatResearchTaskForAgent(
-                        plan,
-                        tasksToRun[0],
-                        Math.max(0, index),
-                      ),
+                  `Dispatching ${tasksToRun.length} approved read-only research task(s) through the worker fleet.`,
                 ),
               ],
             },
             modifiers: {},
             hiddenFromDisplay: true,
-            ...(directToolCall
-              ? {
-                  directToolCall,
-                  suppressToolContinuation: true,
-                }
-              : {}),
+            directToolCall,
+            suppressToolContinuation: true,
           }),
         ).unwrap();
       } catch (error) {
         streamError = error;
+        const reason = `The research dispatch did not settle: ${error instanceof Error ? error.message : String(error)}. No worker result will be treated as complete.`;
+        const unfinishedCalls = getState()
+          .session.history.filter((item) => !item.displayOnly)
+          .flatMap((item) => item.toolCallStates ?? [])
+          .filter(
+            (call) =>
+              call.toolCall.function.name ===
+                BuiltInToolNames.DelegateResearch &&
+              ["generating", "generated", "calling"].includes(call.status),
+          );
+        for (const call of unfinishedCalls) {
+          dispatch(
+            errorToolCall({
+              toolCallId: call.toolCallId,
+              output: [
+                {
+                  icon: "problems",
+                  name: "Research dispatch failed",
+                  description: "Worker result unavailable",
+                  content: reason,
+                  hidden: false,
+                },
+              ],
+            }),
+          );
+        }
       }
       await waitThroughApprovalPause(() => owns(taskSessionId), getState);
       if (!owns(taskSessionId)) return;
@@ -1247,10 +1479,7 @@ async function runPlanImplementation(
       let failureReason = streamError
         ? `research dispatch error: ${streamError instanceof Error ? streamError.message : String(streamError)}`
         : "";
-      const updates = new Map<
-        string,
-        { status: "completed" | "blocked"; result: string }
-      >();
+      const updates = new Map<string, PlanResearchTaskOutcome>();
 
       if (workerToolAvailable && !streamError) {
         const calls = after.history
@@ -1260,55 +1489,53 @@ async function runPlanImplementation(
           (call) =>
             call.toolCall.function.name === BuiltInToolNames.DelegateResearch,
         );
-        const snapshots = researchWorkerSnapshots(delegateCall);
-        if (
-          !delegateCall ||
-          delegateCall.status !== "done" ||
-          snapshots.length === 0
-        ) {
+        const snapshot = researchWorkerSnapshots(delegateCall);
+        if (!delegateCall || delegateCall.status !== "done" || !snapshot) {
           researchFailed = true;
-          failureReason =
-            delegateCall?.output?.[0]?.content ??
-            "The research tool did not return a settled worker snapshot. No task was marked completed.";
+          failureReason = !delegateCall
+            ? "The Delegate Research call was not created. No worker result is available."
+            : delegateCall.status === "canceled"
+              ? "The research dispatch was denied or cancelled. No worker result was accepted."
+              : delegateCall.status === "errored"
+                ? (delegateCall.output?.[0]?.content ??
+                  "The research dispatch was denied or failed before producing worker results.")
+                : delegateCall.status !== "done"
+                  ? `The research dispatch ended with status "${delegateCall.status}" before workers settled.`
+                  : "The research tool did not return a valid typed worker snapshot. No task was marked completed.";
         } else {
-          for (let taskIndex = 0; taskIndex < tasksToRun.length; taskIndex++) {
-            const candidate = tasksToRun[taskIndex];
-            const worker =
-              snapshots.find((entry) => entry.workerId === candidate.id) ??
-              snapshots[taskIndex];
-            const completed =
-              worker?.status === "completed" &&
-              worker?.result?.status === "completed";
-            const result =
-              researchWorkerSummary(worker) ||
-              worker?.error ||
-              worker?.result?.blockers?.join("; ") ||
-              "Worker returned no verified findings.";
-            updates.set(candidate.id, {
-              status: completed ? "completed" : "blocked",
-              result,
-            });
-            if (!completed) {
+          if (
+            snapshot.repairReplan?.blocked ||
+            (snapshot.verificationOutcome !== undefined &&
+              snapshot.verificationOutcome !== "PASS")
+          ) {
+            researchFailed = true;
+            failureReason =
+              snapshot.repairReplan?.decisionReason ??
+              snapshot.repairReplan?.blocked?.nextAction ??
+              `Research run verification is ${snapshot.verificationOutcome}.`;
+          }
+          for (const [taskId, outcome] of mapPlanResearchWorkerResults(
+            tasksToRun,
+            snapshot,
+          )) {
+            updates.set(taskId, outcome);
+            if (outcome.status !== "completed") {
               researchFailed = true;
-              failureReason ||= `Research worker for "${candidate.title}" did not complete successfully.`;
+              failureReason ||= outcome.result;
             }
           }
         }
-      } else if (!workerToolAvailable && !streamError) {
-        const fallbackPlan = after.plan ?? taskPlan;
+      }
+
+      if (researchFailed) {
         for (const candidate of tasksToRun) {
-          const outcome = fallbackPlan.tasks.find(
-            (entry) => entry.id === candidate.id,
-          );
-          updates.set(candidate.id, {
-            status: outcome?.status === "completed" ? "completed" : "blocked",
-            result:
-              outcome?.result ??
-              "The read-only single-agent research task did not mark itself completed.",
-          });
-          if (outcome?.status !== "completed") {
-            researchFailed = true;
-            failureReason ||= `Read-only research task "${candidate.title}" was not marked completed.`;
+          if (!updates.has(candidate.id)) {
+            updates.set(candidate.id, {
+              status: "blocked",
+              result:
+                failureReason ||
+                "The research dispatch did not settle with a verifiable worker result.",
+            });
           }
         }
       }
@@ -1322,6 +1549,9 @@ async function runPlanImplementation(
                 ...candidate,
                 status: update.status,
                 result: update.result,
+                ...(update.researchResult
+                  ? { researchResult: update.researchResult }
+                  : {}),
               }
             : candidate;
         }),
