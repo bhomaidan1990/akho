@@ -98,6 +98,10 @@ export interface SshStatus {
   state: "connecting" | "connected" | "offline" | "failed" | "disconnected";
   port?: number;
   detail: string;
+  /** SSH is waiting on, or failed for, user authentication approval. */
+  authRequired?: boolean;
+  /** Validated Tailscale approval URL only, never raw stderr. */
+  approvalUrl?: string;
 }
 
 export interface ProviderInfo {
