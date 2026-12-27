@@ -40,6 +40,29 @@ describe("computer control action schema", () => {
     }
   });
 
+  it("accepts normalized-1000 click without display binding, rejects out of range", () => {
+    const parsed = parseComputerControlAction({
+      action: "click",
+      x: 499.2,
+      y: 934.7,
+      coordinateSpace: "normalized-1000",
+      targetSensitivity: "ordinary",
+    });
+    expect(parsed.ok).toBe(true);
+    if (parsed.ok) {
+      expect(parsed.value.coordinateSpace).toBe("normalized-1000");
+    }
+    expect(
+      parseComputerControlAction({
+        action: "click",
+        x: 1500,
+        y: 10,
+        coordinateSpace: "normalized-1000",
+        targetSensitivity: "ordinary",
+      }).ok,
+    ).toBe(false);
+  });
+
   it("rejects unknown actions, raw keycodes, and missing coordinates", () => {
     expect(parseComputerControlAction({ action: "shell" }).ok).toBe(false);
     expect(parseComputerControlAction({ action: "key", keys: [36] }).ok).toBe(
@@ -517,5 +540,87 @@ describe("permission carve-out", () => {
         decision: "deny",
       }),
     ).toBeUndefined();
+  });
+});
+
+describe("review fixes contract", () => {
+  const click = (clickCount: unknown) =>
+    parseComputerControlAction({
+      action: "click",
+      x: 1,
+      y: 1,
+      coordinateSpace: "normalized-1000",
+      targetSensitivity: "ordinary",
+      clickCount,
+    });
+  it("clickCount 3 accepted, 0 and 4 rejected", () => {
+    expect(click(3).ok).toBe(true);
+    expect(click(0).ok).toBe(false);
+    expect(click(4).ok).toBe(false);
+  });
+  it("sequence and wait parse with derived classes, caps enforced", () => {
+    const seq = parseComputerControlAction({
+      action: "sequence",
+      sequence: [
+        { step: "key", keys: ["ctrl", "l"] },
+        { step: "type", text: "https://example.com" },
+        { step: "wait", ms: 100 },
+        { step: "key", keys: ["enter"] },
+      ],
+    });
+    expect(seq.ok).toBe(true);
+    if (seq.ok) expect(actionClassFor(seq.value)).toBe("type-text");
+    expect(
+      parseComputerControlAction({
+        action: "sequence",
+        sequence: [{ step: "keycode", keycode: 38 }],
+      }).ok,
+    ).toBe(false);
+    expect(
+      parseComputerControlAction({
+        action: "sequence",
+        sequence: [{ step: "wait", ms: 5001 }],
+      }).ok,
+    ).toBe(false);
+    const wait = parseComputerControlAction({ action: "wait", waitMs: 5000 });
+    expect(wait.ok).toBe(true);
+    if (wait.ok) expect(actionClassFor(wait.value)).toBe("observe");
+    expect(
+      parseComputerControlAction({ action: "wait", waitMs: 5001 }).ok,
+    ).toBe(false);
+    expect(parseComputerControlAction({ action: "wait", waitMs: -1 }).ok).toBe(
+      false,
+    );
+  });
+  it("new safe keys accepted, unknown named, forbidden refused", () => {
+    expect(
+      parseComputerControlAction({ action: "key", keys: ["minus"] }).ok,
+    ).toBe(true);
+    expect(
+      parseComputerControlAction({ action: "key", keys: ["capslock"] }).ok,
+    ).toBe(true);
+    const arrow = parseComputerControlAction({
+      action: "key",
+      keys: ["arrowup"],
+    });
+    expect(arrow.ok).toBe(true);
+    if (arrow.ok) expect(arrow.value.keys).toEqual(["up"]);
+    const bad = parseComputerControlAction({
+      action: "key",
+      keys: ["hyperdrive"],
+    });
+    expect(bad.ok).toBe(false);
+    if (!bad.ok) expect(bad.message).toContain("hyperdrive");
+    expect(
+      parseComputerControlAction({ action: "key", keys: ["alt", "f4"] }).ok,
+    ).toBe(false);
+  });
+  it("invalid action carries recoverable validation message", () => {
+    const p = parseComputerControlAction({
+      action: "invalid",
+      validationError: "Unknown key: hyperdrive",
+    });
+    expect(p.ok).toBe(false);
+    if (!p.ok) expect(p.message).toContain("hyperdrive");
   });
 });

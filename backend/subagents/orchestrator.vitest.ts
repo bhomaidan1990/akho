@@ -8,6 +8,7 @@ import { WorkerJournal } from "./journal";
 import {
   cancelAllSubagents,
   cancelSubagentsForSession,
+  isLocalModel,
   providerConcurrency,
   registerOrchestrator,
   SubagentOrchestrator,
@@ -290,9 +291,29 @@ describe("SubagentOrchestrator", () => {
       providerConcurrency(
         { providerName: "ollama", apiBase: "http://localhost:11434" },
         3,
-        { ...trusted, origin: "local" as const },
+        {
+          ...trusted,
+          poolKey: "model-host:local:local-host",
+          origin: "local" as const,
+        },
       ),
     ).toBe(1);
+
+    // Ollama reached through an SSH forward is remote worker capacity,
+    // even though the forwarded API endpoint is loopback on this machine.
+    const sshModel = {
+      providerName: "ollama",
+      apiBase: "http://127.0.0.1:11435",
+      origin: "ssh" as const,
+    };
+    expect(isLocalModel(sshModel)).toBe(false);
+    expect(
+      providerConcurrency(sshModel, 3, {
+        ...trusted,
+        poolKey: "model-host:ssh:ai-pc",
+        origin: "ssh" as const,
+      }),
+    ).toBe(3);
   });
 
   it("blocks non-allowlisted tools with a typed blocker path, no dialog", async () => {

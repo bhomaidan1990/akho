@@ -83,6 +83,10 @@ export function UserSettingsSection() {
     config.experimental?.enableExperimentalTools ?? false;
   const enableSubagentsPhaseA =
     config.experimental?.enableSubagentsPhaseA ?? false;
+  const enableDecompositionPlanning =
+    config.experimental?.enableDecompositionPlanning ?? false;
+  const enableParallelReadOnlyWorkers =
+    config.experimental?.enableParallelReadOnlyWorkers ?? false;
   const enableSubagentsPhaseB =
     config.experimental?.enableSubagentsPhaseB ?? false;
   const enableSubagentsPhaseBTestExecution =
@@ -315,8 +319,8 @@ export function UserSettingsSection() {
                   />
                   <UserSetting
                     type="toggle"
-                    title="Enable read-only research workers (Phase A)"
-                    description=" lets the model delegate independent research to up to 3 read-only workers with typed evidence results and per-worker cancel. Workers cannot edit files, run commands, or browse."
+                    title="Enable read-only research workers"
+                    description=" lets the model delegate independent research to read-only workers with typed evidence results and per-worker cancel. Workers cannot edit files, run commands, or browse."
                     value={enableSubagentsPhaseA}
                     onChange={(value) =>
                       handleUpdate({ enableSubagentsPhaseA: value })
@@ -324,7 +328,25 @@ export function UserSettingsSection() {
                   />
                   <UserSetting
                     type="toggle"
-                    title="Enable write worker (Phase B)"
+                    title="Enable task decomposition"
+                    description=" allows delegated research and isolated write workers to execute schema-validated multi-task plans with dependencies and budgets. This does not yet automatically dispatch Plan to Act tasks; that integration is tracked separately."
+                    value={enableDecompositionPlanning}
+                    onChange={(value) =>
+                      handleUpdate({ enableDecompositionPlanning: value })
+                    }
+                  />
+                  <UserSetting
+                    type="toggle"
+                    title="Run independent research tasks in parallel"
+                    description=" schedules ready read-only subtasks concurrently when decomposition and research workers are enabled. Actual concurrency is limited by trusted host/provider capacity; local hosts remain serial without a measured override."
+                    value={enableParallelReadOnlyWorkers}
+                    onChange={(value) =>
+                      handleUpdate({ enableParallelReadOnlyWorkers: value })
+                    }
+                  />
+                  <UserSetting
+                    type="toggle"
+                    title="Enable isolated write workers"
                     description=" lets the model delegate one write task to a worker in an isolated git worktree. You review the diff and explicitly apply or reject it. Main tree is untouched until you apply."
                     value={enableSubagentsPhaseB}
                     onChange={(value) =>
@@ -344,13 +366,68 @@ export function UserSettingsSection() {
                   />
                   <UserSetting
                     type="toggle"
-                    title="Enable parallel writers and async workers (Phase C)"
-                    description=" lets the model run up to 2 write workers in parallel, each in its own isolated worktree with human apply, plus asynchronous research workers with a durable journal. Off restores single-writer Phase B."
+                    title="Enable asynchronous runs and parallel write workers"
+                    description=" enables durable asynchronous run tracking. Parallel writing additionally requires isolated write workers and remains constrained by model-host origin and capacity."
                     value={enableSubagentsPhaseC}
                     onChange={(value) =>
                       handleUpdate({ enableSubagentsPhaseC: value })
                     }
                   />
+                  <div
+                    role="status"
+                    aria-label="Orchestration availability"
+                    className="rounded border border-border p-3 text-xs"
+                  >
+                    <p className="mb-2 font-medium">
+                      Orchestration availability
+                    </p>
+                    <p>
+                      Research workers:{" "}
+                      {enableSubagentsPhaseA ? "enabled" : "disabled"}
+                    </p>
+                    <p>
+                      Task decomposition:{" "}
+                      {enableSubagentsPhaseA
+                        ? enableDecompositionPlanning
+                          ? "enabled"
+                          : "disabled; structured plans fall back to single-agent execution"
+                        : "unavailable until read-only research workers are enabled"}
+                    </p>
+                    <p>
+                      Parallel research:{" "}
+                      {enableParallelReadOnlyWorkers &&
+                      enableSubagentsPhaseA &&
+                      enableDecompositionPlanning
+                        ? "enabled when trusted host/provider capacity is available"
+                        : enableParallelReadOnlyWorkers
+                          ? "configured but requires research workers and task decomposition"
+                          : "disabled"}
+                    </p>
+                    <p>
+                      Write workers:{" "}
+                      {enableSubagentsPhaseB ? "enabled" : "disabled"}
+                    </p>
+                    <p>
+                      Asynchronous runs:{" "}
+                      {enableSubagentsPhaseC &&
+                      (enableSubagentsPhaseA || enableSubagentsPhaseB)
+                        ? "enabled"
+                        : "disabled"}
+                    </p>
+                    <p>
+                      Parallel writers:{" "}
+                      {enableSubagentsPhaseC && enableSubagentsPhaseB
+                        ? "available subject to origin and capacity policy"
+                        : enableSubagentsPhaseC
+                          ? "requires isolated write workers"
+                          : "disabled"}
+                    </p>
+                    <p className="mt-2 text-description">
+                      Missing, stale or untrusted capacity keeps workers serial.
+                      Local model hosts also remain serial unless a measured
+                      concurrency override is configured.
+                    </p>
+                  </div>
                   <UserSetting
                     type="toggle"
                     title="Only use system message tools"
