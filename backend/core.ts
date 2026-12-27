@@ -821,13 +821,15 @@ export class Core {
       }
       // An empty value is a deletion broadcast from main: drop the
       // variable so lookups cannot fall back to a stale .env entry.
+      const changed =
+        value === "" ? name in process.env : process.env[name] !== value;
       if (value === "") {
         delete process.env[name];
       } else {
         process.env[name] = value;
       }
       void MCPManagerSingleton.getInstance()
-        .refreshConnectionsForSecret(name)
+        .refreshConnectionsForSecret(name, changed)
         .catch(() => {
           // Connection status carries the user-visible error; never
           // log the secret value or a transport error containing it.
