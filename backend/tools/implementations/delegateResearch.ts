@@ -1,5 +1,6 @@
 import { ContextItem } from "../..";
 import { validateDecompositionPlan } from "@continuedev/shared/subagents/decompositionPlan";
+import { deriveOrchestrationAvailability } from "@continuedev/shared/subagents/orchestrationAvailability";
 import {
   ApprovalState,
   assessVerificationFailure,
@@ -63,9 +64,12 @@ import { ToolImpl } from ".";
 const globalAdmissionManager = new ReservationManager();
 
 export const delegateResearchImpl: ToolImpl = async (args, extras) => {
-  if (extras.config.experimental?.enableSubagentsPhaseA !== true) {
+  const availability = deriveOrchestrationAvailability(
+    extras.config.experimental ?? {},
+  );
+  if (!availability.researchWorkers.active) {
     throw new Error(
-      "Subagent Phase A is disabled. Enable experimental.enableSubagentsPhaseA to delegate research.",
+      `${availability.researchWorkers.explanation} No workers started.`,
     );
   }
   const replanArg =
@@ -255,12 +259,14 @@ async function delegatePlanImpl(
   extras: Parameters<ToolImpl>[1],
   options: DelegatePlanOptions = {},
 ): Promise<ContextItem[]> {
-  const enabled =
-    extras.config.experimental?.enableDecompositionPlanning === true;
+  const availability = deriveOrchestrationAvailability(
+    extras.config.experimental ?? {},
+  );
+  const enabled = availability.researchPlanDecomposition.active;
   const validation = enabled ? validateDecompositionPlan(planInput) : undefined;
   if (!enabled || !validation?.ok) {
     const notice = !enabled
-      ? "Decomposition is disabled, using the ordinary single-agent path. No workers started."
+      ? `${availability.researchPlanDecomposition.explanation} No workers started.`
       : `Decomposition plan invalid (${validation && !validation.ok ? validation.errors.join("; ") : "unknown"}), falling back to the single-agent path. No workers started.`;
     return [
       {
@@ -705,8 +711,10 @@ async function delegateReplanImpl(
   replanInput: unknown,
   extras: Parameters<ToolImpl>[1],
 ): Promise<ContextItem[]> {
-  const enabled =
-    extras.config.experimental?.enableDecompositionPlanning === true;
+  const availability = deriveOrchestrationAvailability(
+    extras.config.experimental ?? {},
+  );
+  const enabled = availability.researchPlanDecomposition.active;
   const input =
     replanInput !== null && typeof replanInput === "object"
       ? (replanInput as Record<string, unknown>)
@@ -760,12 +768,11 @@ async function delegateReplanImpl(
     },
   ];
   if (!enabled) {
-    state.decisionReason =
-      "Decomposition planning is disabled, so no replan workers started.";
+    state.decisionReason = availability.researchPlanDecomposition.explanation;
     state.blocked = {
       evidenceCheckIds: originatingCheckIds,
       nextAction:
-        "Enable decomposition planning or continue as a single agent.",
+        "Enable the required research-plan capabilities in Settings > Experimental, or continue as a single agent.",
     };
     return blockedItem(state.decisionReason);
   }
