@@ -6,6 +6,7 @@ import type {
   ModelRole,
 } from "../config/yaml-schema/browser";
 import type { ToolPolicy } from "../tools/terminalSecurity";
+import type { OrchestrationRuntimeState } from "../subagents/orchestrationRuntime";
 
 import type {
   AutocompleteCodeSnippet,
@@ -461,6 +462,8 @@ export type ToCoreFromIdeOrWebviewProtocol = {
   ];
   "tools/journal": [{ sessionId: string }, ToolOperation[]];
   // Phase A subagents (issue #418): cancel one read-only worker.
+  /** Effective model-host capacity used by orchestration dispatchers. */
+  "subagents/getOrchestrationState": [undefined, OrchestrationRuntimeState];
   "subagents/cancelWorker": [
     { runId: string; workerId: string },
     { cancelled: boolean },

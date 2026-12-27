@@ -23,8 +23,8 @@ import {
   WorkerStatus,
 } from "@continuedev/shared/subagents/workerResult";
 import type { CapacitySnapshot } from "@continuedev/shared/subagents/capacityTelemetry";
+import { resolveModelOrigin } from "@continuedev/shared/llm/modelOrigin";
 import { redactSecrets } from "@continuedev/shared/util/errorReport";
-import { deriveModelKindClass } from "@continuedev/shared/llm/modelKind";
 
 import { getContinueGlobalPath } from "../util/paths";
 import { makeCheckpoint, WorkerJournal } from "./journal";
@@ -208,38 +208,24 @@ export function raceAbort<T>(
   });
 }
 
-export function isLocalModel(llm: {
+type WorkerModelOriginInput = {
+  /** Accepted for compatibility, but never used to infer execution origin. */
   providerName?: string;
   apiBase?: string;
-  origin?: "ssh";
-}): boolean {
-  const kind = deriveModelKindClass({
-    provider: llm.providerName,
-    apiBase: llm.apiBase,
-    origin: llm.origin,
-  });
-  return kind.startsWith("local/");
+  origin?: string;
+};
+
+export function isLocalModel(llm: WorkerModelOriginInput): boolean {
+  return resolveModelOrigin(llm) === "local";
 }
 
-export function modelLocation(llm: {
-  providerName?: string;
-  apiBase?: string;
-  origin?: "ssh";
-  originName?: string;
-}): string {
-  const kind = deriveModelKindClass({
-    provider: llm.providerName,
-    apiBase: llm.apiBase,
-    origin: llm.origin,
-  });
-  const location = kind === "unknown" ? "unknown" : kind.split("/")[0];
-  switch (location) {
+/** Display only the canonical execution origin, never a provider-name guess. */
+export function modelLocation(llm: WorkerModelOriginInput): string {
+  switch (resolveModelOrigin(llm)) {
     case "local":
       return "Local";
     case "ssh":
-      return llm.originName ? `SSH · ${llm.originName}` : "SSH";
-    case "remote":
-      return "Remote self-hosted";
+      return "SSH";
     case "cloud":
       return "Cloud";
     default:
@@ -248,32 +234,32 @@ export function modelLocation(llm: {
 }
 
 /**
- * Worker concurrency from capacity telemetry (issue #21). Missing
- * telemetry is capacity one for every origin, origin alone never
- * raises concurrency, and a local host exceeds one only through a
- * trusted measured override snapshot.
+ * Worker concurrency is admitted only when the trusted capacity snapshot
+ * describes the same model-host origin as the selected model. A stale,
+ * malformed, unknown, inconsistent, or cross-resource snapshot is serial.
+ * Local execution remains serial unless a trusted measured override exists.
  */
 export function providerConcurrency(
-  _llm: { providerName?: string; apiBase?: string },
+  llm: WorkerModelOriginInput,
   maxWorkers: number,
   capacitySnapshot?: CapacitySnapshot,
 ): number {
-  if (!capacitySnapshot || capacitySnapshot.status !== "trusted") {
-    return 1;
-  }
-  // Capacity telemetry already carries the canonical model-host origin.
-  // Do not reclassify SSH Ollama as local from its provider name: its
-  // localhost API URL is only the forwarded tunnel endpoint.
+  const origin = resolveModelOrigin(llm);
   if (
-    capacitySnapshot.origin === "local" &&
-    !capacitySnapshot.overrideMeasurementRef
+    !capacitySnapshot ||
+    capacitySnapshot.kind !== "model-host" ||
+    capacitySnapshot.status !== "trusted" ||
+    origin === "unknown" ||
+    capacitySnapshot.origin !== origin ||
+    !Number.isSafeInteger(capacitySnapshot.capacity) ||
+    capacitySnapshot.capacity < 1
   ) {
     return 1;
   }
-  return Math.max(
-    1,
-    Math.min(clampMaxWorkers(maxWorkers), capacitySnapshot.capacity),
-  );
+  if (origin === "local" && !capacitySnapshot.overrideMeasurementRef) {
+    return 1;
+  }
+  return Math.min(clampMaxWorkers(maxWorkers), capacitySnapshot.capacity);
 }
 
 const WORKER_SYSTEM_PROMPT = [

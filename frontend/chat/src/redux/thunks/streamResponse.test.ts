@@ -148,6 +148,53 @@ describe("streamResponseThunk", () => {
     }
   });
 
+  it("explains the deterministic Agent route for a single-step request", async () => {
+    const state = getRootStateWithClaude();
+    state.session.mode = "agent";
+    state.config.config.ui = {
+      ...state.config.config.ui,
+      planSwitchPreference: "ask",
+      suggestPlan: true,
+    };
+    const store = createMockStore(state);
+    store.mockIdeMessenger.responses["llm/complete"] = JSON.stringify({
+      schemaVersion: 1,
+      band: "single_step",
+      estimatedSteps: 1,
+      independentSubtasks: 0,
+      dependencyDepth: 1,
+      ambiguity: "low",
+      risk: "low",
+      contextPressure: "low",
+      needsInvestigation: false,
+      splitRecommended: false,
+      planRecommended: false,
+      explicitPlanRequest: false,
+      confidence: 0.95,
+      rationale: "One contained operation.",
+      subtaskOutline: [],
+    });
+
+    await store.dispatch(
+      streamResponseThunk({
+        editorState: mockEditorState,
+        modifiers: mockModifiers,
+      }) as any,
+    );
+
+    const notice = store
+      .getActions()
+      .find((action: any) => action.type === "session/setUserNotice");
+    expect(notice?.payload.message).toContain("Continuing in Agent");
+    expect(notice?.payload.message).toContain("single_step");
+    expect(notice?.payload.message).toContain(
+      "does not meet the Plan threshold",
+    );
+    expect(
+      (store.getState() as RootState).session.userNotice?.message,
+    ).toContain("dependency depth 1");
+  });
+
   it.each([
     ["Who played yesterday?", true, true],
     ["Football matches in Germany last week", true, true],

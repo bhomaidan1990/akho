@@ -4,6 +4,7 @@ import {
   parseComplexityAssessment,
   PlanDecisionGate,
   planOffered,
+  explainAgentRoute,
 } from "./planAssessment";
 
 const base: ComplexityAssessment = {
@@ -83,6 +84,21 @@ describe("plan assessment policy eval", () => {
   it.each(cases)("%s", (_name, patch, expected) => {
     expect(planOffered({ ...base, ...patch })).toBe(expected);
   });
+  it("explains why a simple single-step request stays in Agent", () => {
+    const explanation = explainAgentRoute({
+      ...base,
+      band: "single_step",
+      estimatedSteps: 2,
+      dependencyDepth: 1,
+      independentSubtasks: 0,
+    });
+    expect(explanation).toContain("Continuing in Agent");
+    expect(explanation).toContain("single_step");
+    expect(explanation).toContain("does not meet the Plan threshold");
+    expect(explanation).toContain("dependency depth 1");
+    expect(explanation).toContain("0 independent subtask");
+  });
+
   it("parses strict schema and rejects unknown fields", () => {
     expect(parseComplexityAssessment(JSON.stringify(base))).toEqual(base);
     expect(

@@ -1,6 +1,7 @@
 import { act, screen } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
 import { updateConfig } from "../../../redux/slices/configSlice";
+import { MockIdeMessenger } from "../../../context/MockIdeMessenger";
 import { renderWithProviders } from "../../../util/test/render";
 import { UserSettingsSection } from "./UserSettingsSection";
 
@@ -15,7 +16,7 @@ it("exposes decomposition and parallel research settings and persists them", asy
     name: "Enable task decomposition",
   });
   const parallelResearch = screen.getByRole("switch", {
-    name: "Run independent research tasks in parallel",
+    name: "Run independent research-plan subtasks in parallel",
   });
   expect(decomposition).toHaveAttribute("aria-checked", "false");
   expect(parallelResearch).toHaveAttribute("aria-checked", "false");
@@ -35,20 +36,94 @@ it("exposes decomposition and parallel research settings and persists them", asy
   expect(post).toHaveBeenLastCalledWith("config/updateSharedConfig", {
     enableParallelReadOnlyWorkers: true,
   });
+  expect(decomposition).toHaveAttribute(
+    "aria-describedby",
+    expect.stringContaining("orchestration-status-write-plan-decomposition"),
+  );
+  expect(parallelResearch).toHaveAttribute(
+    "aria-describedby",
+    expect.stringContaining(
+      "orchestration-status-parallel-plan-research orchestration-runtime-research-capacity",
+    ),
+  );
+
+  await user.click(parallelResearch);
+  expect(
+    store.getState().config.config.experimental?.enableParallelReadOnlyWorkers,
+  ).toBe(false);
+  expect(post).toHaveBeenLastCalledWith("config/updateSharedConfig", {
+    enableParallelReadOnlyWorkers: false,
+  });
+  await user.click(decomposition);
+  expect(
+    store.getState().config.config.experimental?.enableDecompositionPlanning,
+  ).toBe(false);
+  expect(post).toHaveBeenLastCalledWith("config/updateSharedConfig", {
+    enableDecompositionPlanning: false,
+  });
 });
 
-it("explains why decomposition and parallel research are ineffective when prerequisites are off", async () => {
+it("explains unavailable orchestration capabilities when prerequisites are off", async () => {
   const { user } = await renderWithProviders(<UserSettingsSection />);
   await user.click(screen.getByText("Show Experimental Settings"));
-  const status = screen.getByRole("status", {
-    name: "Orchestration availability",
+  const status = screen.getByRole("region", {
+    name: "Effective orchestration state",
   });
 
-  expect(status).toHaveTextContent(
-    "Task decomposition: unavailable until read-only research workers are enabled",
+  expect(status).toHaveTextContent("Research-plan decomposition");
+  expect(status).toHaveTextContent("Task decomposition is off");
+  expect(status).toHaveTextContent("Parallel research-plan subtasks");
+  expect(status).toHaveTextContent("Parallel research-plan subtasks are off");
+  expect(status).toHaveTextContent("Parallel write scheduling");
+  expect(status).toHaveTextContent("Parallel writing is off");
+});
+
+it("shows write-plan decomposition as available for a write-only configuration", async () => {
+  const { user, store } = await renderWithProviders(<UserSettingsSection />);
+  await act(async () => {
+    const config = store.getState().config.config;
+    store.dispatch(
+      updateConfig({
+        ...config,
+        experimental: {
+          ...config.experimental,
+          enableSubagentsPhaseB: true,
+          enableDecompositionPlanning: true,
+        },
+      }),
+    );
+  });
+  await user.click(screen.getByText("Show Experimental Settings"));
+
+  const status = screen.getByRole("region", {
+    name: "Effective orchestration state",
+  });
+  const writePlan = screen.getByText("Write-plan decomposition").closest("li");
+  const researchPlan = screen
+    .getByText("Research-plan decomposition")
+    .closest("li");
+
+  if (!writePlan || !researchPlan) {
+    throw new Error("Expected both write-plan and research-plan status rows");
+  }
+  expect(writePlan).toHaveTextContent("Available");
+  expect(writePlan).toHaveTextContent(
+    "Validated write plans can use isolated worktrees",
   );
-  expect(status).toHaveTextContent("Parallel research: disabled");
-  expect(status).toHaveTextContent("Parallel writers: disabled");
+  expect(researchPlan).toHaveTextContent("Needs prerequisite");
+  expect(researchPlan).toHaveTextContent("requires read-only research workers");
+  expect(status).toHaveTextContent("Host test execution");
+  expect(status).toHaveTextContent("Parallel write scheduling");
+  expect(
+    screen.getByText(
+      /Parallel write batches are capped at 2 concurrent writer/,
+    ),
+  ).toBeInTheDocument();
+  expect(
+    screen.getByText(
+      /Regular multi-task research batches can use up to 3 workers/,
+    ),
+  ).toBeInTheDocument();
 });
 
 it("keeps web search out of the user settings page", async () => {
@@ -136,5 +211,64 @@ it("complex requests preference saves globally, legacy off defaults to Ask", asy
   });
   expect(store.getState().config.config.ui?.planSwitchPreference).toBe(
     "always",
+  );
+});
+
+it("displays selected-model origin and effective capacities returned by dispatch policy", async () => {
+  const mockIdeMessenger = new MockIdeMessenger();
+  const remoteCapacity = {
+    schemaVersion: 1 as const,
+    kind: "model-host" as const,
+    poolKey: "model-host:ssh:remote-host",
+    origin: "ssh" as const,
+    providerId: "self-hosted",
+    capacity: 2,
+    status: "trusted" as const,
+    reasons: ["Capacity from fresh provider or host limits."],
+    source: "provider-api",
+    explanation:
+      "Capacity 2 for model-host:ssh:remote-host (trusted, source provider-api): Capacity from fresh provider or host limits.",
+  };
+  mockIdeMessenger.responses["subagents/getOrchestrationState"] = {
+    selectedModel: {
+      title: "Remote Ollama",
+      origin: "ssh",
+    },
+    research: {
+      configuredLimit: 3,
+      effectiveConcurrency: 2,
+      capacity: remoteCapacity,
+      explanation:
+        "Effective research concurrency: 2 of 3. " + remoteCapacity.explanation,
+    },
+    writes: {
+      configuredLimit: 2,
+      effectiveConcurrency: 2,
+      capacity: remoteCapacity,
+      explanation:
+        "Effective write concurrency: 2 of 2. " + remoteCapacity.explanation,
+    },
+  };
+
+  const { user } = await renderWithProviders(<UserSettingsSection />, {
+    mockIdeMessenger,
+  });
+  await user.click(screen.getByText("Show Experimental Settings"));
+
+  expect(
+    await screen.findByText("Remote Ollama · origin ssh"),
+  ).toBeInTheDocument();
+  expect(
+    screen.getByText(/Effective research concurrency: 2 of 3/),
+  ).toBeInTheDocument();
+  expect(
+    screen.getByText(/Effective write concurrency: 2 of 2/),
+  ).toBeInTheDocument();
+  expect(screen.getAllByText(/model-host:ssh:remote-host/).length).toBe(2);
+  expect(
+    screen.getByRole("switch", { name: "Enable read-only research workers" }),
+  ).toHaveAttribute(
+    "aria-describedby",
+    expect.stringContaining("orchestration-runtime-research-capacity"),
   );
 });

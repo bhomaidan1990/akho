@@ -111,6 +111,23 @@ export function planOffered(a: ComplexityAssessment): boolean {
   return false;
 }
 
+/**
+ * Explain deterministic Agent routing using the exact assessment fields
+ * consumed by planOffered. Model-provided rationale is not trusted as the
+ * sole explanation for a policy decision.
+ */
+export function explainAgentRoute(a: ComplexityAssessment): string {
+  const shape = `Assessment: ${a.band}, dependency depth ${a.dependencyDepth}, ${a.independentSubtasks} independent subtask(s), confidence ${a.confidence.toFixed(2)}.`;
+  if (
+    (a.band === "trivial" || a.band === "single_step") &&
+    a.dependencyDepth < 3 &&
+    a.independentSubtasks < 3
+  ) {
+    return `Continuing in Agent: the request was assessed as ${a.band} and does not meet the Plan threshold for dependency depth or independent subtasks. ${shape}`;
+  }
+  return `Continuing in Agent: the request did not meet the deterministic Plan-routing policy. ${shape}`;
+}
+
 export function assessmentPrompt(promptText: string): string {
   return [
     "Assess this user request before any tool runs. Reply with one JSON object only, no markdown.",

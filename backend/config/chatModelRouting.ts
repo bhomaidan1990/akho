@@ -9,29 +9,17 @@ import {
 } from "@continuedev/shared/llm/modelRouter";
 import { modelSelectionKey } from "@continuedev/shared/llm/modelSelection";
 import { LLMConfigurationStatuses } from "@continuedev/shared/llm/constants";
-import { deriveModelKindClass } from "@continuedev/shared/llm/modelKind";
+import { resolveModelOrigin } from "@continuedev/shared/llm/modelOrigin";
 
 import { ChatMessage, ContinueConfig, IDE, ILLM } from "..";
 import { withChatModel } from "./selectedModels";
 
 /**
- * Use the shared model-kind classifier so chat routing, worker pools,
- * and diagnostics agree on local, SSH, remote, cloud, and unknown
- * origins. Model/provider names are never inspected by this adapter.
+ * Origin from the canonical shared classifier. Provider identity is not
+ * used to infer locality or execution origin.
  */
 export function modelOrigin(model: ILLM): RoutableModel["origin"] {
-  const kind = deriveModelKindClass({
-    provider: model.providerName,
-    apiBase: model.apiBase,
-    origin: model.origin,
-  });
-  const location = kind === "unknown" ? "unknown" : kind.split("/")[0];
-  return location === "local" ||
-    location === "ssh" ||
-    location === "remote" ||
-    location === "cloud"
-    ? location
-    : "unknown";
+  return resolveModelOrigin(model);
 }
 
 function knownContextLength(model: ILLM): number | undefined {

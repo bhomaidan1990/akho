@@ -299,9 +299,10 @@ export const streamNormalInput = createAsyncThunk<
           selectSelectedChatModelContextLength(state),
         );
         if ("call" in step && !directCall) directCall = step.call;
-        else if (step.stop !== undefined) return finish(step.stop);
+        else if ("stop" in step && step.stop !== undefined)
+          return finish(step.stop);
         else {
-          readme = step.target;
+          readme = "target" in step ? step.target : undefined;
           if (!readmeEdit || readmeEdit.uri)
             return finish(
               "Enable Single Find and Replace or Multi Edit to propose a verified README edit.",

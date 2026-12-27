@@ -44,8 +44,7 @@
  * link was already resolved here — plus re-authorization and dev+inode
  * verification, fd-pinned reads, and parent-verified atomic writes).
  * That narrows the window; it does not close it. This residual is
- * accepted per ADR-01 and must not be described as fully closed. See
- * docs/security-fs-coverage.md for the full coverage audit.
+ * accepted per ADR-01 and must not be described as fully closed.
  */
 import { createHash } from "node:crypto";
 import { existsSync, realpathSync } from "node:fs";

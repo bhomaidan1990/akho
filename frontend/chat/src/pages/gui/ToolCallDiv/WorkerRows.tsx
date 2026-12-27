@@ -684,6 +684,22 @@ export function WorkerRows({
           ))}
         </div>
       )}
+      {snapshot.capacity && (
+        <div
+          className="rounded-md border border-border px-3 py-2 text-[12px]"
+          data-testid="worker-capacity-reason"
+          role="status"
+          aria-live="polite"
+        >
+          <div className="font-medium text-foreground">
+            Run capacity: {snapshot.capacity.capacity} effective lane(s) ·{" "}
+            {snapshot.capacity.status}
+          </div>
+          <div className="text-description">
+            {snapshot.capacity.explanation}
+          </div>
+        </div>
+      )}
       {snapshot.workers.map((worker) => (
         <WorkerRow
           key={worker.workerId}

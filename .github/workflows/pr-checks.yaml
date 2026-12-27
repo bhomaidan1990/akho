@@ -4,12 +4,13 @@ name: CI
 # checks, and only the suites whose areas changed). Pushes to devel and PRs
 # to main run the full suite. Labels force extra jobs on a feature PR:
 # ci:desktop, ci:browser, ci:audit, ci:full here, ci:package in the desktop
-# package workflow. Labeled and unlabeled rerun CI so a label takes effect
-# immediately; concurrency cancels the superseded run.
+# package workflow. Labeled, unlabeled, and edited rerun CI so a label
+# or a PR body fix for the new-files gate takes effect immediately;
+# concurrency cancels the superseded run.
 on:
   pull_request:
     branches: [main, devel]
-    types: [opened, synchronize, reopened, labeled, unlabeled]
+    types: [opened, synchronize, reopened, labeled, unlabeled, edited]
   push:
     branches: [devel]
 
@@ -203,6 +204,20 @@ jobs:
       - name: Test CI checker scripts
         if: always()
         run: npm run test:ci-checkers
+      - name: Check new files and diff discipline
+        if: always() && github.event_name == 'pull_request'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          git diff --name-only --diff-filter=A "$BASE_SHA...$HEAD_SHA" \
+            > "${RUNNER_TEMP}/added-files.txt"
+          git diff "$BASE_SHA...$HEAD_SHA" > "${RUNNER_TEMP}/pr.diff"
+          cat "${RUNNER_TEMP}/added-files.txt"
+          node .github/scripts/check-new-files.mjs \
+            --event "${GITHUB_EVENT_PATH}" \
+            --added-files "${RUNNER_TEMP}/added-files.txt" \
+            --diff "${RUNNER_TEMP}/pr.diff"
       - name: Check MCP live GUI gate document and template
         if: always()
         run: npm run check:mcp-gui-gate

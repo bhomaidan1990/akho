@@ -870,3 +870,79 @@ test("wait executes adapter then screenshot", async () => {
   assert.equal(executed.length, 1);
   assert.equal(r.screenshots?.length, 1);
 });
+
+test("normalized geometry is lease bound and primary must be identified", async () => {
+  const { manager, executor, executed } = setup();
+  await manager.enable({
+    sessionId: "s1",
+    workspaceId: "ws1",
+    engineGeneration: 1,
+    runKind: "interactive",
+    layoutFingerprint: "fp1",
+  });
+  const click = {
+    action: "click",
+    x: 500,
+    y: 500,
+    coordinateSpace: "normalized-1000",
+    targetSensitivity: "unknown",
+  };
+  assert.equal(
+    (await executor.execute({ action: click, sessionId: "s1", ...binding }))
+      .error,
+    "stale-geometry",
+  );
+  await executor.execute({
+    action: { action: "screenshot" },
+    sessionId: "s1",
+    ...binding,
+  });
+  assert.equal(
+    (await executor.execute({ action: click, sessionId: "s1", ...binding })).ok,
+    true,
+  );
+  assert.equal(executed.length, 1);
+});
+test("visit-url sequence refuses non-browser target before input", async () => {
+  const { manager, executor, executed } = setup([], {
+    deps: {
+      adapter: {
+        name: "fake",
+        execute: async () => {
+          executed.push(1);
+        },
+        releaseHeldInput: () => {},
+        resolveTarget: async () => ({
+          id: "9",
+          title: "Terminal",
+          isBrowser: false,
+        }),
+      },
+    },
+  });
+  await manager.enable({
+    sessionId: "s1",
+    workspaceId: "ws1",
+    engineGeneration: 1,
+    runKind: "interactive",
+    layoutFingerprint: "fp1",
+    grantedClasses: ["observe", "type-text", "key-chord"],
+  });
+  const result = await executor.execute({
+    action: {
+      action: "sequence",
+      purpose: "visit-url",
+      sequence: [
+        { step: "key", keys: ["ctrl", "l"] },
+        { step: "type", text: "https://example.com/" },
+        { step: "key", keys: ["enter"] },
+      ],
+    },
+    sessionId: "s1",
+    ...binding,
+  });
+  assert.equal(result.ok, false);
+  assert.match(result.message, /browser/);
+  assert.match(result.message, /No input was sent/);
+  assert.equal(executed.length, 0);
+});

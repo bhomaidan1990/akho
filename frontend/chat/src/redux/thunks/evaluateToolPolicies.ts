@@ -1523,9 +1523,12 @@ export async function evaluateToolPolicies(
     // Use the displayValue from the policy evaluation, or fallback to function name
     const command = displayValue || toolCallState.toolCall.function.name;
     const unknown = !toolCallState.tool;
-    const guidance = activeTools.length
-      ? `Use only these tools: ${activeTools.map((tool) => tool.function.name).join(", ")}.`
-      : "Respond without tools.";
+    const guidance =
+      command === "computer_use"
+        ? "computer_use is not a native tool. Enable computer control in this session, then emit one text computer_use action or call computer_control. Do not repeat the same call."
+        : activeTools.length
+          ? `Use only these tools: ${activeTools.map((tool) => tool.function.name).join(", ")}.`
+          : "Respond without tools.";
 
     // Add error message explaining why it's disabled. Unknown, ambiguous
     // and invalid-argument MCP calls already carry a usable correction
