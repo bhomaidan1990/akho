@@ -308,7 +308,7 @@ describe("startPlanImplementation", () => {
   });
 
   it("does not trust a checked write checkbox without a durable Apply event", async () => {
-    const { request, session, start, messenger } = setup(undefined, false);
+    const { request, session, start, messenger, store } = setup(undefined, false);
     const writeTask: PlanTask = {
       ...plan.tasks[0],
       status: "completed",
@@ -336,12 +336,18 @@ describe("startPlanImplementation", () => {
     } as any);
     messenger.responseHandlers["subagents/recoveredWriteRuns"] = async () =>
       ({ runs: [] }) as any;
-
-    const { store } = setup(undefined, false);
     store.dispatch(setPlan({ ...plan, tasks: [writeTask] }));
-    // Reuse the current session messenger/state for this run.
-    const state = store.getState() as any;
-    expect(state.session.plan?.tasks[0].status).toBe("completed");
+
+    await start();
+
+    expect(session().plan?.status).not.toBe("completed");
+    expect(session().plan?.tasks[0].status).toBe("completed");
+    expect(session().userNotice?.message).toContain(
+      "No durable Apply outcome exists",
+    );
+    expect(
+      request.mock.calls.some(([type]) => type === "llm/compileChat"),
+    ).toBe(false);
   });
 
   it("sends a task packet with the original request but without planning messages", async () => {
