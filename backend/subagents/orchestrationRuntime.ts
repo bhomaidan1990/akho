@@ -7,9 +7,11 @@ import { modelOrigin } from "../config/chatModelRouting";
 import { providerConcurrency } from "./orchestrator";
 
 /**
- * Resolve the same per-resource snapshots and concurrency limits used by
- * research dispatch and Phase C write scheduling. Configured worker counts
- * are upper bounds, never evidence of model-host capacity.
+ * Resolve the same resource snapshots and concurrency policy used by the
+ * dispatchers. Preserve the existing adapter semantics: research dispatch
+ * supplies subagentsMaxWorkers as its configured capacity ceiling, while
+ * Phase C writes require workerCapacity.providerConcurrencyLimit (or a
+ * measured local override). No separate UI-only capacity heuristic is used.
  */
 export function buildOrchestrationRuntimeState(
   config: ContinueConfig | undefined,
