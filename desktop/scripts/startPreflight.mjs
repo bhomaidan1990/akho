@@ -249,7 +249,7 @@ export function devBundles(repoDir, desktopDir) {
   });
   return [
     bundle("gui", join(repoDir, "frontend/chat/dist/index.html"),
-      inRepo(["frontend/chat/src", "frontend/chat/index.html",
+      inRepo(["frontend/chat/src", "frontend/chat/index.html", "shared",
         "frontend/chat/package.json", "frontend/chat/vite.config.ts",
         "frontend/chat/tailwind.config.cjs", "frontend/chat/postcss.config.cjs"]),
       repoDir, ["run", "build", "-w", "frontend/chat"]),
