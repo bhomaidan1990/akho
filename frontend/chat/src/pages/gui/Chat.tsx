@@ -1071,16 +1071,10 @@ export function Chat() {
               {followUpQueue.length === 1 ? "" : "s"}{" "}
               {queuePaused ? "paused" : "send after this turn"}
             </span>
-            {queuePaused ? (
+            {queuePaused && (
               <button type="button" onClick={() => setQueuePaused(false)}>
                 Resume queue
               </button>
-            ) : (
-              isStreaming && (
-                <button type="button" onClick={() => setStopChoice(true)}>
-                  Stop
-                </button>
-              )
             )}
           </div>
         )}
@@ -1181,6 +1175,7 @@ export function Chat() {
             setPanel("Task");
             return sendInput(editorState, modifiers, undefined, editor);
           }}
+          queuedCount={followUpQueue.length}
           inputId={MAIN_EDITOR_INPUT_ID}
         />
         <ErrorBoundary FallbackComponent={fallbackRender}>

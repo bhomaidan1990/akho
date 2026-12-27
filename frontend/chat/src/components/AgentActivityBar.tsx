@@ -1,7 +1,9 @@
 import { ChatHistoryItem, ToolCallState } from "@continuedev/shared";
 import { HandRaisedIcon, SparklesIcon } from "@heroicons/react/24/outline";
+import { StopIcon } from "@heroicons/react/24/solid";
 import { useEffect, useState } from "react";
 import { useAppSelector } from "../redux/hooks";
+import { requestStop } from "../util/followUpQueue";
 
 const activeStatuses: ToolCallState["status"][] = [
   "generating",
@@ -113,7 +115,14 @@ export function AgentActivityBar({
   }
 
   if (!active || !startedAt) {
-    return null;
+    // Reserve the status row while idle so the composer below never shifts
+    // when a run starts and Stop appears here.
+    return (
+      <div
+        className="agent-activity-bar agent-activity-reserved"
+        aria-hidden="true"
+      />
+    );
   }
 
   const toolTitles = new Map(
@@ -134,11 +143,6 @@ export function AgentActivityBar({
         needsUser ? "agent-activity-bar needs-user" : "agent-activity-bar"
       }
       data-testid="agent-activity-bar"
-      role="progressbar"
-      aria-valuemin={0}
-      aria-valuemax={total}
-      aria-valuenow={finished}
-      aria-label={label}
     >
       {needsUser ? (
         <HandRaisedIcon
@@ -151,7 +155,14 @@ export function AgentActivityBar({
           aria-hidden="true"
         />
       )}
-      <span className="agent-activity-track" aria-hidden="true">
+      <span
+        className="agent-activity-track"
+        role="progressbar"
+        aria-valuemin={0}
+        aria-valuemax={total}
+        aria-valuenow={finished}
+        aria-label={label}
+      >
         <span
           className="agent-activity-fill"
           style={{ width: `${progress}%` }}
@@ -163,6 +174,16 @@ export function AgentActivityBar({
       <span className="agent-activity-meta">
         {formatElapsed(Math.max(0, now - startedAt))}
       </span>
+      <button
+        type="button"
+        aria-label="Stop"
+        data-testid="stop-input-button"
+        onClick={() => requestStop()}
+        className="agent-activity-stop"
+      >
+        <StopIcon className="h-3 w-3 shrink-0" aria-hidden="true" />
+        <span className="leading-none">Stop</span>
+      </button>
     </div>
   );
 }

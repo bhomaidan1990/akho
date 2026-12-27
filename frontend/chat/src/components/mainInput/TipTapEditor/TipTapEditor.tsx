@@ -41,6 +41,7 @@ export interface TipTapEditorProps {
   ) => void;
   editorState?: JSONContent;
   toolbarOptions?: ToolbarOptions;
+  queuedCount?: number;
   placeholder?: string;
   historyKey: string;
 
@@ -348,6 +349,7 @@ function TipTapEditorInner(props: TipTapEditorProps) {
             }
           }}
           disabled={isStreaming}
+          queuedCount={props.queuedCount}
         />
       </div>
 
