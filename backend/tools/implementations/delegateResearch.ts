@@ -391,6 +391,7 @@ async function delegatePlanImpl(
       outputReserveTokens,
       taskType,
       risk: task.risk,
+      maxCost: task.budget.costUsd,
     };
 
     const selection = await selectRoutedChatConfigWithApproval(
