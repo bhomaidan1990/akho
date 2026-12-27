@@ -150,6 +150,7 @@ describe("streamResponseThunk", () => {
 
   it("explains the deterministic Agent route for a single-step request", async () => {
     const state = getRootStateWithClaude();
+    state.session.mode = "agent";
     state.config.config.ui = {
       ...state.config.config.ui,
       planSwitchPreference: "ask",
