@@ -1249,10 +1249,6 @@ class Ollama extends BaseLLM implements ModelInstaller {
           }
           // Continue handles the response as a tool call delta but
           // But ollama returns the full object in one response with no streaming
-          // A tools-false text model can still surface through the
-          // server as a native call named computer_use. Translate it
-          // before agent tool validation so it never errors as an
-          // unavailable native tool.
           const nativeCalls: NonNullable<AssistantChatMessage["toolCalls"]> =
             [];
           for (const tc of toolCalls) {

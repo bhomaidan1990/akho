@@ -72,6 +72,10 @@ export const delegateResearchImpl: ToolImpl = async (args, extras) => {
       `${availability.researchWorkers.explanation} No workers started.`,
     );
   }
+  const waitForCompletion =
+    args !== null &&
+    typeof args === "object" &&
+    (args as Record<string, unknown>).waitForCompletion === true;
   const replanArg =
     args !== null && typeof args === "object"
       ? (args as Record<string, unknown>).replan
@@ -199,7 +203,8 @@ export const delegateResearchImpl: ToolImpl = async (args, extras) => {
             toolCallId: attempt === 1 ? extras.toolCallId : undefined,
             // Async workers are independent of the parent tool
             // call; blocking Phase A keeps parent cancellation.
-            parentSignal: phaseC ? undefined : extras.abortSignal,
+            parentSignal:
+              phaseC && !waitForCompletion ? undefined : extras.abortSignal,
           })
           .finally(() => unregister());
       },
@@ -218,7 +223,7 @@ export const delegateResearchImpl: ToolImpl = async (args, extras) => {
   };
 
   const { ref, promise } = launch(1);
-  if (phaseC) {
+  if (phaseC && !waitForCompletion) {
     return [
       {
         name: "Delegate Research",

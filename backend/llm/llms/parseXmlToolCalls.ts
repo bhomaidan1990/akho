@@ -157,11 +157,6 @@ export function couldBeToolMarker(text: string): boolean {
   return false;
 }
 
-/**
- * Split buffered streaming text into a complete prefix that can be
- * parsed now and a remainder that must stay buffered. A complete
- * block followed by a partial block flushes only the complete part.
- */
 export function splitCompleteToolBuffer(text: string): {
   complete: string;
   remainder: string;
@@ -174,7 +169,6 @@ export function splitCompleteToolBuffer(text: string): {
     if (!couldBeToolMarker(rest)) return { complete: text, remainder: "" };
     return { complete: text.slice(0, lastEnd), remainder: rest };
   }
-  // Bare JSON object complete when braces balance outside strings.
   const bare = text.search(/\{\s*"name"\s*:\s*"computer_use"/);
   if (bare >= 0) {
     let depth = 0,
@@ -423,9 +417,7 @@ function parseXmlToolCallsInner(content: string): {
       let parsedArgs: Record<string, unknown> = {};
       try {
         parsedArgs = JSON.parse(call.arguments);
-      } catch {
-        /* invalid below */
-      }
+      } catch {}
       const native = translateNativeComputerUse(parsedArgs);
       toolCalls.push(...native.toolCalls);
       if (native.text) terminalParts.push(native.text);
@@ -458,11 +450,6 @@ function parseXmlToolCallsInner(content: string): {
   };
 }
 
-/**
- * Fence-aware entry: a computer_use example inside a code fence is
- * documentation, not an invocation, and never executes. Invocation
- * outside fences is parsed by the inner state machine.
- */
 export function parseXmlToolCalls(content: string): {
   text: string;
   toolCalls: ToolCalls;

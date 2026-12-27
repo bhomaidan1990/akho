@@ -28,6 +28,11 @@ export const delegateResearchTool: Tool = {
           description:
             "Optional validated decomposition plan (schemaVersion 1, objective, subtasks with dependencies and budgets). Runs sequentially read-only when decomposition planning is enabled. Use instead of tasks.",
         },
+        waitForCompletion: {
+          type: "boolean",
+          description:
+            "Internal orchestration option. When true, keep this tool call open until its workers settle and return the final typed snapshot. Leave unset for normal background runs.",
+        },
         replan: {
           type: "object",
           description:

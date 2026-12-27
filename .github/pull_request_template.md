@@ -2,6 +2,19 @@
 
 <!-- What changed and why. Link the issue. -->
 
+## New files
+
+<!-- Every added file must earn its place: name its consumer and why an
+existing file is not enough. No docs/ folder, no document that duplicates
+this PR body, the issue, or a SKILL.md. CI checks this table against the
+added files. Write None below the table when no file is added. Colocated
+tests, snapshots, and lockfiles do not need a row. -->
+
+| File | Consumer | Why an existing file is not enough |
+| ---- | -------- | ---------------------------------- |
+
+None, or delete this line and fill the table.
+
 ## Verification
 
 <!-- Exact commands with PASS, FAIL, SKIPPED, or NOT RUN per check. -->

@@ -70,6 +70,8 @@ describe("delegate_research decomposition plan path", () => {
     partials: unknown[] = [],
     toast = "Deny",
     parallel?: boolean,
+    phaseC = false,
+    idSuffix = "",
   ) {
     return {
       config: {
@@ -77,10 +79,11 @@ describe("delegate_research decomposition plan path", () => {
           enableSubagentsPhaseA: true,
           enableDecompositionPlanning: planning,
           enableParallelReadOnlyWorkers: parallel,
+          enableSubagentsPhaseC: phaseC,
         },
       },
-      sessionId: "s1",
-      toolCallId: "t1",
+      sessionId: `s1${idSuffix}`,
+      toolCallId: `t1${idSuffix}`,
       abortSignal: new AbortController().signal,
       onPartialOutput: (output: unknown) => partials.push(output),
       ide: {
@@ -129,6 +132,22 @@ describe("delegate_research decomposition plan path", () => {
     expect(parsed.mode).toBe("single-agent");
     expect(parsed.workersStarted).toBe(0);
     expect(parsed.notice).toContain("disabled");
+  });
+
+  it("waitForCompletion keeps Phase C research dispatch open until workers settle", async () => {
+    const { delegateResearchImpl } = await import("./delegateResearch");
+    const items = await delegateResearchImpl(
+      {
+        waitForCompletion: true,
+        tasks: [{ title: "Trace a", prompt: "Find evidence." }],
+      },
+      extras(false, [], "Deny", false, true, "-phase-c-wait"),
+    );
+    const parsed = JSON.parse(items[0].content);
+    expect(parsed.async).toBeUndefined();
+    expect(parsed.workers).toHaveLength(1);
+    expect(parsed.workers[0].status).toBe("blocked");
+    expect(parsed.workers[0].result.status).toBe("blocked");
   });
 
   it("invalid plan falls back with zero workers", async () => {
