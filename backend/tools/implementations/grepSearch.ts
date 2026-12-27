@@ -7,7 +7,10 @@ import {
 import { throwIfFileIsSecurityConcern } from "../../indexing/ignore";
 import { formatGrepSearchResults } from "../../util/grepSearch";
 import { resolveInputPath } from "../../util/pathResolver";
-import { prepareQueryForRipgrep } from "../../util/regexValidator";
+import {
+  escapeLiteralForRegex,
+  prepareQueryForRipgrep,
+} from "../../util/regexValidator";
 import { getStringArg } from "../parseArgs";
 import { buildMissingFileError } from "./missingFileRecovery";
 import { hasPdfExtension, searchPdf } from "./readPdf";
@@ -46,6 +49,89 @@ function splitGrepResultsByFile(content: string): ContextItem[] {
   return contextItems;
 }
 
+const MAX_SINGLE_FILE_MATCHES = 100;
+const MAX_SINGLE_FILE_LINE_CHARS = 500;
+
+/**
+ * Search one text file (the filepath scope). Line-oriented and
+ * case-insensitive like the workspace ripgrep search (-i -C 2), with
+ * the same character budget. An invalid regex falls back to a literal
+ * search, matching the single-PDF search, so a literal query with
+ * regex punctuation still finds its text.
+ */
+function searchTextFile(
+  displayPath: string,
+  uri: string,
+  content: string,
+  rawQuery: string,
+): ContextItem[] {
+  const { query } = prepareQueryForRipgrep(rawQuery);
+  let regex: RegExp;
+  try {
+    regex = new RegExp(query, "i");
+  } catch {
+    regex = new RegExp(escapeLiteralForRegex(query), "i");
+  }
+  const lines = content.split("\n");
+  const matchIndexes: number[] = [];
+  for (let i = 0; i < lines.length; i++) {
+    if (regex.test(lines[i])) {
+      matchIndexes.push(i);
+    }
+  }
+  const name = displayPath.split("/").filter(Boolean).pop() ?? displayPath;
+  if (matchIndexes.length === 0) {
+    return [
+      {
+        name: `Search results in ${name}`,
+        description: `${displayPath} (no matches)`,
+        content: `[No match for "${rawQuery}" in ${displayPath}.]`,
+        uri: { type: "file", value: uri },
+      },
+    ];
+  }
+  const shown = matchIndexes.slice(0, MAX_SINGLE_FILE_MATCHES);
+  const rendered: string[] = [];
+  let chars = 0;
+  let truncated = matchIndexes.length > shown.length;
+  let lastRendered = -2;
+  outer: for (const index of shown) {
+    const start = Math.max(0, index - 2);
+    const end = Math.min(lines.length - 1, index + 2);
+    if (start > lastRendered + 1 && rendered.length > 0) {
+      rendered.push("--");
+    }
+    for (let i = Math.max(start, lastRendered + 1); i <= end; i++) {
+      const separator = i === index ? ":" : "-";
+      const text =
+        lines[i].length > MAX_SINGLE_FILE_LINE_CHARS
+          ? `${lines[i].slice(0, MAX_SINGLE_FILE_LINE_CHARS)}... [line truncated]`
+          : lines[i];
+      const line = `${displayPath}${separator}${i + 1}${separator} ${text}`;
+      if (chars + line.length > DEFAULT_GREP_SEARCH_CHAR_LIMIT) {
+        truncated = true;
+        break outer;
+      }
+      chars += line.length + 1;
+      rendered.push(line);
+      lastRendered = i;
+    }
+  }
+  if (truncated) {
+    rendered.push(
+      `[Not every match is shown: ${matchIndexes.length} matching lines in ${displayPath}. Use a more specific query to see fewer.]`,
+    );
+  }
+  return [
+    {
+      name: `Search results in ${name}`,
+      description: `${displayPath} (${matchIndexes.length} matching lines)`,
+      content: rendered.join("\n"),
+      uri: { type: "file", value: uri },
+    },
+  ];
+}
+
 export const grepSearchImpl: ToolImpl = async (args, extras) => {
   // Small models use alias keys; normalize before validating.
   const normalizedArgs = { ...args };
@@ -74,27 +160,63 @@ export const grepSearchImpl: ToolImpl = async (args, extras) => {
   const rawQuery = getStringArg(normalizedArgs, "query");
 
   if (args.filepath) {
+    // filepath scopes the search to that single file, text or PDF.
+    // Leaving it out searches the whole workspace (below).
     const filepath = getStringArg(args, "filepath");
-    if (!hasPdfExtension(filepath)) {
-      throw new Error(
-        `filepath is only for searching inside one PDF, and "${filepath}" is not a PDF. Leave filepath out to search all text files.`,
-      );
-    }
     const resolvedPath = await resolveInputPath(extras.ide, filepath);
     if (
       !resolvedPath ||
       (resolvedPath.isWithinWorkspace &&
         !(await extras.ide.fileExists(resolvedPath.uri)))
     ) {
+      // Missing, or policy-denied and therefore indistinguishable from
+      // missing: buildMissingFileError preserves a protected-path
+      // denial instead of reporting a guessed path.
       throw await buildMissingFileError(extras.ide, filepath, extras.sessionId);
     }
     throwIfFileIsSecurityConcern(resolvedPath.displayPath);
-    return searchPdf(
-      extras.ide,
-      resolvedPath,
-      extras.config,
+    throwIfFileIsSecurityConcern(filepath);
+    if (hasPdfExtension(resolvedPath.uri)) {
+      return searchPdf(
+        extras.ide,
+        resolvedPath,
+        extras.config,
+        rawQuery,
+        DEFAULT_GREP_SEARCH_CHAR_LIMIT,
+      );
+    }
+    let content: string;
+    try {
+      // Outside the workspace this read owns approval/denial, exactly
+      // like read_file; sensitive paths were rejected above.
+      content = await extras.ide.readFile(resolvedPath.uri);
+    } catch (error) {
+      const code = (error as { code?: unknown })?.code;
+      const message = error instanceof Error ? error.message : String(error);
+      if (code === "EISDIR" || /is a directory/i.test(message)) {
+        throw new Error(
+          `"${filepath}" is a directory, and filepath scopes grep_search to one file. Pass a single text or PDF file as filepath, or leave filepath out to search the whole workspace.`,
+        );
+      }
+      if (code === "ENOENT" || /\bENOENT\b|no such file/i.test(message)) {
+        throw await buildMissingFileError(
+          extras.ide,
+          filepath,
+          extras.sessionId,
+        );
+      }
+      throw error;
+    }
+    if (content.includes("\u0000")) {
+      throw new Error(
+        `"${filepath}" is a binary file, so grep_search cannot search it as text. Pass a single text or PDF file as filepath, or leave filepath out to search the whole workspace.`,
+      );
+    }
+    return searchTextFile(
+      resolvedPath.displayPath,
+      resolvedPath.uri,
+      content,
       rawQuery,
-      DEFAULT_GREP_SEARCH_CHAR_LIMIT,
     );
   }
 

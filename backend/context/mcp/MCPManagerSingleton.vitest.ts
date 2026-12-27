@@ -205,6 +205,32 @@ describe("MCPManagerSingleton", () => {
     });
   });
 
+  describe("refreshConnectionsForSecret unchanged value", () => {
+    it("does not reconnect when the injected secret value is unchanged", async () => {
+      const crawl = manager.createConnection("crawl4ai", {
+        id: "crawl4ai",
+        name: "crawl4ai",
+        type: "streamable-http",
+        url: "https://api.crawl4ai.com/mcp",
+        requestOptions: {
+          headers: {
+            Authorization: "Bearer ${{ secrets.CRAWL4AI_API_KEY }}",
+          },
+        },
+      }) as TestMCPConnection;
+      crawl.status = "connected";
+      // Settings re-lists servers on every config update and main
+      // re-injects referenced secrets before listServers. An
+      // unchanged value must not force a reconnect, or status
+      // flaps Connecting / Not connected in a loop.
+      await expect(
+        manager.refreshConnectionsForSecret("CRAWL4AI_API_KEY", false),
+      ).resolves.toEqual([]);
+      expect(crawl.connectClient).not.toHaveBeenCalled();
+      expect(crawl.status).toBe("connected");
+    });
+  });
+
   describe("refreshConnections", () => {
     it("should refresh all connections", async () => {
       const connection1 = manager.createConnection("test-id-1", {

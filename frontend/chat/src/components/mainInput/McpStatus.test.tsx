@@ -5,7 +5,9 @@ import { describe, expect, it } from "vitest";
 import { createMockStore, getEmptyRootState } from "../../util/test/mockStore";
 import { McpStatus } from "./ContextStatus";
 
-function setup(statuses: { name: string; status: string }[]) {
+function setup(
+  statuses: { name: string; status: string; tools?: unknown[] }[],
+) {
   const empty = getEmptyRootState();
   const { mockIdeMessenger: _messenger, ...store } = createMockStore({
     config: {
@@ -14,6 +16,7 @@ function setup(statuses: { name: string; status: string }[]) {
         ...empty.config.config,
         mcpServerStatuses: statuses.map((server) => ({
           id: server.name,
+          tools: [],
           ...server,
         })) as any,
       },
@@ -32,23 +35,57 @@ function setup(statuses: { name: string; status: string }[]) {
 }
 
 describe("McpStatus", () => {
-  it("shows connected enabled servers and opens MCP settings", () => {
+  it("click opens the used MCP list in place, not Settings", () => {
     setup([
-      { name: "blender", status: "connected" },
+      { name: "blender", status: "connected", tools: [{}, {}] },
       { name: "github", status: "error" },
       { name: "off", status: "disabled" },
     ]);
     const status = screen.getByTestId("mcp-status");
     expect(status).toHaveTextContent("MCP 1/2");
-    expect(status.getAttribute("title")).toBe(
-      "blender: connected\ngithub: error",
-    );
     fireEvent.click(status);
-    expect(screen.getByTestId("mcp-settings")).toBeInTheDocument();
+    const list = screen.getByTestId("mcp-used-list");
+    expect(list).toHaveTextContent("blender");
+    expect(list).toHaveTextContent("connected");
+    expect(list).toHaveTextContent("2 tools");
+    expect(list).toHaveTextContent("github");
+    expect(list).toHaveTextContent("error");
+    // Used only: disabled servers are not listed.
+    expect(screen.queryByTestId("mcp-used-off")).toBeNull();
+    expect(screen.queryByTestId("mcp-settings")).toBeNull();
+    expect(status.getAttribute("aria-expanded")).toBe("true");
   });
 
-  it("renders nothing when no MCP server is enabled", () => {
+  it("closes on toggle, Escape, and outside click", () => {
+    setup([{ name: "blender", status: "connected" }]);
+    const status = screen.getByTestId("mcp-status");
+    fireEvent.click(status);
+    expect(screen.getByTestId("mcp-used-list")).toBeInTheDocument();
+    fireEvent.click(status);
+    expect(screen.queryByTestId("mcp-used-list")).toBeNull();
+
+    fireEvent.click(status);
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(screen.queryByTestId("mcp-used-list")).toBeNull();
+
+    fireEvent.click(status);
+    fireEvent.mouseDown(document.body);
+    expect(screen.queryByTestId("mcp-used-list")).toBeNull();
+  });
+
+  it("shows an empty state when no MCP server is used", () => {
     setup([{ name: "off", status: "disabled" }]);
-    expect(screen.queryByTestId("mcp-status")).toBeNull();
+    fireEvent.click(screen.getByTestId("mcp-status"));
+    expect(screen.getByTestId("mcp-used-empty")).toHaveTextContent(
+      "No MCP servers in use",
+    );
+    expect(screen.queryByTestId("mcp-settings")).toBeNull();
+  });
+
+  it("Settings is a secondary entry inside the list", () => {
+    setup([{ name: "blender", status: "connected" }]);
+    fireEvent.click(screen.getByTestId("mcp-status"));
+    fireEvent.click(screen.getByTestId("mcp-open-settings"));
+    expect(screen.getByTestId("mcp-settings")).toBeInTheDocument();
   });
 });

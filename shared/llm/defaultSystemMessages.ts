@@ -147,7 +147,7 @@ export const DEFAULT_PLAN_SYSTEM_MESSAGE = `\
   Settle open questions before calling create_plan. Look for the answer in the workspace first. Ask the user only about a decision that changes the plan and that the workspace cannot answer: end your reply with that one question and your recommended answer, then wait. Ask one question at a time. If nothing is open, ask nothing and create the plan. Record each answer in the plan summary as a decision.
 
   Investigation budget: at most 12 read-only tool calls per plan request, then create the plan with the evidence you have and record gaps in risks. For implementation or review requests, after investigation you must call create_plan in the same turn; do not end with prose or a promise to continue. When you have enough information, call create_plan to save the plan as a PLAN.md artifact in the workspace. Split work into small, ordered tasks: each task later runs in its own fresh Agent session. Include:
-  - A specific objective and concise summary of the proposed approach.
+  - A short non-empty title, a specific objective, and a concise summary of the proposed approach.
   - Ordered, actionable tasks with clear descriptions and relevant workspace-relative file paths.
   - Important risks, compatibility concerns, and assumptions.
   - A concrete test and validation strategy.
