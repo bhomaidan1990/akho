@@ -801,7 +801,8 @@ describe("startPlanImplementation", () => {
                     {
                       path: "src/settings.ts",
                       line: 42,
-                      observation: "The worker read and checked this source line.",
+                      observation:
+                        "The worker read and checked this source line.",
                       verified: true,
                     },
                   ],
@@ -809,7 +810,8 @@ describe("startPlanImplementation", () => {
               ]
             : [],
         filesRead: status === "completed" ? ["src/settings.ts"] : [],
-        blockers: status === "blocked" ? ["Required source was unavailable."] : [],
+        blockers:
+          status === "blocked" ? ["Required source was unavailable."] : [],
       },
     };
   }
@@ -900,9 +902,9 @@ describe("startPlanImplementation", () => {
     expect(session().plan?.status).toBe("completed");
     expect([...files.values()].at(-1)).toContain("- [x] Update the reader");
     expect([...files.values()].at(-1)).toContain("- [x] Trace related tests");
-    // One dispatch turn plus one Plan validation turn. There is no
-    // intervening parent-model continuation after the worker tool result.
-    expect(modelTurns).toBe(2);
+    // Direct dispatch uses no model turn; only Plan validation runs.
+    // There is no parent-model continuation after the worker result.
+    expect(modelTurns).toBe(1);
   });
 
   it("persists partial research failure and never starts dependent or later tasks", async () => {
@@ -1066,9 +1068,7 @@ describe("startPlanImplementation", () => {
 
     expect(session().plan?.tasks[0].status).toBe("in_progress");
     expect(session().plan?.tasks[0].status).not.toBe("completed");
-    expect(session().userNotice?.message).toContain(
-      "could not be saved",
-    );
+    expect(session().userNotice?.message).toContain("could not be saved");
     expect(session().userNotice?.details).toContain("PLAN.md disk full");
     expect([...files.values()].at(-1)).not.toContain("- [x] Update the reader");
   });
@@ -1149,8 +1149,6 @@ describe("startPlanImplementation", () => {
       "completed",
     ]);
   });
-
-
 
   it("dispatches a Plan write task once and completes only after its child Apply event", async () => {
     const { config, files, messenger, request, session, start, store } = setup(
