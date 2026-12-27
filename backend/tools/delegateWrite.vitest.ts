@@ -165,6 +165,24 @@ describe("delegate_write approved write plan path (issue 25)", () => {
       },
     }) as never;
 
+  test("accepts exactly one Plan write task but starts zero workers when approval is denied", async () => {
+    const singleWritePlan = {
+      ...writePlan,
+      subtasks: [writePlan.subtasks[1]],
+    };
+    const items = await delegateWriteImpl(
+      { runId: "plan-write-single-task", attempt: 1, plan: singleWritePlan },
+      planExtras("Deny"),
+    );
+    const parsed = JSON.parse(items[0].content);
+
+    expect(parsed.status).toBe("blocked");
+    expect(parsed.workersStarted).toBe(0);
+    expect(parsed.notice).toContain("approval denied");
+    expect(parsed.notice).not.toContain("plan invalid");
+    expect(pendingDiffCount()).toBe(0);
+  });
+
   test("denial starts zero workers", async () => {
     const items = await delegateWriteImpl(
       { plan: writePlan },
