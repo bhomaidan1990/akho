@@ -142,7 +142,14 @@ describe("delegate_research decomposition plan path", () => {
 
   it("trusted application metadata keeps Phase C research dispatch open until workers settle", async () => {
     const { delegateResearchImpl } = await import("./delegateResearch");
-    const trustedExtras = extras(false, [], "Deny", false, true, "-phase-c-wait") as any;
+    const trustedExtras = extras(
+      false,
+      [],
+      "Deny",
+      false,
+      true,
+      "-phase-c-wait",
+    ) as any;
     trustedExtras.internalOptions = { waitForCompletion: true };
     const items = await delegateResearchImpl(
       {
