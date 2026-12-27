@@ -230,6 +230,7 @@ export function buildResearchDispatchArguments(
         subtasks: workerTasks.map(({ task, prompt }) => ({
           id: task.id,
           objective: `${task.title}: ${task.description}`.slice(0, 600),
+          context: prompt.slice(0, DECOMPOSITION_CAPS.maxTaskContextChars),
           acceptanceCriteria:
             task.acceptanceCriteria?.length
               ? task.acceptanceCriteria

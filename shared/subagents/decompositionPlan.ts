@@ -24,6 +24,7 @@ export const DECOMPOSITION_CAPS = {
   maxDependencyDepth: 4,
   maxAcceptanceCriteria: 6,
   objectiveChars: 600,
+  maxTaskContextChars: 12000,
   acceptanceChars: 300,
   idChars: 64,
   maxPlannerOutputChars: 32000,
@@ -65,6 +66,8 @@ export const decompositionSubtaskSchema = z
       .max(DECOMPOSITION_CAPS.idChars)
       .regex(/^[A-Za-z0-9][A-Za-z0-9_-]*$/),
     objective: z.string().min(1).max(DECOMPOSITION_CAPS.objectiveChars),
+    /** Bounded task-specific context, such as user constraints and relevant paths. */
+    context: z.string().max(DECOMPOSITION_CAPS.maxTaskContextChars).optional(),
     acceptanceCriteria: z
       .array(z.string().min(1).max(DECOMPOSITION_CAPS.acceptanceChars))
       .min(1)
@@ -410,7 +413,10 @@ export function decompositionToPlanDocument(
     tasks: plan.subtasks.map((task) => ({
       id: task.id,
       title: task.objective.slice(0, 120),
-      description: task.objective,
+      description: [
+        task.objective,
+        ...(task.context ? [task.context] : []),
+      ].join("\n\n"),
       files: [],
       status: "pending" as const,
       execution: task.kind === "read" ? "research" : "agent",

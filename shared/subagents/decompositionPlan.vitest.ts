@@ -94,7 +94,35 @@ describe("validateDecompositionPlan", () => {
     }
   });
 
-  it("rejects malformed output", () => {
+  it("preserves bounded task-specific context through validation and PlanDocument conversion", () => {
+    const context =
+      "Original request constraints and relevant workspace file paths.";
+    const result = validateDecompositionPlan(
+      plan([
+        task("a", [], { context }),
+        task("b", [], { context: "Inspect related tests." }),
+      ]),
+    );
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.plan.subtasks[0].context).toBe(context);
+      const doc = decompositionToPlanDocument(result.plan, {
+        id: "plan-context",
+        title: "Context handoff",
+        now: 123,
+      });
+      expect(doc.tasks[0].description).toContain(context);
+    }
+    const tooLong = validateDecompositionPlan(
+      plan([
+        task("a", [], { context: "x".repeat(12001) }),
+        task("b"),
+      ]),
+    );
+    expect(tooLong.ok).toBe(false);
+  });
+
+
     expect(validateDecompositionPlan("nope").ok).toBe(false);
     expect(validateDecompositionPlan(plan([task("only")])).ok).toBe(false);
     expect(

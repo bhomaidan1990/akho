@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { WorkerResult } from "@continuedev/shared/subagents/workerResult";
 
 import {
+  buildSubtaskPrompt,
   createPhaseASubtaskRunner,
   executeSequentialPlan,
   SequentialPlanExecutor,
@@ -75,6 +76,34 @@ afterEach(() => {
   for (const dir of dirs.splice(0)) {
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+describe("buildSubtaskPrompt", () => {
+  it("includes the bounded task-specific context in the isolated worker packet", () => {
+    const context = "Original constraints. Relevant files: src/a.ts, test/a.test.ts.";
+    const plan = {
+      schemaVersion: 1 as const,
+      objective: "Investigate the regression",
+      subtasks: [],
+    };
+    const subtask = {
+      id: "research",
+      objective: "Trace the affected call path",
+      context,
+      acceptanceCriteria: ["Return file and line evidence"],
+      dependencies: [],
+      requiredReadCapabilities: ["read_file"],
+      kind: "read" as const,
+      writeCapabilities: [],
+      risk: "normal" as const,
+      budget: { contextTokens: 4000, toolCalls: 8, timeSeconds: 180 },
+      status: "pending" as const,
+      mode: "read-only" as const,
+    };
+    const prompt = buildSubtaskPrompt(plan as any, subtask as any, new Map());
+    expect(prompt).toContain(context);
+    expect(prompt).toContain("Allowed read tools only: read_file");
+  });
 });
 
 describe("executeSequentialPlan", () => {
