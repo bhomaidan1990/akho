@@ -204,6 +204,12 @@ export interface PlanTask {
   description: string;
   files: string[];
   status: PlanTaskStatus;
+  /**
+   * Execution policy for Plan → Act. "research" dispatches through the
+   * read-only worker fleet; omitted/"agent" keeps the existing fresh
+   * Agent-session implementation path for backwards compatibility.
+   */
+  execution?: "agent" | "research";
   dependencies?: string[];
   acceptanceCriteria?: string[];
   contextBudget?: PlanTaskContextBudget;
