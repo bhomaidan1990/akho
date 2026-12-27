@@ -242,3 +242,18 @@ describe("computer_use review fixes", () => {
     expect(args(k.toolCalls[0]).keys).toEqual(["ctrl", "l"]);
   });
 });
+
+describe("live bare JSON form", () => {
+  it("bare computer_use JSON with stray closing tag executes, wait time is seconds", () => {
+    const p = parseXmlToolCalls(
+      'Trying. {"name": "computer_use", "arguments": {"action": "wait", "time": 3}} </tool_call>',
+    );
+    expect(p.toolCalls).toHaveLength(1);
+    expect(args(p.toolCalls[0])).toMatchObject({
+      action: "wait",
+      waitMs: 3000,
+    });
+    expect(p.text).not.toContain("computer_use");
+    expect(p.text).not.toContain("tool_call");
+  });
+});

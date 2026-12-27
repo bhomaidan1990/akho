@@ -314,11 +314,12 @@ function translateComputerUse(args: Record<string, unknown>): Translated {
     case "history_back":
       return { calls: [control({ action: "key", keys: ["alt", "left"] })] };
     case "wait": {
+      const seconds = asNumber(
+        args.seconds ?? args.durationSeconds ?? args.time,
+      );
       const rawMs =
         asNumber(args.ms ?? args.waitMs ?? args.milliseconds) ??
-        (asNumber(args.seconds ?? args.durationSeconds) !== undefined
-          ? (asNumber(args.seconds ?? args.durationSeconds) as number) * 1000
-          : asNumber(args.duration));
+        (seconds !== undefined ? seconds * 1000 : asNumber(args.duration));
       const waitMs = Math.min(
         MAX_WAIT_MS,
         Math.max(0, Math.round(rawMs ?? DEFAULT_WAIT_MS)),
@@ -570,7 +571,37 @@ export function parseXmlToolCalls(content: string): {
   for (;;) {
     const marker = rest.match(/<tool_call>|<computer_use>/);
     if (!marker || marker.index === undefined) {
-      textParts.push(rest);
+      // Bare JSON computer_use object, optionally followed by a stray
+      // closing tag, as emitted live by a non-tool model.
+      const bare = rest.match(/\{\s*"name"\s*:\s*"computer_use"/);
+      if (bare && bare.index !== undefined) {
+        textParts.push(rest.slice(0, bare.index));
+        let depth = 0;
+        let end = -1;
+        let inString = false;
+        let escaped = false;
+        for (let i = bare.index; i < rest.length; i++) {
+          const ch = rest[i];
+          if (escaped) escaped = false;
+          else if (ch === "\\" && inString) escaped = true;
+          else if (ch === '"') inString = !inString;
+          else if (!inString && ch === "{") depth++;
+          else if (!inString && ch === "}" && --depth === 0) {
+            end = i + 1;
+            break;
+          }
+        }
+        if (end === -1) {
+          handleToolCallInner(rest.slice(bare.index));
+          rest = "";
+        } else {
+          handleToolCallInner(rest.slice(bare.index, end));
+          rest = rest.slice(end).replace(/^\s*<\/tool_call>/, "");
+        }
+        if (!rest) break;
+        continue;
+      }
+      textParts.push(rest.replace(/<\/tool_call>|<\/computer_use>/g, ""));
       break;
     }
     textParts.push(rest.slice(0, marker.index));
