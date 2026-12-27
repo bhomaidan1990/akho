@@ -22,6 +22,7 @@ import { createMockStore, getEmptyRootState } from "../../util/test/mockStore";
 import { updateConfig } from "../slices/configSlice";
 import { addPermissionRule, setToolPolicy } from "../slices/uiSlice";
 import {
+  cancelToolCall,
   newSession,
   setPlan,
   updateHistoryItemAtIndex,
@@ -334,6 +335,97 @@ describe("startPlanImplementation", () => {
     const markdown = [...files.values()].at(-1) ?? "";
     expect(markdown).toContain('"status":"blocked"');
     expect(session().userNotice?.message).toContain("No single-agent fallback");
+  });
+
+  it("blocks a policy-denied research dispatch without continuing the parent model", async () => {
+    const { config, files, messenger, request, session, start, store } = setup();
+    const researchTask: PlanTask = {
+      ...plan.tasks[0],
+      execution: "research",
+    };
+    store.dispatch(
+      updateConfig({
+        ...config,
+        experimental: {
+          ...config.experimental,
+          enableSubagentsPhaseA: true,
+        },
+        tools: [delegateResearchTool],
+      }),
+    );
+    store.dispatch(setPlan({ ...plan, tasks: [researchTask] }));
+    messenger.responseHandlers["tools/evaluatePolicy"] = async () =>
+      ({ policy: "disabled", displayValue: "research dispatch denied" }) as any;
+
+    await start();
+
+    expect(session().plan?.tasks[0]).toMatchObject({
+      status: "blocked",
+      result: expect.stringContaining("research dispatch denied"),
+    });
+    expect(
+      request.mock.calls.filter(([type]) => type === "llm/compileChat"),
+    ).toHaveLength(1);
+    expect(
+      request.mock.calls.some(([type]) => type === "tools/call"),
+    ).toBe(false);
+    expect([...files.values()].at(-1)).toContain('"status":"blocked"');
+    expect(session().userNotice?.kind).toBe("plan-failure");
+  });
+
+  it("settles an explicitly denied research approval as blocked in PLAN.md", async () => {
+    const { config, files, messenger, request, session, start, store } = setup();
+    const researchTask: PlanTask = {
+      ...plan.tasks[0],
+      execution: "research",
+    };
+    store.dispatch(
+      updateConfig({
+        ...config,
+        experimental: {
+          ...config.experimental,
+          enableSubagentsPhaseA: true,
+        },
+        tools: [delegateResearchTool],
+      }),
+    );
+    store.dispatch(setPlan({ ...plan, tasks: [researchTask] }));
+    messenger.responseHandlers["tools/evaluatePolicy"] = async () =>
+      ({ policy: "allowedWithPermission" }) as any;
+
+    const run = start();
+    const deadline = Date.now() + 5000;
+    let pendingCall: { toolCallId: string } | undefined;
+    while (Date.now() < deadline && !pendingCall) {
+      const current = session();
+      pendingCall = current.history
+        .flatMap((item) => item.toolCallStates ?? [])
+        .find(
+          (call) =>
+            call.toolCall.function.name === BuiltInToolNames.DelegateResearch &&
+            call.status === "generated" &&
+            call.awaitingApproval,
+        );
+      if (!pendingCall) {
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      }
+    }
+    expect(pendingCall).toBeDefined();
+    store.dispatch(cancelToolCall({ toolCallId: pendingCall!.toolCallId }));
+    await run;
+
+    expect(session().plan?.tasks[0]).toMatchObject({
+      status: "blocked",
+      result: expect.stringContaining("denied or cancelled"),
+    });
+    expect(
+      request.mock.calls.filter(([type]) => type === "llm/compileChat"),
+    ).toHaveLength(1);
+    expect(
+      request.mock.calls.some(([type]) => type === "tools/call"),
+    ).toBe(false);
+    expect([...files.values()].at(-1)).toContain('"status":"blocked"');
+    expect(session().userNotice?.kind).toBe("plan-failure");
   });
 
   it("dispatches a Plan write task once and completes only after its child Apply event", async () => {
