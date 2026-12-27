@@ -141,6 +141,24 @@ export function measurePlanTaskContext(
  * Research workers receive only the approved task packet and completed
  * dependency results. Their backend tool allowlist is read-only.
  */
+/**
+ * Honest single-agent fallback when the read-only worker capability is
+ * unavailable. The task remains in Plan mode and may only use its normal
+ * read-only tools; update_plan records task progress without editing files.
+ */
+export function formatResearchTaskForAgent(
+  plan: PlanDocument,
+  task: PlanTask,
+  index: number,
+): string {
+  return [
+    formatResearchTaskForWorker(plan, task, index),
+    "",
+    "The read-only research-worker fleet is unavailable for this run. Perform this investigation yourself in Plan mode using only the read-only tools available in this session. Do not edit files, run terminal commands, use MCP/browser tools, or delegate.",
+    `When the acceptance criteria are satisfied, call update_plan to mark only task_id ${task.id} completed and include concise evidence-backed findings in its result. If you cannot complete the investigation, mark only this task blocked with the exact missing evidence or blocker. Do not claim completion without evidence.`,
+  ].join("\n");
+}
+
 export function formatResearchTaskForWorker(
   plan: PlanDocument,
   task: PlanTask,
@@ -213,8 +231,13 @@ export function buildResearchDispatchArguments(
           id: task.id,
           objective: `${task.title}: ${task.description}`.slice(0, 600),
           acceptanceCriteria:
-            task.acceptanceCriteria?.slice(0, 6).map((value) => value.slice(0, 300)) ??
-            ["Return verified findings with file and line evidence, or explicit blockers."],
+            task.acceptanceCriteria?.length
+              ? task.acceptanceCriteria
+                  .slice(0, 6)
+                  .map((value) => value.slice(0, 300))
+              : [
+                  "Return verified findings with file and line evidence, or explicit blockers.",
+                ],
           dependencies: [],
           requiredReadCapabilities: [...READ_CAPABILITIES],
           kind: "read",
@@ -701,7 +724,7 @@ async function runPlanImplementation(
                 textParagraph(
                   workerToolAvailable
                     ? `Dispatching ${tasksToRun.length} approved read-only research task(s) through the worker fleet.`
-                    : formatResearchTaskForWorker(
+                    : formatResearchTaskForAgent(
                         plan,
                         tasksToRun[0],
                         Math.max(0, index),
