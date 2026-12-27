@@ -58,6 +58,17 @@ export function UserSettingsSection() {
           originName: selectedChatModel.originName,
         }
       : null,
+    orchestrationFlags: {
+      enableSubagentsPhaseA: config.experimental?.enableSubagentsPhaseA,
+      enableSubagentsPhaseB: config.experimental?.enableSubagentsPhaseB,
+      enableSubagentsPhaseBTestExecution:
+        config.experimental?.enableSubagentsPhaseBTestExecution,
+      enableSubagentsPhaseC: config.experimental?.enableSubagentsPhaseC,
+      enableDecompositionPlanning:
+        config.experimental?.enableDecompositionPlanning,
+      enableParallelReadOnlyWorkers:
+        config.experimental?.enableParallelReadOnlyWorkers,
+    },
     workerCapacity: config.experimental?.workerCapacity,
     subagentsMaxWorkers: config.experimental?.subagentsMaxWorkers,
     subagentsMaxWriters: config.experimental?.subagentsMaxWriters,
