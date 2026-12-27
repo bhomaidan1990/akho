@@ -496,11 +496,7 @@ export function toolRecoveryResult(
   ];
 }
 
-// A guessed or mistyped read path is a recoverable model mistake, not
-// a tool failure: return the discovery evidence as a normal result so
-// the model can correct itself in the same turn without an error log
-// or a dead end. Protected paths still throw, and guessing past the
-// recovery limit in one directory hard-stops as a real error.
+// Guessed path: return discovery evidence so the model self-corrects; protected paths still throw.
 export async function missingFileRecoveryResult(
   ide: IDE,
   filepath: string,

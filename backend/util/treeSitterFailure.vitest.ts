@@ -1,8 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
-// Simulate a stale install whose API shape does not match the code:
-// named exports are undefined, as with web-tree-sitter 0.21 installed
-// where ^0.25.10 is declared.
+// Stale install simulation: named exports undefined, as with web-tree-sitter 0.21 vs declared ^0.25.10.
 vi.mock("web-tree-sitter", () => ({
   Parser: undefined,
   Language: undefined,

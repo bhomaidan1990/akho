@@ -1,8 +1,4 @@
-// Installed-version guard for packages whose runtime assets are
-// copied into the desktop bundle. A stale node_modules (declared
-// range updated, install not rerun) must fail the build with an
-// actionable message instead of silently bundling an incompatible
-// runtime that only fails during indexing on the user machine.
+// Guard copied runtime assets: stale installs fail the build actionably instead of breaking indexing later.
 
 function parseVersion(version) {
   const match = /^(\d+)\.(\d+)\.(\d+)/.exec(String(version).trim());
@@ -17,7 +13,6 @@ function compareVersions(a, b) {
   return 0;
 }
 
-/** True when version satisfies a ^, ~, >=, exact, or * range. */
 export function satisfiesRange(version, range) {
   const installed = parseVersion(version);
   const text = String(range).trim();

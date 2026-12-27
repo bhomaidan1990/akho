@@ -121,11 +121,7 @@ export const IGNORE_PATH_PATTERNS: Partial<Record<LanguageName, RegExp[]>> = {
 
 let parserInit: Promise<boolean> | undefined;
 
-// Parser.init reinitializes the wasm runtime; calling it again
-// invalidates Language objects loaded earlier (version 0). Init once.
-// A runtime that cannot init (for example a stale install whose API
-// shape does not match the declared version) disables tree-sitter
-// for the whole process with one warning, never one per language.
+// Init once: re-init invalidates loaded Languages; a failed init disables tree-sitter process-wide with one warning.
 function initParser(): Promise<boolean> {
   parserInit ??= (async () => {
     try {

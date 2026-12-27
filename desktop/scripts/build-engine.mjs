@@ -12,9 +12,7 @@ const repoDir = join(appDir, "..");
 const backendDir = join(repoDir, "backend");
 const outDir = join(appDir, "out");
 
-// Fail before bundling when an asset package install is stale:
-// bundling it would ship a runtime that only fails on the user
-// machine, during indexing, with no actionable cause.
+// Fail before bundling a stale asset install; it would only fail during indexing on the user machine.
 const backendDeps = JSON.parse(
   readFileSync(join(backendDir, "package.json"), "utf8"),
 ).dependencies;
