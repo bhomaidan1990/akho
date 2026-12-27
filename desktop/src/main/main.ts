@@ -202,6 +202,7 @@ interface Project {
   consent: ReturnType<typeof createContextApprovals>;
   reviewState?: ReviewState;
   planState?: PlanPanelState;
+  mode?: string;
   /** Canonical (realpath) workspace path; dedupe key for engines. */
   path: string;
   view: WebContentsView;
@@ -1220,6 +1221,7 @@ function projectState() {
     activeId: active?.id ?? null,
     reviewState: active?.reviewState,
     planState: active?.planState,
+    mode: active?.mode,
     projects: projects.map((p) => ({
       id: p.id,
       path: p.path,
@@ -1318,6 +1320,17 @@ function hostHandlers(
         !window.webContents.isDestroyed()
       ) {
         safeSend(window.webContents, "plan-state", state);
+      }
+    },
+    "desktop/modeState": (data: { mode?: unknown }) => {
+      if (typeof data?.mode !== "string") return;
+      project.mode = data.mode;
+      if (
+        project === active &&
+        !window.isDestroyed() &&
+        !window.webContents.isDestroyed()
+      ) {
+        safeSend(window.webContents, "projects", projectState());
       }
     },
     "desktop/modelState": (data: unknown) => {

@@ -51,6 +51,7 @@ export type ToIdeFromWebviewProtocol = ToIdeFromWebviewOrCoreProtocol & {
   toggleDevTools: [undefined, void];
   "desktop/reviewState": [ReviewState, void];
   "desktop/planState": [PlanPanelState, void];
+  "desktop/modeState": [{ mode: string }, void];
   "desktop/computerControlEnable": [
     {
       sessionId: string;
@@ -122,6 +123,7 @@ export type ToWebviewFromIdeProtocol = ToWebviewFromIdeOrCoreProtocol & {
     void,
   ];
   "desktop/selectProfile": [{ id: string }, void];
+  "desktop/setMode": [{ mode: string }, void];
   "desktop/updateSharedConfig": [Record<string, unknown>, void];
   "desktop/newConfig": [undefined, void];
   "desktop/computerControlStateChanged": [ComputerControlPublicState, void];
