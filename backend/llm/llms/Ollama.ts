@@ -12,7 +12,7 @@ import {
   LLMFullCompletionOptions,
   LLMOptions,
   ModelInstaller,
-  ThinkingChatMessage,,
+  ThinkingChatMessage,
   AssistantChatMessage,
 } from "../../index.js";
 import { DEFAULT_MAX_TOKENS } from "@continuedev/shared/llm/constants";
