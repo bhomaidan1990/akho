@@ -502,6 +502,9 @@ export const callToolById = pinnedThunk(
       }
       const result = await extra.ideMessenger.request("tools/call", {
         toolCall: toolCallState.toolCall,
+        ...(toolCallState.internalOptions
+          ? { internalOptions: toolCallState.internalOptions }
+          : {}),
         sessionId: state.session.id,
         mcpSessionRecoveryApproved:
           toolCallState.mcpSessionRecoveryApproved === true,
