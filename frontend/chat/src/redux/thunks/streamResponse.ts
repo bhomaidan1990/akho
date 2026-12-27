@@ -3,6 +3,7 @@ import { modelSelectionKey } from "@continuedev/shared/llm/modelSelection";
 import { JSONContent } from "@tiptap/core";
 import { InputModifiers } from "@continuedev/shared";
 import { BuiltInToolNames } from "@continuedev/shared/tools/builtIn";
+import type { InternalToolCallOptions } from "@continuedev/shared";
 
 import { v4 as uuidv4 } from "uuid";
 import { resolveEditorContent } from "../../components/mainInput/TipTapEditor/utils/resolveEditorContent";
@@ -47,7 +48,11 @@ export const streamResponseThunk = pinnedThunk(
       index?: number;
       hiddenFromDisplay?: boolean;
       /** Force one application-selected tool call through normal tool policy and approval. */
-      directToolCall?: { name: BuiltInToolNames; arguments: string };
+      directToolCall?: {
+        name: BuiltInToolNames;
+        arguments: string;
+        internalOptions?: InternalToolCallOptions;
+      };
       /** Internal task dispatch may consume its result without a parent-model continuation. */
       suppressToolContinuation?: boolean;
     },
