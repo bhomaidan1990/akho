@@ -384,6 +384,64 @@ describe("delegate_research decomposition plan path", () => {
     );
   });
 
+  it("blocks vision-required subtasks until Phase A transports image payloads", async () => {
+    const { delegateResearchImpl } = await import("./delegateResearch");
+    const state = extras(true, [], "Deny", true) as any;
+    let visionCalls = 0;
+    const visionModel = {
+      ...state.llm,
+      title: "Vision capable",
+      model: "vision-capable",
+      capabilities: { tools: true, uploadImage: true },
+      async *streamChat() {
+        visionCalls += 1;
+        yield { role: "assistant", content: "" };
+        return { role: "assistant", content: "" };
+      },
+    };
+    state.llm = visionModel;
+    state.config.modelsByRole.chat = [visionModel];
+    state.config.selectedModelByRole.chat = visionModel;
+
+    const visionPlan = {
+      schemaVersion: 1,
+      objective: "Inspect one visual and one dependent text area",
+      subtasks: [
+        {
+          ...plan.subtasks[0],
+          id: "visual-inspection",
+          objective: "Inspect the supplied image evidence",
+          dependencies: [],
+          requiresVision: true,
+        },
+        {
+          ...plan.subtasks[1],
+          id: "follow-up",
+          objective: "Summarize the visual findings",
+          dependencies: ["visual-inspection"],
+        },
+      ],
+    };
+
+    const items = await delegateResearchImpl({ plan: visionPlan }, state);
+    const parsed = JSON.parse(items[0].content);
+    const visual = parsed.workers.find(
+      (worker: any) => worker.workerId === "visual-inspection",
+    );
+    const followUp = parsed.workers.find(
+      (worker: any) => worker.workerId === "follow-up",
+    );
+
+    expect(parsed.workersStarted).toBe(0);
+    expect(visionCalls).toBe(0);
+    expect(visual.status).toBe("blocked");
+    expect(visual.decisionReason).toContain(
+      "Phase A workers currently support text-only",
+    );
+    expect(visual.decisionReason).toContain("No worker started");
+    expect(followUp.status).toBe("blocked");
+  });
+
   it("blocks a remote task over its own cost budget before launching that worker", async () => {
     const { delegateResearchImpl } = await import("./delegateResearch");
     const state = extras(true, [], "Deny", true) as any;
