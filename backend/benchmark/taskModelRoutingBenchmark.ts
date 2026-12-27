@@ -88,8 +88,7 @@ export type TaskRoutingApproval = (
   request: CloudApprovalRequest,
 ) => Promise<boolean>;
 
-export interface TaskRoutingBenchmarkSide
-  extends TaskRoutingBenchmarkExecution {
+export interface TaskRoutingBenchmarkSide extends TaskRoutingBenchmarkExecution {
   modelId?: string;
   status: "completed" | "failed" | "blocked";
 }
@@ -125,9 +124,7 @@ export interface TaskRoutingBenchmarkReport {
 }
 
 function boundedMetric(value: number, maximum: number): number {
-  return Number.isFinite(value) && value >= 0
-    ? Math.min(value, maximum)
-    : 0;
+  return Number.isFinite(value) && value >= 0 ? Math.min(value, maximum) : 0;
 }
 
 function aggregate(
@@ -196,9 +193,10 @@ async function executeSide(
       latencyMs: 0,
       inputTokens: 0,
       outputTokens: 0,
-      failure: (
-        error instanceof Error ? error.message : String(error)
-      ).slice(0, 512),
+      failure: (error instanceof Error ? error.message : String(error)).slice(
+        0,
+        512,
+      ),
     };
   }
 }
@@ -271,9 +269,10 @@ export async function runTaskModelRoutingBenchmark(input: {
       }
     }
 
-    const selected = decision.status === "selected"
-      ? input.models.find((model) => model.id === decision.modelId)
-      : undefined;
+    const selected =
+      decision.status === "selected"
+        ? input.models.find((model) => model.id === decision.modelId)
+        : undefined;
     const perTask = selected
       ? await executeSide(task, selected, "per-task", input.executor)
       : {

@@ -748,7 +748,6 @@ describe("admission scheduling", () => {
   });
 });
 
-
 describe("per-task model resource admission", () => {
   it("reserves each task against its selected model host, not the parent host", async () => {
     const hostByTask: Record<string, string> = {

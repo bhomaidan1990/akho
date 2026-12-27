@@ -96,10 +96,7 @@ describe("validateDecompositionPlan", () => {
 
   it("preserves explicit vision requirements and defaults them off", () => {
     const withVision = validateDecompositionPlan(
-      plan([
-        task("a", [], { requiresVision: true }),
-        task("b"),
-      ]),
+      plan([task("a", [], { requiresVision: true }), task("b")]),
     );
     expect(withVision.ok).toBe(true);
     if (withVision.ok) {
@@ -107,10 +104,7 @@ describe("validateDecompositionPlan", () => {
       expect(withVision.plan.subtasks[1].requiresVision).toBe(false);
     }
     const malformed = validateDecompositionPlan(
-      plan([
-        task("a", [], { requiresVision: "yes" }),
-        task("b"),
-      ]),
+      plan([task("a", [], { requiresVision: "yes" }), task("b")]),
     );
     expect(malformed.ok).toBe(false);
   });

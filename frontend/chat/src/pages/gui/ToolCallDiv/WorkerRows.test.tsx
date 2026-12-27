@@ -143,7 +143,9 @@ describe("WorkerRows", () => {
     );
 
     const routing = screen.getByTestId("worker-routing-w1");
-    expect(routing).toHaveTextContent("Model selection: automatic · ssh · strong");
+    expect(routing).toHaveTextContent(
+      "Model selection: automatic · ssh · strong",
+    );
     fireEvent.click(screen.getByText(/Model selection:/));
     expect(routing).toHaveTextContent("ssh:gpu-host:model-a");
     expect(routing).toHaveTextContent(

@@ -47,12 +47,13 @@ function executionFixture(input: {
       requirements.estimatedInputTokens + requirements.outputReserveTokens;
   return {
     success,
-    latencyMs:
-      model.tier === "fast" ? 80 : model.tier === "strong" ? 260 : 170,
+    latencyMs: model.tier === "fast" ? 80 : model.tier === "strong" ? 260 : 170,
     inputTokens: requirements.estimatedInputTokens,
     outputTokens: requirements.outputReserveTokens,
     costUsd: model.origin === "ssh" ? 0.0008 : 0.0002,
-    failure: success ? undefined : "model failed task capability or context checks",
+    failure: success
+      ? undefined
+      : "model failed task capability or context checks",
   };
 }
 

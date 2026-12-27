@@ -176,7 +176,7 @@ function WorkerRow({
               ? ` · estimated ${worker.routing.estimatedCost.toFixed(4)}`
               : ""}
           </summary>
-          <div className="mt-1 rounded bg-list-active-background px-2 py-1.5">
+          <div className="bg-list-active-background mt-1 rounded px-2 py-1.5">
             <div className="font-medium text-foreground">
               {worker.routing.modelId}
             </div>

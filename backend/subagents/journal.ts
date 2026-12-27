@@ -1231,13 +1231,15 @@ function parseRouting(value: unknown): WorkerRoutingTrace | undefined {
         ) {
           return [];
         }
-        return [{
-          modelId: candidate.modelId.slice(0, 128),
-          reasons: candidate.reasons
-            .filter((reason): reason is string => typeof reason === "string")
-            .slice(0, 2)
-            .map((reason) => reason.slice(0, 80)),
-        }];
+        return [
+          {
+            modelId: candidate.modelId.slice(0, 128),
+            reasons: candidate.reasons
+              .filter((reason): reason is string => typeof reason === "string")
+              .slice(0, 2)
+              .map((reason) => reason.slice(0, 80)),
+          },
+        ];
       })
     : [];
   return {
@@ -1247,9 +1249,7 @@ function parseRouting(value: unknown): WorkerRoutingTrace | undefined {
     modelId: raw.modelId.slice(0, 128),
     source: source as WorkerRoutingTrace["source"],
     origin: origin as WorkerRoutingTrace["origin"],
-    ...(tier !== undefined
-      ? { tier: tier as WorkerRoutingTrace["tier"] }
-      : {}),
+    ...(tier !== undefined ? { tier: tier as WorkerRoutingTrace["tier"] } : {}),
     ...(boundedNumber(raw.estimatedCost, 1_000_000) !== undefined
       ? { estimatedCost: boundedNumber(raw.estimatedCost, 1_000_000) }
       : {}),
@@ -1459,7 +1459,15 @@ export function reconcileJournal(journal: WorkerJournal): ReconciledRun[] {
               existing.contextTokens;
             existing.scheduling =
               parseScheduling(entry.scheduling) ?? existing.scheduling;
-            existing.routing = parseRouting(entry.routing) ?? existing.routing;
+            const routing = parseRouting(entry.routing);
+            existing.routing = routing
+              ? {
+                  ...routing,
+                  excluded: routing.excluded.length
+                    ? routing.excluded
+                    : (existing.routing?.excluded ?? []),
+                }
+              : existing.routing;
           } else {
             run.workers.push({
               workerId: entry.workerId,

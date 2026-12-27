@@ -457,7 +457,8 @@ export class SequentialPlanExecutor {
       message.toLowerCase().includes("cancelled before model selection");
     record.status = cancelled ? "cancelled" : "blocked";
     record.waitingReason = undefined;
-    record.decisionReason = message || "Model selection or resource admission failed.";
+    record.decisionReason =
+      message || "Model selection or resource admission failed.";
     record.result = emptyWorkerResult(
       cancelled ? "cancelled" : "blocked",
       record.decisionReason,

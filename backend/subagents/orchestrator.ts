@@ -226,6 +226,8 @@ export function modelLocation(llm: WorkerModelOriginInput): string {
       return "Local";
     case "ssh":
       return "SSH";
+    case "remote":
+      return "Remote self-hosted";
     case "cloud":
       return "Cloud";
     default:

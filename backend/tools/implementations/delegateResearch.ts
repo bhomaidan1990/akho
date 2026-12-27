@@ -316,8 +316,7 @@ async function delegatePlanImpl(
   // evidence. clampMaxWorkers supplies a per-run ceiling, but an
   // implicit default must never turn missing host telemetry into
   // trusted parallel capacity.
-  const explicitWorkerLimit =
-    extras.config.experimental?.subagentsMaxWorkers;
+  const explicitWorkerLimit = extras.config.experimental?.subagentsMaxWorkers;
   const configuredWorkerLimit = clampMaxWorkers(explicitWorkerLimit);
   const perRunWorkerLimit = parallelEnabled ? configuredWorkerLimit : 1;
   const taskAssignments = new Map<string, PhaseASubtaskModelAssignment>();
@@ -381,10 +380,7 @@ async function delegatePlanImpl(
     // completed dependency findings. This keeps context eligibility
     // aligned with the actual prompt rather than a second estimator.
     const taskPrompt = buildSubtaskPrompt(validation.plan, task, records);
-    const estimatedInputTokens = Math.max(
-      1,
-      Math.ceil(taskPrompt.length / 4),
-    );
+    const estimatedInputTokens = Math.max(1, Math.ceil(taskPrompt.length / 4));
     // Route against the exact output allowance used by the worker
     // stream. A smaller estimate could select a model that cannot fit
     // the real prompt plus the generation reserve in its context.
@@ -441,11 +437,8 @@ async function delegatePlanImpl(
       traceVersion: 1,
       policyVersion: 1,
       modelSetVersion: decision?.trace.modelSetVersion ?? "routing-disabled",
-      modelId: (
-        decision?.modelId ?? modelSelectionKey(llm)
-      ).slice(0, 200),
-      source:
-        decision?.source ?? (extras.modelKey ? "pinned" : "default"),
+      modelId: (decision?.modelId ?? modelSelectionKey(llm)).slice(0, 200),
+      source: decision?.source ?? (extras.modelKey ? "pinned" : "default"),
       origin,
       ...(decision?.trace.chosenTier
         ? { tier: decision.trace.chosenTier }
@@ -459,12 +452,10 @@ async function delegatePlanImpl(
           ? "Kept the user's explicitly selected chat model; automatic task routing is disabled."
           : "Kept the parent chat model; automatic task routing is disabled.")
       ).slice(0, 240),
-      excluded: (decision?.trace.excluded ?? [])
-        .slice(0, 2)
-        .map((entry) => ({
-          modelId: entry.id.slice(0, 128),
-          reasons: entry.reasons.slice(0, 2).map((reason) => reason.slice(0, 80)),
-        })),
+      excluded: (decision?.trace.excluded ?? []).slice(0, 2).map((entry) => ({
+        modelId: entry.id.slice(0, 128),
+        reasons: entry.reasons.slice(0, 2).map((reason) => reason.slice(0, 80)),
+      })),
     };
     const scheduling: WorkerSchedulingState = {
       parallelEnabled,
@@ -582,7 +573,7 @@ async function delegatePlanImpl(
         toolsCalled: live?.toolsCalled ?? [],
         validationFailures: live?.validationFailures ?? 0,
         waitingReason: record?.waitingReason,
-        ...(live?.scheduling ?? assignment?.scheduling
+        ...((live?.scheduling ?? assignment?.scheduling)
           ? {
               scheduling: {
                 ...(live?.scheduling ?? assignment?.scheduling!),
@@ -597,7 +588,7 @@ async function delegatePlanImpl(
               },
             }
           : {}),
-        ...(live?.routing ?? assignment?.routing
+        ...((live?.routing ?? assignment?.routing)
           ? { routing: live?.routing ?? assignment?.routing }
           : {}),
         repairAttempts: record?.repairTurns ?? 0,

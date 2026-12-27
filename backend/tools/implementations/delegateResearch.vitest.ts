@@ -84,29 +84,29 @@ describe("delegate_research decomposition plan path", () => {
       getConfigurationStatus: () => LLMConfigurationStatuses.VALID,
       countTokens: (text: string) => Math.ceil(text.length / 4),
       async *streamChat() {
-          yield {
-            role: "assistant",
-            content: "",
-            toolCalls: [
-              {
-                id: "call-1",
-                type: "function",
-                function: {
-                  name: "submit_result",
-                  arguments: JSON.stringify({
-                    status: "blocked",
-                    summary: "",
-                    findings: [],
-                    filesRead: [],
-                    blockers: ["evidence unavailable"],
-                  }),
-                },
+        yield {
+          role: "assistant",
+          content: "",
+          toolCalls: [
+            {
+              id: "call-1",
+              type: "function",
+              function: {
+                name: "submit_result",
+                arguments: JSON.stringify({
+                  status: "blocked",
+                  summary: "",
+                  findings: [],
+                  filesRead: [],
+                  blockers: ["evidence unavailable"],
+                }),
               },
-            ],
-          };
-          return { role: "assistant", content: "" };
-        },
-      };
+            },
+          ],
+        };
+        return { role: "assistant", content: "" };
+      },
+    };
     return {
       config: {
         modelsByRole: { chat: [llm] },
@@ -357,7 +357,15 @@ describe("delegate_research decomposition plan path", () => {
     state.config.experimental.enableModelRoutingTrace = true;
 
     const items = await delegateResearchImpl(
-      { plan: { ...plan, subtasks: [plan.subtasks[0], { ...plan.subtasks[1], dependencies: [] }] } },
+      {
+        plan: {
+          ...plan,
+          subtasks: [
+            plan.subtasks[0],
+            { ...plan.subtasks[1], dependencies: [] },
+          ],
+        },
+      },
       state,
     );
     const parsed = JSON.parse(items[0].content);
@@ -516,10 +524,7 @@ describe("delegate_research decomposition plan path", () => {
       ],
     };
 
-    const items = await delegateResearchImpl(
-      { plan: independentPlan },
-      state,
-    );
+    const items = await delegateResearchImpl({ plan: independentPlan }, state);
     const parsed = JSON.parse(items[0].content);
 
     expect(parsed.workersStarted).toBe(2);
