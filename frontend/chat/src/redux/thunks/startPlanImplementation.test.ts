@@ -33,6 +33,8 @@ import {
   findPlanRequest,
   buildResearchDispatchArguments,
   mapPlanResearchWorkerResults,
+  researchSchedulingExplanation,
+  researchWorkerDispatchFallbackReason,
   buildPlanWriteDispatchArguments,
   formatWriteTaskForWorker,
   planWriteDispatchId,
@@ -358,6 +360,104 @@ describe("Plan research dispatch", () => {
       "writes, and nested delegation are unavailable",
     );
     expect(args.tasks[0].prompt).toContain("nested delegation");
+  });
+
+  it("explains serial, capacity-limited, parallel, and queued Plan research dispatch", () => {
+    const base = {
+      workerId: "task-1",
+      subtaskId: "task-1",
+      title: "Trace routing",
+      status: "completed" as const,
+      modelTitle: "Selected chat model",
+      modelLocation: "Local",
+      elapsedMs: 1,
+      tokensUsed: 1,
+      contextTokens: 1,
+      toolsAllowed: ["read_file"],
+      toolsCalled: ["read_file"],
+      validationFailures: 0,
+    };
+    const flagSerial = researchSchedulingExplanation({
+      ...base,
+      scheduling: {
+        parallelEnabled: false,
+        origin: "local",
+        resourceLimit: 3,
+        poolKey: "pool-local",
+        capacityStatus: "trusted",
+        usage: { contextTokens: 1, toolCalls: 1, tokens: 1 },
+      },
+    } as any);
+    expect(flagSerial).toContain(
+      "serial because parallel research-plan subtasks are disabled",
+    );
+
+    const capacitySerial = researchSchedulingExplanation({
+      ...base,
+      scheduling: {
+        parallelEnabled: true,
+        origin: "ssh",
+        resourceLimit: 1,
+        poolKey: "pool-ssh",
+        capacityStatus: "trusted",
+        usage: { contextTokens: 1, toolCalls: 1, tokens: 1 },
+      },
+    } as any);
+    expect(capacitySerial).toContain(
+      "trusted ssh model-host capacity currently permits only 1",
+    );
+
+    const parallel = researchSchedulingExplanation({
+      ...base,
+      routing: { reason: "Selected by automatic task capability routing" },
+      scheduling: {
+        parallelEnabled: true,
+        origin: "remote",
+        resourceLimit: 3,
+        poolKey: "pool-remote",
+        capacityStatus: "trusted",
+        usage: { contextTokens: 1, toolCalls: 1, tokens: 1 },
+      },
+    } as any);
+    expect(parallel).toContain("parallel scheduling enabled");
+    expect(parallel).toContain("effective limit of 3");
+    expect(parallel).toContain("Model routing: Selected by automatic");
+
+    const queued = researchSchedulingExplanation({
+      ...base,
+      status: "queued",
+      waitingReason: "Waiting for a dependency and an available slot.",
+      scheduling: {
+        parallelEnabled: true,
+        origin: "local",
+        resourceLimit: 2,
+        poolKey: "pool-local",
+        capacityStatus: "trusted",
+        usage: { contextTokens: 1, toolCalls: 1, tokens: 1 },
+      },
+    } as any);
+    expect(queued).toContain("Queued: Waiting for a dependency");
+  });
+
+  it("explains backend single-agent fallbacks and unsettled asynchronous worker runs", () => {
+    const fallback = researchWorkerDispatchFallbackReason({
+      output: [
+        {
+          content: JSON.stringify({
+            mode: "single-agent",
+            notice: "Decomposition is disabled. No workers started.",
+            workersStarted: 0,
+          }),
+        },
+      ],
+    } as any);
+    expect(fallback).toContain("Research workers were not dispatched");
+    expect(fallback).toContain("Decomposition is disabled");
+
+    const unsettled = researchWorkerDispatchFallbackReason({
+      output: [{ content: JSON.stringify({ async: true, ref: "run-ref" }) }],
+    } as any);
+    expect(unsettled).toContain("instead of returning settled results");
   });
 
   it("maps out-of-order workers by stable Plan task id and preserves full typed evidence", () => {
