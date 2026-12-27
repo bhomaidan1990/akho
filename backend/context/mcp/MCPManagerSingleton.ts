@@ -228,7 +228,13 @@ export class MCPManagerSingleton {
    * connect time, so without this an existing connection would keep
    * using the old value until an unrelated restart.
    */
-  async refreshConnectionsForSecret(name: string) {
+  async refreshConnectionsForSecret(name: string, changed = true) {
+    // Main re-injects referenced secrets before MCP lifecycle
+    // messages, including every Settings listServers. Reconnecting
+    // on an unchanged value flaps status Connecting / Not
+    // connected in a loop: reconnect, config reload, re-list,
+    // re-inject. Only a real rotation or removal reconnects.
+    if (!changed) return [];
     const references = [
       `\${{ secrets.${name} }}`,
       `\${{secrets.${name}}}`,
