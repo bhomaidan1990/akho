@@ -204,7 +204,7 @@ export class ComputerControlExecutor {
       if (!s.displayId || s.logicalWidth === undefined) continue;
       seen.push(s.displayId);
       this.geometries.set(s.displayId, {
-        primary: /\(primary\)\s*$/.test(s.label ?? ""),
+        primary: s.isPrimary ?? /\(primary\)\s*$/.test(s.label ?? ""),
         displayId: s.displayId,
         screenshotWidth: s.width,
         screenshotHeight: s.height,

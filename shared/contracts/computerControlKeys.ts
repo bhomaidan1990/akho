@@ -62,7 +62,7 @@ function stepsOf<Kind extends ComputerControlRawStep["step"]>(
   action: ComputerControlAction,
   kind: Kind,
 ) {
-  return ((action.sequence ?? []) as ComputerControlRawStep[]).filter(
+  return (action.sequence ?? []).filter(
     (step): step is Extract<ComputerControlRawStep, { step: Kind }> =>
       step.step === kind,
   );

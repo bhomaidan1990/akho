@@ -92,6 +92,9 @@ export function keysymFor(key: string): string {
 const BUTTONS = { left: "1", middle: "2", right: "3" } as const;
 const TYPE_CHUNK_LENGTH = 20;
 const SCROLL_CHUNK_STEPS = 10;
+// Mirrors MAX_WAIT_MS in shared/contracts/computerControl.ts; the
+// desktop Node test runner cannot resolve the shared runtime graph.
+const MAX_WAIT_MS = 5000;
 
 /** Canonical validation for every entry path, before any input. */
 export function validateX11Action(action: ComputerControlAction): void {
@@ -532,7 +535,7 @@ export class X11ComputerControlAdapter {
         return;
       }
       case "wait": {
-        await this.pause(Math.min(action.waitMs ?? 0, 5000));
+        await this.pause(Math.min(action.waitMs ?? 0, MAX_WAIT_MS));
         return;
       }
       case "sequence": {
@@ -569,7 +572,7 @@ export class X11ComputerControlAdapter {
   ): Promise<void> {
     switch (step.step) {
       case "wait":
-        return await this.pause(Math.min(step.ms, 5000));
+        return await this.pause(Math.min(step.ms, MAX_WAIT_MS));
       case "keycode": {
         const state = step.state ?? "tap";
         if (state !== "release") await this.assertFocus();

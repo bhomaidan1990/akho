@@ -329,7 +329,6 @@ export interface ComputerControlAction {
   keycodes?: number[];
   sequence?: Array<ComputerControlRawStep | ComputerControlSequenceStep>;
   waitMs?: number;
-  validationError?: string;
   /** Layout fingerprint of the screenshot coordinates were grounded in. */
   geometryFingerprint?: string;
   /**
@@ -435,10 +434,11 @@ export function validateComputerControlKeys(
       };
     }
     const normalized = key.trim().toLowerCase();
-    if (!/^[a-z0-9]$/.test(normalized) && !ALLOWED_KEYS.has(normalized)) {
+    const mapped = KEY_ALIASES[normalized] ?? normalized;
+    if (!/^[a-z0-9]$/.test(mapped) && !ALLOWED_KEYS.has(mapped)) {
       return { ok: false, message: `Key name is not allowlisted: ${key}` };
     }
-    keys.push(KEY_ALIASES[normalized] ?? normalized);
+    keys.push(mapped);
   }
   if (new Set(keys).size !== keys.length) {
     return { ok: false, message: "Duplicate keys in chord." };
@@ -571,7 +571,10 @@ export function parseComputerControlAction(
         raw.clickCount !== 2 &&
         raw.clickCount !== 3
       ) {
-        return fail("invalid-action", "clickCount must be 1, 2, or 3.");
+        return fail(
+          "invalid-action",
+          `clickCount must be 1 to ${MAX_CLICK_COUNT}.`,
+        );
       }
       if (
         raw.targetSensitivity !== "ordinary" &&

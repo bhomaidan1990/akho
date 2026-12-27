@@ -742,11 +742,17 @@ test("normalized uses last screenshot primary geometry, edge clamps inside", asy
     ...screen,
     label: "Screen 2",
     displayId: "2",
+    isPrimary: false,
     logicalX: 1000,
     logicalWidth: 800,
     width: 800,
   };
-  const primary = { ...screen, label: "Screen (primary)", displayId: "1" };
+  const primary = {
+    ...screen,
+    label: "Screen 1",
+    displayId: "1",
+    isPrimary: true,
+  };
   let captures = 0;
   const { manager, executor, executed } = setup([], {
     deps: {
@@ -780,7 +786,10 @@ test("normalized uses last screenshot primary geometry, edge clamps inside", asy
   });
   assert.equal(click.ok, true);
   assert.deepEqual(click.point, { x: 999, y: 499 });
-  assert.equal((executed[0] as any).action.clickCount, 3);
+  assert.equal(
+    (executed[0] as { action: { clickCount?: number } }).action.clickCount,
+    3,
+  );
 });
 test("sequence one confirmation, no raw-event grant needed, partial failure clear", async () => {
   let confirms = 0;
@@ -808,7 +817,7 @@ test("sequence one confirmation, no raw-event grant needed, partial failure clea
         { step: "type", text: "https://example.com" },
         { step: "key", keys: ["enter"] },
       ],
-    } as never,
+    },
     sessionId: "s1",
     ...binding,
   });
@@ -835,10 +844,7 @@ test("sequence one confirmation, no raw-event grant needed, partial failure clea
     grantedClasses: ["observe", "type-text", "key-chord"],
   });
   const bad = await failing.executor.execute({
-    action: {
-      action: "sequence",
-      sequence: [{ step: "type", text: "x" }],
-    } as never,
+    action: { action: "sequence", sequence: [{ step: "type", text: "x" }] },
     sessionId: "s1",
     ...binding,
   });
@@ -856,7 +862,7 @@ test("wait executes adapter then screenshot", async () => {
     layoutFingerprint: "fp1",
   });
   const r = await executor.execute({
-    action: { action: "wait", waitMs: 10 } as never,
+    action: { action: "wait", waitMs: 10 },
     sessionId: "s1",
     ...binding,
   });

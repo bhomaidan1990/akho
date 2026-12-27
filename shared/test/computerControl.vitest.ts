@@ -599,6 +599,12 @@ describe("review fixes contract", () => {
     expect(
       parseComputerControlAction({ action: "key", keys: ["capslock"] }).ok,
     ).toBe(true);
+    const arrow = parseComputerControlAction({
+      action: "key",
+      keys: ["arrowup"],
+    });
+    expect(arrow.ok).toBe(true);
+    if (arrow.ok) expect(arrow.value.keys).toEqual(["up"]);
     const bad = parseComputerControlAction({
       action: "key",
       keys: ["hyperdrive"],

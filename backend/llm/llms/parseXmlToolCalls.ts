@@ -1,5 +1,9 @@
 import { v4 as uuidv4 } from "uuid";
 
+import {
+  MAX_SCROLL_STEPS,
+  MAX_WAIT_MS,
+} from "@continuedev/shared/contracts/computerControl";
 import { parseMistralToolCalls } from "@continuedev/shared/tools/systemMessageTools/mistralToolCalls";
 
 import { AssistantChatMessage } from "../../index.js";
@@ -27,11 +31,9 @@ function invalidCall(message: string) {
 // scrollY positive means down, scrollX positive means right.
 // Roughly 100 pixels per wheel step, minimum 1 step for any nonzero
 // pixels, clamped to the contract cap.
-export const SCROLL_PIXELS_PER_STEP = 100;
-export const MAX_SCROLL_STEPS_FROM_PIXELS = 50;
-export const MAX_WAIT_MS = 5000;
-export const DEFAULT_WAIT_MS = 1000;
-export const MAX_VISIT_URL_LENGTH = 500;
+const SCROLL_PIXELS_PER_STEP = 100;
+const DEFAULT_WAIT_MS = 1000;
+const MAX_VISIT_URL_LENGTH = 500;
 
 const KEY_ALIASES: Record<string, string> = {
   control: "ctrl",
@@ -237,7 +239,7 @@ function translateComputerUse(args: Record<string, unknown>): Translated {
         );
       }
       const magnitude = Math.min(
-        MAX_SCROLL_STEPS_FROM_PIXELS,
+        MAX_SCROLL_STEPS,
         Math.max(1, Math.round(Math.abs(pixels) / SCROLL_PIXELS_PER_STEP)),
       );
       // Vertical: positive pixels = up = negative scrollY.
@@ -457,7 +459,11 @@ export function couldBeToolMarker(text: string): boolean {
     return true;
   }
   const markers = ["<tool_call>", "<computer_use>"];
-  for (let len = 1; len < 14 && len <= text.length; len++) {
+  for (
+    let len = 1;
+    len < Math.max(...markers.map((m) => m.length)) && len <= text.length;
+    len++
+  ) {
     const suffix = text.slice(-len);
     if (markers.some((m) => m.startsWith(suffix))) return true;
   }
@@ -466,13 +472,9 @@ export function couldBeToolMarker(text: string): boolean {
 
 /** True when buffered streaming text holds a complete block to flush. */
 export function isCompleteToolBuffer(text: string): boolean {
-  return (
-    text.includes("</tool_call>") ||
-    text.includes("</computer_use>") ||
-    // Closed JSON object inside an unclosed tool_call at a chunk end
-    // is not proof of completion; only explicit closers flush early.
-    false
-  );
+  // Only explicit closers flush early; unclosed blocks flush at
+  // stream end through the final parser.
+  return text.includes("</tool_call>") || text.includes("</computer_use>");
 }
 
 // Some local models emit tool calls as XML text instead of native
