@@ -1463,35 +1463,8 @@ function createWindow() {
     computerControlAdapter,
     stopShortcutLabel,
     {
-      confirmEnable: async (request) => {
-        const fakeNote = fakeComputerControl
-          ? "\n\nTest mode: fake adapter, no real mouse or keyboard input will happen."
-          : "";
-        const x11Note =
-          request.capability.displayServer === "x11"
-            ? "\n\nX11 has no OS consent prompt and no per-app isolation. This dialog, the indicator, and the stop shortcut are the gates."
-            : "";
-        const { response } = await showInAppMessageBox({
-          type: "warning",
-          buttons: ["Cancel", "Allow computer control"],
-          defaultId: 0,
-          cancelId: 0,
-          noLink: true,
-          message: "Allow the agent to control mouse and keyboard?",
-          detail:
-            `Session: ${request.sessionTitle ?? request.sessionId}\n` +
-            `Workspace: ${request.workspaceName ?? request.workspaceId}\n` +
-            `Action classes: ${request.grantedClasses.join(", ")}\n` +
-            `Expires in ${Math.round(request.expiresInMs / 60000)} minutes, ` +
-            `or after 2 minutes without an action.\n` +
-            `Stop anytime with ${request.stopShortcut} or the Stop button. ` +
-            `Screenshots go to the selected model.` +
-            fakeNote +
-            x11Note,
-          scope: request.workspaceId,
-        });
-        return response === 1;
-      },
+      // Consent card in chat is the confirmation, no second modal.
+      confirmEnable: async () => true,
       registerStopShortcut: () =>
         globalShortcut.register(stopAccelerator, () => {
           void computerControl.stop("stopped-by-user");
