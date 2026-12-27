@@ -254,7 +254,7 @@ export function modelLocation(llm: {
  * trusted measured override snapshot.
  */
 export function providerConcurrency(
-  llm: { providerName?: string; apiBase?: string },
+  _llm: { providerName?: string; apiBase?: string },
   maxWorkers: number,
   capacitySnapshot?: CapacitySnapshot,
 ): number {
