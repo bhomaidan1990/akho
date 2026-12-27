@@ -43,16 +43,23 @@ export function buildOrchestrationRuntimeState(
   });
   const writeCapacity = capacitySnapshotForModel(model, config);
 
-  const researchConcurrency = providerConcurrency(
-    model,
-    availability.researchWorkerLimit,
-    researchCapacity,
-  );
-  const writerConcurrency = providerConcurrency(
-    model,
-    availability.writerLimit,
-    writeCapacity,
-  );
+  const researchConcurrency = availability.researchWorkers.active
+    ? providerConcurrency(model, availability.researchWorkerLimit, researchCapacity)
+    : 0;
+  const writerConcurrency = !availability.writeWorkers.active
+    ? 0
+    : availability.parallelWriters.active
+      ? providerConcurrency(model, availability.writerLimit, writeCapacity)
+      : 1;
+
+  const researchExplanation = availability.researchWorkers.active
+    ? `Effective research concurrency: ${researchConcurrency} of ${availability.researchWorkerLimit}. ${researchCapacity.explanation}`
+    : `Effective research concurrency: 0 of ${availability.researchWorkerLimit}. ${availability.researchWorkers.explanation} ${researchCapacity.explanation}`;
+  const writeExplanation = !availability.writeWorkers.active
+    ? `Effective write concurrency: 0 of ${availability.writerLimit}. ${availability.writeWorkers.explanation} ${writeCapacity.explanation}`
+    : !availability.parallelWriters.active
+      ? `Effective write concurrency: 1 of ${availability.writerLimit}. ${availability.parallelWriters.explanation} ${writeCapacity.explanation}`
+      : `Effective write concurrency: ${writerConcurrency} of ${availability.writerLimit}. ${writeCapacity.explanation}`;
 
   return {
     selectedModel: {
@@ -63,15 +70,13 @@ export function buildOrchestrationRuntimeState(
       configuredLimit: availability.researchWorkerLimit,
       effectiveConcurrency: researchConcurrency,
       capacity: researchCapacity,
-      explanation:
-        `Effective research concurrency: ${researchConcurrency} of ${availability.researchWorkerLimit}. ${researchCapacity.explanation}`,
+      explanation: researchExplanation,
     },
     writes: {
       configuredLimit: availability.writerLimit,
       effectiveConcurrency: writerConcurrency,
       capacity: writeCapacity,
-      explanation:
-        `Effective write concurrency: ${writerConcurrency} of ${availability.writerLimit}. ${writeCapacity.explanation}`,
+      explanation: writeExplanation,
     },
   };
 }
