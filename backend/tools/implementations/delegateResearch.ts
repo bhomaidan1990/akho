@@ -376,6 +376,12 @@ async function delegatePlanImpl(
       throw error;
     }
 
+    if (task.requiresVision) {
+      throw new Error(
+        `Subtask ${task.id} requires image input, but Phase A workers currently support text-only task and tool payloads. No worker started. Dispatch this vision step through a vision-capable Agent task until multimodal worker transport is available.`,
+      );
+    }
+
     // Use the canonical focused worker packet, including only
     // completed dependency findings. This keeps context eligibility
     // aligned with the actual prompt rather than a second estimator.
