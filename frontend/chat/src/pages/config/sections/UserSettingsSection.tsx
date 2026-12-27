@@ -43,7 +43,8 @@ export function UserSettingsSection() {
       ? {
           title: selectedChatModel.title,
           model: selectedChatModel.model,
-          providerName: selectedChatModel.providerName,
+          provider: selectedChatModel.provider,
+          underlyingProviderName: selectedChatModel.underlyingProviderName,
           apiHost: (() => {
             try {
               return selectedChatModel.apiBase
