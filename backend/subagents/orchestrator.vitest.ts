@@ -3,6 +3,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 
 import { afterEach, describe, expect, it } from "vitest";
+import type { CapacitySnapshot } from "@continuedev/shared/subagents/capacityTelemetry";
 
 import { WorkerJournal } from "./journal";
 import {
@@ -1100,8 +1101,8 @@ describe("shared orchestrator registry issue 15", () => {
 describe("canonical worker origin and capacity contract", () => {
   const capacity = (
     origin: "local" | "ssh" | "cloud" | "unknown",
-    overrides: Record<string, unknown> = {},
-  ) => ({
+    overrides: Partial<CapacitySnapshot> = {},
+  ): CapacitySnapshot => ({
     schemaVersion: 1 as const,
     kind: "model-host" as const,
     poolKey: `model-host:${origin}:test-host`,
