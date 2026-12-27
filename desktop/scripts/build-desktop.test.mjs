@@ -9,6 +9,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 
 import { buildPlan } from "./build-desktop.mjs";
+import { assertInstalledVersion, satisfiesRange } from "./installedVersion.mjs";
 import {
   normalizeVersion,
   resolveVersion,
@@ -356,4 +357,25 @@ test("bundled import.meta.url shim exports a string file URL", () => {
   assert.ok(value.startsWith("file:///tmp/engine.cjs"));
   // String consumers in the bundle must not throw.
   assert.equal(new URL(value).protocol, "file:");
+});
+
+test("installed version guard rejects stale runtime dependencies", () => {
+  assert.equal(satisfiesRange("0.25.10", "^0.25.10"), true);
+  assert.equal(satisfiesRange("0.25.99", "^0.25.10"), true);
+  assert.equal(satisfiesRange("0.21.0", "^0.25.10"), false);
+  assert.equal(satisfiesRange("0.26.0", "^0.25.10"), false);
+  assert.equal(satisfiesRange("0.1.13", "^0.1.13"), true);
+  assert.equal(satisfiesRange("0.2.0", "^0.1.13"), false);
+  assert.equal(satisfiesRange("6.5.438", "^6.5.438"), true);
+  assert.equal(satisfiesRange("7.0.0", "^6.5.438"), false);
+  assert.equal(satisfiesRange("1.2.3", "1.2.3"), true);
+  assert.equal(satisfiesRange("1.2.4", "~1.2.3"), true);
+  assert.equal(satisfiesRange("1.3.0", "~1.2.3"), false);
+  assert.throws(
+    () => assertInstalledVersion("web-tree-sitter", "0.21.0", "^0.25.10"),
+    /web-tree-sitter.*0\.21\.0.*\^0\.25\.10.*npm ci/s,
+  );
+  assert.doesNotThrow(() =>
+    assertInstalledVersion("web-tree-sitter", "0.25.10", "^0.25.10"),
+  );
 });

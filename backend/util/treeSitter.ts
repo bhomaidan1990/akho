@@ -119,18 +119,47 @@ export const IGNORE_PATH_PATTERNS: Partial<Record<LanguageName, RegExp[]>> = {
   [LanguageName.JAVASCRIPT]: [/.*node_modules/],
 };
 
-let parserInit: Promise<void> | undefined;
+let parserInit: Promise<boolean> | undefined;
 
-/** Parser.init reinitializes the wasm runtime; calling it again
- * invalidates Language objects loaded earlier (version 0). Init once. */
-function initParser(): Promise<void> {
-  parserInit ??= Parser.init();
+// Parser.init reinitializes the wasm runtime; calling it again
+// invalidates Language objects loaded earlier (version 0). Init once.
+// A runtime that cannot init (for example a stale install whose API
+// shape does not match the declared version) disables tree-sitter
+// for the whole process with one warning, never one per language.
+function initParser(): Promise<boolean> {
+  parserInit ??= (async () => {
+    try {
+      if (
+        typeof Parser?.init !== "function" ||
+        typeof Language?.load !== "function" ||
+        typeof Query !== "function"
+      ) {
+        throw new Error(
+          "installed web-tree-sitter API does not match the declared version; reinstall dependencies (npm ci)",
+        );
+      }
+      await Parser.init();
+      return true;
+    } catch (e) {
+      console.warn(
+        `Tree-sitter unavailable, indexing falls back to text chunking: ${
+          e instanceof Error ? e.message : String(e)
+        }`,
+      );
+      return false;
+    }
+  })();
   return parserInit;
 }
 
 export async function getParserForFile(filepath: string) {
+  if (!supportedLanguages[getUriFileExtension(filepath)]) {
+    return undefined;
+  }
   try {
-    await initParser();
+    if (!(await initParser())) {
+      return undefined;
+    }
     const parser = new Parser();
 
     const language = await getLanguageForFile(filepath);
@@ -153,12 +182,12 @@ export async function getParserForFile(filepath: string) {
 const nameToLanguage = new Map<string, Language>();
 const failedLanguages = new Set<string>();
 
-/** One plain warning per language, no per-file stack spam. The
- * chunker falls back to text chunking for that language only. */
+// One plain warning per language, no per-file stack spam. The
+// chunker falls back to text chunking for that language only.
+// Unsupported files never warn and are never named as a language.
 function warnLanguageFailureOnce(filepath: string, error: unknown): void {
-  const languageName =
-    supportedLanguages[getUriFileExtension(filepath)] ?? filepath;
-  if (failedLanguages.has(languageName)) {
+  const languageName = supportedLanguages[getUriFileExtension(filepath)];
+  if (!languageName || failedLanguages.has(languageName)) {
     return;
   }
   failedLanguages.add(languageName);
@@ -173,11 +202,13 @@ export async function getLanguageForFile(
   filepath: string,
 ): Promise<Language | undefined> {
   try {
-    await initParser();
     const extension = getUriFileExtension(filepath);
 
     const languageName = supportedLanguages[extension];
     if (!languageName || failedLanguages.has(languageName)) {
+      return undefined;
+    }
+    if (!(await initParser())) {
       return undefined;
     }
     let language = nameToLanguage.get(languageName);

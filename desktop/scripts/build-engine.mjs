@@ -5,10 +5,49 @@ import { fileURLToPath } from "node:url";
 
 import esbuild from "esbuild";
 
+import { assertInstalledVersion } from "./installedVersion.mjs";
+
 const appDir = join(dirname(fileURLToPath(import.meta.url)), "..");
 const repoDir = join(appDir, "..");
 const backendDir = join(repoDir, "backend");
 const outDir = join(appDir, "out");
+
+// Fail before bundling when an asset package install is stale:
+// bundling it would ship a runtime that only fails on the user
+// machine, during indexing, with no actionable cause.
+const backendDeps = JSON.parse(
+  readFileSync(join(backendDir, "package.json"), "utf8"),
+).dependencies;
+for (const [name, fromDir] of [
+  ["web-tree-sitter", backendDir],
+  ["tree-sitter-wasms", backendDir],
+  ["pdfjs-dist", backendDir],
+  ["jsdom", appDir],
+]) {
+  const requireFrom = createRequire(join(fromDir, "package.json"));
+  let resolved;
+  for (const specifier of [name, `${name}/package.json`]) {
+    try {
+      resolved = requireFrom.resolve(specifier);
+      break;
+    } catch {}
+  }
+  if (!resolved) {
+    throw new Error(
+      `${name} is not installed; the install is stale, run npm ci and rebuild`,
+    );
+  }
+  let dir = dirname(resolved);
+  let installed;
+  for (let depth = 0; depth < 6 && !installed; depth++) {
+    try {
+      const pkg = JSON.parse(readFileSync(join(dir, "package.json"), "utf8"));
+      if (pkg.name === name) installed = pkg.version;
+    } catch {}
+    dir = dirname(dir);
+  }
+  assertInstalledVersion(name, installed ?? "missing", backendDeps[name]);
+}
 
 mkdirSync(outDir, { recursive: true });
 // Drop stale worker copies from pre-bundle builds; they would ship
