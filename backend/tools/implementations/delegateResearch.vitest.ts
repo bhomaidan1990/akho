@@ -330,6 +330,52 @@ describe("delegate_research decomposition plan path", () => {
     );
   });
 
+  it("excludes a model that cannot fit the actual worker output reserve", async () => {
+    const { delegateResearchImpl } = await import("./delegateResearch");
+    const state = extras(true, [], "Deny", true) as any;
+    const smallContext = {
+      ...state.llm,
+      title: "Small Context",
+      model: "small-context",
+      contextLength: 4096,
+      routing: { tier: "fast" },
+      async *streamChat() {
+        throw new Error("An ineligible model must never execute");
+      },
+    };
+    const parent = {
+      ...state.llm,
+      title: "Parent Balanced",
+      model: "parent-balanced",
+      contextLength: 32768,
+      routing: { tier: "balanced" },
+    };
+    state.config.modelsByRole.chat = [smallContext, parent];
+    state.config.selectedModelByRole.chat = parent;
+    state.llm = parent;
+    state.config.experimental.enableModelRouting = true;
+    state.config.experimental.enableModelRoutingTrace = true;
+
+    const items = await delegateResearchImpl(
+      { plan: { ...plan, subtasks: [plan.subtasks[0], { ...plan.subtasks[1], dependencies: [] }] } },
+      state,
+    );
+    const parsed = JSON.parse(items[0].content);
+
+    expect(parsed.workers).toHaveLength(2);
+    expect(parsed.workers[0].modelTitle).toBe("Parent Balanced");
+    expect(parsed.workers[0].routing.excluded).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          modelId: "Small Context",
+          reasons: expect.arrayContaining([
+            expect.stringContaining("context too small"),
+          ]),
+        }),
+      ]),
+    );
+  });
+
   it("blocks a remote task over its own cost budget before launching that worker", async () => {
     const { delegateResearchImpl } = await import("./delegateResearch");
     const state = extras(true, [], "Deny", true) as any;
@@ -409,6 +455,85 @@ describe("delegate_research decomposition plan path", () => {
     expect(localWorker.status).toBe("blocked");
     expect(localWorker.modelTitle).toBe("Fake");
     expect(parsed.workersStarted).toBe(1);
+  });
+
+  it("keeps an unconfigured remote host serial instead of treating the default worker cap as capacity", async () => {
+    const { delegateResearchImpl } = await import("./delegateResearch");
+    const state = extras(true, [], "Deny", true) as any;
+    let active = 0;
+    let maxActive = 0;
+    const remote = {
+      ...state.llm,
+      title: "Remote self-hosted",
+      model: "remote-worker",
+      providerName: "openai",
+      apiBase: "https://research-host.example.test/v1",
+      origin: undefined,
+      originName: undefined,
+      async *streamChat() {
+        active += 1;
+        maxActive = Math.max(maxActive, active);
+        try {
+          await new Promise((resolve) => setTimeout(resolve, 5));
+          yield {
+            role: "assistant",
+            content: "",
+            toolCalls: [
+              {
+                id: "remote-submit",
+                type: "function",
+                function: {
+                  name: "submit_result",
+                  arguments: JSON.stringify({
+                    status: "blocked",
+                    summary: "",
+                    findings: [],
+                    filesRead: [],
+                    blockers: ["evidence unavailable"],
+                  }),
+                },
+              },
+            ],
+          };
+          return { role: "assistant", content: "" };
+        } finally {
+          active -= 1;
+        }
+      },
+    };
+    state.config.modelsByRole.chat = [remote];
+    state.config.selectedModelByRole.chat = remote;
+    state.llm = remote;
+    delete state.config.experimental.subagentsMaxWorkers;
+    delete state.config.experimental.workerCapacity;
+
+    const independentPlan = {
+      schemaVersion: 1,
+      objective: "Inspect two independent remote areas",
+      subtasks: [
+        { ...plan.subtasks[0], dependencies: [] },
+        { ...plan.subtasks[1], dependencies: [] },
+      ],
+    };
+
+    const items = await delegateResearchImpl(
+      { plan: independentPlan },
+      state,
+    );
+    const parsed = JSON.parse(items[0].content);
+
+    expect(parsed.workersStarted).toBe(2);
+    expect(maxActive).toBe(1);
+    expect(
+      parsed.workers.every(
+        (worker: any) =>
+          worker.scheduling.origin === "remote" &&
+          worker.scheduling.capacityStatus === "unknown" &&
+          worker.scheduling.resourceLimit === 1 &&
+          worker.scheduling.poolKey ===
+            "model-host:remote:research-host.example.test",
+      ),
+    ).toBe(true);
   });
 
   async function replanArg(requestedMode?: string) {

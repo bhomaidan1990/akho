@@ -282,6 +282,9 @@ function renderContent(content: ChatMessage["content"]): string {
     .join("");
 }
 
+/** Must match the context reserve used by task-level model routing. */
+export const WORKER_MAX_OUTPUT_TOKENS = 4096;
+
 interface CollectedTurn {
   text: string;
   toolCalls: { id: string; name: string; arguments: string }[];
@@ -304,7 +307,7 @@ async function collectTurn(
 
   const gen = llm.streamChat(messages, signal, {
     tools,
-    maxTokens: 4096,
+    maxTokens: WORKER_MAX_OUTPUT_TOKENS,
   });
   const iterator = gen[Symbol.asyncIterator]();
   for (;;) {

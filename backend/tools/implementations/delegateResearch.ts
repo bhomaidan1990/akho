@@ -35,6 +35,7 @@ import {
   modelLocation,
   registerOrchestrator,
   SubagentOrchestrator,
+  WORKER_MAX_OUTPUT_TOKENS,
   WorkerTask,
 } from "../../subagents/orchestrator";
 import {
@@ -311,9 +312,13 @@ async function delegatePlanImpl(
   // against the host pool of the model selected for that exact task.
   const parallelEnabled =
     extras.config.experimental?.enableParallelReadOnlyWorkers === true;
-  const configuredWorkerLimit = clampMaxWorkers(
-    extras.config.experimental?.subagentsMaxWorkers,
-  );
+  // Keep the worker-count default separate from explicit capacity
+  // evidence. clampMaxWorkers supplies a per-run ceiling, but an
+  // implicit default must never turn missing host telemetry into
+  // trusted parallel capacity.
+  const explicitWorkerLimit =
+    extras.config.experimental?.subagentsMaxWorkers;
+  const configuredWorkerLimit = clampMaxWorkers(explicitWorkerLimit);
   const perRunWorkerLimit = parallelEnabled ? configuredWorkerLimit : 1;
   const taskAssignments = new Map<string, PhaseASubtaskModelAssignment>();
 
@@ -380,10 +385,10 @@ async function delegatePlanImpl(
       1,
       Math.ceil(taskPrompt.length / 4),
     );
-    const outputReserveTokens = Math.min(
-      2048,
-      Math.max(128, Math.floor(task.budget.contextTokens * 0.2)),
-    );
+    // Route against the exact output allowance used by the worker
+    // stream. A smaller estimate could select a model that cannot fit
+    // the real prompt plus the generation reserve in its context.
+    const outputReserveTokens = WORKER_MAX_OUTPUT_TOKENS;
     const taskType =
       task.risk === "high"
         ? "complex"
@@ -421,7 +426,7 @@ async function delegatePlanImpl(
     }
 
     const capacitySnapshot = capacitySnapshotForModel(llm, extras.config, {
-      explicitMaxWorkers: configuredWorkerLimit,
+      explicitMaxWorkers: explicitWorkerLimit,
     });
     // Match the exact pool requirement used by admission. Do not
     // reclassify the selected model by provider name: origin and trusted
