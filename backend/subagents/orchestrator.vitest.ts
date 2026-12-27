@@ -289,7 +289,13 @@ describe("SubagentOrchestrator", () => {
       source: "config:test",
       explanation: "Capacity 3",
     };
-    expect(providerConcurrency({ providerName: "openai" }, 3, trusted)).toBe(3);
+    expect(
+      providerConcurrency(
+        { providerName: "openai", apiBase: "https://api.openai.com/v1" },
+        3,
+        trusted,
+      ),
+    ).toBe(3);
     expect(
       providerConcurrency(
         { providerName: "ollama", apiBase: "http://localhost:11434" },
