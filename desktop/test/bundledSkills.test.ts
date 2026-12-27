@@ -19,12 +19,22 @@ test("installs every shipped skill into an empty skills folder", () => {
   installBundledSkills(shippedSkills, target);
   assert.deepEqual(readdirSync(target).sort(), [
     "chrome-devtools",
+    "code-review",
+    "diagnosing-bugs",
     "ffmpeg",
+    "grill-me",
+    "handoff",
     "hit-miss-pick",
     "lfm3",
     "multi-step-plan",
     "penpot",
+    "ponytail",
+    "ponytail-audit",
+    "ponytail-review",
+    "prototype",
     "random-pick",
+    "research",
+    "tdd",
   ]);
   for (const name of readdirSync(shippedSkills)) {
     assert.match(
@@ -45,11 +55,21 @@ test("never overwrites a skill the user already has", () => {
   );
   assert.deepEqual(readdirSync(target).sort(), [
     "chrome-devtools",
+    "code-review",
+    "diagnosing-bugs",
     "ffmpeg",
+    "grill-me",
+    "handoff",
     "hit-miss-pick",
     "lfm3",
     "multi-step-plan",
     "penpot",
+    "ponytail",
+    "ponytail-audit",
+    "ponytail-review",
+    "prototype",
     "random-pick",
+    "research",
+    "tdd",
   ]);
 });
