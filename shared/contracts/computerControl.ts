@@ -521,18 +521,40 @@ export function parseComputerControlAction(
   if (normalized) value.coordinateSpace = "normalized-1000";
   if (raw.purpose !== undefined) {
     if (raw.purpose !== "visit-url" || action !== "sequence") {
-      return fail("invalid-action", "purpose visit-url is only valid on a sequence action.");
+      return fail(
+        "invalid-action",
+        "purpose visit-url is only valid on a sequence action.",
+      );
     }
     value.purpose = "visit-url";
   }
-  if (!needsPoint && (raw.x !== undefined || raw.y !== undefined || raw.toX !== undefined || raw.toY !== undefined || raw.coordinateSpace !== undefined)) {
-    return fail("invalid-action", "Coordinate fields are only valid on move, click, drag, scroll, and focus actions.");
+  if (
+    !needsPoint &&
+    (raw.x !== undefined ||
+      raw.y !== undefined ||
+      raw.toX !== undefined ||
+      raw.toY !== undefined ||
+      raw.coordinateSpace !== undefined)
+  ) {
+    return fail(
+      "invalid-action",
+      "Coordinate fields are only valid on move, click, drag, scroll, and focus actions.",
+    );
   }
   if (normalized && action === "focus") {
-    return fail("invalid-action", "Normalized focus is not supported. Use screenshot pixel coordinates with displayId and geometryFingerprint for focus.");
+    return fail(
+      "invalid-action",
+      "Normalized focus is not supported. Use screenshot pixel coordinates with displayId and geometryFingerprint for focus.",
+    );
   }
-  if (normalized && (raw.displayId !== undefined || raw.geometryFingerprint !== undefined)) {
-    return fail("invalid-action", "Normalized coordinates resolve on the primary display and must not carry displayId or geometryFingerprint.");
+  if (
+    normalized &&
+    (raw.displayId !== undefined || raw.geometryFingerprint !== undefined)
+  ) {
+    return fail(
+      "invalid-action",
+      "Normalized coordinates resolve on the primary display and must not carry displayId or geometryFingerprint.",
+    );
   }
   if (
     (needsPoint && !normalized) ||
@@ -670,7 +692,13 @@ export function parseComputerControlAction(
     }
     case "key": {
       const validated = validateComputerControlKeys(raw.keys);
-      if (!validated.ok) return fail(validated.message.includes("refused") ? "blocked-by-os" : "invalid-action", validated.message);
+      if (!validated.ok)
+        return fail(
+          validated.message.includes("refused")
+            ? "blocked-by-os"
+            : "invalid-action",
+          validated.message,
+        );
       value.keys = validated.keys;
       break;
     }
@@ -734,7 +762,13 @@ export function parseComputerControlAction(
             });
           else if (s.step === "key") {
             const validated = validateComputerControlKeys(s.keys);
-            if (!validated.ok) return fail(validated.message.includes("refused") ? "blocked-by-os" : "invalid-action", validated.message);
+            if (!validated.ok)
+              return fail(
+                validated.message.includes("refused")
+                  ? "blocked-by-os"
+                  : "invalid-action",
+                validated.message,
+              );
             steps.push({ step: "key", keys: validated.keys });
           } else if (
             s.step === "type" &&
@@ -858,7 +892,13 @@ export function parseComputerControlAction(
         const st = item as Record<string, unknown>;
         if (st.step === "key") {
           const validated = validateComputerControlKeys(st.keys);
-          if (!validated.ok) return fail(validated.message.includes("refused") ? "blocked-by-os" : "invalid-action", validated.message);
+          if (!validated.ok)
+            return fail(
+              validated.message.includes("refused")
+                ? "blocked-by-os"
+                : "invalid-action",
+              validated.message,
+            );
           steps.push({ step: "key", keys: validated.keys });
         } else if (
           st.step === "type" &&
@@ -896,12 +936,30 @@ export function parseComputerControlAction(
   }
 
   if (value.sequence?.length) {
-    const typeLength = value.sequence.reduce((n, st) => n + (st.step === "type" ? st.text.length : 0), 0);
-    const waitLength = value.sequence.reduce((n, st) => n + (st.step === "wait" ? st.ms : 0), 0);
+    const typeLength = value.sequence.reduce(
+      (n, st) => n + (st.step === "type" ? st.text.length : 0),
+      0,
+    );
+    const waitLength = value.sequence.reduce(
+      (n, st) => n + (st.step === "wait" ? st.ms : 0),
+      0,
+    );
     const keySteps = value.sequence.filter((st) => st.step === "key").length;
-    if (typeLength > MAX_SEQUENCE_TYPE_LENGTH) return fail("invalid-action", `Sequence typed text is capped at ${MAX_SEQUENCE_TYPE_LENGTH} characters in total.`);
-    if (waitLength > MAX_SEQUENCE_WAIT_MS) return fail("invalid-action", `Sequence wait is capped at ${MAX_SEQUENCE_WAIT_MS} ms in total.`);
-    if (keySteps > MAX_SEQUENCE_KEY_STEPS) return fail("invalid-action", `Sequence key steps are capped at ${MAX_SEQUENCE_KEY_STEPS}.`);
+    if (typeLength > MAX_SEQUENCE_TYPE_LENGTH)
+      return fail(
+        "invalid-action",
+        `Sequence typed text is capped at ${MAX_SEQUENCE_TYPE_LENGTH} characters in total.`,
+      );
+    if (waitLength > MAX_SEQUENCE_WAIT_MS)
+      return fail(
+        "invalid-action",
+        `Sequence wait is capped at ${MAX_SEQUENCE_WAIT_MS} ms in total.`,
+      );
+    if (keySteps > MAX_SEQUENCE_KEY_STEPS)
+      return fail(
+        "invalid-action",
+        `Sequence key steps are capped at ${MAX_SEQUENCE_KEY_STEPS}.`,
+      );
   }
   return { ok: true, value };
 }

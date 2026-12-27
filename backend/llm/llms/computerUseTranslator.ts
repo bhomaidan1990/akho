@@ -35,7 +35,6 @@ const SCROLL_PIXELS_PER_STEP = 100;
 const DEFAULT_WAIT_MS = 1000;
 const MAX_VISIT_URL_LENGTH = 500;
 
-
 function asNumber(value: unknown): number | undefined {
   if (typeof value === "number" && Number.isFinite(value)) return value;
   if (typeof value === "string" && value.trim() !== "") {
@@ -130,7 +129,9 @@ function err(message: string): Translated {
  * computer_control validation error, never a silent drop and never
  * executed input.
  */
-export function translateComputerUse(args: Record<string, unknown>): Translated {
+export function translateComputerUse(
+  args: Record<string, unknown>,
+): Translated {
   const action =
     typeof args.action === "string" ? args.action.trim().toLowerCase() : "";
   const point = normalizedPoint(args.coordinate ?? args.coordinates);
@@ -332,4 +333,3 @@ export function translateComputerUse(args: Record<string, unknown>): Translated 
       );
   }
 }
-

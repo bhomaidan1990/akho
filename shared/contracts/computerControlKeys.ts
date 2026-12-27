@@ -170,7 +170,8 @@ export function actionClassFor(
     case "click":
       return action.targetSensitivity === "destructive"
         ? "destructive"
-        : action.targetSensitivity === "submit" || action.targetSensitivity === "unknown"
+        : action.targetSensitivity === "submit" ||
+            action.targetSensitivity === "unknown"
           ? "submit-confirm"
           : "click";
     case "drag":
@@ -195,4 +196,3 @@ export function actionClassFor(
       return "focus-window";
   }
 }
-

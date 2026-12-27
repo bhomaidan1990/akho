@@ -1306,7 +1306,10 @@ class Ollama extends BaseLLM implements ModelInstaller {
         xmlPending = split.remainder;
         const parsed = parseXmlToolCalls(split.complete);
         if (pendingThinking) {
-          const thinkingMsg: ChatMessage = { role: "thinking", content: pendingThinking } as ChatMessage;
+          const thinkingMsg: ChatMessage = {
+            role: "thinking",
+            content: pendingThinking,
+          } as ChatMessage;
           pendingThinking = "";
           noteMessage(thinkingMsg);
           yield thinkingMsg;
@@ -1370,9 +1373,18 @@ class Ollama extends BaseLLM implements ModelInstaller {
               (xmlPending || couldBeToolMarker(rawContent))
             ) {
               if ("done" in j && j.done) doneReason = j.done_reason;
-              if ("message" in j && j.message?.thinking) pendingThinking += j.message.thinking;
-              if ("done" in j && j.done && Number.isSafeInteger(j.prompt_eval_count) && Number.isSafeInteger(j.eval_count)) {
-                pendingUsage = { promptTokens: j.prompt_eval_count, completionTokens: j.eval_count };
+              if ("message" in j && j.message?.thinking)
+                pendingThinking += j.message.thinking;
+              if (
+                "done" in j &&
+                j.done &&
+                Number.isSafeInteger(j.prompt_eval_count) &&
+                Number.isSafeInteger(j.eval_count)
+              ) {
+                pendingUsage = {
+                  promptTokens: j.prompt_eval_count,
+                  completionTokens: j.eval_count,
+                };
               }
               xmlPending += rawContent;
               yield* flushXml();

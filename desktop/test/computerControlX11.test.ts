@@ -171,7 +171,9 @@ test("typing goes back to the target after a prompt took the focus", async () =>
   desktop.active = continueWindow;
   const action = { action: "type" as const, text: "hello" };
   const target = await adapter.resolveTarget(action);
-  assert.equal(target?.id, editor.id); assert.equal(target?.title, editor.title); assert.equal(target?.isBrowser, false);
+  assert.equal(target?.id, editor.id);
+  assert.equal(target?.title, editor.title);
+  assert.equal(target?.isBrowser, false);
   await adapter.execute(action, undefined, undefined, target);
   assert.deepEqual(
     calls.map((call) => call.args[0]),

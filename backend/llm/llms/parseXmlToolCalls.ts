@@ -70,8 +70,10 @@ function parseBeginArgComputerUse(
     if (/^\/?END_?ARGS?\s*[:=]?\s*$/i.test(line)) {
       const joined = currentLines.join("\n").trim();
       const quotedOpen =
-        (joined.startsWith('"') && !(joined.length > 1 && joined.endsWith('"'))) ||
-        (joined.startsWith("'") && !(joined.length > 1 && joined.endsWith("'")));
+        (joined.startsWith('"') &&
+          !(joined.length > 1 && joined.endsWith('"'))) ||
+        (joined.startsWith("'") &&
+          !(joined.length > 1 && joined.endsWith("'")));
       if (currentKey && quotedOpen) {
         currentLines.push(rawLine);
         continue;
@@ -113,7 +115,14 @@ function computerUseArgsFromBody(
         let raw =
           parsed.arguments ?? parsed.parameters ?? parsed.args ?? parsed;
         if (typeof raw === "string") {
-          try { raw = JSON.parse(raw); } catch { return { __parseError: "computer_use arguments were a string that is not valid JSON. Send arguments as a JSON object and retry." }; }
+          try {
+            raw = JSON.parse(raw);
+          } catch {
+            return {
+              __parseError:
+                "computer_use arguments were a string that is not valid JSON. Send arguments as a JSON object and retry.",
+            };
+          }
         }
         return raw && typeof raw === "object" ? raw : undefined;
       }
@@ -131,11 +140,18 @@ export function couldBeToolMarker(text: string): boolean {
     text.includes("[TOOL_CALLS]") ||
     /\{\s*"name"\s*:\s*"computer_use"/.test(text) ||
     /BEGIN_?ARGS?\s*[:=]?\s*action\b/i.test(text)
-  ) return true;
-  const markers = ["<tool_call>", "<computer_use>", "[TOOL_CALLS]", '{"name":"computer_use"'];
+  )
+    return true;
+  const markers = [
+    "<tool_call>",
+    "<computer_use>",
+    "[TOOL_CALLS]",
+    '{"name":"computer_use"',
+  ];
   for (let len = 1; len <= text.length; len++) {
     const suffix = text.slice(-len);
-    if (markers.some((m) => m.length > len && m.startsWith(suffix))) return true;
+    if (markers.some((m) => m.length > len && m.startsWith(suffix)))
+      return true;
     if (len > 32) break;
   }
   return false;
@@ -146,7 +162,10 @@ export function couldBeToolMarker(text: string): boolean {
  * parsed now and a remainder that must stay buffered. A complete
  * block followed by a partial block flushes only the complete part.
  */
-export function splitCompleteToolBuffer(text: string): { complete: string; remainder: string } {
+export function splitCompleteToolBuffer(text: string): {
+  complete: string;
+  remainder: string;
+} {
   const closer = /<\/\s*(tool_call|computer_use)\s*>/gi;
   let lastEnd = -1;
   for (const m of text.matchAll(closer)) lastEnd = (m.index ?? 0) + m[0].length;
@@ -158,7 +177,9 @@ export function splitCompleteToolBuffer(text: string): { complete: string; remai
   // Bare JSON object complete when braces balance outside strings.
   const bare = text.search(/\{\s*"name"\s*:\s*"computer_use"/);
   if (bare >= 0) {
-    let depth = 0, inString = false, escaped = false;
+    let depth = 0,
+      inString = false,
+      escaped = false;
     for (let i = bare; i < text.length; i++) {
       const ch = text[i];
       if (escaped) escaped = false;
@@ -181,12 +202,28 @@ export function isCompleteToolBuffer(text: string): boolean {
   return splitCompleteToolBuffer(text).complete.length > 0;
 }
 
-export function translateNativeComputerUse(args: Record<string, unknown>): { text: string; toolCalls: ToolCalls } {
+export function translateNativeComputerUse(args: Record<string, unknown>): {
+  text: string;
+  toolCalls: ToolCalls;
+} {
   let raw: unknown = args.arguments ?? args.parameters ?? args.args ?? args;
   if (typeof raw === "string") {
-    try { raw = JSON.parse(raw); } catch { return { text: "", toolCalls: [invalidCall("computer_use arguments were a string that is not valid JSON. Send arguments as a JSON object and retry.")] }; }
+    try {
+      raw = JSON.parse(raw);
+    } catch {
+      return {
+        text: "",
+        toolCalls: [
+          invalidCall(
+            "computer_use arguments were a string that is not valid JSON. Send arguments as a JSON object and retry.",
+          ),
+        ],
+      };
+    }
   }
-  const translated = translateComputerUse(raw && typeof raw === "object" ? raw as Record<string, unknown> : {});
+  const translated = translateComputerUse(
+    raw && typeof raw === "object" ? (raw as Record<string, unknown>) : {},
+  );
   return { text: translated.text ?? "", toolCalls: translated.calls };
 }
 
@@ -245,18 +282,26 @@ function parseXmlToolCallsInner(content: string): {
         return;
       }
       if (!inner.includes("</function>")) {
-        textParts.push("The model sent an incomplete tool call, so it was ignored. Retry with one complete tool call.");
+        textParts.push(
+          "The model sent an incomplete tool call, so it was ignored. Retry with one complete tool call.",
+        );
         return;
       }
       toolCalls.push(makeCall(fn[1], args));
       return;
     }
-    const cu = inner.match(/<\s*computer_use\b[^>]*>([\s\S]*?)(?:<\/\s*computer_use\s*>|$)/i);
+    const cu = inner.match(
+      /<\s*computer_use\b[^>]*>([\s\S]*?)(?:<\/\s*computer_use\s*>|$)/i,
+    );
     if (cu) {
       const outside = inner.replace(cu[0], "").trim();
       if (outside) {
         transformed = true;
-        toolCalls.push(invalidCall("computer_use block contained extra content beside the action. Send one computer_use action alone and retry."));
+        toolCalls.push(
+          invalidCall(
+            "computer_use block contained extra content beside the action. Send one computer_use action alone and retry.",
+          ),
+        );
         return;
       }
       handleComputerUse(cu[1]);
@@ -340,20 +385,32 @@ function parseXmlToolCallsInner(content: string): {
     const after = rest.slice(marker.index + marker[0].length);
     const closeMatch = (tag: string) => {
       const m = after.match(new RegExp(`</\\s*${tag}\\s*>`, "i"));
-      return m && m.index !== undefined ? { index: m.index, length: m[0].length } : undefined;
+      return m && m.index !== undefined
+        ? { index: m.index, length: m[0].length }
+        : undefined;
     };
     if (marker[1].toLowerCase() === "computer_use") {
       const close = closeMatch("computer_use");
-      if (!close) { handleComputerUse(after); rest = ""; }
-      else { handleComputerUse(after.slice(0, close.index)); rest = after.slice(close.index + close.length); }
+      if (!close) {
+        handleComputerUse(after);
+        rest = "";
+      } else {
+        handleComputerUse(after.slice(0, close.index));
+        rest = after.slice(close.index + close.length);
+      }
     } else {
       const close = closeMatch("tool_call");
       const cuClose = closeMatch("computer_use");
-      if (close) { handleToolCallInner(after.slice(0, close.index)); rest = after.slice(close.index + close.length); }
-      else if (cuClose) {
+      if (close) {
+        handleToolCallInner(after.slice(0, close.index));
+        rest = after.slice(close.index + close.length);
+      } else if (cuClose) {
         handleToolCallInner(after.slice(0, cuClose.index + cuClose.length));
         rest = after.slice(cuClose.index + cuClose.length);
-      } else { handleToolCallInner(after); rest = ""; }
+      } else {
+        handleToolCallInner(after);
+        rest = "";
+      }
     }
     if (!rest) break;
   }
@@ -364,7 +421,11 @@ function parseXmlToolCallsInner(content: string): {
     transformed = true;
     if (call.name === "computer_use") {
       let parsedArgs: Record<string, unknown> = {};
-      try { parsedArgs = JSON.parse(call.arguments); } catch { /* invalid below */ }
+      try {
+        parsedArgs = JSON.parse(call.arguments);
+      } catch {
+        /* invalid below */
+      }
       const native = translateNativeComputerUse(parsedArgs);
       toolCalls.push(...native.toolCalls);
       if (native.text) terminalParts.push(native.text);
@@ -379,12 +440,19 @@ function parseXmlToolCallsInner(content: string): {
   if (terminalParts.length && (toolCalls.length || terminalParts.length > 1)) {
     return {
       text: mistral.text.trim(),
-      toolCalls: [invalidCall("terminate or question must be the only action in the reply. No action was executed. Send either the final answer alone or one action and retry.")],
+      toolCalls: [
+        invalidCall(
+          "terminate or question must be the only action in the reply. No action was executed. Send either the final answer alone or one action and retry.",
+        ),
+      ],
       transformed: true,
     };
   }
   return {
-    text: [mistral.text.trim(), ...terminalParts].filter(Boolean).join("\n").trim(),
+    text: [mistral.text.trim(), ...terminalParts]
+      .filter(Boolean)
+      .join("\n")
+      .trim(),
     toolCalls,
     transformed,
   };

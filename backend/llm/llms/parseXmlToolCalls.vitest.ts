@@ -172,7 +172,10 @@ describe("computer_use review fixes", () => {
         .waitMs,
     ).toBe(2000);
     expect(
-      args(parseXmlToolCalls(wrap({ action: "wait", duration: 99999 })).toolCalls[0]).action,
+      args(
+        parseXmlToolCalls(wrap({ action: "wait", duration: 99999 }))
+          .toolCalls[0],
+      ).action,
     ).toBe("invalid");
     expect(
       args(parseXmlToolCalls(wrap({ action: "wait" })).toolCalls[0]).waitMs,
@@ -256,36 +259,70 @@ describe("live bare JSON form", () => {
 });
 
 describe("followup issues 110 111 114", () => {
-  const wrap = (a: object) => `<tool_call>${JSON.stringify({ name: "computer_use", arguments: a })}</tool_call>`;
+  const wrap = (a: object) =>
+    `<tool_call>${JSON.stringify({ name: "computer_use", arguments: a })}</tool_call>`;
   it("function and Mistral computer_use translate, never native computer_use", () => {
-    const fn = parseXmlToolCalls("<tool_call><function=computer_use><parameter=action>left_click</parameter><parameter=coordinate>[500,250]</parameter></function></tool_call>");
+    const fn = parseXmlToolCalls(
+      "<tool_call><function=computer_use><parameter=action>left_click</parameter><parameter=coordinate>[500,250]</parameter></function></tool_call>",
+    );
     expect(fn.toolCalls[0].function?.name).toBe("computer_control");
-    expect(args(fn.toolCalls[0])).toMatchObject({ action: "click", x: 500, targetSensitivity: "unknown" });
-    const mi = parseXmlToolCalls('[TOOL_CALLS]computer_use[ARGS]{"action":"visit_url","url":"https://example.com/"}');
+    expect(args(fn.toolCalls[0])).toMatchObject({
+      action: "click",
+      x: 500,
+      targetSensitivity: "unknown",
+    });
+    const mi = parseXmlToolCalls(
+      '[TOOL_CALLS]computer_use[ARGS]{"action":"visit_url","url":"https://example.com/"}',
+    );
     expect(mi.toolCalls[0].function?.name).toBe("computer_control");
-    expect(args(mi.toolCalls[0])).toMatchObject({ action: "sequence", purpose: "visit-url" });
+    expect(args(mi.toolCalls[0])).toMatchObject({
+      action: "sequence",
+      purpose: "visit-url",
+    });
   });
   it("stringified arguments parse, terminate mixed fails closed, quoted markers do not execute", () => {
-    const s = parseXmlToolCalls('<tool_call>{"name":"computer_use","arguments":"{\\"action\\":\\"screenshot\\"}"}</tool_call>');
+    const s = parseXmlToolCalls(
+      '<tool_call>{"name":"computer_use","arguments":"{\\"action\\":\\"screenshot\\"}"}</tool_call>',
+    );
     expect(args(s.toolCalls[0]).action).toBe("screenshot");
-    const mixed = parseXmlToolCalls(wrap({action:"terminate",answer:"done"}) + wrap({action:"left_click",coordinate:[1,2]}));
+    const mixed = parseXmlToolCalls(
+      wrap({ action: "terminate", answer: "done" }) +
+        wrap({ action: "left_click", coordinate: [1, 2] }),
+    );
     expect(mixed.toolCalls).toHaveLength(1);
     expect(args(mixed.toolCalls[0]).action).toBe("invalid");
-    const quoted = parseXmlToolCalls("Example only:\n```\n<computer_use>{\"action\":\"screenshot\"}</computer_use>\n```");
+    const quoted = parseXmlToolCalls(
+      'Example only:\n```\n<computer_use>{"action":"screenshot"}</computer_use>\n```',
+    );
     expect(quoted.toolCalls).toHaveLength(0);
     expect(quoted.text).toContain("Example only");
   });
   it("duplicate BEGIN_ARG and invalid wait are recoverable errors, duration is ms", () => {
-    const dup = parseXmlToolCalls("<computer_use>BEGIN_ARG: action\nscreenshot\nEND_ARG\nBEGIN_ARG: action\nleft_click\nEND_ARG</computer_use>");
+    const dup = parseXmlToolCalls(
+      "<computer_use>BEGIN_ARG: action\nscreenshot\nEND_ARG\nBEGIN_ARG: action\nleft_click\nEND_ARG</computer_use>",
+    );
     expect(args(dup.toolCalls[0]).action).toBe("invalid");
     expect(args(dup.toolCalls[0]).validationError).toContain("Duplicate");
-    for (const a of [{action:"wait",seconds:-1},{action:"wait",seconds:30},{action:"wait",time:"soon"}]) {
-      expect(args(parseXmlToolCalls(wrap(a)).toolCalls[0]).action).toBe("invalid");
+    for (const a of [
+      { action: "wait", seconds: -1 },
+      { action: "wait", seconds: 30 },
+      { action: "wait", time: "soon" },
+    ]) {
+      expect(args(parseXmlToolCalls(wrap(a)).toolCalls[0]).action).toBe(
+        "invalid",
+      );
     }
-    expect(args(parseXmlToolCalls(wrap({action:"wait",duration:250})).toolCalls[0]).waitMs).toBe(250);
+    expect(
+      args(
+        parseXmlToolCalls(wrap({ action: "wait", duration: 250 })).toolCalls[0],
+      ).waitMs,
+    ).toBe(250);
   });
   it("visit_url typed href length is checked after normalization", () => {
     const url = "https://example.com/" + "é".repeat(200);
-    expect(args(parseXmlToolCalls(wrap({action:"visit_url",url})).toolCalls[0]).action).toBe("invalid");
+    expect(
+      args(parseXmlToolCalls(wrap({ action: "visit_url", url })).toolCalls[0])
+        .action,
+    ).toBe("invalid");
   });
 });

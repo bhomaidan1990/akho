@@ -183,7 +183,10 @@ export class ComputerControlExecutor {
     }
     this.lastCaptureDisplayIds.set(bindingKey, seen);
     for (const id of [...this.geometries.keys()]) {
-      if (id.startsWith(`${bindingKey}|`) && !seen.includes(id.slice(bindingKey.length + 1))) {
+      if (
+        id.startsWith(`${bindingKey}|`) &&
+        !seen.includes(id.slice(bindingKey.length + 1))
+      ) {
         this.geometries.delete(id);
       }
     }
@@ -202,7 +205,9 @@ export class ComputerControlExecutor {
       geometryFingerprint !== this.deps.currentLayoutFingerprint()
     )
       return undefined;
-    const g = this.geometries.get(`${bindingKey}|${displayId}`) ?? this.geometries.get(`unbound|${displayId}`);
+    const g =
+      this.geometries.get(`${bindingKey}|${displayId}`) ??
+      this.geometries.get(`unbound|${displayId}`);
     if (!g) return undefined;
     if (g.layoutFingerprint !== geometryFingerprint) {
       return undefined;
