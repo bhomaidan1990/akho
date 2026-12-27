@@ -7,6 +7,7 @@ import {
   Tool,
 } from "@continuedev/shared";
 import { modelSelectionKey } from "@continuedev/shared/llm/modelSelection";
+import { DECOMPOSITION_CAPS } from "@continuedev/shared/subagents/decompositionPlan";
 import { BuiltInToolNames } from "@continuedev/shared/tools/builtIn";
 import { phaseBWriteWorkerRunId } from "@continuedev/shared/subagents/writeRunIdentity";
 import { fetchUrlContentTool } from "@continuedev/shared/tools/definitions/fetchUrlContent";
@@ -37,6 +38,7 @@ import {
   formatTaskForImplementation,
   formatValidationForImplementation,
   measurePlanTaskContext,
+  readyResearchBatch,
   startPlanImplementation,
 } from "./startPlanImplementation";
 
@@ -216,6 +218,24 @@ describe("Plan research dispatch", () => {
       },
     ],
   };
+
+  it("caps a grouped Plan research dispatch at three, independently of the generic decomposition cap", () => {
+    const tasks = Array.from({ length: 6 }, (_, index) => ({
+      ...researchPlan.tasks[0],
+      id: `task-${index + 1}`,
+      title: `Research task ${index + 1}`,
+    }));
+    const planWithManyResearchTasks = { ...researchPlan, tasks };
+
+    expect(DECOMPOSITION_CAPS.maxTasks).toBe(8);
+    expect(
+      readyResearchBatch(
+        planWithManyResearchTasks,
+        0,
+        DECOMPOSITION_CAPS.maxTasks,
+      ).map((task) => task.id),
+    ).toEqual(["task-1", "task-2", "task-3"]);
+  });
 
   it("builds a validated read-only decomposition for multiple independent research tasks", () => {
     const args = buildResearchDispatchArguments(

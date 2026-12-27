@@ -177,6 +177,8 @@ export interface SessionUsage extends Usage {
 export type PlanTaskStatus =
   "pending" | "in_progress" | "completed" | "blocked";
 
+export const MAX_PLAN_RESEARCH_BATCH_SIZE = 3;
+
 export type PlanStatus = "draft" | "approved" | "in_progress" | "completed";
 
 export interface PlanTaskCheck {

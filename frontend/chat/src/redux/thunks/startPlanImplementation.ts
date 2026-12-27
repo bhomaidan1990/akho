@@ -3,6 +3,7 @@ import {
   PlanDocument,
   PlanTask,
   PlanTaskContextBudget,
+  MAX_PLAN_RESEARCH_BATCH_SIZE,
   PlanTaskWriteApplyState,
 } from "@continuedev/shared";
 import { BuiltInToolNames } from "@continuedev/shared/tools/builtIn";
@@ -280,15 +281,16 @@ export function buildResearchDispatchArguments(
   };
 }
 
-function readyResearchBatch(
+export function readyResearchBatch(
   plan: PlanDocument,
   startIndex: number,
   maxTasks: number,
 ): PlanTask[] {
   const batch: PlanTask[] = [];
+  const batchLimit = Math.min(maxTasks, MAX_PLAN_RESEARCH_BATCH_SIZE);
   for (
     let index = startIndex;
-    index < plan.tasks.length && batch.length < maxTasks;
+    index < plan.tasks.length && batch.length < batchLimit;
     index++
   ) {
     const task = plan.tasks[index];
