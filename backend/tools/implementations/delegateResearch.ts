@@ -305,9 +305,13 @@ async function delegatePlanImpl(
   // against the host pool of the model selected for that exact task.
   const parallelEnabled =
     extras.config.experimental?.enableParallelReadOnlyWorkers === true;
-  const configuredWorkerLimit = clampMaxWorkers(
-    extras.config.experimental?.subagentsMaxWorkers,
-  );
+  // Keep the worker-count default separate from explicit capacity
+  // evidence. clampMaxWorkers supplies a per-run ceiling, but an
+  // implicit default must never turn missing host telemetry into
+  // trusted parallel capacity.
+  const explicitWorkerLimit =
+    extras.config.experimental?.subagentsMaxWorkers;
+  const configuredWorkerLimit = clampMaxWorkers(explicitWorkerLimit);
   const perRunWorkerLimit = parallelEnabled ? configuredWorkerLimit : 1;
   const taskAssignments = new Map<string, PhaseASubtaskModelAssignment>();
 
@@ -415,7 +419,7 @@ async function delegatePlanImpl(
     }
 
     const capacitySnapshot = capacitySnapshotForModel(llm, extras.config, {
-      explicitMaxWorkers: configuredWorkerLimit,
+      explicitMaxWorkers: explicitWorkerLimit,
     });
     // Match the exact pool requirement used by admission. Do not
     // reclassify the selected model by provider name: origin and trusted
