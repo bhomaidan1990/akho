@@ -195,7 +195,7 @@ export default function ComputerControlBanner({
                 key={label}
                 className={`flex min-w-[150px] flex-1 cursor-pointer items-center gap-2 rounded-md border border-solid px-2.5 py-2 ${
                   selected
-                    ? "bg-primary/15 border-primary text-foreground"
+                    ? "border-[#159a72] bg-[#159a72]/15 text-foreground"
                     : "border-border text-description"
                 }`}
               >
@@ -223,7 +223,7 @@ export default function ComputerControlBanner({
         <div className="mt-1.5 grid gap-x-6 gap-y-1 sm:grid-cols-2">
           {safety.map(([name, text]) => (
             <p key={name} className="m-0 text-description">
-              <span className="mr-1.5 inline-block h-1.5 w-1.5 rounded-full bg-primary align-middle" />
+              <span className="mr-1.5 inline-block h-1.5 w-1.5 rounded-full bg-[#159a72] align-middle" />
               {name} {text}
             </p>
           ))}
@@ -255,7 +255,7 @@ export default function ComputerControlBanner({
               variant="primary"
               size="sm"
               disabled={busy || state.state === "enabling"}
-              className="my-0 px-3"
+              className="my-0 bg-[#159a72] px-3 text-white hover:enabled:bg-[#0f7a5a]"
               onClick={() => void enable()}
             >
               Allow computer control
@@ -296,7 +296,7 @@ export default function ComputerControlBanner({
           variant={stopped ? "outline" : "primary"}
           size="sm"
           disabled={busy || state.state === "enabling"}
-          className="my-0 shrink-0 px-3"
+          className={`my-0 shrink-0 px-3 ${stopped ? "" : "bg-[#159a72] text-white hover:enabled:bg-[#0f7a5a]"}`}
           onClick={() => {
             setJustStopped(false);
             setConfirming(true);
