@@ -269,7 +269,7 @@ describe("Plan research dispatch", () => {
 
 describe("startPlanImplementation", () => {
   it("dispatches a Plan write task once and completes only after its child Apply event", async () => {
-    const { config, messenger, request, session, start, store } = setup(
+    const { config, files, messenger, request, session, start, store } = setup(
       undefined,
       true,
     );
@@ -387,13 +387,16 @@ describe("startPlanImplementation", () => {
       writeApplyState: "applied",
     });
     expect(session().plan?.status).toBe("completed");
-    const finalPlanMarkdown = [...(await Promise.resolve([] as string[]))];
+    const finalPlanMarkdown = [...files.values()].at(-1) ?? "";
+    expect(finalPlanMarkdown).toContain('"writeApplyState":"applied"');
+    expect(finalPlanMarkdown).toContain("- [x] Update the reader");
     expect(
-      request.mock.calls.some(([type]) => type === "tools/call"),
-    ).toBe(true);
-    expect(request.mock.calls.some(([type]) => type === "llm/compileChat")).toBe(
-      true,
-    );
+      request.mock.calls.filter(([type]) => type === "tools/call"),
+    ).toHaveLength(1);
+    // The only model completion is the separate final integration check.
+    expect(
+      request.mock.calls.filter(([type]) => type === "llm/compileChat"),
+    ).toHaveLength(1);
   });
 
   it("blocks write tasks when Phase B is disabled and never falls back to Agent", async () => {
