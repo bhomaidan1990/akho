@@ -6,6 +6,7 @@ import {
   ModelDescription,
   Tool,
   ToolCallState,
+  InternalToolCallOptions,
 } from "@continuedev/shared";
 import {
   classifyToolRisk,
@@ -43,6 +44,7 @@ import {
   setContextPercentage,
   setInactive,
   setInlineErrorMessage,
+  setInternalToolCallOptions,
   setIsPruned,
   repairToolCall,
   setProcessedToolCallArgs,
@@ -171,7 +173,11 @@ export const streamNormalInput = createAsyncThunk<
     parseCorrection?: string;
     planCorrections?: number;
     /** Application-selected tool call, routed through the normal policy/approval pipeline. */
-    directToolCall?: { name: BuiltInToolNames; arguments: string };
+    directToolCall?: {
+      name: BuiltInToolNames;
+      arguments: string;
+      internalOptions?: InternalToolCallOptions;
+    };
     /** Do not ask the parent model to continue after this internal dispatch. */
     suppressToolContinuation?: boolean;
   },
@@ -234,8 +240,13 @@ export const streamNormalInput = createAsyncThunk<
       dispatch(streamUpdate([{ role: "assistant", content }]));
       dispatch(setInactive());
     };
-    let directCall: { name: BuiltInToolNames; arguments: string } | undefined =
-      directToolCall;
+    let directCall:
+      | {
+          name: BuiltInToolNames;
+          arguments: string;
+          internalOptions?: InternalToolCallOptions;
+        }
+      | undefined = directToolCall;
     let readme: ReadmeTarget | undefined;
     const updateReadme =
       state.session.mode === "agent" &&
@@ -757,6 +768,7 @@ export const streamNormalInput = createAsyncThunk<
         }
       }
       if (directCall) {
+        const toolCallId = uuidv4();
         dispatch(
           streamUpdate([
             {
@@ -764,7 +776,7 @@ export const streamNormalInput = createAsyncThunk<
               content: "",
               toolCalls: [
                 {
-                  id: uuidv4(),
+                  id: toolCallId,
                   type: "function",
                   function: directCall,
                 },
@@ -772,6 +784,14 @@ export const streamNormalInput = createAsyncThunk<
             },
           ]),
         );
+        if (directCall.internalOptions) {
+          dispatch(
+            setInternalToolCallOptions({
+              toolCallId,
+              options: directCall.internalOptions,
+            }),
+          );
+        }
       }
       // Attach prompt log and end thinking for reasoning models
       if (next?.done && next.value) {
