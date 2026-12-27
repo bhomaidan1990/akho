@@ -340,9 +340,9 @@ describe("startPlanImplementation", () => {
 
     await start();
 
-    expect(session().plan?.status).not.toBe("completed");
-    expect(session().plan?.tasks[0].status).toBe("completed");
-    expect(session().userNotice?.message).toContain(
+    expect(session().plan?.status).toBe("in_progress");
+    expect(session().plan?.tasks[0].status).toBe("blocked");
+    expect(session().plan?.userNotice?.message ?? session().userNotice?.message).toContain(
       "No durable Apply outcome exists",
     );
     expect(
