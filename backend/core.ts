@@ -44,6 +44,7 @@ import {
   rejectPendingDiff,
 } from "./subagents/worktree";
 import { classifyOperation } from "@continuedev/shared/tools/operations";
+import type { InternalToolCallOptions } from "@continuedev/shared";
 import { resolveWorkingDirectory } from "./tools/implementations/runTerminalCommand";
 import { describeAttachedImages } from "./tools/implementations/readImage";
 import {
@@ -1679,6 +1680,7 @@ export class Core {
         data.taskId,
         data.mcpSessionRecoveryApproved,
         data.mcpSessionRecoveryApprovalBinding,
+        data.internalOptions,
       ),
     );
 
@@ -1886,6 +1888,7 @@ export class Core {
     taskId?: string,
     mcpSessionRecoveryApproved?: boolean,
     mcpSessionRecoveryApprovalBinding?: string,
+    internalOptions?: InternalToolCallOptions,
   ) {
     const loaded = await this.configHandler.loadConfig();
     if (!loaded.config) {
@@ -1935,6 +1938,7 @@ export class Core {
         sessionId,
         mcpSessionRecoveryApproved,
         mcpSessionRecoveryApprovalBinding,
+        internalOptions,
       });
 
     try {
