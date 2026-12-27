@@ -1,0 +1,136 @@
+import { describe, expect, it } from "vitest";
+
+import type { ContinueConfig, ILLM } from "../index";
+import { buildOrchestrationRuntimeState } from "./orchestrationRuntime";
+
+function model(partial: Record<string, unknown> = {}): ILLM {
+  return {
+    title: "Runtime test model",
+    model: "runtime-test-model",
+    providerName: "runtime-test-provider",
+    apiBase: "https://runtime.example.test/v1",
+    ...partial,
+  } as unknown as ILLM;
+}
+
+function config(
+  selected: ILLM | undefined,
+  experimental: Record<string, unknown> = {},
+): ContinueConfig {
+  return {
+    selectedModelByRole: { chat: selected },
+    experimental: {
+      enableSubagentsPhaseA: true,
+      enableSubagentsPhaseB: true,
+      enableDecompositionPlanning: true,
+      enableParallelReadOnlyWorkers: true,
+      enableSubagentsPhaseC: true,
+      subagentsMaxWorkers: 3,
+      subagentsMaxWriters: 2,
+      ...experimental,
+    },
+  } as unknown as ContinueConfig;
+}
+
+describe("buildOrchestrationRuntimeState", () => {
+  it("explains an unavailable selected model without inventing capacity", () => {
+    const state = buildOrchestrationRuntimeState(config(undefined));
+
+    expect(state.selectedModel).toBeNull();
+    expect(state.research).toBeNull();
+    expect(state.writes).toBeNull();
+    expect(state.unavailableReason).toContain("No chat model is selected");
+  });
+
+  it("uses the same explicit remote host limit and caps as worker dispatch", () => {
+    const state = buildOrchestrationRuntimeState(
+      config(model(), {
+        workerCapacity: { providerConcurrencyLimit: 3 },
+      }),
+    );
+
+    expect(state.selectedModel).toEqual({
+      title: "Runtime test model",
+      origin: "cloud",
+    });
+    expect(state.research?.configuredLimit).toBe(3);
+    expect(state.research?.effectiveConcurrency).toBe(3);
+    expect(state.writes?.configuredLimit).toBe(2);
+    expect(state.writes?.effectiveConcurrency).toBe(2);
+    expect(state.research?.capacity.status).toBe("trusted");
+    expect(state.writes?.capacity.status).toBe("trusted");
+    expect(state.research?.explanation).toContain("Effective research concurrency: 3 of 3");
+    expect(state.writes?.explanation).toContain("Effective write concurrency: 2 of 2");
+  });
+
+  it("reports missing capacity as an explicit serial reason for the selected remote model", () => {
+    const state = buildOrchestrationRuntimeState(config(model()));
+
+    expect(state.research?.effectiveConcurrency).toBe(1);
+    expect(state.writes?.effectiveConcurrency).toBe(1);
+    expect(state.research?.capacity.status).toBe("unknown");
+    expect(state.research?.capacity.explanation).toContain(
+      "no concurrency limit",
+    );
+    expect(state.writes?.capacity.explanation).toContain(
+      "no concurrency limit",
+    );
+  });
+
+  it("reports SSH origin and uses its configured remote host capacity", () => {
+    const sshModel = model({
+      apiBase: "http://127.0.0.1:11435",
+      origin: "ssh",
+      originName: "remote-execution-host",
+    });
+    const state = buildOrchestrationRuntimeState(
+      config(sshModel, {
+        workerCapacity: { providerConcurrencyLimit: 3 },
+      }),
+    );
+
+    expect(state.selectedModel?.origin).toBe("ssh");
+    expect(state.research?.capacity.origin).toBe("ssh");
+    expect(state.research?.capacity.poolKey).toContain("remote-execution-host");
+    expect(state.research?.effectiveConcurrency).toBe(3);
+  });
+
+  it("keeps local capacity serial unless a measured override is configured", () => {
+    const localModel = model({ apiBase: "http://localhost:11434" });
+    const serial = buildOrchestrationRuntimeState(
+      config(localModel, {
+        workerCapacity: { localConcurrencyOverride: 3 },
+      }),
+    );
+    expect(serial.selectedModel?.origin).toBe("local");
+    expect(serial.research?.effectiveConcurrency).toBe(1);
+    expect(serial.research?.capacity.status).toBe("serial-default");
+
+    const measured = buildOrchestrationRuntimeState(
+      config(localModel, {
+        workerCapacity: {
+          localConcurrencyOverride: 2,
+          localOverrideMeasurementRef: "measurement:host-capacity",
+        },
+      }),
+    );
+    expect(measured.research?.effectiveConcurrency).toBe(2);
+    expect(measured.writes?.effectiveConcurrency).toBe(2);
+    expect(measured.research?.capacity.status).toBe("trusted");
+  });
+
+  it("honors disabled feature flags while still reporting model host capacity", () => {
+    const state = buildOrchestrationRuntimeState(
+      config(model(), {
+        enableSubagentsPhaseA: false,
+        enableSubagentsPhaseB: false,
+        workerCapacity: { providerConcurrencyLimit: 3 },
+      }),
+    );
+
+    // Capacity is reported independently from feature availability. The
+    // feature matrix explains whether the resource may actually be used.
+    expect(state.research?.effectiveConcurrency).toBe(3);
+    expect(state.writes?.effectiveConcurrency).toBe(2);
+  });
+});
