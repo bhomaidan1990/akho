@@ -397,6 +397,7 @@ const MemoInner = memo(
     prev.placeholder === next.placeholder &&
     prev.historyKey === next.historyKey &&
     prev.inputId === next.inputId &&
+    prev.queuedCount === next.queuedCount &&
     toolbarOptionsEqual(prev.toolbarOptions, next.toolbarOptions) &&
     (prev.availableSlashCommands?.length || 0) ===
       (next.availableSlashCommands?.length || 0),
