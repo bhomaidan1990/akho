@@ -605,8 +605,14 @@ async function runPlanImplementation(
     if (task.execution === "research") {
       const phaseAEnabled =
         getState().config.config.experimental?.enableSubagentsPhaseA === true;
-      const parallelResearchEnabled =
+      const workerToolAvailable =
         phaseAEnabled &&
+        (getState().config.config.tools ?? []).some(
+          (tool) =>
+            tool.function.name === BuiltInToolNames.DelegateResearch,
+        );
+      const parallelResearchEnabled =
+        workerToolAvailable &&
         getState().config.config.experimental?.enableDecompositionPlanning ===
           true &&
         getState().config.config.experimental?.enableParallelReadOnlyWorkers ===
@@ -691,12 +697,6 @@ async function runPlanImplementation(
         if (!owns(taskSessionId)) return;
       }
 
-      const workerToolAvailable =
-        phaseAEnabled &&
-        (getState().config.config.tools ?? []).some(
-          (tool) =>
-            tool.function.name === BuiltInToolNames.DelegateResearch,
-        );
       let streamError: unknown;
       try {
         const directToolCall = workerToolAvailable
