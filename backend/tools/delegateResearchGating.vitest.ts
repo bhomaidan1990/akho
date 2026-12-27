@@ -104,7 +104,9 @@ test("delegate_status is also advertised for write-only asynchronous runs", asyn
     enableSubagentsPhaseC: true,
   });
   expect(
-    tools.filter((tool) => tool?.function?.name === BuiltInToolNames.DelegateStatus),
+    tools.filter(
+      (tool) => tool?.function?.name === BuiltInToolNames.DelegateStatus,
+    ),
   ).toHaveLength(1);
 });
 
@@ -140,6 +142,8 @@ test("delegate_status impl explains missing run-control prerequisites", async ()
       delegateStatusImpl({ action, runRef: "x" }, {
         config: { experimental: {} },
       } as never),
-    ).rejects.toThrow(/Run inspection, cancellation, and retry controls are off/);
+    ).rejects.toThrow(
+      /Run inspection, cancellation, and retry controls are off/,
+    );
   }
 });

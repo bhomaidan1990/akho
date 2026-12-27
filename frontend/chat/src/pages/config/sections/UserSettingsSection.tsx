@@ -246,8 +246,6 @@ export function UserSettingsSection() {
     },
   ] as const;
 
-
-
   return (
     <div>
       <div className="flex flex-col">
@@ -547,7 +545,7 @@ export function UserSettingsSection() {
                                 {stateLabel}
                               </span>
                             </div>
-                            <p className="mt-0.5 text-description leading-relaxed">
+                            <p className="mt-0.5 leading-relaxed text-description">
                               {row.state.explanation}
                             </p>
                           </li>

@@ -1,7 +1,4 @@
-import {
-  clampMaxWriters,
-  clampMaxWorkers,
-} from "./workerResult";
+import { clampMaxWriters, clampMaxWorkers } from "./workerResult";
 
 /** Only configuration that is authoritative for orchestration gates. */
 export interface OrchestrationFeatureFlags {
@@ -16,10 +13,7 @@ export interface OrchestrationFeatureFlags {
 }
 
 export type OrchestrationCapabilityStatus =
-  | "enabled"
-  | "disabled"
-  | "requires"
-  | "serial";
+  "enabled" | "disabled" | "requires" | "serial";
 
 export interface OrchestrationCapabilityState {
   /** Whether the corresponding backend operation may be invoked. */
@@ -82,13 +76,11 @@ export function deriveOrchestrationAvailability(
 ): OrchestrationAvailability {
   const researchEnabled = flags.enableSubagentsPhaseA === true;
   const writeEnabled = flags.enableSubagentsPhaseB === true;
-  const decompositionEnabled =
-    flags.enableDecompositionPlanning === true;
+  const decompositionEnabled = flags.enableDecompositionPlanning === true;
   const parallelPlanResearchEnabled =
     flags.enableParallelReadOnlyWorkers === true;
   const asyncEnabled = flags.enableSubagentsPhaseC === true;
-  const hostTestsEnabled =
-    flags.enableSubagentsPhaseBTestExecution === true;
+  const hostTestsEnabled = flags.enableSubagentsPhaseBTestExecution === true;
   const researchWorkerLimit = clampMaxWorkers(flags.subagentsMaxWorkers);
   const writerLimit = clampMaxWriters(flags.subagentsMaxWriters);
 
@@ -110,7 +102,7 @@ export function deriveOrchestrationAvailability(
 
   const researchPlanDecomposition = !decompositionEnabled
     ? disabled(
-        "Task decomposition is off. Research plans use the single-agent fallback and start no workers.",
+        "Task decomposition is off (disabled). Research plans use the single-agent fallback and start no workers.",
       )
     : !researchEnabled
       ? requires(
@@ -122,7 +114,7 @@ export function deriveOrchestrationAvailability(
 
   const writePlanDecomposition = !decompositionEnabled
     ? disabled(
-        "Task decomposition is off. Write plans are blocked before any worker starts.",
+        "Task decomposition is off (disabled). Write plans are blocked before any worker starts.",
       )
     : !writeEnabled
       ? requires(
@@ -153,7 +145,7 @@ export function deriveOrchestrationAvailability(
         `Regular multi-task research batches can use up to ${researchWorkerLimit} workers, even when parallel research-plan subtasks are off. Trusted host capacity still applies.`,
       )
     : disabled(
-        "Multi-task research batches require read-only research workers.",
+        `Regular multi-task research batches can use up to ${researchWorkerLimit} workers once read-only research workers are enabled. Trusted host capacity still applies.`,
       );
 
   const asynchronousResearchLaunch = !asyncEnabled
@@ -182,7 +174,7 @@ export function deriveOrchestrationAvailability(
 
   const parallelWriters = !asyncEnabled
     ? disabled(
-        "Writes remain single-worker. Enable “Enable async research, run tracking, and parallel writers” to activate parallel write scheduling.",
+        "Parallel writing is off; writes remain single-worker. Enable “Enable async research, run tracking, and parallel writers” to activate parallel write scheduling.",
       )
     : !writeEnabled
       ? requires(

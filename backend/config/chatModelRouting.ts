@@ -9,32 +9,17 @@ import {
 } from "@continuedev/shared/llm/modelRouter";
 import { modelSelectionKey } from "@continuedev/shared/llm/modelSelection";
 import { LLMConfigurationStatuses } from "@continuedev/shared/llm/constants";
+import { resolveModelOrigin } from "@continuedev/shared/llm/modelOrigin";
 
 import { ChatMessage, ContinueConfig, IDE, ILLM } from "..";
 import { withChatModel } from "./selectedModels";
 
-const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "::1", "[::1]"]);
-
 /**
- * Origin from existing metadata only: an SSH origin marker, or the
- * configured API base host. No provider name table, so a provider
- * pointed at a loopback endpoint is local and a remote endpoint is
- * cloud regardless of which provider class serves it. Missing or
- * malformed API base stays unknown.
+ * Origin from the canonical shared classifier. Provider identity is not
+ * used to infer locality or execution origin.
  */
 export function modelOrigin(model: ILLM): RoutableModel["origin"] {
-  if (model.origin === "ssh") {
-    return "ssh";
-  }
-  if (!model.apiBase) {
-    return "unknown";
-  }
-  try {
-    const host = new URL(model.apiBase).hostname.toLowerCase();
-    return LOOPBACK_HOSTS.has(host) ? "local" : "cloud";
-  } catch {
-    return "unknown";
-  }
+  return resolveModelOrigin(model);
 }
 
 function knownContextLength(model: ILLM): number | undefined {
