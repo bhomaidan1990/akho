@@ -413,6 +413,7 @@ export function decompositionToPlanDocument(
       description: task.objective,
       files: [],
       status: "pending" as const,
+      execution: task.kind === "read" ? "research" : "agent",
       dependencies: task.dependencies,
       acceptanceCriteria: task.acceptanceCriteria,
     })),

@@ -89,6 +89,7 @@ export function renderPlanMarkdown(plan: PlanDocument): string {
       id: task.id,
       status: task.status,
       files: task.files,
+      ...(task.execution === "research" ? { execution: "research" } : {}),
       ...(task.dependencies?.length ? { dependencies: task.dependencies } : {}),
       ...(task.acceptanceCriteria?.length
         ? { acceptanceCriteria: task.acceptanceCriteria }
@@ -423,6 +424,15 @@ export function parsePlanMarkdown(
       ) {
         throw new Error(`PLAN.md task "${text}" has malformed metadata id.`);
       }
+      if (
+        meta.execution !== undefined &&
+        meta.execution !== "agent" &&
+        meta.execution !== "research"
+      ) {
+        throw new Error(
+          `PLAN.md task "${text}" has malformed metadata execution.`,
+        );
+      }
       if (meta.result !== undefined && typeof meta.result !== "string") {
         throw new Error(
           `PLAN.md task "${text}" has malformed metadata result.`,
@@ -479,6 +489,10 @@ export function parsePlanMarkdown(
         title: text,
         description: "",
         files: metaFiles ?? known?.files ?? [],
+        execution:
+          meta.execution === "research"
+            ? "research"
+            : known?.execution ?? "agent",
         dependencies: metaDependencies ?? known?.dependencies,
         acceptanceCriteria: metaAcceptance ?? known?.acceptanceCriteria,
         contextBudget: metaContextBudget(meta) ?? known?.contextBudget,
@@ -557,6 +571,7 @@ export function parsePlanMarkdown(
   const reattach = (task: PlanTask, known: PlanTask, how: string) => {
     task.id = known.id;
     if (!task.files.length) task.files = known.files;
+    task.execution ??= known.execution;
     task.dependencies ??= known.dependencies;
     task.acceptanceCriteria ??= known.acceptanceCriteria;
     task.contextBudget ??= known.contextBudget;
