@@ -23,6 +23,8 @@ export type ComputerControlActionKind =
   | "type"
   | "key"
   | "raw"
+  | "sequence"
+  | "wait"
   | "focus";
 
 export type ComputerControlActionClass =
@@ -215,6 +217,8 @@ export const MAX_LEASE_DURATION_MS = 10 * 60 * 1000;
 export const MAX_LEASE_IDLE_MS = 2 * 60 * 1000;
 export const MAX_TYPE_TEXT_LENGTH = 500;
 export const MAX_SCROLL_STEPS = 50;
+export const MAX_WAIT_MS = 5000;
+export const MAX_CLICK_COUNT = 3;
 export const MAX_ACTIONS_PER_MINUTE = 30;
 export const ACTION_DEADLINE_MS = 5000;
 export const MAX_RAW_STEPS = MAX_ACTIONS_PER_MINUTE;
@@ -303,13 +307,19 @@ export type ComputerControlRawStep =
     }
   | { step: "wait"; ms: number };
 
+/** Typed key/type/wait steps: one confirmation, classes derived from steps, no raw-event grant needed. */
+export type ComputerControlSequenceStep =
+  | { step: "key"; keys: string[] }
+  | { step: "type"; text: string }
+  | { step: "wait"; ms: number };
+
 export interface ComputerControlAction {
   action: ComputerControlActionKind;
   displayId?: string;
   x?: number;
   y?: number;
   button?: "left" | "right" | "middle";
-  clickCount?: 1 | 2;
+  clickCount?: 1 | 2 | 3;
   toX?: number;
   toY?: number;
   scrollX?: number;
@@ -317,7 +327,9 @@ export interface ComputerControlAction {
   text?: string;
   keys?: string[];
   keycodes?: number[];
-  sequence?: ComputerControlRawStep[];
+  sequence?: Array<ComputerControlRawStep | ComputerControlSequenceStep>;
+  waitMs?: number;
+  validationError?: string;
   /** Layout fingerprint of the screenshot coordinates were grounded in. */
   geometryFingerprint?: string;
   /**
@@ -346,6 +358,8 @@ const ACTION_KINDS: readonly string[] = [
   "type",
   "key",
   "raw",
+  "sequence",
+  "wait",
   "focus",
 ];
 
@@ -387,6 +401,23 @@ const ALLOWED_KEYS = new Set<string>([
   "f10",
   "f11",
   "f12",
+  "capslock",
+  "numlock",
+  "scrolllock",
+  "printscreen",
+  "pause",
+  "menu",
+  "minus",
+  "equal",
+  "bracketleft",
+  "bracketright",
+  "semicolon",
+  "apostrophe",
+  "comma",
+  "period",
+  "slash",
+  "backslash",
+  "grave",
 ]);
 
 export function validateComputerControlKeys(
@@ -452,6 +483,13 @@ export function parseComputerControlAction(
     return fail("invalid-action", "Action must be an object.");
   }
   const raw = input as Record<string, unknown>;
+  if (raw.action === "invalid") {
+    const detail =
+      typeof raw.validationError === "string" && raw.validationError.trim()
+        ? raw.validationError.trim().slice(0, 300)
+        : "Invalid computer_use action.";
+    return fail("invalid-action", detail);
+  }
   if (typeof raw.action !== "string" || !ACTION_KINDS.includes(raw.action)) {
     return fail("invalid-action", "Unknown computer control action.");
   }
@@ -530,9 +568,10 @@ export function parseComputerControlAction(
       if (
         raw.clickCount !== undefined &&
         raw.clickCount !== 1 &&
-        raw.clickCount !== 2
+        raw.clickCount !== 2 &&
+        raw.clickCount !== 3
       ) {
-        return fail("invalid-action", "clickCount must be 1 or 2.");
+        return fail("invalid-action", "clickCount must be 1, 2, or 3.");
       }
       if (
         raw.targetSensitivity !== "ordinary" &&
@@ -746,7 +785,7 @@ export function parseComputerControlAction(
             s.step === "wait" &&
             Number.isInteger(s.ms) &&
             (s.ms as number) >= 0 &&
-            (s.ms as number) <= 5000
+            (s.ms as number) <= MAX_WAIT_MS
           )
             steps.push({ step: "wait", ms: s.ms as number });
           else
@@ -759,6 +798,71 @@ export function parseComputerControlAction(
       }
       if (isForbiddenInput(value)) {
         return fail("blocked-by-os", "That raw key combination is refused.");
+      }
+      break;
+    }
+    case "wait": {
+      if (
+        !Number.isInteger(raw.waitMs) ||
+        (raw.waitMs as number) < 0 ||
+        (raw.waitMs as number) > MAX_WAIT_MS
+      ) {
+        return fail(
+          "invalid-action",
+          `Wait needs waitMs integer 0 to ${MAX_WAIT_MS}.`,
+        );
+      }
+      value.waitMs = raw.waitMs as number;
+      break;
+    }
+    case "sequence": {
+      if (
+        !Array.isArray(raw.sequence) ||
+        raw.sequence.length === 0 ||
+        raw.sequence.length > MAX_RAW_STEPS
+      ) {
+        return fail(
+          "invalid-action",
+          `Sequence is capped at ${MAX_RAW_STEPS} steps.`,
+        );
+      }
+      const steps: ComputerControlSequenceStep[] = [];
+      for (const item of raw.sequence) {
+        if (!item || typeof item !== "object" || Array.isArray(item))
+          return fail("invalid-action", "Sequence step must be an object.");
+        const st = item as Record<string, unknown>;
+        if (st.step === "key") {
+          const validated = validateComputerControlKeys(st.keys);
+          if (!validated.ok) return fail("blocked-by-os", validated.message);
+          steps.push({ step: "key", keys: validated.keys });
+        } else if (
+          st.step === "type" &&
+          typeof st.text === "string" &&
+          st.text.length > 0 &&
+          st.text.length <= MAX_TYPE_TEXT_LENGTH
+        ) {
+          if (looksLikeSecret(st.text))
+            return fail(
+              "secret-refused",
+              "Typed text matches a secret format.",
+            );
+          steps.push({ step: "type", text: st.text });
+        } else if (
+          st.step === "wait" &&
+          Number.isInteger(st.ms) &&
+          (st.ms as number) >= 0 &&
+          (st.ms as number) <= MAX_WAIT_MS
+        )
+          steps.push({ step: "wait", ms: st.ms as number });
+        else
+          return fail(
+            "invalid-action",
+            "Sequence steps must be key, type, or wait. Use raw for keycodes or coordinates.",
+          );
+      }
+      value.sequence = steps;
+      if (isForbiddenInput(value)) {
+        return fail("blocked-by-os", "That key combination is refused.");
       }
       break;
     }
@@ -793,6 +897,14 @@ export function actionClassFor(
       return "key-chord";
     case "raw":
       return "raw-event";
+    case "sequence":
+      return (action.sequence ?? []).some((x) => x.step === "type")
+        ? "type-text"
+        : (action.sequence ?? []).some((x) => x.step === "key")
+          ? "key-chord"
+          : "observe";
+    case "wait":
+      return "observe";
     case "focus":
       return "focus-window";
   }

@@ -736,3 +736,131 @@ test("normalized click resolves against last screenshot, fails closed before it"
   assert.deepEqual(click.point, { x: 500, y: 250 });
   assert.equal(executed.length, 1);
 });
+
+test("normalized uses last screenshot primary geometry, edge clamps inside", async () => {
+  const second = {
+    ...screen,
+    label: "Screen 2",
+    displayId: "2",
+    logicalX: 1000,
+    logicalWidth: 800,
+    width: 800,
+  };
+  const primary = { ...screen, label: "Screen (primary)", displayId: "1" };
+  let captures = 0;
+  const { manager, executor, executed } = setup([], {
+    deps: {
+      capture: async () =>
+        ++captures === 1 ? [second, primary] : [primary, second],
+    },
+  });
+  await manager.enable({
+    sessionId: "s1",
+    workspaceId: "ws1",
+    engineGeneration: 1,
+    runKind: "interactive",
+    layoutFingerprint: "fp1",
+  });
+  await executor.execute({
+    action: { action: "screenshot" },
+    sessionId: "s1",
+    ...binding,
+  });
+  const click = await executor.execute({
+    action: {
+      action: "click",
+      x: 1000,
+      y: 1000,
+      coordinateSpace: "normalized-1000",
+      targetSensitivity: "ordinary",
+      clickCount: 3,
+    },
+    sessionId: "s1",
+    ...binding,
+  });
+  assert.equal(click.ok, true);
+  assert.deepEqual(click.point, { x: 999, y: 499 });
+  assert.equal((executed[0] as any).action.clickCount, 3);
+});
+test("sequence one confirmation, no raw-event grant needed, partial failure clear", async () => {
+  let confirms = 0;
+  const { manager, executor, executed } = setup([], {
+    deps: {
+      confirmAction: async () => {
+        confirms++;
+        return true;
+      },
+    },
+  });
+  await manager.enable({
+    sessionId: "s1",
+    workspaceId: "ws1",
+    engineGeneration: 1,
+    runKind: "interactive",
+    layoutFingerprint: "fp1",
+    grantedClasses: ["observe", "type-text", "key-chord"],
+  });
+  const r = await executor.execute({
+    action: {
+      action: "sequence",
+      sequence: [
+        { step: "key", keys: ["ctrl", "l"] },
+        { step: "type", text: "https://example.com" },
+        { step: "key", keys: ["enter"] },
+      ],
+    } as never,
+    sessionId: "s1",
+    ...binding,
+  });
+  assert.equal(r.ok, true);
+  assert.equal(confirms, 1);
+  assert.equal(executed.length, 1);
+  const failing = setup([], {
+    deps: {
+      adapter: {
+        name: "fake",
+        execute: async () => {
+          throw new Error("focus lost mid sequence");
+        },
+        releaseHeldInput: () => {},
+      },
+    },
+  });
+  await failing.manager.enable({
+    sessionId: "s1",
+    workspaceId: "ws1",
+    engineGeneration: 1,
+    runKind: "interactive",
+    layoutFingerprint: "fp1",
+    grantedClasses: ["observe", "type-text", "key-chord"],
+  });
+  const bad = await failing.executor.execute({
+    action: {
+      action: "sequence",
+      sequence: [{ step: "type", text: "x" }],
+    } as never,
+    sessionId: "s1",
+    ...binding,
+  });
+  assert.equal(bad.ok, false);
+  assert.match(bad.message, /part.*may have been sent/i);
+  assert.match(bad.message, /screenshot/i);
+});
+test("wait executes adapter then screenshot", async () => {
+  const { manager, executor, executed } = setup();
+  await manager.enable({
+    sessionId: "s1",
+    workspaceId: "ws1",
+    engineGeneration: 1,
+    runKind: "interactive",
+    layoutFingerprint: "fp1",
+  });
+  const r = await executor.execute({
+    action: { action: "wait", waitMs: 10 } as never,
+    sessionId: "s1",
+    ...binding,
+  });
+  assert.equal(r.ok, true);
+  assert.equal(executed.length, 1);
+  assert.equal(r.screenshots?.length, 1);
+});

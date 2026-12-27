@@ -101,6 +101,14 @@ export function actionClassOf(
       return "key-chord";
     case "raw":
       return "raw-event";
+    case "sequence":
+      return (action.sequence ?? []).some((x) => x.step === "type")
+        ? "type-text"
+        : (action.sequence ?? []).some((x) => x.step === "key")
+          ? "key-chord"
+          : "observe";
+    case "wait":
+      return "observe";
     case "focus":
       return "focus-window";
   }
@@ -108,6 +116,7 @@ export function actionClassOf(
 
 interface Geometry {
   displayId: string;
+  primary?: boolean;
   screenshotWidth: number;
   screenshotHeight: number;
   logicalWidth: number;
@@ -135,7 +144,9 @@ function requiredClasses(
     required.add("destructive");
   }
   if (pressesEnter(action)) required.add("submit-confirm");
-  // A raw sequence must not smuggle typing or key chords past the
+  // A typed sequence derives type-text/key-chord from its steps and
+  // needs no raw-event grant; raw keycode/coordinate sequences keep
+  // raw-event as their base class. A raw sequence must not smuggle typing or key chords past the
   // classes those actions need on their own: a type step requires
   // type-text and a key step requires key-chord, on top of raw-event.
   // Missing either denies the whole sequence before the adapter runs.
@@ -185,10 +196,15 @@ export class ComputerControlExecutor {
     };
   }
 
+  private lastCaptureDisplayIds: string[] = [];
+
   remember(screens: CapturedScreen[]): void {
+    const seen: string[] = [];
     for (const s of screens) {
       if (!s.displayId || s.logicalWidth === undefined) continue;
+      seen.push(s.displayId);
       this.geometries.set(s.displayId, {
+        primary: /\(primary\)\s*$/.test(s.label ?? ""),
         displayId: s.displayId,
         screenshotWidth: s.width,
         screenshotHeight: s.height,
@@ -198,6 +214,12 @@ export class ComputerControlExecutor {
         logicalY: s.logicalY ?? 0,
         layoutFingerprint: s.layoutFingerprint,
       });
+    }
+    if (seen.length) {
+      this.lastCaptureDisplayIds = seen;
+      for (const id of [...this.geometries.keys()]) {
+        if (!seen.includes(id)) this.geometries.delete(id);
+      }
     }
   }
 
@@ -239,14 +261,27 @@ export class ComputerControlExecutor {
   ): { x: number; y: number } | undefined {
     if (x === undefined || y === undefined) return undefined;
     if (x < 0 || x > 1000 || y < 0 || y > 1000) return undefined;
-    const g = this.geometries.values().next().value as Geometry | undefined;
+    const last = this.lastCaptureDisplayIds
+      .map((id) => this.geometries.get(id))
+      .filter((g): g is Geometry => Boolean(g));
+    const g = last.find((entry) => entry.primary) ?? last[0];
     if (!g) return undefined;
     if (g.layoutFingerprint !== this.deps.currentLayoutFingerprint()) {
       return undefined;
     }
     return {
-      x: g.logicalX + Math.round((x / 1000) * g.logicalWidth),
-      y: g.logicalY + Math.round((y / 1000) * g.logicalHeight),
+      x:
+        g.logicalX +
+        Math.min(
+          g.logicalWidth - 1,
+          Math.max(0, Math.round((x / 1000) * g.logicalWidth)),
+        ),
+      y:
+        g.logicalY +
+        Math.min(
+          g.logicalHeight - 1,
+          Math.max(0, Math.round((y / 1000) * g.logicalHeight)),
+        ),
     };
   }
 
@@ -265,14 +300,26 @@ export class ComputerControlExecutor {
         request,
       );
     }
-    return (error as { code?: unknown })?.code === "target-uncertain"
-      ? this.fail("target-uncertain", message, actionClass, request)
-      : this.fail(
-          "adapter-crashed",
-          `Input adapter failed: ${message}. Screenshot to check state.`,
-          actionClass,
-          request,
-        );
+    if ((error as { code?: unknown })?.code === "target-uncertain") {
+      const partial =
+        request.action.action === "sequence" || request.action.action === "raw"
+          ? " Part of the input may have been sent. Take a screenshot to verify the visible state before retrying."
+          : "";
+      return this.fail(
+        "target-uncertain",
+        message.includes("may have been sent") ? message : message + partial,
+        actionClass,
+        request,
+      );
+    }
+    return this.fail(
+      "adapter-crashed",
+      request.action.action === "sequence" || request.action.action === "raw"
+        ? `Sequence failed partway: ${message}. Part of the input may have been sent. Take a screenshot to verify the visible state before retrying.`
+        : `Input adapter failed: ${message}. Screenshot to check state.`,
+      actionClass,
+      request,
+    );
   }
 
   private toInputPoint(point: { x: number; y: number } | undefined) {
@@ -451,7 +498,7 @@ export class ComputerControlExecutor {
     const now = this.now();
     this.actionTimes = this.actionTimes.filter((t) => now - t < 60000);
     const cost =
-      action.action === "raw"
+      action.action === "raw" || action.action === "sequence"
         ? Math.max(
             1,
             (action.sequence?.length ?? 0) + (action.keycodes?.length ?? 0),
@@ -486,8 +533,8 @@ export class ComputerControlExecutor {
         return this.fail(
           "stale-geometry",
           normalized
-            ? "Normalized coordinates need a screenshot first in this session, and the display layout must not have changed since it. Take a new screenshot."
-            : "Display layout changed or point is outside the screenshot. Take a new screenshot.",
+            ? "Normalized coordinates need a screenshot first in this session, and the display layout must not have changed since it. Take a screenshot, recompute coordinates from it, and retry the corrected action."
+            : "Display layout changed or point is outside the screenshot. Take a screenshot, recompute coordinates from it, and retry the corrected action.",
           actionClass,
           request,
         );
@@ -504,7 +551,7 @@ export class ComputerControlExecutor {
         if (!toPoint) {
           return this.fail(
             "stale-geometry",
-            "Drag target is outside the screenshot.",
+            "Drag target is outside the screenshot. Take a screenshot, recompute coordinates, and retry.",
             actionClass,
             request,
           );
@@ -533,7 +580,7 @@ export class ComputerControlExecutor {
           if (!mapped) {
             return this.fail(
               "stale-geometry",
-              "Raw sequence point has stale geometry. Take a new screenshot.",
+              "Raw sequence point has stale geometry. Take a screenshot, recompute coordinates, and retry.",
               actionClass,
               request,
             );
@@ -646,6 +693,17 @@ export class ComputerControlExecutor {
       return this.failInput(error, lease.leaseId, actionClass, request);
     }
 
+    if (
+      (action.action === "wait" || action.action === "sequence") &&
+      this.deps.leaseManager.activeLease()?.leaseId !== lease.leaseId
+    ) {
+      return this.fail(
+        "stopped-by-user",
+        "Computer control ended during this action. Part of the input may have been sent. Take a screenshot to verify state.",
+        actionClass,
+        request,
+      );
+    }
     if (action.action !== "screenshot") {
       await new Promise((resolve) =>
         setTimeout(resolve, this.deps.settleMs ?? 0),

@@ -293,3 +293,47 @@ test("a long scroll is split so no command nears the runner timeout", async () =
     .map((call) => Number(call.args[5]));
   assert.deepEqual(repeats, [10, 10, 10, 10, 5]);
 });
+
+test("triple click repeats 3, new keysyms, sequence keeps target focus", async () => {
+  const { adapter, calls, desktop } = fakeAdapter();
+  await adapter.execute(
+    {
+      action: "click",
+      x: 1,
+      y: 1,
+      coordinateSpace: "normalized-1000",
+      targetSensitivity: "ordinary",
+      clickCount: 3,
+    },
+    { x: 10, y: 20 },
+  );
+  assert.ok(calls.at(-1)?.args.includes("3"));
+  assert.equal(keysymFor("minus"), "minus");
+  assert.equal(keysymFor("capslock"), "Caps_Lock");
+  assert.equal(keysymFor("printscreen"), "Print");
+  const seq = {
+    action: "sequence" as const,
+    sequence: [
+      { step: "key" as const, keys: ["ctrl", "l"] },
+      { step: "type" as const, text: "https://example.com" },
+      { step: "key" as const, keys: ["enter"] },
+    ],
+  };
+  const target = await adapter.resolveTarget(seq as never);
+  desktop.onInput = (args) => {
+    if (args[0] === "key" && args.at(-1) === "ctrl+l")
+      desktop.active = continueWindow;
+  };
+  await adapter.execute(seq as never, undefined, undefined, target);
+  // Target focus is restored before typing, Enter reaches same window.
+  assert.ok(calls.some((c) => c.args[0] === "windowactivate"));
+  assert.equal(desktop.active.id, editor.id);
+  assert.ok(calls.some((c) => c.args[0] === "type"));
+  assert.ok(calls.some((c) => c.args.at(-1) === "Return"));
+});
+test("wait pauses bounded then returns", async () => {
+  const { adapter } = fakeAdapter();
+  const start = Date.now();
+  await adapter.execute({ action: "wait", waitMs: 60 } as never);
+  assert.ok(Date.now() - start >= 50);
+});

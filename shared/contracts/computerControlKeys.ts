@@ -10,6 +10,17 @@ export const KEY_ALIASES: Record<string, string> = {
   cmd: "super",
   command: "super",
   meta: "super",
+  arrowup: "up",
+  arrowdown: "down",
+  arrowleft: "left",
+  arrowright: "right",
+  pgup: "pageup",
+  pgdn: "pagedown",
+  del: "delete",
+  ins: "insert",
+  caps_lock: "capslock",
+  print_screen: "printscreen",
+  prtsc: "printscreen",
 };
 
 const FORBIDDEN_CHORDS: readonly (readonly string[])[] = [
@@ -51,7 +62,7 @@ function stepsOf<Kind extends ComputerControlRawStep["step"]>(
   action: ComputerControlAction,
   kind: Kind,
 ) {
-  return (action.sequence ?? []).filter(
+  return ((action.sequence ?? []) as ComputerControlRawStep[]).filter(
     (step): step is Extract<ComputerControlRawStep, { step: Kind }> =>
       step.step === kind,
   );

@@ -208,3 +208,41 @@ describe("computerControlImpl", () => {
     expect(items[0].content).toContain("No verification screenshot");
   });
 });
+
+describe("review fixes backend result", () => {
+  it("invalid computer_use never reaches desktop and names the fix", async () => {
+    const cc = vi.fn();
+    const items = await computerControlImpl(
+      { action: "invalid", validationError: "Unknown key: hyperdrive" },
+      extras(visionModel, cc),
+    );
+    expect(cc).not.toHaveBeenCalled();
+    expect(items[0].content).toContain("hyperdrive");
+    expect(items[0].content).toMatch(/corrected|valid/i);
+  });
+  it("stale-geometry tells model to screenshot, recompute, retry", async () => {
+    const cc = vi.fn().mockResolvedValue({
+      ok: false,
+      error: "stale-geometry",
+      message: "Layout changed.",
+      actionClass: "click",
+      screenshots: [],
+    });
+    const items = await computerControlImpl(
+      {
+        action: "click",
+        x: 1,
+        y: 1,
+        coordinateSpace: "normalized-1000",
+        targetSensitivity: "ordinary",
+      },
+      extras(visionModel, cc),
+    );
+    expect(items[0].content).toMatch(/screenshot/i);
+    expect(items[0].content).toMatch(/recompute/i);
+    expect(items[0].content).toMatch(/retry/i);
+    expect(items[0].content).not.toMatch(
+      /Tell the user what is needed.*then wait/i,
+    );
+  });
+});

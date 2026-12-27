@@ -16,7 +16,7 @@ export const computerControlTool: Tool = {
       "Control the user mouse and keyboard on their desktop, one action per call, only while the user has enabled computer control for this session. " +
       "Always start with action screenshot, which needs no other arguments, to get the displayId and geometry, then use screenshot pixel coordinates x and y on that displayId for move, click, drag, and scroll. " +
       "Every result attaches a post-action screenshot: verify the visible effect in it before the next action, and take a fresh screenshot whenever the layout may have changed. Never guess coordinates from memory or from an older screenshot. " +
-      "Actions: screenshot, move, click (button, clickCount), drag (toX, toY), scroll (scrollX, scrollY steps), type (text, max 500 characters), key (named keys such as ctrl, enter, tab, f5, or single letters and digits), raw (keycodes or a sequence of raw steps, only when named keys cannot express the input), focus (displayId, x, y). " +
+      "Actions: screenshot, move, click (button, clickCount), drag (toX, toY), scroll (scrollX, scrollY steps), type (text, max 500 characters), key (named keys such as ctrl, enter, tab, f5, or single letters and digits), raw (keycodes or a sequence of raw steps, only when named keys cannot express the input), sequence (typed key/type/wait steps in one confirmed action), wait (waitMs, then screenshot), focus (displayId, x, y). " +
       "Typed text and keys go to the window you last clicked or focused, so click or focus the target field first. Windows that belong to Continue cannot be controlled. " +
       "Never type passwords, tokens, or other secrets: the user types secrets themselves. Never use this tool to bypass a permission prompt, a locked screen, or a secure dialog, and never use the terminal or another tool to work around a refusal from this tool. " +
       "If the result is an error such as control-off, lease-expired, class-not-granted, or fresh-confirmation-required, stop and tell the user what is needed instead of retrying the same action. " +
@@ -36,6 +36,8 @@ export const computerControlTool: Tool = {
             "type",
             "key",
             "raw",
+            "sequence",
+            "wait",
             "focus",
           ],
           description: "The single action to perform in this call.",
@@ -73,8 +75,8 @@ export const computerControlTool: Tool = {
         },
         clickCount: {
           type: "number",
-          enum: [1, 2],
-          description: "1 for a single click, 2 for a double click.",
+          enum: [1, 2, 3],
+          description: "1 single, 2 double, 3 triple click.",
         },
         toX: {
           type: "number",
@@ -189,6 +191,11 @@ export const computerControlTool: Tool = {
               },
             },
           },
+        },
+        waitMs: {
+          type: "number",
+          description:
+            "Wait duration in milliseconds, 0 to 5000, for the wait action. A post-action screenshot follows.",
         },
         reason: {
           type: "string",

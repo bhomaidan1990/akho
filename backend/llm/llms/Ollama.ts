@@ -24,7 +24,11 @@ import {
   getTokenCountingBufferSafety,
   measureChatDemand,
 } from "../countTokens.js";
-import { parseXmlToolCalls } from "./parseXmlToolCalls.js";
+import {
+  couldBeToolMarker,
+  isCompleteToolBuffer,
+  parseXmlToolCalls,
+} from "./parseXmlToolCalls.js";
 import { recordFailure } from "../../diagnostics/failureLedger.js";
 import { describeError } from "@continuedev/shared/util/errorReport";
 
@@ -1226,9 +1230,13 @@ class Ollama extends BaseLLM implements ModelInstaller {
           typeof content === "string"
         ) {
           const parsed = parseXmlToolCalls(content);
-          if (parsed.toolCalls.length) {
+          if (parsed.toolCalls.length || parsed.transformed) {
+            // Terminate/question become final text with no tool call;
+            // never leak the raw computer_use block as content.
             chatMessage.content = parsed.text;
-            chatMessage.toolCalls = parsed.toolCalls;
+            if (parsed.toolCalls.length) {
+              chatMessage.toolCalls = parsed.toolCalls;
+            }
           }
         }
         if (toolCalls?.length) {
@@ -1319,16 +1327,10 @@ class Ollama extends BaseLLM implements ModelInstaller {
                 msg.role === "assistant" &&
                 typeof msg.content === "string" &&
                 !msg.toolCalls?.length &&
-                (xmlPending ||
-                  msg.content.includes("<tool_call") ||
-                  msg.content.includes("<computer_use") ||
-                  /<t(o(o(l(_(c(a(l(l)?)?)?)?)?)?)?)?$/.test(msg.content))
+                (xmlPending || couldBeToolMarker(msg.content))
               ) {
                 xmlPending += msg.content;
-                if (
-                  xmlPending.includes("</tool_call>") ||
-                  xmlPending.includes("</computer_use>")
-                ) {
+                if (isCompleteToolBuffer(xmlPending)) {
                   yield* flushXml();
                 }
                 continue;
