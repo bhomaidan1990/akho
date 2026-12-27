@@ -420,7 +420,11 @@ describe("callToolById repeated calls", () => {
     } as any);
 
     await store.dispatch(
-      callToolById({ toolCallId: "plan-research", isAutoApproved: true }) as any,
+      callToolById({
+        toolCallId: "plan-research",
+        isAutoApproved: true,
+        deferStreamResponse: true,
+      }) as any,
     );
 
     const rpc = request.mock.calls.find(([type]) => type === "tools/call");
@@ -451,7 +455,11 @@ describe("callToolById repeated calls", () => {
     } as any);
 
     await store.dispatch(
-      callToolById({ toolCallId: "model-research", isAutoApproved: true }) as any,
+      callToolById({
+        toolCallId: "model-research",
+        isAutoApproved: true,
+        deferStreamResponse: true,
+      }) as any,
     );
 
     const rpc = request.mock.calls.find(([type]) => type === "tools/call");
