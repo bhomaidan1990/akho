@@ -1103,7 +1103,6 @@ describe("shared orchestrator registry issue 15", () => {
   });
 });
 
-
 describe("canonical worker origin and capacity contract", () => {
   const capacity = (
     origin: "local" | "ssh" | "cloud" | "unknown",
@@ -1149,11 +1148,7 @@ describe("canonical worker origin and capacity contract", () => {
       overrideMeasurementRef: "measurement:local-gpu",
     });
     expect(
-      providerConcurrency(
-        { apiBase: "http://[::1]:11434" },
-        4,
-        measuredLocal,
-      ),
+      providerConcurrency({ apiBase: "http://[::1]:11434" }, 4, measuredLocal),
     ).toBe(3);
   });
 
@@ -1219,11 +1214,7 @@ describe("canonical worker origin and capacity contract", () => {
       origin: "ssh",
     };
     expect(
-      providerConcurrency(
-        model,
-        4,
-        capacity("ssh", { status: "stale" }),
-      ),
+      providerConcurrency(model, 4, capacity("ssh", { status: "stale" })),
     ).toBe(1);
     expect(
       providerConcurrency(model, 4, {
