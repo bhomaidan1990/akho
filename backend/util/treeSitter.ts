@@ -178,9 +178,7 @@ export async function getParserForFile(filepath: string) {
 const nameToLanguage = new Map<string, Language>();
 const failedLanguages = new Set<string>();
 
-// One plain warning per language, no per-file stack spam. The
-// chunker falls back to text chunking for that language only.
-// Unsupported files never warn and are never named as a language.
+// One warning per language, chunker falls back to text; unsupported files never warn.
 function warnLanguageFailureOnce(filepath: string, error: unknown): void {
   const languageName = supportedLanguages[getUriFileExtension(filepath)];
   if (!languageName || failedLanguages.has(languageName)) {
