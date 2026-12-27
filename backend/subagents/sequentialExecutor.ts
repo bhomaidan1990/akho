@@ -109,6 +109,7 @@ export function buildSubtaskPrompt(
   const lines = [
     `Overall objective: ${plan.objective}`,
     `Subtask ${subtask.id}: ${subtask.objective}`,
+    ...(subtask.context ? ["Task-specific context:", subtask.context] : []),
     "Acceptance criteria:",
     ...subtask.acceptanceCriteria.map((criterion) => `- ${criterion}`),
     `Allowed read tools only: ${subtask.requiredReadCapabilities.join(", ")}. Terminal, MCP, browser, web, screenshots, external reads, writes, and nested delegation are unavailable. If a needed tool or evidence is unavailable, submit a blocked result naming the blocker instead of guessing.`,

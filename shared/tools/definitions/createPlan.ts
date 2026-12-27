@@ -13,7 +13,7 @@ export const createPlanTool: Tool = {
   function: {
     name: BuiltInToolNames.CreatePlan,
     description:
-      'Create or replace the structured plan for the current conversation. Use this in Plan mode after inspecting the workspace. Always include a short non-empty title (for example "Fix login redirect"), an objective, concise summary, ordered tasks with relevant file paths, risks, and a testing strategy. This changes only the conversation plan; it does not edit project files.',
+      'Create or replace the structured plan for the current conversation. Use this in Plan mode after inspecting the workspace. Always include a short non-empty title (for example "Fix login redirect"), an objective, concise summary, ordered tasks with relevant file paths, risks, and a testing strategy. Mark read-only investigation tasks with execution "research"; keep implementation and validation tasks as "agent". This changes only the conversation plan; it does not edit project files.',
     parameters: {
       type: "object",
       required: ["title", "objective", "summary", "tasks"],
@@ -40,6 +40,12 @@ export const createPlanTool: Tool = {
             properties: {
               title: { type: "string" },
               description: { type: "string" },
+              execution: {
+                type: "string",
+                enum: ["agent", "research"],
+                description:
+                  'Execution policy: "research" for read-only inspection or repository analysis that should run through the constrained research-worker fleet; "agent" for tasks that edit files, run commands, or otherwise require normal Agent execution. Omit to use "agent".',
+              },
               files: {
                 type: "array",
                 items: { type: "string" },
