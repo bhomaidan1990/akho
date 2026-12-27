@@ -6,6 +6,7 @@ import type {
   ToolCall,
   ContextItem,
   ContinueConfig,
+  InternalToolCallOptions,
 } from "@continuedev/shared";
 import type { CodebaseIndexer } from "./indexing/CodebaseIndexer";
 
@@ -17,6 +18,8 @@ export interface ToolExtras {
   fetch: FetchFunction;
   tool: Tool;
   toolCallId?: string;
+  /** Application-only options; not part of model-authored tool arguments. */
+  internalOptions?: InternalToolCallOptions;
   modelKey?: string;
   abortSignal?: AbortSignal;
   sessionId?: string;
