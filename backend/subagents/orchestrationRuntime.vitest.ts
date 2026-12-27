@@ -63,15 +63,19 @@ describe("buildOrchestrationRuntimeState", () => {
     expect(state.writes?.explanation).toContain("Effective write concurrency: 2 of 2");
   });
 
-  it("reports missing capacity as an explicit serial reason for the selected remote model", () => {
+  it("distinguishes the configured research-worker cap from missing Phase C host capacity", () => {
     const state = buildOrchestrationRuntimeState(config(model()));
 
-    expect(state.research?.effectiveConcurrency).toBe(1);
-    expect(state.writes?.effectiveConcurrency).toBe(1);
-    expect(state.research?.capacity.status).toBe("unknown");
-    expect(state.research?.capacity.explanation).toContain(
-      "no concurrency limit",
+    // Research dispatch explicitly supplies subagentsMaxWorkers as its
+    // configured capacity ceiling. Phase C write dispatch does not, so
+    // without workerCapacity.providerConcurrencyLimit it remains serial.
+    expect(state.research?.effectiveConcurrency).toBe(3);
+    expect(state.research?.capacity.status).toBe("trusted");
+    expect(state.research?.capacity.source).toBe(
+      "config:experimental.subagentsMaxWorkers",
     );
+    expect(state.writes?.effectiveConcurrency).toBe(1);
+    expect(state.writes?.capacity.status).toBe("unknown");
     expect(state.writes?.capacity.explanation).toContain(
       "no concurrency limit",
     );
