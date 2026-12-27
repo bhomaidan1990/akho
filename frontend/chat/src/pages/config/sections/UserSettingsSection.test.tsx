@@ -114,7 +114,7 @@ it("shows write-plan decomposition as available for a write-only configuration",
   expect(status).toHaveTextContent("Host test execution");
   expect(status).toHaveTextContent("Parallel write scheduling");
   expect(
-    screen.getByText(/Phase C batches are capped at 2 concurrent writer/),
+    screen.getByText(/Parallel write batches are capped at 2 concurrent writer/),
   ).toBeInTheDocument();
   expect(
     screen.getByText(/Regular multi-task research batches can use up to 3 workers/),
