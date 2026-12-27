@@ -492,7 +492,7 @@ export function parsePlanMarkdown(
         execution:
           meta.execution === "research" || meta.execution === "agent"
             ? meta.execution
-            : known?.execution ?? "agent",
+            : known?.execution,
         dependencies: metaDependencies ?? known?.dependencies,
         acceptanceCriteria: metaAcceptance ?? known?.acceptanceCriteria,
         contextBudget: metaContextBudget(meta) ?? known?.contextBudget,

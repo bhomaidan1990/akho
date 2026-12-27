@@ -398,7 +398,8 @@ export const callToolById = pinnedThunk(
     );
     const deferStreamResponse =
       requestedDeferStreamResponse ??
-      (toolCallState?.toolCall.function.name === BuiltInToolNames.DelegateResearch &&
+      (toolCallState?.toolCall.function.name ===
+        BuiltInToolNames.DelegateResearch &&
         currentPlanTask?.execution === "research");
     if (
       toolCallState?.status !== "generated" ||

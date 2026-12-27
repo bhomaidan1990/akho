@@ -114,15 +114,12 @@ describe("validateDecompositionPlan", () => {
       expect(doc.tasks[0].description).toContain(context);
     }
     const tooLong = validateDecompositionPlan(
-      plan([
-        task("a", [], { context: "x".repeat(12001) }),
-        task("b"),
-      ]),
+      plan([task("a", [], { context: "x".repeat(12001) }), task("b")]),
     );
     expect(tooLong.ok).toBe(false);
   });
 
-
+  it("rejects malformed output", () => {
     expect(validateDecompositionPlan("nope").ok).toBe(false);
     expect(validateDecompositionPlan(plan([task("only")])).ok).toBe(false);
     expect(

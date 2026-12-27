@@ -228,7 +228,9 @@ export const streamResponseThunk = pinnedThunk(
               streamNormalInput({
                 ...(composerText ? { composerText } : {}),
                 ...(directToolCall ? { directToolCall } : {}),
-                ...(suppressToolContinuation ? { suppressToolContinuation } : {}),
+                ...(suppressToolContinuation
+                  ? { suppressToolContinuation }
+                  : {}),
               }),
             ),
           );

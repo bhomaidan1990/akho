@@ -80,7 +80,8 @@ afterEach(() => {
 
 describe("buildSubtaskPrompt", () => {
   it("includes the bounded task-specific context in the isolated worker packet", () => {
-    const context = "Original constraints. Relevant files: src/a.ts, test/a.test.ts.";
+    const context =
+      "Original constraints. Relevant files: src/a.ts, test/a.test.ts.";
     const plan = {
       schemaVersion: 1 as const,
       objective: "Investigate the regression",

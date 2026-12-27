@@ -154,7 +154,7 @@ export function formatResearchTaskForAgent(
   return [
     formatResearchTaskForWorker(plan, task, index),
     "",
-    "The read-only research-worker fleet is unavailable for this run. Perform this investigation yourself in Plan mode using only the read-only tools available in this session. Do not edit files, run terminal commands, use MCP/browser tools, or delegate.",
+    "The read-only worker fleet is unavailable for this run. Perform this investigation yourself in Plan mode using only the read-only tools available in this session. Do not edit files, run terminal commands, use MCP/browser tools, or delegate.",
     `When the acceptance criteria are satisfied, call update_plan to mark only task_id ${task.id} completed and include concise evidence-backed findings in its result. If you cannot complete the investigation, mark only this task blocked with the exact missing evidence or blocker. Do not claim completion without evidence.`,
   ].join("\n");
 }
@@ -181,7 +181,11 @@ export function formatResearchTaskForWorker(
     `Plan objective: ${plan.objective}`,
     `Plan constraints: ${plan.summary}`,
     ...(plan.decisions?.length
-      ? ["", "Architectural decisions:", ...plan.decisions.map((value) => `- ${value}`)]
+      ? [
+          "",
+          "Architectural decisions:",
+          ...plan.decisions.map((value) => `- ${value}`),
+        ]
       : []),
     ...(dependencies.length
       ? [
@@ -198,8 +202,13 @@ export function formatResearchTaskForWorker(
     task.description,
     ...(task.files.length ? [`Relevant files: ${task.files.join(", ")}`] : []),
     ...(task.acceptanceCriteria?.length
-      ? ["Acceptance criteria:", ...task.acceptanceCriteria.map((value) => `- ${value}`)]
-      : ["Acceptance criteria: return verified, relevant findings or explicit blockers."]),
+      ? [
+          "Acceptance criteria:",
+          ...task.acceptanceCriteria.map((value) => `- ${value}`),
+        ]
+      : [
+          "Acceptance criteria: return verified, relevant findings or explicit blockers.",
+        ]),
     "",
     "Investigate only. Use only the read-only tools provided to you. Do not edit or create files, run terminal commands, use MCP or browser tools, access external services, or delegate further.",
     "Return concise typed findings with workspace-relative file paths, line numbers and observations from tools you actually used. Separate verified evidence from inference. If evidence is unavailable or the task cannot be completed, report a blocker instead of guessing.",
@@ -212,8 +221,14 @@ export function buildResearchDispatchArguments(
   tasks: PlanTask[],
 ): Record<string, unknown> {
   const workerTasks = tasks.map((task, index) => {
-    const planIndex = plan.tasks.findIndex((candidate) => candidate.id === task.id);
-    const prompt = formatResearchTaskForWorker(plan, task, Math.max(0, planIndex));
+    const planIndex = plan.tasks.findIndex(
+      (candidate) => candidate.id === task.id,
+    );
+    const prompt = formatResearchTaskForWorker(
+      plan,
+      task,
+      Math.max(0, planIndex),
+    );
     return {
       task,
       prompt,
@@ -231,21 +246,23 @@ export function buildResearchDispatchArguments(
           id: task.id,
           objective: `${task.title}: ${task.description}`.slice(0, 600),
           context: prompt.slice(0, DECOMPOSITION_CAPS.maxTaskContextChars),
-          acceptanceCriteria:
-            task.acceptanceCriteria?.length
-              ? task.acceptanceCriteria
-                  .slice(0, 6)
-                  .map((value) => value.slice(0, 300))
-              : [
-                  "Return verified findings with file and line evidence, or explicit blockers.",
-                ],
+          acceptanceCriteria: task.acceptanceCriteria?.length
+            ? task.acceptanceCriteria
+                .slice(0, 6)
+                .map((value) => value.slice(0, 300))
+            : [
+                "Return verified findings with file and line evidence, or explicit blockers.",
+              ],
           dependencies: [],
           requiredReadCapabilities: [...READ_CAPABILITIES],
           kind: "read",
           writeCapabilities: [],
           risk: "normal",
           budget: {
-            contextTokens: Math.max(2_000, Math.min(20_000, Math.ceil(prompt.length / 4))),
+            contextTokens: Math.max(
+              2_000,
+              Math.min(20_000, Math.ceil(prompt.length / 4)),
+            ),
             toolCalls: 8,
             timeSeconds: 180,
           },
@@ -293,15 +310,18 @@ function researchWorkerSummary(worker: any): string {
     const evidence = Array.isArray(finding.evidence)
       ? finding.evidence
           .slice(0, 3)
-          .map((item: any) =>
-            `${item.path ?? "unknown"}${item.line ? `:${item.line}` : ""}${item.verified === false ? " (unverified)" : ""}`,
+          .map(
+            (item: any) =>
+              `${item.path ?? "unknown"}${item.line ? `:${item.line}` : ""}${item.verified === false ? " (unverified)" : ""}`,
           )
           .join(", ")
       : "";
     return `- ${String(finding.claim ?? "Finding").slice(0, 240)}${evidence ? ` [${evidence}]` : ""}`;
   });
   const blockers = Array.isArray(result.blockers)
-    ? result.blockers.slice(0, 3).map((value: unknown) => `- Blocker: ${String(value).slice(0, 240)}`)
+    ? result.blockers
+        .slice(0, 3)
+        .map((value: unknown) => `- Blocker: ${String(value).slice(0, 240)}`)
     : [];
   return [
     typeof result.summary === "string" ? result.summary.slice(0, 500) : "",
@@ -315,7 +335,8 @@ function researchWorkerSummary(worker: any): string {
 
 function researchWorkerSnapshots(toolCallState: any): any[] {
   const content = toolCallState?.output?.find(
-    (item: any) => typeof item.content === "string" && item.content.trim().startsWith("{"),
+    (item: any) =>
+      typeof item.content === "string" && item.content.trim().startsWith("{"),
   )?.content;
   if (typeof content !== "string") return [];
   try {
@@ -609,8 +630,7 @@ async function runPlanImplementation(
       const workerToolAvailable =
         phaseAEnabled &&
         (getState().config.config.tools ?? []).some(
-          (tool) =>
-            tool.function.name === BuiltInToolNames.DelegateResearch,
+          (tool) => tool.function.name === BuiltInToolNames.DelegateResearch,
         );
       const parallelResearchEnabled =
         workerToolAvailable &&
@@ -754,7 +774,10 @@ async function runPlanImplementation(
       let failureReason = streamError
         ? `research dispatch error: ${streamError instanceof Error ? streamError.message : String(streamError)}`
         : "";
-      const updates = new Map<string, { status: "completed" | "blocked"; result: string }>();
+      const updates = new Map<
+        string,
+        { status: "completed" | "blocked"; result: string }
+      >();
 
       if (workerToolAvailable && !streamError) {
         const calls = after.history
@@ -765,7 +788,11 @@ async function runPlanImplementation(
             call.toolCall.function.name === BuiltInToolNames.DelegateResearch,
         );
         const snapshots = researchWorkerSnapshots(delegateCall);
-        if (!delegateCall || delegateCall.status !== "done" || snapshots.length === 0) {
+        if (
+          !delegateCall ||
+          delegateCall.status !== "done" ||
+          snapshots.length === 0
+        ) {
           researchFailed = true;
           failureReason =
             delegateCall?.output?.[0]?.content ??
@@ -779,7 +806,8 @@ async function runPlanImplementation(
             const completed =
               worker?.status === "completed" &&
               worker?.result?.status === "completed";
-            const result = researchWorkerSummary(worker) ||
+            const result =
+              researchWorkerSummary(worker) ||
               worker?.error ||
               worker?.result?.blockers?.join("; ") ||
               "Worker returned no verified findings.";
@@ -874,8 +902,9 @@ async function runPlanImplementation(
           setUserNotice({
             kind: "plan-failure",
             title: `Plan stopped at research task ${index + 1} of ${plan.tasks.length}`,
-            progressDone: plan.tasks.filter((entry) => entry.status === "completed")
-              .length,
+            progressDone: plan.tasks.filter(
+              (entry) => entry.status === "completed",
+            ).length,
             progressTotal: plan.tasks.length,
             message:
               "At least one research task was blocked or failed. Later tasks were not started.",

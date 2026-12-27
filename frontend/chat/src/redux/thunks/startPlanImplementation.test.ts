@@ -193,7 +193,10 @@ describe("Plan research dispatch", () => {
       {
         ...plan.tasks[0],
         execution: "research",
-        acceptanceCriteria: ["Identify the caller", "Cite file and line evidence"],
+        acceptanceCriteria: [
+          "Identify the caller",
+          "Cite file and line evidence",
+        ],
       },
       {
         id: "task-2",
@@ -232,10 +235,9 @@ describe("Plan research dispatch", () => {
   });
 
   it("uses the direct Phase A task shape for a single research task", () => {
-    const args = buildResearchDispatchArguments(
-      researchPlan,
-      [researchPlan.tasks[0]],
-    ) as any;
+    const args = buildResearchDispatchArguments(researchPlan, [
+      researchPlan.tasks[0],
+    ]) as any;
     expect(args.waitForCompletion).toBe(true);
     expect(args.tasks).toHaveLength(1);
     expect(args.tasks[0].title).toBe("Update the reader");
@@ -253,8 +255,9 @@ describe("Plan research dispatch", () => {
     expect(packet).toContain("read-only worker fleet is unavailable");
     expect(packet).toContain("call update_plan");
     expect(packet).toContain("mark only task_id task-1 completed");
-    expect(formatResearchTaskForWorker(researchPlan, researchPlan.tasks[0], 0))
-      .not.toContain("call update_plan");
+    expect(
+      formatResearchTaskForWorker(researchPlan, researchPlan.tasks[0], 0),
+    ).not.toContain("call update_plan");
   });
 });
 

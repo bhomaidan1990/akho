@@ -51,7 +51,11 @@ describe("buildPlanDocument", () => {
       objective: "Investigate a defect and then fix it.",
       summary: "Separate read-only investigation from implementation.",
       tasks: [
-        { title: "Trace the defect", description: "Find the cause.", execution: "research" },
+        {
+          title: "Trace the defect",
+          description: "Find the cause.",
+          execution: "research",
+        },
         { title: "Fix the defect", description: "Implement the repair." },
       ],
     });

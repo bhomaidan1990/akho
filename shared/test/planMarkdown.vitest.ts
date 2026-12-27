@@ -84,10 +84,7 @@ describe("PLAN.md markdown handoff", () => {
   it("round-trips explicit research execution and preserves it when metadata is stripped", () => {
     const researchPlan: PlanDocument = {
       ...plan,
-      tasks: [
-        { ...plan.tasks[0], execution: "research" },
-        plan.tasks[1],
-      ],
+      tasks: [{ ...plan.tasks[0], execution: "research" }, plan.tasks[1]],
     };
     const markdown = renderPlanMarkdown(researchPlan);
     expect(markdown).toContain('"execution":"research"');
