@@ -164,6 +164,36 @@ function WorkerRow({
             : `$${worker.scheduling.usage.costUsd.toFixed(4)}`}
         </div>
       )}
+      {worker.routing && (
+        <details
+          className="mt-1 text-[12px] text-description"
+          data-testid={`worker-routing-${worker.workerId}`}
+        >
+          <summary className="cursor-pointer">
+            Model selection: {worker.routing.source} · {worker.routing.origin}
+            {worker.routing.tier ? ` · ${worker.routing.tier}` : ""}
+            {worker.routing.estimatedCost !== undefined
+              ? ` · estimated ${worker.routing.estimatedCost.toFixed(4)}`
+              : ""}
+          </summary>
+          <div className="mt-1 rounded bg-list-active-background px-2 py-1.5">
+            <div className="font-medium text-foreground">
+              {worker.routing.modelId}
+            </div>
+            <div>{worker.routing.reason}</div>
+            {worker.routing.excluded.length > 0 && (
+              <div className="mt-1">
+                Excluded candidates:
+                {worker.routing.excluded.map((entry) => (
+                  <div key={entry.modelId}>
+                    {entry.modelId}: {entry.reasons.join("; ")}
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </details>
+      )}
       {worker.waitingReason && (
         <div
           className="mt-1 text-[12px] text-description"

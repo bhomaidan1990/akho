@@ -18,7 +18,10 @@ import {
   normalizeCheckRecord,
 } from "@continuedev/shared/subagents/verification";
 import { redactSecrets } from "@continuedev/shared/util/errorReport";
-import type { WorkerSchedulingState } from "@continuedev/shared/subagents/workerResult";
+import type {
+  WorkerRoutingTrace,
+  WorkerSchedulingState,
+} from "@continuedev/shared/subagents/workerResult";
 
 import { getContinueGlobalPath } from "../util/paths";
 
@@ -51,8 +54,8 @@ const MAX_CHECK_PAYLOAD_CHARS = 8192;
 /** A validated plan (issue #20) is bounded by the plan schema caps. */
 const MAX_PLAN_PAYLOAD_CHARS = 32768;
 const MAX_REPAIR_PAYLOAD_CHARS = 4096;
-/** Worker scheduling state for a bounded plan (issue #23). */
-const MAX_WORKER_STATE_PAYLOAD_CHARS = 8192;
+/** Bounded scheduling and per-task routing state for up to eight workers. */
+const MAX_WORKER_STATE_PAYLOAD_CHARS = 16_384;
 
 export type WorkerEventType =
   | "run_created"
@@ -1181,12 +1184,78 @@ export interface ReconciledWorker {
   tokensUsed?: number;
   contextTokens?: number;
   scheduling?: WorkerSchedulingState;
+  /** Per-task model selection trace replayed from worker_state. */
+  routing?: WorkerRoutingTrace;
 }
 
 function boundedNumber(value: unknown, max: number): number | undefined {
   return typeof value === "number" && Number.isFinite(value) && value >= 0
     ? Math.min(value, max)
     : undefined;
+}
+
+function parseRouting(value: unknown): WorkerRoutingTrace | undefined {
+  if (!value || typeof value !== "object") {
+    return undefined;
+  }
+  const raw = value as Record<string, unknown>;
+  const source = raw.source;
+  const origin = raw.origin;
+  const tier = raw.tier;
+  if (
+    raw.traceVersion !== 1 ||
+    raw.policyVersion !== 1 ||
+    typeof raw.modelSetVersion !== "string" ||
+    typeof raw.modelId !== "string" ||
+    !["explicit", "pinned", "automatic", "default", "none"].includes(
+      source as string,
+    ) ||
+    !["local", "ssh", "remote", "cloud", "unknown"].includes(
+      origin as string,
+    ) ||
+    typeof raw.reason !== "string" ||
+    (tier !== undefined &&
+      !["fast", "balanced", "strong"].includes(tier as string))
+  ) {
+    return undefined;
+  }
+  const excluded = Array.isArray(raw.excluded)
+    ? raw.excluded.slice(0, 2).flatMap((entry) => {
+        if (!entry || typeof entry !== "object") {
+          return [];
+        }
+        const candidate = entry as Record<string, unknown>;
+        if (
+          typeof candidate.modelId !== "string" ||
+          !Array.isArray(candidate.reasons)
+        ) {
+          return [];
+        }
+        return [{
+          modelId: candidate.modelId.slice(0, 128),
+          reasons: candidate.reasons
+            .filter((reason): reason is string => typeof reason === "string")
+            .slice(0, 2)
+            .map((reason) => reason.slice(0, 80)),
+        }];
+      })
+    : [];
+  return {
+    traceVersion: 1,
+    policyVersion: 1,
+    modelSetVersion: raw.modelSetVersion.slice(0, 32),
+    modelId: raw.modelId.slice(0, 128),
+    source: source as WorkerRoutingTrace["source"],
+    origin: origin as WorkerRoutingTrace["origin"],
+    ...(tier !== undefined
+      ? { tier: tier as WorkerRoutingTrace["tier"] }
+      : {}),
+    ...(boundedNumber(raw.estimatedCost, 1_000_000) !== undefined
+      ? { estimatedCost: boundedNumber(raw.estimatedCost, 1_000_000) }
+      : {}),
+    reason: raw.reason.slice(0, 240),
+    excluded,
+  };
 }
 
 function parseScheduling(value: unknown): WorkerSchedulingState | undefined {
@@ -1203,6 +1272,7 @@ function parseScheduling(value: unknown): WorkerSchedulingState | undefined {
     typeof raw.parallelEnabled !== "boolean" ||
     (origin !== "local" &&
       origin !== "ssh" &&
+      origin !== "remote" &&
       origin !== "cloud" &&
       origin !== "unknown") ||
     typeof raw.poolKey !== "string" ||
@@ -1389,6 +1459,7 @@ export function reconcileJournal(journal: WorkerJournal): ReconciledRun[] {
               existing.contextTokens;
             existing.scheduling =
               parseScheduling(entry.scheduling) ?? existing.scheduling;
+            existing.routing = parseRouting(entry.routing) ?? existing.routing;
           } else {
             run.workers.push({
               workerId: entry.workerId,
@@ -1417,6 +1488,7 @@ export function reconcileJournal(journal: WorkerJournal): ReconciledRun[] {
               tokensUsed: boundedNumber(entry.tokensUsed, 10_000_000),
               contextTokens: boundedNumber(entry.contextTokens, 10_000_000),
               scheduling: parseScheduling(entry.scheduling),
+              routing: parseRouting(entry.routing),
             });
           }
         }

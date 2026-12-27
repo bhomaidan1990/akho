@@ -17,6 +17,8 @@ export interface ToolExtras {
   fetch: FetchFunction;
   tool: Tool;
   toolCallId?: string;
+  /** Explicit per-run model key selected by the user in the chat UI. */
+  modelKey?: string;
   abortSignal?: AbortSignal;
   sessionId?: string;
   /**

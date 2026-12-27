@@ -26,6 +26,8 @@ import {
   emptyWorkerResult,
   WorkerResult,
   WorkerSnapshot,
+  WorkerRoutingTrace,
+  WorkerSchedulingState,
 } from "@continuedev/shared/subagents/workerResult";
 
 import {
@@ -88,6 +90,15 @@ export interface AdmissionOptions {
   globalLimit?: number;
   globalManager?: ReservationManager;
   requirementsFor?: (subtask: DecompositionSubtask) => PoolRequirement[];
+  /**
+   * Resolve model-specific admission pools asynchronously before a
+   * worker starts. The result is cached for retries so the same task
+   * keeps its model assignment and resource reservation identity.
+   */
+  prepareRequirementsFor?: (
+    subtask: DecompositionSubtask,
+    records: ReadonlyMap<string, SubtaskExecutionRecord>,
+  ) => Promise<PoolRequirement[]>;
 }
 
 export interface SequentialExecutionResult {
@@ -148,6 +159,7 @@ export class SequentialPlanExecutor {
   private readonly admission?: AdmissionOptions;
   private readonly runReservations = new ReservationManager();
   private readonly capacityWaiting = new Map<string, string>();
+  private readonly preparedAdmission = new Map<string, PoolRequirement[]>();
   private readonly inFlightBudget = {
     contextTokens: 0,
     toolCalls: 0,
@@ -413,6 +425,48 @@ export class SequentialPlanExecutor {
     };
   }
 
+  private async prepareAdmissionRequirements(
+    id: string,
+  ): Promise<PoolRequirement[]> {
+    const cached = this.preparedAdmission.get(id);
+    if (cached) {
+      return cached;
+    }
+    const subtask = this.plan.subtasks.find((task) => task.id === id);
+    if (!subtask) {
+      throw new Error(`Cannot resolve admission for unknown subtask ${id}.`);
+    }
+    const prepared = this.admission?.prepareRequirementsFor
+      ? await this.admission.prepareRequirementsFor(subtask, this.records)
+      : [];
+    const requirements = [...this.requirementsFor(id), ...prepared];
+    this.preparedAdmission.set(id, requirements);
+    return requirements;
+  }
+
+  private blockPreparationFailure(id: string, error: unknown): void {
+    const record = this.records.get(id);
+    if (!record || isTerminalSubtaskStatus(record.status)) {
+      return;
+    }
+    const message = (
+      error instanceof Error ? error.message : String(error)
+    ).slice(0, 512);
+    const cancelled =
+      (error instanceof Error && error.name === "AbortError") ||
+      message.toLowerCase().includes("cancelled before model selection");
+    record.status = cancelled ? "cancelled" : "blocked";
+    record.waitingReason = undefined;
+    record.decisionReason = message || "Model selection or resource admission failed.";
+    record.result = emptyWorkerResult(
+      cancelled ? "cancelled" : "blocked",
+      record.decisionReason,
+      [record.decisionReason],
+    );
+    this.capacityWaiting.delete(id);
+    this.emit();
+  }
+
   private requirementsFor(id: string): PoolRequirement[] {
     const subtask = this.plan.subtasks.find((task) => task.id === id);
     const pools = (this.admission?.pools ?? [])
@@ -434,8 +488,8 @@ export class SequentialPlanExecutor {
    */
   private tryAdmit(
     id: string,
+    requirements: PoolRequirement[] = this.requirementsFor(id),
   ): { ok: true; release: () => void } | { ok: false; waitReason: string } {
-    const requirements = this.requirementsFor(id);
     const holder = `${id}:attempt-${(this.records.get(id)?.attempt ?? 0) + 1}`;
     const perRunRequirements = [
       ...requirements,
@@ -496,7 +550,14 @@ export class SequentialPlanExecutor {
         this.capacityWaiting.delete(id);
         return;
       }
-      const admitted = this.tryAdmit(id);
+      let requirements: PoolRequirement[];
+      try {
+        requirements = await this.prepareAdmissionRequirements(id);
+      } catch (error) {
+        this.blockPreparationFailure(id, error);
+        return;
+      }
+      const admitted = this.tryAdmit(id, requirements);
       if (admitted.ok) {
         this.capacityWaiting.delete(id);
         try {
@@ -564,7 +625,15 @@ export class SequentialPlanExecutor {
         ) {
           continue;
         }
-        const admitted = this.tryAdmit(id);
+        let requirements: PoolRequirement[];
+        try {
+          requirements = await this.prepareAdmissionRequirements(id);
+        } catch (error) {
+          this.blockPreparationFailure(id, error);
+          started = true;
+          continue;
+        }
+        const admitted = this.tryAdmit(id, requirements);
         if (!admitted.ok) {
           if (this.capacityWaiting.get(id) !== admitted.waitReason) {
             this.capacityWaiting.set(id, admitted.waitReason);
@@ -907,6 +976,13 @@ export async function executeSequentialPlan(args: {
   };
 }
 
+export interface PhaseASubtaskModelAssignment {
+  llm: ILLM;
+  capacitySnapshot?: CapacitySnapshot;
+  routing?: WorkerRoutingTrace;
+  scheduling?: WorkerSchedulingState;
+}
+
 /**
  * Phase A adapter: one subtask per orchestrator run, so the plan
  * cap of 8 subtasks is not cut by the Phase A parallel worker cap,
@@ -916,6 +992,10 @@ export async function executeSequentialPlan(args: {
  */
 export function createPhaseASubtaskRunner(deps: {
   llm: ILLM;
+  /** Resolved once per task before scheduler admission. */
+  modelForSubtask?: (
+    subtask: DecompositionSubtask,
+  ) => PhaseASubtaskModelAssignment | undefined;
   executeTool: WorkerToolExecutor;
   verifyEvidenceFile?: (path: string) => Promise<number | undefined>;
   recordDir?: string;
@@ -924,13 +1004,16 @@ export function createPhaseASubtaskRunner(deps: {
   onWorkerSnapshot?: (worker: WorkerSnapshot) => void;
 }): SubtaskRunner {
   return async ({ subtask, prompt, attempt, signal, onWorkerSnapshot }) => {
+    const assignment = deps.modelForSubtask?.(subtask);
+    const workerLlm = assignment?.llm ?? deps.llm;
     const tools: Tool[] = workerToolDefinitions().filter((tool) =>
       subtask.requiredReadCapabilities.includes(
         tool.function.name as (typeof subtask.requiredReadCapabilities)[number],
       ),
     );
     const orchestrator = new SubagentOrchestrator({
-      llm: deps.llm,
+      llm: workerLlm,
+      capacitySnapshot: assignment?.capacitySnapshot,
       tools,
       executeTool: deps.executeTool,
       toolAllowlist: subtask.requiredReadCapabilities,
@@ -945,6 +1028,12 @@ export function createPhaseASubtaskRunner(deps: {
       onSnapshot: (snapshot) => {
         const worker = snapshot.workers[0];
         if (worker) {
+          if (assignment?.routing) {
+            worker.routing = assignment.routing;
+          }
+          if (assignment?.scheduling) {
+            worker.scheduling = assignment.scheduling;
+          }
           onWorkerSnapshot?.(worker);
           deps.onWorkerSnapshot?.(worker);
         }

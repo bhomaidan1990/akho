@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { LLMConfigurationStatuses } from "@continuedev/shared/llm/constants";
 
 import { parseDelegateTasks } from "./delegateResearch";
 
@@ -73,32 +74,16 @@ describe("delegate_research decomposition plan path", () => {
     phaseC = false,
     idSuffix = "",
   ) {
-    return {
-      config: {
-        experimental: {
-          enableSubagentsPhaseA: true,
-          enableDecompositionPlanning: planning,
-          enableParallelReadOnlyWorkers: parallel,
-          enableSubagentsPhaseC: phaseC,
-        },
-      },
-      sessionId: `s1${idSuffix}`,
-      toolCallId: `t1${idSuffix}`,
-      abortSignal: new AbortController().signal,
-      onPartialOutput: (output: unknown) => partials.push(output),
-      ide: {
-        getWorkspaceDirs: async () => ["/tmp/ws"],
-        readFile: async () => "line1\nline2",
-        showToast: async () => toast,
-      },
-      llm: {
-        title: "Fake",
-        model: "fake",
-        providerName: "ollama",
-        apiBase: "http://localhost:11434",
-        contextLength: 32768,
-        countTokens: (text: string) => Math.ceil(text.length / 4),
-        async *streamChat() {
+    const llm = {
+      title: "Fake",
+      model: "fake",
+      providerName: "ollama",
+      apiBase: "http://localhost:11434",
+      contextLength: 32768,
+      capabilities: { tools: true, uploadImage: false },
+      getConfigurationStatus: () => LLMConfigurationStatuses.VALID,
+      countTokens: (text: string) => Math.ceil(text.length / 4),
+      async *streamChat() {
           yield {
             role: "assistant",
             content: "",
@@ -121,7 +106,28 @@ describe("delegate_research decomposition plan path", () => {
           };
           return { role: "assistant", content: "" };
         },
+      };
+    return {
+      config: {
+        modelsByRole: { chat: [llm] },
+        selectedModelByRole: { chat: llm },
+        experimental: {
+          enableSubagentsPhaseA: true,
+          enableDecompositionPlanning: planning,
+          enableParallelReadOnlyWorkers: parallel,
+          enableSubagentsPhaseC: phaseC,
+        },
       },
+      sessionId: `s1${idSuffix}`,
+      toolCallId: `t1${idSuffix}`,
+      abortSignal: new AbortController().signal,
+      onPartialOutput: (output: unknown) => partials.push(output),
+      ide: {
+        getWorkspaceDirs: async () => ["/tmp/ws"],
+        readFile: async () => "line1\nline2",
+        showToast: async () => toast,
+      },
+      llm,
     } as never;
   }
 
@@ -175,17 +181,18 @@ describe("delegate_research decomposition plan path", () => {
     expect(b.waitingReason).toContain("dependency a ended as blocked");
     expect(JSON.stringify(partials)).toContain("Waiting for dependency a");
   });
-  it("parallel read-only is safe-default off with scheduling state visible", async () => {
+  it("parallel read-only is safe-default off with per-worker scheduling state visible", async () => {
     const { delegateResearchImpl } = await import("./delegateResearch");
     const items = await delegateResearchImpl({ plan }, extras(true));
     const parsed = JSON.parse(items[0].content);
-    expect(parsed.capacity.capacity).toBe(1);
+    expect(parsed.capacity).toBeUndefined();
     for (const worker of parsed.workers) {
       expect(worker.scheduling.parallelEnabled).toBe(false);
       expect(worker.scheduling.resourceLimit).toBe(1);
-      expect(worker.scheduling.origin).toBe(parsed.capacity.origin);
-      expect(worker.scheduling.poolKey).toBe(parsed.capacity.poolKey);
+      expect(worker.scheduling.origin).toBe("local");
+      expect(worker.scheduling.poolKey).toBe("model-host:local:local-host");
       expect(worker.scheduling.usage).toBeDefined();
+      expect(worker.routing.modelId).toBe("Fake");
     }
   });
 
@@ -198,6 +205,129 @@ describe("delegate_research decomposition plan path", () => {
     const parsed = JSON.parse(items[0].content);
     expect(parsed.workers[0].scheduling.parallelEnabled).toBe(true);
     expect(parsed.workers[0].scheduling.resourceLimit).toBe(1);
+  });
+
+  it("routes independent tasks to different eligible models and reserves each selected host", async () => {
+    const { delegateResearchImpl } = await import("./delegateResearch");
+    const calls: string[] = [];
+    const makeModel = (options: {
+      title: string;
+      model: string;
+      apiBase: string;
+      providerName: string;
+      origin?: "ssh";
+      originName?: string;
+      tier: "fast" | "balanced" | "strong";
+    }) => ({
+      ...options,
+      contextLength: 32768,
+      capabilities: { tools: true, uploadImage: false },
+      routing: { tier: options.tier },
+      getConfigurationStatus: () => LLMConfigurationStatuses.VALID,
+      countTokens: (text: string) => Math.ceil(text.length / 4),
+      async *streamChat() {
+        calls.push(options.title);
+        yield {
+          role: "assistant",
+          content: "",
+          toolCalls: [
+            {
+              id: `call-${options.model}`,
+              type: "function",
+              function: {
+                name: "submit_result",
+                arguments: JSON.stringify({
+                  status: "blocked",
+                  summary: "Evidence unavailable in this test fixture.",
+                  findings: [],
+                  filesRead: [],
+                  blockers: ["evidence unavailable"],
+                }),
+              },
+            },
+          ],
+        };
+        return { role: "assistant", content: "" };
+      },
+    });
+
+    const fastLocal = makeModel({
+      title: "Fast Local",
+      model: "fast-local",
+      apiBase: "http://localhost:11434",
+      providerName: "ollama",
+      tier: "fast",
+    });
+    const strongSsh = makeModel({
+      title: "Strong SSH",
+      model: "strong-remote",
+      apiBase: "http://127.0.0.1:11435",
+      providerName: "ollama",
+      origin: "ssh",
+      originName: "GPU Host",
+      tier: "strong",
+    });
+    const parent = makeModel({
+      title: "Parent Balanced",
+      model: "parent-balanced",
+      apiBase: "http://localhost:11434",
+      providerName: "ollama",
+      tier: "balanced",
+    });
+    const state = extras(true, [], "Deny", true) as any;
+    state.config.modelsByRole.chat = [fastLocal, strongSsh, parent];
+    state.config.selectedModelByRole.chat = parent;
+    state.config.experimental.enableModelRouting = true;
+    state.config.experimental.enableModelRoutingTrace = true;
+    state.config.experimental.subagentsMaxWorkers = 3;
+    state.config.experimental.workerCapacity = {
+      providerConcurrencyLimit: 2,
+      globalConcurrencyLimit: 3,
+    };
+    const mixedPlan = {
+      schemaVersion: 1,
+      objective: "Investigate two independent areas",
+      subtasks: [
+        {
+          ...plan.subtasks[0],
+          id: "fast-task",
+          objective: "Inspect the small bounded issue",
+          dependencies: [],
+          risk: "low",
+        },
+        {
+          ...plan.subtasks[1],
+          id: "strong-task",
+          objective: "Investigate the high-risk architectural issue",
+          dependencies: [],
+          risk: "high",
+        },
+      ],
+    };
+
+    const items = await delegateResearchImpl({ plan: mixedPlan }, state);
+    const parsed = JSON.parse(items[0].content);
+    const byId = new Map(
+      parsed.workers.map((worker: any) => [worker.workerId, worker]),
+    );
+
+    expect(parsed.workersStarted).toBe(2);
+    expect(new Set(calls)).toEqual(new Set(["Fast Local", "Strong SSH"]));
+    expect((byId.get("fast-task") as any).modelTitle).toBe("Fast Local");
+    expect((byId.get("fast-task") as any).routing.source).toBe("automatic");
+    expect((byId.get("fast-task") as any).routing.origin).toBe("local");
+    expect((byId.get("fast-task") as any).scheduling.poolKey).toBe(
+      "model-host:local:local-host",
+    );
+    expect((byId.get("strong-task") as any).modelTitle).toBe("Strong SSH");
+    expect((byId.get("strong-task") as any).routing.source).toBe("automatic");
+    expect((byId.get("strong-task") as any).routing.origin).toBe("ssh");
+    expect((byId.get("strong-task") as any).scheduling.poolKey).toBe(
+      "model-host:ssh:GPU Host",
+    );
+    expect((byId.get("strong-task") as any).scheduling.capacityStatus).toBe(
+      "trusted",
+    );
   });
 
   async function replanArg(requestedMode?: string) {

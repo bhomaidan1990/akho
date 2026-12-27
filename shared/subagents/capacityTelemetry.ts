@@ -355,7 +355,7 @@ export function parseCapacitySnapshot(
     schemaVersion: 1,
     kind: record.kind,
     poolKey: record.poolKey.slice(0, MAX_TEXT),
-    origin: (["local", "ssh", "cloud", "unknown"].includes(
+    origin: (["local", "ssh", "remote", "cloud", "unknown"].includes(
       record.origin as string,
     )
       ? record.origin

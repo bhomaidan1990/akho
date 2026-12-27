@@ -10,9 +10,9 @@ const NOW = Date.parse("2026-12-26T02:00:00.000Z");
 
 function llm(partial: Record<string, unknown>): ILLM {
   return {
-    providerName: "some-provider",
+    providerName: "openai",
     model: "some-model",
-    apiBase: "https://api.example.com/v1",
+    apiBase: "https://api.openai.com/v1",
     ...partial,
   } as unknown as ILLM;
 }
@@ -77,6 +77,20 @@ describe("capacitySnapshotForModel", () => {
       { now: NOW },
     );
     expect(a.poolKey).toBe(b.poolKey);
+  });
+
+  it("keys remote self-hosted capacity by endpoint host", () => {
+    const remote = capacitySnapshotForModel(
+      llm({
+        providerName: "custom-compatible",
+        apiBase: "https://models.gpu-host.example/v1",
+      }),
+      config(),
+      { now: NOW, explicitMaxWorkers: 2 },
+    );
+    expect(remote.origin).toBe("remote");
+    expect(remote.capacity).toBe(2);
+    expect(remote.poolKey).toBe("model-host:remote:models.gpu-host.example");
   });
 
   it("fresh supplied telemetry supersedes, stale supplied stays one", () => {

@@ -24,6 +24,7 @@ import {
 } from "@continuedev/shared/subagents/workerResult";
 import type { CapacitySnapshot } from "@continuedev/shared/subagents/capacityTelemetry";
 import { redactSecrets } from "@continuedev/shared/util/errorReport";
+import { deriveModelKindClass } from "@continuedev/shared/llm/modelKind";
 
 import { getContinueGlobalPath } from "../util/paths";
 import { makeCheckpoint, WorkerJournal } from "./journal";
@@ -242,11 +243,27 @@ export function isLocalModel(llm: {
 export function modelLocation(llm: {
   providerName?: string;
   apiBase?: string;
+  origin?: "ssh";
+  originName?: string;
 }): string {
-  if (isLocalModel(llm)) {
-    return "Local";
+  const kind = deriveModelKindClass({
+    provider: llm.providerName,
+    apiBase: llm.apiBase,
+    origin: llm.origin,
+  });
+  const location = kind === "unknown" ? "unknown" : kind.split("/")[0];
+  switch (location) {
+    case "local":
+      return "Local";
+    case "ssh":
+      return llm.originName ? `SSH · ${llm.originName}` : "SSH";
+    case "remote":
+      return "Remote self-hosted";
+    case "cloud":
+      return "Cloud";
+    default:
+      return "Unknown";
   }
-  return llm.providerName ?? "Cloud";
 }
 
 /**

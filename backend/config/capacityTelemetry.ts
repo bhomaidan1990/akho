@@ -35,6 +35,14 @@ export function capacitySnapshotForModel(
   options: CapacityAdapterOptions = {},
 ): CapacitySnapshot {
   const now = options.now ?? Date.now();
+  let endpointHost: string | undefined;
+  try {
+    endpointHost = llm.apiBase
+      ? new URL(llm.apiBase).hostname.toLowerCase()
+      : undefined;
+  } catch {
+    endpointHost = undefined;
+  }
   const policy = config.experimental?.workerCapacity ?? {};
   const origin = modelOrigin(llm);
   const configuredLimit =
@@ -48,7 +56,9 @@ export function capacitySnapshotForModel(
         ? "local-host"
         : origin === "ssh"
           ? (llm.originName ?? "ssh-host")
-          : llm.providerName,
+          : origin === "remote"
+            ? endpointHost
+            : llm.providerName,
     modelId: llm.model,
     observedAt: new Date(now).toISOString(),
     source:

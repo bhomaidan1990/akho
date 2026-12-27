@@ -9,32 +9,29 @@ import {
 } from "@continuedev/shared/llm/modelRouter";
 import { modelSelectionKey } from "@continuedev/shared/llm/modelSelection";
 import { LLMConfigurationStatuses } from "@continuedev/shared/llm/constants";
+import { deriveModelKindClass } from "@continuedev/shared/llm/modelKind";
 
 import { ChatMessage, ContinueConfig, IDE, ILLM } from "..";
 import { withChatModel } from "./selectedModels";
 
-const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "::1", "[::1]"]);
-
 /**
- * Origin from existing metadata only: an SSH origin marker, or the
- * configured API base host. No provider name table, so a provider
- * pointed at a loopback endpoint is local and a remote endpoint is
- * cloud regardless of which provider class serves it. Missing or
- * malformed API base stays unknown.
+ * Use the shared model-kind classifier so chat routing, worker pools,
+ * and diagnostics agree on local, SSH, remote, cloud, and unknown
+ * origins. Model/provider names are never inspected by this adapter.
  */
 export function modelOrigin(model: ILLM): RoutableModel["origin"] {
-  if (model.origin === "ssh") {
-    return "ssh";
-  }
-  if (!model.apiBase) {
-    return "unknown";
-  }
-  try {
-    const host = new URL(model.apiBase).hostname.toLowerCase();
-    return LOOPBACK_HOSTS.has(host) ? "local" : "cloud";
-  } catch {
-    return "unknown";
-  }
+  const kind = deriveModelKindClass({
+    provider: model.providerName,
+    apiBase: model.apiBase,
+    origin: model.origin,
+  });
+  const location = kind === "unknown" ? "unknown" : kind.split("/")[0];
+  return location === "local" ||
+    location === "ssh" ||
+    location === "remote" ||
+    location === "cloud"
+    ? location
+    : "unknown";
 }
 
 function knownContextLength(model: ILLM): number | undefined {
@@ -80,7 +77,8 @@ export function toRoutableModel(model: ILLM): RoutableModel {
     },
     tier: model.routing?.tier,
     pricing: model.routing?.pricing,
-    healthy: modelHealthy(model),
+    // Unknown configuration health is not proof of eligibility.
+    healthy: modelHealthy(model) === true,
   };
 }
 
@@ -344,6 +342,6 @@ export function cloudApprovalPrompt(request: CloudApprovalRequest): string {
   return (
     `Model routing wants to use ${request.modelId} ` +
     `(origin ${request.origin}, cost class ${request.costClass}). ` +
-    `${request.reason}.${cost} Allow this cloud or paid model for this request?`
+    `${request.reason}.${cost} Allow this remote or paid model for this request?`
   );
 }

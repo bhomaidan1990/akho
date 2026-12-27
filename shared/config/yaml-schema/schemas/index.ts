@@ -130,7 +130,7 @@ export const experimentalConfigYamlSchema = z.object({
       taskType: z.enum(["simple", "standard", "complex"]).optional(),
       risk: z.enum(["low", "normal", "high"]).optional(),
       allowedOrigins: z
-        .array(z.enum(["local", "ssh", "cloud", "unknown"]))
+        .array(z.enum(["local", "ssh", "remote", "cloud", "unknown"]))
         .optional(),
       maxCost: z.number().nonnegative().optional(),
       maxPricingAgeDays: z.number().nonnegative().optional(),
