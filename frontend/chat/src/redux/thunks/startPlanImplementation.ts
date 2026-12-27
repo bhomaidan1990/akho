@@ -1269,7 +1269,7 @@ async function runPlanImplementation(
           .filter(
             (call) =>
               call.toolCall.function.name === BuiltInToolNames.DelegateResearch &&
-              (call.status === "generated" || call.status === "calling"),
+              ["generating", "generated", "calling"].includes(call.status),
           );
         for (const call of unfinishedCalls) {
           dispatch(
