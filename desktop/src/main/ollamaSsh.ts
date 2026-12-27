@@ -152,6 +152,25 @@ function sshFailureDetail(
   );
 }
 
+/** Only a validated Tailscale approval URL may leave main. Raw
+ * stderr, addresses, secrets, and other URLs stay hidden. */
+export function tailscaleApprovalUrl(error: string): string | undefined {
+  for (const match of error.matchAll(/https:\/\/[^\s"'<>]+/g)) {
+    const candidate = match[0].replace(/[).,;]+$/, "");
+    if (!URL.canParse(candidate)) continue;
+    const url = new URL(candidate);
+    if (
+      url.protocol === "https:" &&
+      url.hostname === "login.tailscale.com" &&
+      url.pathname.startsWith("/a/") &&
+      url.pathname.length > 3
+    ) {
+      return url.href;
+    }
+  }
+  return undefined;
+}
+
 function isAuthWait(error: string): boolean {
   return /tailscale|authenticate|authentication required|check required|approval/i.test(
     error,
@@ -181,7 +200,9 @@ export function watchOllamaSsh(
       stopped ||
       (status.state === next.state &&
         status.port === next.port &&
-        status.detail === next.detail)
+        status.detail === next.detail &&
+        status.authRequired === next.authRequired &&
+        status.approvalUrl === next.approvalUrl)
     )
       return;
     status = next;
@@ -244,6 +265,8 @@ export function watchOllamaSsh(
           update({
             state: "connecting",
             port: local,
+            authRequired: true,
+            approvalUrl: tailscaleApprovalUrl(error),
             detail:
               `Waiting for Tailscale authentication approval for ${label}. ` +
               `Approve it, or wait for the connection timeout and click Connect again.`,
@@ -280,6 +303,8 @@ export function watchOllamaSsh(
         // hid Tailscale check approval and leaked raw ssh stderr.
         update({
           state: "failed",
+          authRequired: isAuthWait(error) || undefined,
+          approvalUrl: tailscaleApprovalUrl(error),
           detail: sshFailureDetail(
             label,
             error,
@@ -299,6 +324,8 @@ export function watchOllamaSsh(
               child = undefined;
               update({
                 state: "failed",
+                authRequired: isAuthWait(error) || undefined,
+                approvalUrl: tailscaleApprovalUrl(error),
                 detail: sshFailureDetail(
                   label,
                   error,

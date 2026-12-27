@@ -16,6 +16,7 @@ export interface InputToolbarComparableProps {
   toolbarOptions?: ToolbarOptions;
   disabled?: boolean;
   isMainInput?: boolean;
+  queuedCount?: number;
 }
 
 function shallowToolbarOptionsEqual(a?: ToolbarOptions, b?: ToolbarOptions) {
@@ -36,6 +37,7 @@ export function inputToolbarPropsEqual(
     prev.hidden === next.hidden &&
     prev.disabled === next.disabled &&
     prev.isMainInput === next.isMainInput &&
+    prev.queuedCount === next.queuedCount &&
     prev.activeKey === next.activeKey &&
     prev.onEnter === next.onEnter &&
     prev.onClick === next.onClick &&

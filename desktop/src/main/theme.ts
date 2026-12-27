@@ -160,13 +160,20 @@ div.cursor-text:has(.ProseMirror) button:not([data-testid="submit-input-button"]
 [data-testid="mode-select-button"] svg, [data-testid="model-select-button"] svg { width: 13px !important; height: 13px !important; }
 
 [data-testid="submit-input-button"] {
-  background: ${p.accent} !important;
-  color: ${p.onAccent} !important;
+  background: #159a72 !important;
+  color: #ffffff !important;
+  border-radius: 999px !important;
   font-weight: 600;
 }
-[data-testid="submit-input-button"]:not([aria-label="Send"]) {
-  border-radius: 6px !important;
-  padding: 4px 10px !important;
+[data-testid="submit-input-button"]:disabled {
+  background: ${p.raised} !important;
+  color: ${p.muted} !important;
+  opacity: 0.7;
+  cursor: not-allowed;
+}
+[data-testid="submit-input-button"]:focus-visible {
+  outline: 2px solid #2fbf8f;
+  outline-offset: 1px;
 }
 [data-testid="chat-main"] { background: ${p.card}; }
 [data-testid="chat-main"] .thread-message, [data-testid="chat-main"] .thread-message > div, [data-testid="chat-main"] .thread-message .bg-background { background: transparent !important; }
@@ -175,7 +182,7 @@ div.cursor-text:has(.ProseMirror) button:not([data-testid="submit-input-button"]
   background: transparent !important;
   border-color: transparent !important;
 }
-[data-testid="submit-input-button"]:hover { filter: brightness(1.1); }
+[data-testid="submit-input-button"]:hover:not(:disabled) { background: #17ad80 !important; }
 
 [role="tablist"] {
   background: ${p.background} !important;

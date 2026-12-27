@@ -18,7 +18,11 @@ import "./workbench.css";
 import { completionEndColumn } from "./autocomplete";
 import { fileIcon, folderIcon } from "./icons";
 import { sidebarModelLocation } from "./modelLocation";
-import { sshStatusDetail, sshToggleLabel } from "./sshStatus";
+import {
+  sshApprovalNotice,
+  sshStatusDetail,
+  sshToggleLabel,
+} from "./sshStatus";
 import {
   collectModelOverrides,
   mergeOverrideRowValues,
@@ -1404,6 +1408,20 @@ function renderMcpNotices() {
         actions.append(copy, logs);
       }
       for (const action of notice.actions ?? []) {
+        if (action.href) {
+          // Approval link: opens in the system browser via the
+          // window-open handler. Card stays until auth resolves.
+          const link = element(
+            "a",
+            action.style === "primary" ? "primary" : "",
+            action.label,
+          );
+          link.href = action.href;
+          link.target = "_blank";
+          link.rel = "noreferrer";
+          actions.append(link);
+          continue;
+        }
         const button = element(
           "button",
           action.style === "primary" ? "primary" : "",
@@ -1423,6 +1441,23 @@ function renderMcpNotices() {
       return card;
     }),
   );
+}
+
+// SSH approval requests surface in the same compact cards, outside
+// the chat write section, never only in terminal logs or Settings.
+async function syncSshApprovalNotices() {
+  const info = await desktop.settings();
+  for (const provider of info.providers) {
+    if (!provider.ssh) continue;
+    const notice = sshApprovalNotice(
+      provider.id,
+      provider.title,
+      provider.sshStatus,
+    );
+    if (notice) mcpNoticeStore.upsert(notice);
+    else mcpNoticeStore.remove(`ssh-approval:${provider.id}`);
+  }
+  renderMcpNotices();
 }
 
 function connectMcpNotices(projectId: string) {
@@ -2317,6 +2352,7 @@ function showOllamaResult(result: { url: string; models: string[] | null }) {
 
 function wireSettings() {
   desktop.onSshStatus(() => {
+    void syncSshApprovalNotices();
     if (!byId("settings").hidden) void renderProviders();
   });
   const urlInput = byId<HTMLInputElement>("ollama-url");
