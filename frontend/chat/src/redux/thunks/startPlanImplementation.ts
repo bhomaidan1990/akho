@@ -968,6 +968,37 @@ async function runPlanImplementation(
   let firstTask = true;
   let lastTaskSessionId = planning.id;
   let expectedSessionId = planning.id;
+  const persistTaskState = async (
+    taskId: string,
+    status: PlanTask["status"],
+    result: string,
+    applyState: PlanTaskWriteApplyState,
+  ): Promise<boolean> => {
+    if (!owns(expectedSessionId)) return false;
+    const currentPlan = getState().session.plan ?? plan;
+    plan = {
+      ...currentPlan,
+      status: "in_progress",
+      updatedAt: Date.now(),
+      tasks: currentPlan.tasks.map((candidate) =>
+        candidate.id === taskId
+          ? { ...candidate, status, result, writeApplyState: applyState }
+          : candidate,
+      ),
+    };
+    await writePlanMarkdown(
+      extra.ideMessenger,
+      plan,
+      planning.workspaceDirectory,
+    );
+    if (!owns(expectedSessionId)) return false;
+    dispatch(setPlan(plan));
+    await dispatch(
+      saveCurrentSession({ openNewSession: false, generateTitle: false }),
+    ).unwrap();
+    return owns(expectedSessionId);
+  };
+
   for (let index = 0; index < plan.tasks.length; index++) {
     const task = plan.tasks[index];
     // Markdown checkboxes are editable, but a write task is complete only
@@ -977,11 +1008,18 @@ async function runPlanImplementation(
     if (task.execution === "write" && task.status === "completed") {
       const expectedDispatchId = task.writeDispatchId;
       if (!expectedDispatchId) {
+        const reason =
+          `Write task "${task.title}" is checked completed in PLAN.md but has no Phase B dispatch identity. It remains unverified; no later task was started.`;
+        await persistTaskState(
+          task.id,
+          "blocked",
+          reason,
+          task.writeApplyState ?? "pending",
+        );
         dispatch(
           setUserNotice({
             level: "error",
-            message:
-              `Write task "${task.title}" is checked completed in PLAN.md but has no Phase B dispatch identity. It remains unverified; no later task was started.`,
+            message: reason,
           }),
         );
         return;
@@ -1005,22 +1043,36 @@ async function runPlanImplementation(
               : evidence.applyOutcome === "conflict"
                 ? "The Phase B Apply attempt has an unresolved conflict."
                 : "No durable Apply outcome exists for this write task.";
+          const message =
+            `Write task "${task.title}" cannot be marked completed. ${reason} No later task was started.`;
+          await persistTaskState(
+            task.id,
+            "blocked",
+            message,
+            evidence.applyOutcome ?? task.writeApplyState ?? "pending",
+          );
           dispatch(
             setUserNotice({
               level: "error",
-              message:
-                `Write task "${task.title}" cannot be marked completed. ${reason} No later task was started.`,
+              message,
               details: `Dispatch: ${expectedDispatchId}\nChild run: ${expectedChildRunId}`,
             }),
           );
           return;
         }
       } catch (error) {
+        const message =
+          `Unable to verify the Apply outcome for write task "${task.title}". It remains incomplete and no later task was started.`;
+        await persistTaskState(
+          task.id,
+          "blocked",
+          message,
+          task.writeApplyState ?? "pending",
+        );
         dispatch(
           setUserNotice({
             level: "error",
-            message:
-              `Unable to verify the Apply outcome for write task "${task.title}". It remains incomplete and no later task was started.`,
+            message,
             details: error instanceof Error ? error.message : String(error),
           }),
         );
