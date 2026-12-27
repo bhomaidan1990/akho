@@ -3,17 +3,20 @@ import * as os from "node:os";
 import * as path from "node:path";
 
 import { afterEach, describe, expect, it } from "vitest";
+import type { CapacitySnapshot } from "@continuedev/shared/subagents/capacityTelemetry";
 
 import { WorkerJournal } from "./journal";
 import {
   cancelAllSubagents,
   cancelSubagentsForSession,
   isLocalModel,
+  modelLocation,
   providerConcurrency,
   registerOrchestrator,
   SubagentOrchestrator,
   WorkerToolExecutor,
 } from "./orchestrator";
+import { resolveModelOrigin } from "@continuedev/shared/llm/modelOrigin";
 
 type Turn =
   | { text: string }
@@ -286,7 +289,13 @@ describe("SubagentOrchestrator", () => {
       source: "config:test",
       explanation: "Capacity 3",
     };
-    expect(providerConcurrency({ providerName: "openai" }, 3, trusted)).toBe(3);
+    expect(
+      providerConcurrency(
+        { providerName: "openai", apiBase: "https://api.openai.com/v1" },
+        3,
+        trusted,
+      ),
+    ).toBe(3);
     expect(
       providerConcurrency(
         { providerName: "ollama", apiBase: "http://localhost:11434" },
@@ -1091,5 +1100,127 @@ describe("shared orchestrator registry issue 15", () => {
       unregisterA();
       unregisterB();
     }
+  });
+});
+
+describe("canonical worker origin and capacity contract", () => {
+  const capacity = (
+    origin: "local" | "ssh" | "cloud" | "unknown",
+    overrides: Partial<CapacitySnapshot> = {},
+  ): CapacitySnapshot => ({
+    schemaVersion: 1 as const,
+    kind: "model-host" as const,
+    poolKey: `model-host:${origin}:test-host`,
+    origin,
+    capacity: 3,
+    status: "trusted" as const,
+    reasons: [],
+    source: "test",
+    explanation: "trusted test capacity",
+    ...overrides,
+  });
+
+  it("uses explicit SSH origin before a forwarded loopback endpoint", () => {
+    const model = {
+      providerName: "ollama",
+      apiBase: "http://127.0.0.1:11435",
+      origin: "ssh",
+    };
+    expect(resolveModelOrigin(model)).toBe("ssh");
+    expect(isLocalModel(model)).toBe(false);
+    expect(modelLocation(model)).toBe("SSH");
+    expect(providerConcurrency(model, 4, capacity("ssh"))).toBe(3);
+  });
+
+  it("normalizes local IPv4 and IPv6 loopback through one classifier", () => {
+    for (const apiBase of [
+      "http://localhost:11434",
+      "http://127.0.0.1:11434",
+      "http://[::1]:11434",
+    ]) {
+      const model = { apiBase };
+      expect(resolveModelOrigin(model)).toBe("local");
+      expect(isLocalModel(model)).toBe(true);
+      expect(modelLocation(model)).toBe("Local");
+      expect(providerConcurrency(model, 4, capacity("local"))).toBe(1);
+    }
+    const measuredLocal = capacity("local", {
+      overrideMeasurementRef: "measurement:local-gpu",
+    });
+    expect(
+      providerConcurrency({ apiBase: "http://[::1]:11434" }, 4, measuredLocal),
+    ).toBe(3);
+  });
+
+  it("preserves remote endpoint classification without provider-name inference", () => {
+    const remote = {
+      providerName: "ollama",
+      apiBase: "https://self-hosted.example.test:11434",
+    };
+    expect(resolveModelOrigin(remote)).toBe("cloud");
+    expect(isLocalModel(remote)).toBe(false);
+    expect(providerConcurrency(remote, 4, capacity("cloud"))).toBe(3);
+  });
+
+  it.each([
+    ["missing endpoint", {}],
+    ["malformed endpoint", { apiBase: "not a URL" }],
+  ])("keeps %s serial and unknown", (_label, model) => {
+    expect(resolveModelOrigin(model)).toBe("unknown");
+    expect(modelLocation(model)).toBe("Unknown");
+    expect(providerConcurrency(model, 4, capacity("unknown"))).toBe(1);
+  });
+
+  it.each(["unknown", "stale", "inconsistent", "unsupported"] as const)(
+    "fails closed for %s telemetry",
+    (status) => {
+      expect(
+        providerConcurrency(
+          { apiBase: "https://api.example.test" },
+          4,
+          capacity("cloud", { status }),
+        ),
+      ).toBe(1);
+    },
+  );
+
+  it("rejects origin and resource-kind mismatches", () => {
+    expect(
+      providerConcurrency(
+        { apiBase: "http://127.0.0.1:11434", origin: "ssh" },
+        4,
+        capacity("cloud"),
+      ),
+    ).toBe(1);
+    expect(
+      providerConcurrency(
+        { apiBase: "https://api.example.test" },
+        4,
+        capacity("cloud", { kind: "mcp-tool-server" }),
+      ),
+    ).toBe(1);
+    expect(
+      providerConcurrency(
+        { apiBase: "https://api.example.test" },
+        4,
+        capacity("cloud", { capacity: Number.NaN }),
+      ),
+    ).toBe(1);
+  });
+
+  it("keeps SSH telemetry untrusted or stale at serial capacity", () => {
+    const model = {
+      apiBase: "http://127.0.0.1:11435",
+      origin: "ssh",
+    };
+    expect(
+      providerConcurrency(model, 4, capacity("ssh", { status: "stale" })),
+    ).toBe(1);
+    expect(
+      providerConcurrency(model, 4, {
+        ...capacity("ssh"),
+        status: "unknown",
+      }),
+    ).toBe(1);
   });
 });
