@@ -4,6 +4,57 @@ import { updateConfig } from "../../../redux/slices/configSlice";
 import { renderWithProviders } from "../../../util/test/render";
 import { UserSettingsSection } from "./UserSettingsSection";
 
+it("exposes decomposition and parallel research settings and persists them", async () => {
+  const { user, store, ideMessenger } = await renderWithProviders(
+    <UserSettingsSection />,
+  );
+  const post = vi.spyOn(ideMessenger, "post");
+  await user.click(screen.getByText("Show Experimental Settings"));
+
+  const decomposition = screen.getByRole("switch", {
+    name: "Enable task decomposition",
+  });
+  const parallelResearch = screen.getByRole("switch", {
+    name: "Run independent research tasks in parallel",
+  });
+  expect(decomposition).toHaveAttribute("aria-checked", "false");
+  expect(parallelResearch).toHaveAttribute("aria-checked", "false");
+
+  await user.click(decomposition);
+  expect(
+    store.getState().config.config.experimental?.enableDecompositionPlanning,
+  ).toBe(true);
+  expect(post).toHaveBeenLastCalledWith("config/updateSharedConfig", {
+    enableDecompositionPlanning: true,
+  });
+
+  await user.click(parallelResearch);
+  expect(
+    store.getState().config.config.experimental?.enableParallelReadOnlyWorkers,
+  ).toBe(true);
+  expect(post).toHaveBeenLastCalledWith("config/updateSharedConfig", {
+    enableParallelReadOnlyWorkers: true,
+  });
+});
+
+it("explains why decomposition and parallel research are ineffective when prerequisites are off", async () => {
+  const { user } = await renderWithProviders(<UserSettingsSection />);
+  await user.click(screen.getByText("Show Experimental Settings"));
+  const status = screen.getByRole("status", {
+    name: "Orchestration availability",
+  });
+
+  expect(status).toHaveTextContent(
+    "Task decomposition: unavailable until read-only research workers are enabled",
+  );
+  expect(status).toHaveTextContent(
+    "Parallel research: disabled",
+  );
+  expect(status).toHaveTextContent(
+    "Parallel writers: disabled",
+  );
+});
+
 it("keeps web search out of the user settings page", async () => {
   await renderWithProviders(<UserSettingsSection />);
   expect(screen.getByText("Show Session Tabs")).toBeInTheDocument();
