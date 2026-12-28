@@ -154,7 +154,10 @@ export interface ReviewTabState {
   activeTxId?: string;
 }
 
-export function openReviewTab(state: ReviewTabState, txId: string): ReviewTabState {
+export function openReviewTab(
+  state: ReviewTabState,
+  txId: string,
+): ReviewTabState {
   return {
     txIds: state.txIds.includes(txId) ? state.txIds : [...state.txIds, txId],
     activeTxId: txId,
