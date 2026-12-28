@@ -1991,6 +1991,39 @@ test(
 );
 
 test(
+  "language navigation commands are discoverable from the command palette",
+  { skip },
+  async () => {
+    await workbench.evaluate(
+      `document.querySelector('[data-command="palette"]').click()`,
+    );
+
+    for (const label of [
+      "Go to Definition",
+      "Peek Definition",
+      "Find References",
+      "Rename Symbol",
+      "Code Actions",
+      "Format Document",
+    ]) {
+      await workbench.evaluate(`(() => {
+        const input = document.getElementById("palette-input");
+        input.value = ${JSON.stringify(label)};
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+      })()`);
+      const visible = await workbench.evaluate(
+        `[...document.querySelectorAll("#palette-list li")].some((item) => item.textContent.includes(${JSON.stringify(label)}))`,
+      );
+      assert.equal(visible, true, label);
+    }
+
+    await workbench.evaluate(
+      `document.querySelector("#palette .close-overlay")?.click()`,
+    );
+  },
+);
+
+test(
   "a second launch hands its folder to the running window and exits",
   { skip, timeout: 30000 },
   async () => {
