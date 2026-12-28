@@ -929,7 +929,7 @@ test("workbench reviews an applied edit and accepts it", { skip }, async () => {
   await waitFor(
     () =>
       cdp.evaluate(
-        `document.querySelector('[aria-label^="Review "]')?.click(), !!document.querySelector('aside button[aria-label^="Open review "]')`,
+        `(() => { if (document.querySelector('aside button[aria-label^="Open review "]')) return true; document.querySelector('[aria-label^="Review "]')?.click(); return false; })()`,
       ),
     15000,
   );
