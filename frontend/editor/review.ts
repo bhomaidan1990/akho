@@ -39,9 +39,7 @@ export function visibleReview(
   if (!scope || previous?.sessionId !== scope.sessionId) return;
   const pending = sessionReviews(queue, scope);
   if (visible?.txId) return selectReview(pending, visible.txId);
-  if (!previous.txIds.length && pending.length === 1 && !pending[0].restored) {
-    return pending[0];
-  }
+  // New proposals must not become navigation commands.
 }
 
 export const reviewKey = (state: ApplyState) => state.txId ?? state.streamId;
@@ -149,4 +147,37 @@ export async function saveTab(
   const version = tab.model.getAlternativeVersionId();
   await desktop.write(tab.path, tab.model.getValue());
   tab.savedVersion = version;
+}
+
+export interface ReviewTabState {
+  txIds: string[];
+  activeTxId?: string;
+}
+
+export function openReviewTab(
+  state: ReviewTabState,
+  txId: string,
+): ReviewTabState {
+  return {
+    txIds: state.txIds.includes(txId) ? state.txIds : [...state.txIds, txId],
+    activeTxId: txId,
+  };
+}
+
+export function hideReview(state: ReviewTabState): ReviewTabState {
+  return { ...state, activeTxId: undefined };
+}
+
+export function closeReviewTab(
+  state: ReviewTabState,
+  txId: string,
+): ReviewTabState {
+  return {
+    txIds: state.txIds.filter((id) => id !== txId),
+    activeTxId: state.activeTxId === txId ? undefined : state.activeTxId,
+  };
+}
+
+export function closeAllReviewTabs(): ReviewTabState {
+  return { txIds: [], activeTxId: undefined };
 }

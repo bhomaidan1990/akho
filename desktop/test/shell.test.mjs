@@ -926,6 +926,16 @@ test("workbench reviews an applied edit and accepts it", { skip }, async () => {
       )}, isSearchAndReplace: true },
     })`,
   );
+  await waitFor(
+    () =>
+      cdp.evaluate(
+        `(() => { if (document.querySelector('aside button[aria-label^="Open review "]')) return true; document.querySelector('[aria-label^="Review "]')?.click(); return false; })()`,
+      ),
+    15000,
+  );
+  await cdp.evaluate(
+    `document.querySelector('aside button[aria-label^="Open review "]').click()`,
+  );
   const reviewing = await waitFor(
     () =>
       workbench.evaluate(
@@ -1808,7 +1818,7 @@ test(
     const openFirst = async () => {
       await click(`[role="tab"][title$="/${first}"]`);
       await cdp.evaluate(
-        `[...document.querySelectorAll("aside button")].find(b => b.textContent.trim() === "Open in editor").click()`,
+        `document.querySelector('aside button[aria-label^="Open review "]').click()`,
       );
       await check(
         `document.getElementById("accept").checkVisibility() && document.getElementById("review-file").title === "${first}"`,
@@ -1855,7 +1865,9 @@ test(
     await click('[aria-label="Review 2"]');
     assert.deepEqual((await projects()).reviewState, reviewState);
     await click(`[role="tab"][title$="/${second}"]`);
-    await click(`aside [data-testid$="/${second}-reject-button"]`);
+    await click(
+      'aside [data-testid^="changes-panel-transaction-"][data-testid$="-reject-button"]',
+    );
     await check(`!!document.querySelector('[aria-label="Review 1"]')`);
     await openFirst();
     await workbench.evaluate(`document.getElementById("accept").click()`);
@@ -1917,18 +1929,18 @@ test(
         },
       })})`,
     );
-    const openButton = `[...document.querySelectorAll("aside button")].find(b => b.textContent.trim() === "Open in editor")`;
+    const openButton = `document.querySelector('aside button[aria-label^="Open review "]')`;
     await check(
       `(() => {
+        const open = document.querySelector('aside button[aria-label^="Open review "]');
+        if (open) { open.click(); return true; }
         const tab = [...document.querySelectorAll('[role="tab"]')].find(t => t.title.endsWith("/${name}"));
-        if (tab) { tab.click(); return true; }
+        if (tab) { tab.click(); return false; }
         document.querySelector('[aria-label^="Review "]')?.click();
         return false;
       })()`,
       cdp,
     );
-    await check(`!!${openButton}`, cdp);
-    await cdp.evaluate(`${openButton}.click()`);
 
     const counter = (text) =>
       check(

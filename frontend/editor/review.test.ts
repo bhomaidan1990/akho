@@ -1,7 +1,13 @@
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import { test } from "node:test";
+import * as prettier from "prettier";
 import {
   changeAt,
+  closeAllReviewTabs as closeAllReviewTabState,
+  closeReviewTab as closeReviewTabState,
+  hideReview,
+  openReviewTab,
   reconcileReview,
   rejectChange,
   removeReview,
@@ -26,7 +32,8 @@ test("New chat hides the previous diff and only its owner can reopen a replay", 
   const original = { ...empty, txIds: [edit.txId] };
   const other = { sessionId: "other", txIds: [] };
   const visible = visibleReview([edit], empty, original, undefined);
-  assert.equal(visible, edit);
+  assert.equal(visible, undefined);
+  assert.equal(selectReview(sessionReviews([edit], original), edit.txId), edit);
   assert.equal(visibleReview([edit], original, other, visible), undefined);
   assert.deepEqual(sessionReviews([edit], other), []);
   const replay = { ...edit, restored: true };
@@ -41,7 +48,14 @@ test("New chat hides the previous diff and only its owner can reopen a replay", 
   );
 });
 
-test("settling one of two same-file transactions preserves the other transaction", () => {
+test("a newly pending transaction is not selected until the user opens it", () => {
+  const edit = { ...first, sessionId: "original" };
+  const scope = { sessionId: "original", txIds: [edit.txId] };
+  assert.equal(visibleReview([edit], scope, scope, undefined), undefined);
+  assert.equal(selectReview(sessionReviews([edit], scope), edit.txId), edit);
+});
+
+test("settling one transaction preserves the other", () => {
   const queue = [first, second];
   const visible = selectReview(queue, first.txId);
   assert.deepEqual(
@@ -49,6 +63,37 @@ test("settling one of two same-file transactions preserves the other transaction
     { visible: undefined },
   );
   assert.deepEqual(queue, [second]);
+});
+
+test("closing, hiding, and closing all review tabs preserve pending transactions", () => {
+  const queue = [first, second];
+  const firstTab = openReviewTab({ txIds: [] }, first.txId);
+  const bothTabs = openReviewTab(firstTab, second.txId);
+  assert.deepEqual(bothTabs, {
+    txIds: [first.txId, second.txId],
+    activeTxId: second.txId,
+  });
+
+  const oneClosed = closeReviewTabState(bothTabs, first.txId);
+  assert.deepEqual(oneClosed, {
+    txIds: [second.txId],
+    activeTxId: second.txId,
+  });
+  const hidden = hideReview(oneClosed);
+  assert.deepEqual(hidden, {
+    txIds: [second.txId],
+    activeTxId: undefined,
+  });
+  const reopened = openReviewTab(hidden, first.txId);
+  assert.deepEqual(reopened, {
+    txIds: [second.txId, first.txId],
+    activeTxId: first.txId,
+  });
+  assert.deepEqual(closeAllReviewTabState(), {
+    txIds: [],
+    activeTxId: undefined,
+  });
+  assert.deepEqual(queue, [first, second]);
 });
 
 const change = (
@@ -196,5 +241,22 @@ test("saving an image, pdf, binary or protected plan tab never writes", async ()
     tab.savedVersion = null;
     await saveTab(tab, desktop, () => true);
     assert.deepEqual(writes, []);
+  }
+});
+
+test("temporary navigator Prettier diagnostic", async () => {
+  const filepath = new URL(
+    "../chat/src/components/ChangesPanel/ChangesPanel.navigator.test.tsx",
+    import.meta.url,
+  );
+  const source = await readFile(filepath, "utf8");
+  const options = await prettier.resolveConfig(filepath.pathname);
+  const formatted = await prettier.format(source, {
+    ...options,
+    filepath: filepath.pathname,
+  });
+  if (source !== formatted) {
+    console.info("[NAVIGATOR_PRETTIER_BEFORE]", source);
+    console.info("[NAVIGATOR_PRETTIER_AFTER]", formatted);
   }
 });
