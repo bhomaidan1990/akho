@@ -3144,6 +3144,40 @@ async function commandsFor(): Promise<Command[]> {
             run: () =>
               void editor?.getAction("editor.action.quickOutline")?.run(),
           },
+          {
+            label: "Go to Definition",
+            hint: "F12",
+            run: () =>
+              void editor?.getAction("editor.action.revealDefinition")?.run(),
+          },
+          {
+            label: "Peek Definition",
+            hint: "Alt F12",
+            run: () =>
+              void editor?.getAction("editor.action.peekDefinition")?.run(),
+          },
+          {
+            label: "Find References",
+            hint: "Shift F12",
+            run: () =>
+              void editor?.getAction("editor.action.goToReferences")?.run(),
+          },
+          {
+            label: "Rename Symbol",
+            hint: "F2",
+            run: () => void editor?.getAction("editor.action.rename")?.run(),
+          },
+          {
+            label: "Code Actions",
+            hint: "Ctrl .",
+            run: () => void editor?.getAction("editor.action.quickFix")?.run(),
+          },
+          {
+            label: "Format Document",
+            hint: "Shift Alt F",
+            run: () =>
+              void editor?.getAction("editor.action.formatDocument")?.run(),
+          },
         ]
       : []),
     {
