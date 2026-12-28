@@ -34,6 +34,7 @@ import {
 import { colorsEnabled } from "@continuedev/shared/util/colorEnv";
 import { safeSend } from "./safeSend";
 import { LspClient } from "./lspClient";
+import { handleGitRequest, type GitRequest } from "./gitService";
 
 import {
   BrowserWindow,
@@ -2967,6 +2968,9 @@ function createWindow() {
   );
   // safeFs: O_NOFOLLOW/fd-pinned reads and atomic verified writes;
   // narrows the authorize-then-open TOCTOU window, does not close it.
+  handleWorkbench("git:run", (_event, request: GitRequest) =>
+    handleGitRequest(requireActive(), request),
+  );
   handleWorkbench("fs:read", (_event, path: string) =>
     readAuthorizedText(workspaceFsPolicy(requireActive()), path),
   );

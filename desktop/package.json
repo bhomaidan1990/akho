@@ -36,7 +36,8 @@
     "build:browser-extension": "npm run build --workspace @continuedev/browser-extension --prefix ..",
     "test:native-host-registration": "node --test test/nativeHostManifest.test.mjs",
     "test:browser-broker": "node --test test/browserBroker.test.ts",
-    "postinstall": "electron-rebuild --force --only node-pty"
+    "postinstall": "electron-rebuild --force --only node-pty",
+    "test:git": "node --test test/gitService.test.ts"
   },
   "dependencies": {
     "@lancedb/lancedb": "^0.42.1",

@@ -62,6 +62,7 @@ contextBridge.exposeInMainWorld("desktop", {
     ipcRenderer.invoke("secrets:migratePlaintext", id),
   // Shell panel (3E): requests only; grants, env and
   // spawning are decided in main (ShellRunManager/processExecution).
+  git: (request: unknown) => ipcRenderer.invoke("git:run", request),
   shellRunArgv: (request: unknown) =>
     ipcRenderer.invoke("shell:runArgv", request),
   shellRunRawShell: (request: unknown) =>
