@@ -22,6 +22,12 @@ export interface Entry {
   isDir: boolean;
 }
 
+export interface WorkspaceSearchResult {
+  filepath: string;
+  lineNumber: number;
+  text: string;
+}
+
 export interface ApplyState {
   streamId: string;
   sessionId?: string;
@@ -177,6 +183,10 @@ export interface ShellOutcome {
 export interface Desktop {
   info(): Promise<{ path: string; name: string; branch: string }>;
   list(dir: string): Promise<Entry[]>;
+  searchWorkspace(
+    query: string,
+    maxResults?: number,
+  ): Promise<WorkspaceSearchResult[]>;
   watchDirs(dirs: string[]): void;
   onFilesChanged(handler: (dir: string) => void): void;
   read(path: string): Promise<string>;
