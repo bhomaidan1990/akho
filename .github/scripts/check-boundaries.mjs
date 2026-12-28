@@ -19,6 +19,7 @@ const sources = {
 const entryPoints = new Map([
   ["core/engine", "backend/engine.ts"],
   ["core/scheduler", "backend/scheduler/index.ts"],
+  ["core/indexing/ignore", "backend/indexing/ignore.ts"],
 ]);
 
 function projectPath(file) {
@@ -44,8 +45,10 @@ function allowed(layer, source, name, target) {
       return source.startsWith("desktop/src/main/audit/");
     }
     return (
-      source.startsWith("desktop/src/engine/") &&
-      entryPoints.get(name) === target
+      entryPoints.get(name) === target &&
+      (source.startsWith("desktop/src/engine/") ||
+        (name === "core/indexing/ignore" &&
+          source.startsWith("desktop/src/main/")))
     );
   }
   if (

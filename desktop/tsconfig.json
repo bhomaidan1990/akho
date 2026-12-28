@@ -10,6 +10,7 @@
     "paths": {
       "core/engine": ["../backend/engine.ts"],
       "core/scheduler": ["../backend/scheduler/index.ts"],
+      "core/indexing/ignore": ["../backend/indexing/ignore.ts"],
       "core/audit/browserAuditLog": ["../backend/audit/browserAuditLog.ts"],
       "core/audit/durableAuditLog": ["../backend/audit/durableAuditLog.ts"]
     }
