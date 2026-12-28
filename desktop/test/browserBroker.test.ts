@@ -60,6 +60,57 @@ test("Autonomous skips routine browser confirmations but keeps explicit gates", 
   assert.equal(requiresBrowserActionConfirmation(javascript, true), true);
 });
 
+test("Autonomous keeps explicit gates for cross-origin, JavaScript and Enter navigation", () => {
+  const { broker } = createBroker();
+  const tabHandle = "00000000-0000-4000-8000-000000000001";
+  const externalHandle = "00000000-0000-4000-8000-000000000002";
+  const javascriptHandle = "00000000-0000-4000-8000-000000000003";
+  const metadata = (destination?: string) => ({
+    label: "Continue",
+    role: "link",
+    elementType: "a",
+    highImpact: false,
+    sensitive: false,
+    destination,
+    createdAt: Date.now(),
+  });
+  (broker as any).elements.set(
+    tabHandle + ":" + externalHandle,
+    metadata("https://other.example:443"),
+  );
+  (broker as any).elements.set(
+    tabHandle + ":" + javascriptHandle,
+    metadata("javascript:"),
+  );
+
+  const crossOrigin = (broker as any).classifyMutation(
+    { kind: "click", tabHandle, elementHandle: externalHandle },
+    "https://example.com:443",
+  );
+  const javascriptLink = (broker as any).classifyMutation(
+    { kind: "click", tabHandle, elementHandle: javascriptHandle },
+    "https://example.com:443",
+  );
+  const enter = (broker as any).classifyMutation(
+    { kind: "press-key", tabHandle, key: "Enter" },
+    "https://example.com:443",
+  );
+  const plannedJavascriptLink = (broker as any).classifyMutation(
+    {
+      kind: "action-plan",
+      tabHandle,
+      actions: [{ kind: "click", elementHandle: javascriptHandle }],
+    },
+    "https://example.com:443",
+  );
+
+  assert.equal(crossOrigin.requiresExplicitApproval, true);
+  assert.equal(javascriptLink.requiresExplicitApproval, true);
+  assert.equal(enter.requiresExplicitApproval, true);
+  assert.equal(plannedJavascriptLink.ok, false);
+  assert.equal(plannedJavascriptLink.code, "unsupported");
+});
+
 test("cancelling an active browser request rejects it and latches Stop", async () => {
   const { broker, persisted, audit } = createBroker();
   const clientMessages: unknown[] = [];

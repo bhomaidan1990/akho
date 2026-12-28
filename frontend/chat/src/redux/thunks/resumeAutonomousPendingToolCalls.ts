@@ -2,7 +2,10 @@ import { createAsyncThunk } from "@reduxjs/toolkit";
 import { sanitizePermissionMode } from "@continuedev/shared/tools/permissions/permissionModes";
 import { BUILT_IN_GROUP_NAME } from "@continuedev/shared/tools/builtIn";
 import { applyToolOverrides } from "@continuedev/shared/tools/applyToolOverrides";
-import { mcpModelCapabilityForModels, modelKindForModel } from "../util/mcpModelCapability";
+import {
+  mcpModelCapabilityForModels,
+  modelKindForModel,
+} from "../util/mcpModelCapability";
 import { asTerminalCall } from "../../util/clientTools/planCheck";
 import { selectActiveTools } from "../selectors/selectActiveTools";
 import { selectPendingToolCalls } from "../selectors/selectToolCalls";
@@ -68,7 +71,9 @@ export const resumeAutonomousPendingToolCalls = createAsyncThunk<
         );
         activeTools = overriddenTools;
         for (const error of errors) {
-          if (!error.fatal) console.warn(`Tool override warning: ${error.message}`);
+          if (!error.fatal) {
+            console.warn(`Tool override warning: ${error.message}`);
+          }
         }
       }
 

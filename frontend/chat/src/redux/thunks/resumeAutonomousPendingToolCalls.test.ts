@@ -1,5 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { getEmptyRootState, createMockStore } from "../../util/test/mockStore";
+import {
+  createMockStore,
+  getEmptyRootState,
+} from "../../util/test/mockStore";
 import { evaluateToolPolicies } from "./evaluateToolPolicies";
 import { executeAutoApprovedToolCalls } from "./executeAutoApprovedToolCalls";
 import { resumeAutonomousPendingToolCalls } from "./resumeAutonomousPendingToolCalls";
@@ -53,14 +56,22 @@ function setup() {
 
   const readTool = {
     type: "function",
-    function: { name: "read_file", description: "Read a file", parameters: { type: "object" } },
+    function: {
+      name: "read_file",
+      description: "Read a file",
+      parameters: { type: "object" },
+    },
     group: BUILT_IN_GROUP_NAME,
     readonly: true,
     defaultToolPolicy: "allowedWithoutPermission",
   };
   const writeTool = {
     type: "function",
-    function: { name: "run_terminal_command", description: "Run a command", parameters: { type: "object" } },
+    function: {
+      name: "run_terminal_command",
+      description: "Run a command",
+      parameters: { type: "object" },
+    },
     group: BUILT_IN_GROUP_NAME,
     readonly: false,
     defaultToolPolicy: "allowedWithPermission",
@@ -71,7 +82,10 @@ function setup() {
   const write = pendingCall("write-1", "run_terminal_command", writeTool);
   const trailingRead = pendingCall("read-2", "read_file", readTool);
   state.session.history = [
-    { message: { id: "user-1", role: "user", content: "Inspect and act" }, contextItems: [] },
+    {
+      message: { id: "user-1", role: "user", content: "Inspect and act" },
+      contextItems: [],
+    },
     {
       message: {
         id: "assistant-1",

@@ -177,8 +177,8 @@ export function PermissionsSection() {
                 </li>
                 <li>
                   Explicit gate stays: computer-control lease, desktop
-                  form-submit/JavaScript confirmation, cross-origin browser
-                  navigation confirmation.
+                  form-submit/JavaScript confirmation, cross-origin or
+                  JavaScript-link navigation, and Enter-key navigation.
                 </li>
               </ul>
             )}

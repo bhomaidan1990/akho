@@ -2345,6 +2345,13 @@ export class BrowserBroker {
               code: "high-impact",
               message: "Action plan includes a high-impact control",
             };
+          if (action.kind === "click" && meta.destination === "javascript:") {
+            return {
+              ok: false,
+              code: "unsupported",
+              message: "JavaScript links cannot be included in browser action plans",
+            };
+          }
           if (
             action.kind === "click" &&
             meta.destination &&
@@ -2458,8 +2465,7 @@ export class BrowserBroker {
         },
         ...(operation.kind === "click" &&
         meta.destination &&
-        meta.destination !== "javascript:" &&
-        meta.destination !== origin
+        (meta.destination === "javascript:" || meta.destination !== origin)
           ? { requiresExplicitApproval: true }
           : {}),
       };
@@ -2475,6 +2481,9 @@ export class BrowserBroker {
             `Press ${operation.key} in the selected tab. Enter is denied if it can submit a form.`,
           ],
         },
+        ...(operation.key === "Enter"
+          ? { requiresExplicitApproval: true }
+          : {}),
       };
     }
     return {
