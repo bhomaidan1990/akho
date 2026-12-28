@@ -34,7 +34,7 @@ await esbuild.build({
   outdir: outDir,
   outExtension: { ".js": ".cjs" },
   bundle: true,
-  external: ["electron", "@vscode/sqlite3"],
+  external: ["electron", "@vscode/sqlite3", "@vscode/ripgrep"],
   format: "cjs",
   platform: "node",
   target: "node24",

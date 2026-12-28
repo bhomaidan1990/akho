@@ -119,6 +119,7 @@
       "node_modules/@parcel/watcher*/**",
       "node_modules/@puppeteer/**",
       "node_modules/@vscode/ripgrep/**",
+      "node_modules/@vscode/ripgrep*/**",
       "node_modules/@vscode/sqlite3/**",
       "node_modules/esbuild/**",
       "node_modules/@esbuild/**",

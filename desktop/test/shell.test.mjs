@@ -2054,9 +2054,24 @@ test(
       input.value = "Problems";
       input.dispatchEvent(new Event("input", { bubbles: true }));
     }`);
-    await workbench.evaluate(
-      `document.querySelector("#palette-list li")?.click()`,
-    );
+    for (let attempt = 0; attempt < 50; attempt++) {
+      const ready = await workbench.evaluate(
+        `!document.getElementById("palette").hidden &&
+         [...document.querySelectorAll("#palette-list li")].some(
+           (item) => item.textContent.includes("Problems"),
+         )`,
+      );
+      if (ready) break;
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    await workbench.evaluate(`(() => {
+      const input = document.getElementById("palette-input");
+      input.value = "Problems";
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+      [...document.querySelectorAll("#palette-list li")]
+        .find((item) => item.textContent.includes("Problems"))
+        ?.click();
+    })()`);
     assert.equal(
       await workbench.evaluate(
         `document.getElementById("panel-problems").hidden`,
