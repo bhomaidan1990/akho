@@ -36,7 +36,8 @@ import {
   writeEditorPreferences,
   type EditorPreferences,
 } from "./editorPreferences";
-import { workerFileForLabel } from "./monacoWorkers";
+import { isLspLanguage, workerFileForLabel } from "./monacoWorkers";
+import { registerLsp } from "./lsp";
 import {
   addEditorTab,
   closeEditorGroup,
@@ -110,12 +111,37 @@ const desktop = (window as unknown as { desktop: Desktop }).desktop;
 const byId = <T extends HTMLElement>(id: string) =>
   document.getElementById(id) as T;
 
-void [css, html, json, typescript];
+void [css, html, json];
+for (const defaults of [
+  typescript.typescriptDefaults,
+  typescript.javascriptDefaults,
+]) {
+  defaults.setDiagnosticsOptions({
+    noSemanticValidation: true,
+    noSyntaxValidation: true,
+  });
+  defaults.setModeConfiguration({
+    ...defaults.modeConfiguration,
+    hovers: false,
+    definitions: false,
+    references: false,
+    rename: false,
+    codeActions: false,
+    documentRangeFormattingEdits: false,
+    diagnostics: false,
+  });
+}
 
 self.MonacoEnvironment = {
   getWorker: (_moduleId: string, label: string) =>
     new Worker(new URL(`./${workerFileForLabel(label)}`, location.href)),
 };
+
+registerLsp(monaco, {
+  request: (method, params) => desktop.lspRequest(method, params),
+  notify: (method, params) => desktop.lspNotify(method, params),
+  onDiagnostics: (handler) => desktop.onLspDiagnostics(handler as never),
+});
 
 monaco.editor.defineTheme("continue-dark", {
   base: "vs-dark",
@@ -1127,6 +1153,11 @@ async function saveActive() {
     return;
   }
   await saveTab(activeTab, desktop, confirm);
+  if (isLspLanguage(activeTab.model.getLanguageId())) {
+    await desktop.lspNotify("textDocument/didSave", {
+      textDocument: { uri: activeTab.model.uri.toString() },
+    });
+  }
   renderTabs();
 }
 

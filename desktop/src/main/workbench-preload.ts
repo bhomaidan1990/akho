@@ -85,6 +85,11 @@ contextBridge.exposeInMainWorld("desktop", {
   onApplyState: on("apply-state"),
   onModelState: on("model-state"),
   onPlanState: on("plan-state"),
+  lspRequest: (method: string, params: unknown) =>
+    ipcRenderer.invoke("lsp:request", method, params),
+  lspNotify: (method: string, params: unknown) =>
+    ipcRenderer.invoke("lsp:notify", method, params),
+  onLspDiagnostics: on("lsp:diagnostics"),
   platform: process.platform,
   popupMenu: (label: string, x: number, y: number) =>
     ipcRenderer.send("menu:popup", label, x, y),
