@@ -34,8 +34,13 @@ export async function compactConversation({
   if (session.history.length === 0) {
     throw new Error("Cannot compact an empty conversation history");
   }
+  if (!Number.isInteger(index) || index < 0) {
+    throw new Error(
+      `Invalid compaction index ${index}: expected a non-negative integer.`,
+    );
+  }
   // Compact what is persisted when the GUI index is ahead of it.
-  index = Math.min(Math.max(index, 0), session.history.length - 1);
+  index = Math.min(index, session.history.length - 1);
   const historyUpToIndex = session.history.slice(0, index + 1);
 
   // Apply the same filtering logic as in constructMessages, but exclude the target message

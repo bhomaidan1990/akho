@@ -74,6 +74,24 @@ describe("compactConversation", () => {
     expect(hm.saved.history[1].compaction.coveredMessageCount).toBe(2);
   });
 
+  it.each([-1, 0.5, Number.NaN, Number.POSITIVE_INFINITY])(
+    "rejects invalid compaction index %s without saving",
+    async (index) => {
+      const hm = fakeHistoryManager(structuredClone(history));
+      const chat = jest.fn(async () => ({ content: "summary" }));
+      await expect(
+        compactConversation({
+          sessionId: "s1",
+          index,
+          historyManager: hm,
+          currentModel: { chat } as any,
+        }),
+      ).rejects.toThrow(/Invalid compaction index/);
+      expect(chat).not.toHaveBeenCalled();
+      expect(hm.saved).toBeUndefined();
+    },
+  );
+
   it("rejects compaction of an empty history", async () => {
     const hm = fakeHistoryManager([]);
     const model = { chat: async () => ({ content: "x" }) } as any;
