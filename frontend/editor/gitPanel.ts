@@ -184,9 +184,7 @@ export function renderGitPanel(
       "Push",
       "git push, never force",
       () => {
-        const protectedBranch = ["devel", "main", "master"].includes(
-          state.branch,
-        );
+        const protectedBranch = !!state.protectedBranch;
         if (
           protectedBranch &&
           !window.confirm(`Push to protected branch ${state.branch}?`)
