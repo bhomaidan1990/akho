@@ -2,8 +2,10 @@ import { expect, it } from "vitest";
 import { models } from "./models";
 import { providers } from "./providers";
 
-const logos = Object.keys(import.meta.glob("/public/logos/*")).map((path) =>
-  path.replace("/public/logos/", ""),
+// Relative pattern keeps the check cwd-independent: root-level vitest runs
+// resolve absolute glob patterns against the repo root, not frontend/chat.
+const logos = Object.keys(import.meta.glob("../../../../public/logos/*")).map(
+  (path) => path.replace("../../../../public/logos/", ""),
 );
 
 it("every model and provider icon exists in public/logos", () => {

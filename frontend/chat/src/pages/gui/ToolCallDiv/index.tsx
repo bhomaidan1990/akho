@@ -1,10 +1,20 @@
-import { ArrowRightIcon, PencilIcon } from "@heroicons/react/24/outline";
+import {
+  ArrowRightIcon,
+  MagnifyingGlassIcon,
+  PencilIcon,
+} from "@heroicons/react/24/outline";
 import { ToolCallState } from "@continuedev/shared";
 import { BuiltInToolNames } from "@continuedev/shared/tools/builtIn";
 import { takeScreenshotTool } from "@continuedev/shared/tools/definitions/takeScreenshot";
 import { useState } from "react";
 import { useAppSelector } from "../../../redux/hooks";
 import { isDesktopShell } from "../../../util";
+import {
+  buildRunActivity,
+  classifyTool,
+  PHASE_LABELS,
+  RunActivity,
+} from "../../../util/runActivity";
 import { getTerminalCommand } from "../../../util/toolCallState";
 import { RootState } from "../../../redux/store";
 import FunctionSpecificToolCallDiv from "./FunctionSpecificToolCallDiv";
@@ -13,6 +23,7 @@ import { McpAppRenderer } from "./MCPAppRenderer";
 import { McpApprovalArguments } from "./McpApprovalArguments";
 import { RunTerminalCommand } from "./RunTerminalCommand";
 import { SimpleToolCallUI } from "./SimpleToolCallUI";
+import { ToggleWithIcon } from "./ToggleWithIcon";
 import { ToolCallDisplay } from "./ToolCallDisplay";
 import { WorkerRows } from "./WorkerRows";
 import { ToolCallApprovalButtons } from "../../../components/mainInput/Lump/LumpToolbar/PendingToolCallToolbar";
@@ -21,6 +32,62 @@ import { getIconByName, getStatusIcon } from "./utils";
 interface ToolCallDivProps {
   toolCallStates: ToolCallState[];
   historyIndex: number;
+}
+
+// Harness state for the current run: phase label while live, collapsed
+// exploration counts when done. Synthesized from history, not model text.
+function RunTimelineHeader({ activity }: { activity: RunActivity }) {
+  const [expanded, setExpanded] = useState(false);
+  const finishedExplore = activity.calls.filter(
+    (entry) => entry.category === "explore" && entry.call.status === "done",
+  );
+  const { fileCount, searchCount, phase } = activity;
+  const label =
+    phase !== "done"
+      ? PHASE_LABELS[phase]
+      : `Explored ${fileCount} ${
+          fileCount === 1 ? "file" : "files"
+        }, ${searchCount} ${searchCount === 1 ? "search" : "searches"}`;
+
+  return (
+    <div className="flex flex-col gap-1" data-testid="run-timeline-header">
+      {finishedExplore.length > 0 ? (
+        <button
+          type="button"
+          onClick={() => setExpanded(!expanded)}
+          className="flex items-center gap-1.5 text-left text-description transition-colors duration-200 ease-in-out hover:brightness-125"
+          data-testid="run-timeline-toggle"
+        >
+          <ToggleWithIcon
+            isToggleable
+            icon={MagnifyingGlassIcon}
+            open={expanded}
+            onClick={() => setExpanded(!expanded)}
+          />
+          {label}
+        </button>
+      ) : (
+        <div className="text-description" data-testid="run-timeline-phase">
+          {label}
+        </div>
+      )}
+      {expanded && (
+        <div
+          className="flex flex-col gap-0.5 pl-4"
+          data-testid="run-timeline-expanded"
+        >
+          {finishedExplore.map((entry) => (
+            <span
+              key={entry.call.toolCallId}
+              className="text-[12px] text-description-muted"
+            >
+              {entry.label}
+            </span>
+          ))}
+        </div>
+      )}
+    </div>
+  );
 }
 
 export function ToolCallDiv({
@@ -33,6 +100,10 @@ export function ToolCallDiv({
   );
   const applyStates = useAppSelector(
     (state: RootState) => state.session.codeBlockApplyStates.states,
+  );
+  const history = useAppSelector((state: RootState) => state.session.history);
+  const isStreaming = useAppSelector(
+    (state: RootState) => state.session.isStreaming,
   );
 
   if (!toolCallStates?.length) return null;
@@ -161,8 +232,30 @@ export function ToolCallDiv({
       BuiltInToolNames.EditExistingFile,
       BuiltInToolNames.CreateNewFile,
     ]);
+    const turnStart = history.findLastIndex(
+      (item) => item.message.role === "user",
+    );
+    const inCurrentTurn = historyIndex > turnStart;
+    const activity = buildRunActivity(history, isStreaming);
+    // The first tool-bearing item of the turn carries the run timeline
+    // header; later rounds only contribute to its counts.
+    const isTimelineAnchor =
+      inCurrentTurn &&
+      history.findIndex(
+        (item, index) =>
+          index > turnStart && (item.toolCallStates?.length ?? 0) > 0,
+      ) === historyIndex;
     const visible = toolCallStates.filter((call) => {
-      if (!editTools.has(call.toolCall.function?.name ?? "")) {
+      const name = call.toolCall.function?.name ?? "";
+      if (
+        inCurrentTurn &&
+        call.status === "done" &&
+        classifyTool(name) === "explore"
+      ) {
+        // Finished exploration collapses into the timeline header.
+        return false;
+      }
+      if (!editTools.has(name)) {
         return true;
       }
       // A rejected diff is carried by the Edited card ("rejected");
@@ -184,7 +277,12 @@ export function ToolCallDiv({
         call.status === "canceled"
       );
     });
-    if (visible.length === 0) {
+    const showTimeline =
+      isTimelineAnchor &&
+      (activity.phase !== "done" ||
+        activity.fileCount > 0 ||
+        activity.searchCount > 0);
+    if (visible.length === 0 && !showTimeline) {
       return null;
     }
     return (
@@ -192,6 +290,7 @@ export function ToolCallDiv({
         className="mx-4 my-2 flex flex-col gap-2"
         data-testid="tool-call-group"
       >
+        {showTimeline && <RunTimelineHeader activity={activity} />}
         {visible.map((toolCallState) =>
           toolCallState.status === "generated" &&
           toolCallState.toolCall.function?.name ===
