@@ -5,7 +5,12 @@ import { describe, expect, test, vi } from "vitest";
 import {
   ddgsChildEnv,
   fetchWebSearchResults,
+  getWebSearchStatus,
+  validateWebSearchEngine,
+  bingSafeSearchParam,
+  parseBingHtml,
   parseDdgsEngines,
+  parseDuckDuckGoLite,
   parseDdgsTextOutput,
   resolveWebSearchConfig,
   WebSearchAuditEntry,
@@ -285,19 +290,235 @@ describe("DDGS adapter (text only, no books)", () => {
     },
   );
 
-  test("missing ddgs CLI gives install hint, not bundled-Python promise", async () => {
+  test("missing ddgs CLI falls back to built-in DuckDuckGo, no install needed", async () => {
     const runner = vi.fn(async () => {
       throw Object.assign(new Error("spawn ddgs ENOENT"), { code: "ENOENT" });
     });
+    const fetchFn = vi.fn(async (url: any) => {
+      expect(String(url)).toContain("lite.duckduckgo.com");
+      return {
+        ok: true,
+        status: 200,
+        text: async () =>
+          `<a rel="nofollow" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fexample.com%2Fhit&amp;rut=x" class='result-link'>Built-in hit</a>` +
+          `<td class='result-snippet'>Snippet text</td>`,
+      };
+    }) as any;
+    const results = await fetchWebSearchResults("q", 5, fetchFn, {
+      searchProvider: "ddgs",
+      engines: ["brave"],
+      env: {},
+      runner: runner as any,
+      auditSink: () => {},
+    });
+    expect(results[0].description).toBe("https://example.com/hit");
+    expect(results[0].content).toContain("built-in");
+  });
+
+  test("built-in parsers tolerate attribute order, quote styles and malformed markup", () => {
+    const ddg = parseDuckDuckGoLite(
+      `<a class="extra result-link" href='//duckduckgo.com/l/?uddg=https%3A%2F%2Fexample.com%2Fa&amp;rut=x'>First <b>hit</b></a>` +
+        `<td data-x="1" class='result-snippet extra'>Snippet &amp; more</td>` +
+        `<a href=https://example.com/b class=result-link>Second hit` +
+        `<td class="result-snippet">Second snippet</td>` +
+        `<a class='result-link' href="//duckduckgo.com/l/?uddg=%E0%A4%A">Bad redirect</a>` +
+        `<a class='result-link' href="javascript:alert(1)">Bad scheme</a>`,
+      5,
+    );
+    expect(ddg.map((i) => i.description)).toEqual([
+      "https://example.com/a",
+      "https://example.com/b",
+    ]);
+    expect(ddg[0].content).toContain("First hit");
+    expect(ddg[0].content).toContain("Snippet & more");
+
+    const target = Buffer.from("https://example.com/bing-hit", "utf8")
+      .toString("base64")
+      .replace(/\+/g, "-")
+      .replace(/\//g, "_")
+      .replace(/=+$/, "");
+    const bing = parseBingHtml(
+      `<li data-id="1" class='b_algo extra'><h2><a target="_blank" href='https://www.bing.com/ck/a?u=a1${target}&amp;p=x'>Bing <b>hit</b></a></h2><p class="b_lineclamp2">Bing snippet</p></li>` +
+        `<li class="b_algo"><h2><a href="not a url">Bad</a></h2><p>no</p></li>`,
+      5,
+    );
+    expect(bing).toHaveLength(1);
+    expect(bing[0].description).toBe("https://example.com/bing-hit");
+    expect(bing[0].content).toContain("Bing snippet");
+  });
+
+  test("built-in fallback continues to Bing when DuckDuckGo markup yields nothing", async () => {
+    const runner = vi.fn(async () => {
+      throw Object.assign(new Error("spawn ddgs ENOENT"), { code: "ENOENT" });
+    });
+    const fetchFn = vi.fn(async (url: any) => ({
+      ok: true,
+      status: 200,
+      text: async () =>
+        String(url).includes("duckduckgo")
+          ? "<html><body>blocked</body></html>"
+          : `<li class="b_algo"><h2><a href="https://example.com/from-bing">From Bing</a></h2><p>snippet</p></li>`,
+    })) as any;
+    const results = await fetchWebSearchResults("q", 5, fetchFn, {
+      searchProvider: "ddgs",
+      engines: ["brave"],
+      env: {},
+      runner: runner as any,
+      auditSink: () => {},
+    });
+    expect(results.at(-1)?.description).toBe("https://example.com/from-bing");
+  });
+
+  test.each(["empty", "error"] as const)(
+    "DuckDuckGo-only built-in search never falls back to Bing on %s",
+    async (mode) => {
+      const runner = vi.fn(async () => {
+        throw Object.assign(new Error("spawn ddgs ENOENT"), {
+          code: "ENOENT",
+        });
+      });
+      const urls: string[] = [];
+      const fetchFn = vi.fn(async (url: any) => {
+        urls.push(String(url));
+        if (mode === "error") throw new Error("duckduckgo down");
+        return {
+          ok: true,
+          status: 200,
+          text: async () => "<html><body>no results</body></html>",
+        };
+      }) as any;
+      await expect(
+        fetchWebSearchResults("q", 5, fetchFn, {
+          searchProvider: "ddgs-duckduckgo",
+          env: {},
+          runner: runner as any,
+          auditSink: () => {},
+        }),
+      ).rejects.toThrow(/DuckDuckGo lite/);
+      expect(urls).toHaveLength(1);
+      expect(urls[0]).toContain("lite.duckduckgo.com");
+      expect(urls.join(" ")).not.toContain("bing.com");
+    },
+  );
+
+  test.each([
+    ["on", "strict", "kp=1"],
+    ["moderate", "moderate", ""],
+    ["off", "off", "kp=-1"],
+  ] as const)(
+    "SafeSearch %s is preserved on DuckDuckGo and Bing fallback",
+    async (safesearch, adlt, kp) => {
+      const runner = vi.fn(async () => {
+        throw Object.assign(new Error("spawn ddgs ENOENT"), {
+          code: "ENOENT",
+        });
+      });
+      const urls: string[] = [];
+      const fetchFn = vi.fn(async (url: any) => {
+        urls.push(String(url));
+        return {
+          ok: true,
+          status: 200,
+          text: async () =>
+            String(url).includes("duckduckgo")
+              ? "<html><body>blocked</body></html>"
+              : `<li class="b_algo"><h2><a href="https://example.com/from-bing">From Bing</a></h2><p>snippet</p></li>`,
+        };
+      }) as any;
+      const results = await fetchWebSearchResults("q", 5, fetchFn, {
+        searchProvider: "ddgs",
+        engines: ["brave"],
+        safesearch,
+        env: {},
+        runner: runner as any,
+        auditSink: () => {},
+      });
+      expect(results.at(-1)?.description).toBe("https://example.com/from-bing");
+      expect(urls[0]).toContain("lite.duckduckgo.com");
+      if (kp) expect(urls[0]).toContain(kp);
+      expect(urls[1]).toContain("bing.com");
+      expect(urls[1]).toContain(`adlt=${adlt}`);
+    },
+  );
+
+  test("Bing fallback is skipped when SafeSearch cannot be enforced", () => {
+    expect(bingSafeSearchParam("on")).toBe("strict");
+    expect(bingSafeSearchParam("moderate")).toBe("moderate");
+    expect(bingSafeSearchParam("off")).toBe("off");
+    expect(bingSafeSearchParam("unknown" as any)).toBeUndefined();
+  });
+
+  test("built-in failure diagnostics name each source and extraction failure", async () => {
+    const runner = vi.fn(async () => {
+      throw Object.assign(new Error("spawn ddgs ENOENT"), { code: "ENOENT" });
+    });
+    const fetchFn = vi.fn(async () => ({
+      ok: true,
+      status: 200,
+      text: async () => "<html><body>no results here</body></html>",
+    })) as any;
     await expect(
-      fetchWebSearchResults("q", 5, noFetch, {
+      fetchWebSearchResults("q", 5, fetchFn, {
         searchProvider: "ddgs",
         engines: ["brave"],
         env: {},
         runner: runner as any,
         auditSink: () => {},
       }),
-    ).rejects.toThrow(/pip install -U ddgs/);
+    ).rejects.toThrow(
+      /DuckDuckGo lite: no results extracted.*Bing: no results extracted/s,
+    );
+  });
+
+  test("validate and status are ready without ddgs CLI via built-in fallback", async () => {
+    const env = { PATH: "/nonexistent" };
+    await expect(
+      validateWebSearchEngine("ddgs-duckduckgo", noFetch, { env }),
+    ).resolves.toMatchObject({ engine: "ddgs-duckduckgo" });
+    const status = await getWebSearchStatus(noFetch, { env });
+    expect(status.engines.find((e) => e.id === "ddgs-duckduckgo")?.state).toBe(
+      "ready",
+    );
+    expect(status.engines.find((e) => e.id === "crawl4ai")?.state).toBe(
+      "needs-setup",
+    );
+  });
+
+  test("all-fail aggregate lists each engine once, short, skips unconfigured", async () => {
+    const fetchFn = vi.fn(async (url: any) => {
+      if (String(url).includes("exa")) {
+        return {
+          ok: true,
+          status: 200,
+          text: async () =>
+            JSON.stringify({
+              result: {
+                isError: true,
+                content: [
+                  {
+                    text: "Failed to fetch web context: You've hit Exa's free MCP rate limit. Sign in to a free Exa account for dedicated rate limits, free starter credits, and access to all Exa MCP tools. No payment method required.\n\n1. Create a free API key at https://dashboard.exa.ai/mcp-key\n2. Send requests to https://mcp.exa.ai/mcp with the x-api-key header",
+                  },
+                ],
+              },
+            }),
+        };
+      }
+      return { ok: false, status: 403, text: async () => "blocked" };
+    }) as any;
+    const error = (await fetchWebSearchResults("q", 5, fetchFn, {
+      env: {},
+      runner: async () => {
+        throw Object.assign(new Error("missing"), { code: "ENOENT" });
+      },
+      auditSink: () => {},
+    }).catch((e) => e as Error)) as Error;
+    expect(error.message).toContain("Exa failed: rate limit");
+    expect(error.message).not.toContain("Crawl4AI");
+    expect(error.message).not.toContain("x-api-ke");
+    expect(error.message).not.toContain("pip install");
+    expect(error.message.match(/DDGS failed/g)).toHaveLength(1);
+    expect(error.message.match(/DuckDuckGo only failed/g)).toHaveLength(1);
+    expect(error.message.length).toBeLessThan(600);
   });
 
   test("timeout kill is reported per engine", async () => {

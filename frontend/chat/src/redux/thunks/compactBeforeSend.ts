@@ -87,7 +87,7 @@ export async function compactCurrentHistory(args: {
   }
   dispatch(setCompactionLoading({ index, loading: true }));
   try {
-    await dispatch(autosaveCurrentSession());
+    await dispatch(autosaveCurrentSession()).unwrap();
     const result = await ideMessenger.request("conversation/compact", {
       index,
       sessionId: session.id,

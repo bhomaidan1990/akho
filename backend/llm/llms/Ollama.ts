@@ -1087,10 +1087,23 @@ class Ollama extends BaseLLM implements ModelInstaller {
     emptyKey: string,
     learnedThinkOff: boolean,
   ): AsyncGenerator<ChatMessage> {
-    const retryMaxTokens = Math.min(
+    const wanted = Math.min(
       Math.max((options.maxTokens ?? window?.maxTokens ?? 4096) * 2, 8192),
       16384,
     );
+    // Cap output at half the window so the retry is not truncated again.
+    const halfWindow = window?.contextLength
+      ? Math.floor(window.contextLength / 2)
+      : undefined;
+    if (halfWindow !== undefined && halfWindow < 128) {
+      const error = new Error(
+        `Ollama model ${this._getModel()} hit its output limit with no reply, and its ${window!.contextLength} token context window is too small for a useful retry budget. Increase the context window or switch models.`,
+      );
+      (error as { code?: string }).code = "ollama_empty_length";
+      throw error;
+    }
+    const retryMaxTokens =
+      halfWindow !== undefined ? Math.min(wanted, halfWindow) : wanted;
     if (!learnedThinkOff && options.reasoning !== false) {
       Ollama.emptyLengthThinkOffUntil.set(
         emptyKey,

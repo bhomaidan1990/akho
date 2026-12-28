@@ -75,25 +75,25 @@ export const WEB_SEARCH_ENGINES: WebSearchEngineDefinition[] = [
   {
     id: "ddgs",
     name: "DDGS",
-    summary: "Several engines through your ddgs tool",
+    summary: "Free built-in search, more engines via optional ddgs tool",
     typeLabel: "Local CLI",
     toolLabel: "ddgs text",
     sources: ["DuckDuckGo", "Brave", "Wikipedia"],
     setupHelp:
-      "Install ddgs on PATH or set CONTINUE_DDGS_COMMAND before starting the app.",
-    readyStatus: "Needs ddgs installed",
+      "Works out of the box via built-in free search. Optional: install ddgs on PATH or set CONTINUE_DDGS_COMMAND for more engines.",
+    readyStatus: "Built-in free search ready",
     chipLabel: "Free",
   },
   {
     id: "ddgs-duckduckgo",
     name: "DuckDuckGo only",
-    summary: "Privacy focused, one engine through ddgs",
+    summary: "Privacy focused free built-in search",
     typeLabel: "Local CLI",
     toolLabel: "ddgs text",
     sources: ["DuckDuckGo"],
     setupHelp:
-      "Install ddgs on PATH or set CONTINUE_DDGS_COMMAND before starting the app.",
-    readyStatus: "Needs ddgs installed",
+      "Works out of the box via built-in free search. Optional: install ddgs on PATH or set CONTINUE_DDGS_COMMAND for more engines.",
+    readyStatus: "Built-in free search ready",
     chipLabel: "Free",
   },
   {
