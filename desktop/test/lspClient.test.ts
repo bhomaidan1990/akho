@@ -122,7 +122,6 @@ test("missing server fails once gracefully, no throw on repeat notify or request
   client.dispose();
 });
 
-
 test("LSP retries after a failed server becomes available", async () => {
   const dir = mkdtempSync(join(tmpdir(), "akho-lsp-retry-"));
   const launches = join(dir, "launches");
@@ -156,10 +155,9 @@ ${server}
     assert.equal(readFileSync(launches, "utf8"), "1");
 
     await new Promise((resolve) => setTimeout(resolve, 300));
-    assert.deepEqual(
-      await client.request("textDocument/hover", hoverParams),
-      { contents: { kind: "markdown", value: "hover" } },
-    );
+    assert.deepEqual(await client.request("textDocument/hover", hoverParams), {
+      contents: { kind: "markdown", value: "hover" },
+    });
     assert.equal(readFileSync(launches, "utf8"), "2");
   } finally {
     client.dispose();

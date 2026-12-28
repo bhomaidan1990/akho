@@ -31,9 +31,7 @@ test("porcelain parser handles branch counts and rename", () => {
   assert.equal(parsed.files[2].index, "?");
 });
 
-test(
-  "protected branch glob matching supports configurable release patterns",
-  () => {
+test("protected branch glob matching supports configurable release patterns", () => {
   assert.equal(
     matchesProtectedBranchPattern("release/2026.12", "release/*"),
     true,
@@ -149,10 +147,7 @@ test("integration status stage hunk commit branch stash remote", async () => {
   assert.equal(result.state?.protectedBranch, true);
   result = await handleGitRequest(repo, { action: "push" });
   assert.equal(result.ok, false);
-  assert.match(
-    result.message ?? "",
-    /Protected branch release\/candidate/,
-  );
+  assert.match(result.message ?? "", /Protected branch release\/candidate/);
   result = await handleGitRequest(repo, {
     action: "push",
     confirmProtected: true,
@@ -197,32 +192,34 @@ test("integration status stage hunk commit branch stash remote", async () => {
 test(
   "diff and untracked deletion reject symlinks resolving outside the workspace",
   {
-  skip: process.platform === "win32",
-}, async () => {
-  const outside = join(root, "outside");
-  mkdirSync(outside, { recursive: true });
-  const externalFile = join(outside, "secret.txt");
-  writeFileSync(externalFile, "must remain untouched\n");
-  const link = join(repo, "outside-link");
-  symlinkSync(outside, link, "dir");
+    skip: process.platform === "win32",
+  },
+  async () => {
+    const outside = join(root, "outside");
+    mkdirSync(outside, { recursive: true });
+    const externalFile = join(outside, "secret.txt");
+    writeFileSync(externalFile, "must remain untouched\n");
+    const link = join(repo, "outside-link");
+    symlinkSync(outside, link, "dir");
 
-  const diff = await handleGitRequest(repo, {
-    action: "diff",
-    path: "outside-link/secret.txt",
-    staged: false,
-  });
-  assert.equal(diff.ok, false);
-  assert.match(diff.message ?? "", /outside every registered root/);
+    const diff = await handleGitRequest(repo, {
+      action: "diff",
+      path: "outside-link/secret.txt",
+      staged: false,
+    });
+    assert.equal(diff.ok, false);
+    assert.match(diff.message ?? "", /outside every registered root/);
 
-  const deletion = await handleGitRequest(repo, {
-    action: "deleteUntracked",
-    path: "outside-link",
-    confirm: true,
-  });
-  assert.equal(deletion.ok, false);
-  assert.equal(readFileSync(externalFile, "utf8"), "must remain untouched\n");
-  rmSync(link, { force: true });
-});
+    const deletion = await handleGitRequest(repo, {
+      action: "deleteUntracked",
+      path: "outside-link",
+      confirm: true,
+    });
+    assert.equal(deletion.ok, false);
+    assert.equal(readFileSync(externalFile, "utf8"), "must remain untouched\n");
+    rmSync(link, { force: true });
+  },
+);
 
 test("unstage removes a staged new file from an unborn index without deleting it", async () => {
   const unborn = join(root, "unborn");
@@ -239,7 +236,10 @@ test("unstage removes a staged new file from an unborn index without deleting it
 
   assert.equal(result.ok, true, result.message);
   assert.equal(readFileSync(file, "utf8"), "keep this worktree file\n");
-  assert.equal(git(unborn, "status", "--porcelain", "--", "new.txt").trim(), "?? new.txt");
+  assert.equal(
+    git(unborn, "status", "--porcelain", "--", "new.txt").trim(),
+    "?? new.txt",
+  );
 });
 
 test("no repo state is explicit", async () => {

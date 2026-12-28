@@ -167,10 +167,6 @@ export function createContextApprovals(
         );
       }
       // Remembered consent is honored without a prompt. A new
-      // prompt is shown even when the window lost focus after
-      // sending: silently denying here made growth look refused
-      // when the user was never asked. The native dialog itself
-      // is the consent gate, and it names model and destination.
       void focused;
       if (remembered(key, proposed)) return true;
       const controller = new AbortController();

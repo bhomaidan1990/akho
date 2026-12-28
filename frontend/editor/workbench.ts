@@ -3171,7 +3171,7 @@ function renderModelOverrideRows(overrides?: ProviderInfo["modelOverrides"]) {
       const context = document.createElement("input");
       context.type = "number";
       context.min = "256";
-      context.max = "1048576";
+      context.max = String(Number.MAX_SAFE_INTEGER);
       context.placeholder = "Context, e.g. 131072";
       context.dataset.overrideContext = "";
       context.value = values[model].contextLength;
@@ -3898,7 +3898,8 @@ async function runGitAction(request: GitRequest) {
         else closeGitDiff();
       } else {
         gitMessage =
-          refreshed.message ?? "Could not refresh the diff; showing the previous version.";
+          refreshed.message ??
+          "Could not refresh the diff; showing the previous version.";
       }
     }
   } catch (error) {

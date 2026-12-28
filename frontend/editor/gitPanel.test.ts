@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { gitBadgeCount, groupGitChanges, refreshedGitDiff } from "./gitPanel.ts";
+import {
+  gitBadgeCount,
+  groupGitChanges,
+  refreshedGitDiff,
+} from "./gitPanel.ts";
 
 test("groups staged changes untracked conflicts", () => {
   const groups = groupGitChanges([
@@ -27,7 +31,6 @@ test("groups staged changes untracked conflicts", () => {
   );
   assert.equal(gitBadgeCount(undefined), 0);
 });
-
 
 test("failed refresh retains the currently displayed git diff", () => {
   const current = {

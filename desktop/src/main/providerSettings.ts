@@ -208,7 +208,10 @@ export function sanitizeModelOverrides(
   const out: Record<string, ModelOverride> = {};
   for (const [model, override] of Object.entries(input)) {
     if (!model.trim() || !override || typeof override !== "object") continue;
-    const contextLength = bounded(override.contextLength, 1048576);
+    const contextLength = bounded(
+      override.contextLength,
+      Number.MAX_SAFE_INTEGER,
+    );
     const maxTokens = bounded(override.maxTokens, 262144);
     if (contextLength || maxTokens) {
       out[model] = {
