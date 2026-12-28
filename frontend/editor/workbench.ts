@@ -932,6 +932,7 @@ async function moveActiveTabToNextGroup(sourceGroupId = editorGroupsState.active
   syncGroupView(sourceGroupId);
   syncGroupView(targetGroupId);
   setActiveEditorGroup(targetGroupId);
+  editorGroupViews.get(targetGroupId)?.editor?.focus();
   reportTab(tab, "opened");
   renderTabs();
 }
@@ -1324,6 +1325,7 @@ async function closeTab(
     if (!activeTab) editor?.setModel(null);
   }
   renderTabs();
+  if (groupId === editorGroupsState.activeGroupId) editor?.focus();
 }
 
 async function openFile(path: string, txId?: string) {
