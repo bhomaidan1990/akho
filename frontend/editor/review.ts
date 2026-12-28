@@ -9,6 +9,7 @@ export interface Tab {
   path: string;
   model: editor.ITextModel;
   savedVersion: number | null;
+  viewState?: editor.ICodeEditorViewState;
   /** Set for image tabs: preview data URL, model stays empty. */
   imageDataUrl?: string;
   pdfData?: Uint8Array;
@@ -180,4 +181,67 @@ export function closeReviewTab(
 
 export function closeAllReviewTabs(): ReviewTabState {
   return { txIds: [], activeTxId: undefined };
+}
+
+export interface ReviewModelPair<
+  TModel extends { dispose(): void },
+  TViewState = unknown,
+> {
+  original: TModel;
+  modified: TModel;
+  viewState?: TViewState;
+}
+
+export class ReviewModelStore<
+  TModel extends { dispose(): void },
+  TViewState = unknown,
+> {
+  private readonly models = new Map<
+    string,
+    ReviewModelPair<TModel, TViewState>
+  >();
+
+  get(key: string) {
+    return this.models.get(key);
+  }
+
+  set(key: string, value: ReviewModelPair<TModel, TViewState>) {
+    const current = this.models.get(key);
+    if (current && current !== value) {
+      this.dispose(key);
+    }
+    this.models.set(key, value);
+  }
+
+  dispose(key: string) {
+    const value = this.models.get(key);
+    if (!value) return false;
+    this.models.delete(key);
+    value.original.dispose();
+    if (value.modified !== value.original) {
+      value.modified.dispose();
+    }
+    return true;
+  }
+
+  keys() {
+    return this.models.keys();
+  }
+
+  clear() {
+    for (const key of [...this.models.keys()]) {
+      this.dispose(key);
+    }
+  }
+}
+
+export function storeTabViewState(
+  tab: Tab,
+  viewState: editor.ICodeEditorViewState | null,
+) {
+  tab.viewState = viewState ?? undefined;
+}
+
+export function tabViewState(tab: Tab) {
+  return tab.viewState ?? null;
 }
