@@ -66,7 +66,7 @@ export async function collectWorkspaceFiles(
   ) {
     const batch = directories.splice(0, 8);
     visited += batch.length;
-    const entries = await Promise.all(
+    const listings = await Promise.all(
       batch.map(async (dir) => {
         try {
           return { dir, entries: await list(dir) };
@@ -76,7 +76,7 @@ export async function collectWorkspaceFiles(
       }),
     );
 
-    for (const { dir, entries } of entries) {
+    for (const { dir, entries } of listings) {
       for (const entry of entries) {
         const path = dir === "." ? entry.name : `${dir}/${entry.name}`;
         if (entry.isDir) {
