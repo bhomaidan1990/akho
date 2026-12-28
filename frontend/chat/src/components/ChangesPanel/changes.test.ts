@@ -150,7 +150,9 @@ describe("diffApplyState", () => {
   });
 
 
-  it("records synchronous diff cost for representative files and transaction batches", async () => {
+  it(
+    "records synchronous diff cost for representative files and transaction batches",
+    async () => {
     const { diffApplyState } = await import("./changes");
     const measure = (lineCount: number) => {
       const before = Array.from(
@@ -176,13 +178,13 @@ describe("diffApplyState", () => {
       (performance.now() - batchStarted).toFixed(2),
     );
 
-    // Informational baseline only: hardware-dependent timings are not
-    // asserted in CI. Keep this output with the test run for comparison.
+    // Record timings without machine-specific CI thresholds.
     console.info(
       "[diff-performance-baseline]",
       JSON.stringify({ singleTransaction, batch, batchElapsedMs }),
     );
-  });
+    },
+  );
 
   it("returns null without both contents", async () => {
     const { diffApplyState } = await import("./changes");
