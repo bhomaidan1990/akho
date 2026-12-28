@@ -348,7 +348,6 @@ export async function renameAuthorized(
   }
 }
 
-/** Create a new text file without replacing an existing destination. */
 export async function createAuthorizedText(
   policy: WorkspaceFsPolicy,
   target: string,
