@@ -42,13 +42,7 @@ export function resolveAutoCompactSettings(
   };
 }
 
-/**
- * Decide whether the conversation should be auto-compacted before the next
- * request. `contextPercentage` is the share of the usable context window the
- * previous compiled request occupied (see compileChatMessages).
- * `messagesSinceSummary` counts history items after the latest compaction
- * summary, so we never compact twice without new conversation in between.
- */
+// Recompute share against current effective window, stored percent goes stale.
 export function shouldAutoCompact(args: {
   contextPercentage: number | undefined;
   settings: AutoCompactSettings;
@@ -67,14 +61,6 @@ export function shouldAutoCompact(args: {
   return args.contextPercentage >= args.settings.threshold;
 }
 
-/**
- * Share of the current effective window the last compiled request
- * needs, recomputed from its token counts whenever the selected
- * model, machine, override, or resolved window changed since that
- * compile. The stored percentage alone goes stale on a model switch:
- * it was divided by the previous window, so a small loaded window
- * made auto-compact fire far below the true model maximum.
- */
 export function effectiveContextPercentage(args: {
   storedPercentage: number | undefined;
   breakdown?:
@@ -113,12 +99,6 @@ export function countMessagesSinceSummary(
   return history.length;
 }
 
-/**
- * Extractive summary of a long tool output: keep the head and tail lines
- * (where commands usually print the invocation context and the final
- * result/error) and replace the middle with an explicit omission marker.
- * Deterministic and local - no model call, no content logged.
- */
 export function summarizeToolOutputText(
   text: string,
   maxChars: number = OLD_TOOL_OUTPUT_MAX_CHARS,
@@ -177,11 +157,6 @@ export interface SummarizeOldToolOutputsResult {
   summarizedChars: number;
 }
 
-/**
- * Summarize tool outputs older than the most recent `keepRecent` tool
- * messages. Only the request copy is changed; chat history (and therefore
- * the user's view of the original output) is untouched.
- */
 export function summarizeOldToolOutputs(
   messages: ChatMessage[],
   options?: { keepRecent?: number; maxChars?: number },
