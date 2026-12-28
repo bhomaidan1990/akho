@@ -435,6 +435,8 @@ export type ToCoreFromIdeOrWebviewProtocol = {
     {
       toolCall: ToolCall;
       sessionId?: string;
+      /** Current-session opt-in for Autonomous browser mutation handling. */
+      autonomousOptedIn?: boolean;
       /** Approval covered one session re-init plus retry (issue 440). */
       mcpSessionRecoveryApproved?: boolean;
       mcpSessionRecoveryApprovalBinding?: string;

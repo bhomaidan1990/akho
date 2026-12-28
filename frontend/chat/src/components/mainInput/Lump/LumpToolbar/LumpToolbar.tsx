@@ -8,7 +8,7 @@ import {
   selectToolCallsByStatus,
 } from "../../../../redux/selectors/selectToolCalls";
 import { cancelToolCall } from "../../../../redux/slices/sessionSlice";
-import { callToolById } from "../../../../redux/thunks/callToolById";
+import { resumeAutonomousPendingToolCalls } from "../../../../redux/thunks/resumeAutonomousPendingToolCalls";
 import { cancelStream } from "../../../../redux/thunks/cancelStream";
 import { logToolUsage } from "../../../../redux/util";
 import { isDesktopShell } from "../../../../util";
@@ -52,15 +52,11 @@ export function LumpToolbar() {
       state.ui.autonomousOptInSessionId === state.session.id,
   );
   useEffect(() => {
-    if (!autonomousActive) return;
-    for (const call of pendingToolCalls) {
-      if (call.toolCall.function.name !== "computer_control") {
-        void dispatch(
-          callToolById({ toolCallId: call.toolCallId, isAutoApproved: true }),
-        );
-      }
+    if (!autonomousActive || isStreaming || pendingToolCalls.length === 0) {
+      return;
     }
-  }, [autonomousActive, pendingToolCalls, dispatch]);
+    void dispatch(resumeAutonomousPendingToolCalls());
+  }, [autonomousActive, isStreaming, pendingToolCalls, dispatch]);
   const firstPendingToolCall = useAppSelector(selectFirstPendingToolCall);
   const editApplyState = useAppSelector(
     (state) => state.editModeState.applyState,

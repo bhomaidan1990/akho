@@ -168,6 +168,8 @@ export const browserRequestSchema = z
   .object({
     requestId: z.string().uuid(),
     continueSessionId: z.string().min(1).max(256),
+    /** Internal current-session grant; never supplied by model tool arguments. */
+    autonomousOptedIn: z.boolean().optional(),
     operation: browserOperationSchema,
   })
   .strict();

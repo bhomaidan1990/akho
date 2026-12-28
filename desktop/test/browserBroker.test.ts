@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { BrowserBroker } from "../src/main/browser/browserBroker.ts";
+import {
+  BrowserBroker,
+  requiresBrowserActionConfirmation,
+} from "../src/main/browser/browserBroker.ts";
 
 function createBroker() {
   const persisted: Array<[string, string, unknown]> = [];
@@ -32,6 +35,30 @@ function createBroker() {
   });
   return { broker, persisted, audit };
 }
+
+test("Autonomous skips routine browser confirmations but keeps explicit gates", () => {
+  const click = {
+    kind: "click",
+    tabHandle: "00000000-0000-4000-8000-000000000001",
+    elementHandle: "00000000-0000-4000-8000-000000000002",
+  } as const;
+  const submit = {
+    kind: "submit-form",
+    tabHandle: "00000000-0000-4000-8000-000000000001",
+    formHandle: "00000000-0000-4000-8000-000000000003",
+  } as const;
+  const javascript = {
+    kind: "run-javascript",
+    tabHandle: "00000000-0000-4000-8000-000000000001",
+    code: "document.title",
+  } as const;
+
+  assert.equal(requiresBrowserActionConfirmation(click, false), true);
+  assert.equal(requiresBrowserActionConfirmation(click, true), false);
+  assert.equal(requiresBrowserActionConfirmation(click, true, true), true);
+  assert.equal(requiresBrowserActionConfirmation(submit, true), true);
+  assert.equal(requiresBrowserActionConfirmation(javascript, true), true);
+});
 
 test("cancelling an active browser request rejects it and latches Stop", async () => {
   const { broker, persisted, audit } = createBroker();

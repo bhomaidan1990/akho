@@ -506,6 +506,9 @@ export const callToolById = pinnedThunk(
           ? { internalOptions: toolCallState.internalOptions }
           : {}),
         sessionId: state.session.id,
+        autonomousOptedIn:
+          state.ui.permissionMode === "autonomous" &&
+          state.ui.autonomousOptInSessionId === state.session.id,
         mcpSessionRecoveryApproved:
           toolCallState.mcpSessionRecoveryApproved === true,
         mcpSessionRecoveryApprovalBinding:
