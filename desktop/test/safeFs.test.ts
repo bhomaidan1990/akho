@@ -8,6 +8,7 @@
  */
 import assert from "node:assert/strict";
 import {
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -21,6 +22,7 @@ import path from "node:path";
 import { after, before, test } from "node:test";
 
 import {
+  createAuthorizedText,
   deleteAuthorized,
   listAuthorized,
   openAuthorizedFile,
@@ -215,4 +217,19 @@ test("renameAuthorized renames inside, refuses overwrite and escape", async () =
     renameAuthorized(policy, "link-in.txt", "link-renamed.txt"),
     WorkspaceFsPolicyError,
   );
+});
+
+test("createAuthorizedText creates once and refuses to overwrite", async () => {
+  await createAuthorizedText(policy, "src/new.txt", "first");
+  assert.equal(readFileSync(path.join(ws, "src", "new.txt"), "utf8"), "first");
+  await assert.rejects(
+    createAuthorizedText(policy, "src/new.txt", "second"),
+    WorkspaceFsPolicyError,
+  );
+  assert.equal(readFileSync(path.join(ws, "src", "new.txt"), "utf8"), "first");
+  await assert.rejects(
+    createAuthorizedText(policy, "../outside/escape.txt", "denied"),
+    WorkspaceFsPolicyError,
+  );
+  assert.equal(existsSync(path.join(outside, "escape.txt")), false);
 });
