@@ -2868,3 +2868,73 @@ html {
   gap: 8px;
   margin-top: 10px;
 }
+
+.problems-panel {
+  gap: 4px;
+}
+
+.problem-head {
+  display: flex;
+  align-items: center;
+  min-height: 24px;
+}
+
+.problems-list {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+  min-height: 0;
+  overflow: auto;
+}
+
+.problem-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 26px;
+  padding: 4px 8px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+}
+
+.problem-row:hover {
+  background: var(--raised);
+}
+
+.problem-severity {
+  flex: none;
+  width: 58px;
+  font-size: 11px;
+  text-transform: uppercase;
+}
+
+.problem-severity.error {
+  color: var(--error);
+}
+
+.problem-severity.warning {
+  color: var(--warning);
+}
+
+.problem-severity.info {
+  color: var(--muted);
+}
+
+.problem-file {
+  flex: none;
+  color: var(--link);
+  font: 11px var(--font-mono);
+}
+
+.problem-message {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-soft);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

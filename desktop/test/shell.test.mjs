@@ -2043,6 +2043,35 @@ test(
 );
 
 test(
+  "Problems view is discoverable and opens in the bottom panel",
+  { skip },
+  async () => {
+    await workbench.evaluate(
+      `document.querySelector('[data-command="palette"]').click()`,
+    );
+    await workbench.evaluate(`() => {
+      const input = document.getElementById("palette-input");
+      input.value = "Problems";
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    }`);
+    await workbench.evaluate(
+      `document.querySelector("#palette-list li")?.click()`,
+    );
+    assert.equal(
+      await workbench.evaluate(
+        `document.getElementById("panel-problems").hidden`,
+      ),
+      false,
+    );
+    assert.ok(
+      await workbench.evaluate(
+        `document.getElementById("problems-summary").textContent.length > 0`,
+      ),
+    );
+  },
+);
+
+test(
   "a second launch hands its folder to the running window and exits",
   { skip, timeout: 30000 },
   async () => {
