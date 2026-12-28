@@ -13,6 +13,9 @@ import {
   removeReview,
   saveTab,
   selectReview,
+  ReviewModelStore,
+  storeTabViewState,
+  tabViewState,
   sessionReviews,
   type Tab,
   visibleReview,
@@ -94,6 +97,53 @@ test("closing, hiding, and closing all review tabs preserve pending transactions
     activeTxId: undefined,
   });
   assert.deepEqual(queue, [first, second]);
+});
+
+test("normal editor view state is retained independently on each file tab", () => {
+  const firstTab = setup().tab;
+  const secondTab = setup().tab;
+  const firstViewState = { cursorState: [{ position: 7 }] } as unknown as NonNullable<
+    Tab["viewState"]
+  >;
+  const secondViewState = { cursorState: [{ position: 19 }] } as unknown as NonNullable<
+    Tab["viewState"]
+  >;
+
+  storeTabViewState(firstTab, firstViewState);
+  storeTabViewState(secondTab, secondViewState);
+  assert.equal(tabViewState(firstTab), firstViewState);
+  assert.equal(tabViewState(secondTab), secondViewState);
+  storeTabViewState(firstTab, null);
+  assert.equal(tabViewState(firstTab), null);
+  assert.equal(tabViewState(secondTab), secondViewState);
+});
+
+test("disposing a review model pair does not dispose other transaction tabs", () => {
+  const disposed: string[] = [];
+  const model = (name: string) => ({
+    dispose() {
+      disposed.push(name);
+    },
+  });
+  const store = new ReviewModelStore<ReturnType<typeof model>>();
+  const first = { original: model("first-original"), modified: model("first-modified") };
+  const second = { original: model("second-original"), modified: model("second-modified") };
+
+  store.set("project-a::session-a::tx-1", first);
+  store.set("project-a::session-a::tx-2", second);
+  assert.equal(store.dispose("project-a::session-a::tx-1"), true);
+  assert.deepEqual(disposed, ["first-original", "first-modified"]);
+  assert.equal(store.get("project-a::session-a::tx-1"), undefined);
+  assert.equal(store.get("project-a::session-a::tx-2"), second);
+
+  store.clear();
+  assert.deepEqual(disposed, [
+    "first-original",
+    "first-modified",
+    "second-original",
+    "second-modified",
+  ]);
+  assert.deepEqual([...store.keys()], []);
 });
 
 const change = (
