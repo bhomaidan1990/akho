@@ -3303,7 +3303,9 @@ function updateWorkspaceSearch(query: string) {
   const projectId = activeProjectId;
   const text = query.trim();
   workspaceSearchResults = [];
-  workspaceSearchStatus = text ? "Searching workspace..." : "Enter a search term";
+  workspaceSearchStatus = text
+    ? "Searching workspace..."
+    : "Enter a search term";
   renderPalette();
   if (!text || !projectId) return;
 
