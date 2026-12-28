@@ -669,6 +669,7 @@ function activate(tab: Tab) {
     view.updateOptions({ readOnly: Boolean(tab.binary) });
   }
   renderTabs();
+  if (openPanel === "problems") renderProblems();
 }
 
 type GentleChoice = { id: string; label: string; primary?: boolean };
@@ -2996,10 +2997,16 @@ function renderProblems() {
         : severity === monaco.MarkerSeverity.Info
           ? 2
           : 3;
-  markers.sort((a, b) => severityRank(a.marker.severity) - severityRank(b.marker.severity));
+  markers.sort(
+    (a, b) => severityRank(a.marker.severity) - severityRank(b.marker.severity),
+  );
   const counts = {
-    errors: markers.filter((item) => item.marker.severity === monaco.MarkerSeverity.Error).length,
-    warnings: markers.filter((item) => item.marker.severity === monaco.MarkerSeverity.Warning).length,
+    errors: markers.filter(
+      (item) => item.marker.severity === monaco.MarkerSeverity.Error,
+    ).length,
+    warnings: markers.filter(
+      (item) => item.marker.severity === monaco.MarkerSeverity.Warning,
+    ).length,
   };
   summary.textContent = markers.length
     ? `${markers.length} problems, ${counts.errors} errors, ${counts.warnings} warnings`
