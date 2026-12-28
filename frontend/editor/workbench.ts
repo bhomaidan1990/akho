@@ -386,8 +386,7 @@ function renderTabs() {
     icon.innerHTML = fileIcon(name.textContent);
     if (tab.savedVersion === null) {
       name.textContent = `Conflict: ${name.textContent}`;
-      el.title =
-        `${tab.path} changed on disk. Saving will ask before overwriting.`;
+      el.title = `${tab.path} changed on disk. Saving will ask before overwriting.`;
     }
     const close = document.createElement("button");
     close.className = "close";
@@ -463,12 +462,14 @@ function renderTabs() {
   const selectedPath = review?.filepath
     ? toRelative(review.filepath)
     : activeTab?.path;
-  document.querySelectorAll(".node[data-path]").forEach((node) =>
-    node.classList.toggle(
-      "active",
-      (node as HTMLElement).dataset.path === selectedPath,
-    ),
-  );
+  document
+    .querySelectorAll(".node[data-path]")
+    .forEach((node) =>
+      node.classList.toggle(
+        "active",
+        (node as HTMLElement).dataset.path === selectedPath,
+      ),
+    );
 }
 
 const IMAGE_EXTENSIONS = new Set([
