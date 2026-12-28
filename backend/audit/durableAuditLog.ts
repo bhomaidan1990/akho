@@ -321,10 +321,18 @@ interface TailState {
   count: number;
   lastSeq: number;
   lastHash: string;
+  fingerprint?: string;
 }
 
 export class DurableAuditLog {
   private tail: TailState | undefined;
+  private queue: Promise<unknown> = Promise.resolve();
+
+  private serialize<T>(operation: () => Promise<T>): Promise<T> {
+    const run = this.queue.catch(() => undefined).then(operation);
+    this.queue = run.catch(() => undefined);
+    return run;
+  }
   private lastRecovery: AuditLogRecovery | undefined;
 
   /** Return and clear the recovery performed by the latest append. */
@@ -441,6 +449,10 @@ export class DurableAuditLog {
   }
 
   async verify(): Promise<AuditVerification> {
+    return this.serialize(() => this.verifyLocked());
+  }
+
+  private async verifyLocked(): Promise<AuditVerification> {
     return await withAuditProcessLock(path.dirname(this.filepath), () => {
       try {
         return this.verifyEntries(this.readAll());
@@ -455,6 +467,10 @@ export class DurableAuditLog {
   }
 
   async list(limit: number = 50): Promise<AuditListResult> {
+    return this.serialize(() => this.listLocked(limit));
+  }
+
+  private async listLocked(limit: number = 50): Promise<AuditListResult> {
     return await withAuditProcessLock(path.dirname(this.filepath), () => {
       const capped = Math.max(
         1,
@@ -485,8 +501,25 @@ export class DurableAuditLog {
     });
   }
 
+  private statFingerprint(): string {
+    try {
+      const stat = fs.statSync(this.filepath);
+      return `${stat.ino}:${stat.size}:${stat.mtimeMs}`;
+    } catch (e: any) {
+      if (e?.code !== "ENOENT") {
+        throw e;
+      }
+      return "missing";
+    }
+  }
+
   private refreshTail(): TailState {
     this.assertNotSymlink();
+    const fingerprint = this.statFingerprint();
+    // Cached tail is exact while inode, size and mtime are unchanged.
+    if (this.tail?.fingerprint === fingerprint) {
+      return this.tail;
+    }
     let size = 0;
     try {
       size = fs.statSync(this.filepath).size;
@@ -513,6 +546,7 @@ export class DurableAuditLog {
       count: entries.length,
       lastSeq: last?.seq ?? 0,
       lastHash: last?.hash ?? GENESIS_HASH,
+      fingerprint,
     };
     return this.tail;
   }
@@ -561,6 +595,7 @@ export class DurableAuditLog {
       count: tail.count + 1,
       lastSeq: entry.seq,
       lastHash: entry.hash,
+      fingerprint: this.statFingerprint(),
     };
     return entry;
   }
@@ -657,7 +692,12 @@ export class DurableAuditLog {
   async append(input: AuditAppendInput): Promise<DurableAuditEntry> {
     const sanitized = sanitizeAuditAppendInput(input);
     this.ensureDir();
+    return this.serialize(() => this.appendLocked(sanitized));
+  }
 
+  private async appendLocked(
+    sanitized: Omit<DurableAuditEntry, "seq" | "prevHash" | "hash">,
+  ): Promise<DurableAuditEntry> {
     return await withAuditProcessLock(path.dirname(this.filepath), () => {
       let tail: TailState;
       try {
@@ -707,6 +747,7 @@ export class DurableAuditLog {
       count: kept.length,
       lastSeq: last?.seq ?? 0,
       lastHash: last?.hash ?? GENESIS_HASH,
+      fingerprint: this.statFingerprint(),
     };
   }
 }

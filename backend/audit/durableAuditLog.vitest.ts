@@ -422,4 +422,14 @@ describe("computer control audit fields (issue #216)", () => {
       log.append(entry({ adapter: "x11; rm -rf /" })),
     ).rejects.toThrow(/adapter/);
   });
+  it("60 concurrent appends all land with unique seq, no SQLITE_BUSY", async () => {
+    const log = new DurableAuditLog(file);
+    const results = await Promise.all(
+      Array.from({ length: 60 }, (_, i) =>
+        log.append(entry({ argSummary: `cmd ${i}` })),
+      ),
+    );
+    expect(new Set(results.map((r) => r.seq)).size).toBe(60);
+    expect(await log.verify()).toEqual({ ok: true, checked: 60 });
+  });
 });

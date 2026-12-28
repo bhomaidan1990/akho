@@ -143,9 +143,11 @@ export class IPCMessengerBase<
               engineGeneration: this.engineGeneration,
               workspaceId: this.workspaceId,
             });
-            console.warn(
-              `${errorLogLine(report)}\n${redactSecrets(String(e?.stack ?? ""))}`,
-            );
+            if (this.shouldLogError(report.source, report.message)) {
+              console.warn(
+                `${errorLogLine(report)}\n${redactSecrets(String(e?.stack ?? ""))}`,
+              );
+            }
           }
           this._onErrorHandlers.forEach((handler) => {
             handler(msg, e);
@@ -172,6 +174,17 @@ export class IPCMessengerBase<
   }
 
   private _lines = new LineBuffer();
+  private recentErrorLogs = new Map<string, number>();
+
+  private shouldLogError(source: string, message: string): boolean {
+    const key = `${source}|${message}`;
+    const now = Date.now();
+    const last = this.recentErrorLogs.get(key) ?? 0;
+    if (now - last < 30_000) return false;
+    this.recentErrorLogs.set(key, now);
+    if (this.recentErrorLogs.size > 256) this.recentErrorLogs.clear();
+    return true;
+  }
 
   protected _handleData(data: Buffer | string) {
     this._lines.push(data.toString()).forEach((line) => this._handleLine(line));

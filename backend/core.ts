@@ -388,11 +388,16 @@ export class Core {
   private registerMessageHandlers(ideSettingsPromise: Promise<IdeSettings>) {
     const on = this.messenger.on.bind(this.messenger);
 
+    const recentNotices = new Map<string, number>();
     this.messenger.onError((message, err) => {
       const report = describeError(message.messageType, err);
-      if (report.popup) {
-        void this.ide.showToast("error", errorNotice(report));
-      }
+      if (!report.popup) return;
+      const key = `${report.source}|${report.message}`;
+      const now = Date.now();
+      if (now - (recentNotices.get(key) ?? 0) < 30_000) return;
+      recentNotices.set(key, now);
+      if (recentNotices.size > 256) recentNotices.clear();
+      void this.ide.showToast("error", errorNotice(report));
     });
 
     on("abort", (msg) => {

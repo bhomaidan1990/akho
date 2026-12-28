@@ -11,7 +11,15 @@ import { join } from "node:path";
 import { open } from "sqlite";
 import sqlite3 from "@vscode/sqlite3";
 
-const BUSY_TIMEOUT_MS = 10_000;
+const BUSY_TIMEOUT_MS = 1_000;
+const LOCK_DEADLINE_MS = 30_000;
+
+function isBusy(error: unknown): boolean {
+  const e = error as { code?: string; message?: string };
+  return (
+    e?.code === "SQLITE_BUSY" || /database is locked/i.test(e?.message ?? "")
+  );
+}
 
 /**
  * Serialize audit operations across independent Node processes.
@@ -82,7 +90,19 @@ export async function withAuditProcessLock<T>(
   try {
     await db.exec(`PRAGMA busy_timeout = ${BUSY_TIMEOUT_MS};`);
     await db.exec("PRAGMA synchronous = FULL;");
-    await db.exec("BEGIN IMMEDIATE;");
+    // Retry with backoff: many writers queue on this lock.
+    const deadline = Date.now() + LOCK_DEADLINE_MS;
+    for (let attempt = 0; ; attempt++) {
+      try {
+        await db.exec("BEGIN IMMEDIATE;");
+        break;
+      } catch (error) {
+        if (!isBusy(error) || Date.now() >= deadline) throw error;
+        await new Promise((resolve) =>
+          setTimeout(resolve, Math.min(500, 50 * 2 ** attempt)),
+        );
+      }
+    }
     transactionOpen = true;
 
     const result = await operation();
