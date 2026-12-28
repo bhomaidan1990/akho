@@ -52,7 +52,11 @@ import {
   type Tab,
   visibleReview,
 } from "./review";
-import { filterSettings } from "./searchSettings";
+import {
+  collectWorkspaceFiles,
+  filterSettings,
+  filterWorkspaceFiles,
+} from "./searchSettings";
 import { parseArgvInput } from "./shellPanelInput";
 import { mountWorkspaceSplit, type WorkspaceSplit } from "./workspaceSplit";
 import { savedLine } from "./settingsStatus";
@@ -2817,6 +2821,8 @@ interface Command {
 
 let paletteCommands: Command[] = [];
 let paletteIndex = 0;
+let paletteMode: "commands" | "files" = "commands";
+let quickOpenFiles: string[] = [];
 
 function toggleExplorer() {
   split.setExplorerVisible(!app.classList.toggle("no-explorer"));
@@ -3090,6 +3096,39 @@ async function commandsFor(): Promise<Command[]> {
           { label: "Toggle Explorer", hint: "Ctrl B", run: toggleExplorer },
         ]
       : []),
+    ...(inProject
+      ? [
+          {
+            label: "Quick Open",
+            hint: "Ctrl P",
+            run: openQuickOpen,
+          },
+          {
+            label: "Find",
+            hint: "Ctrl F",
+            run: () => void editor?.getAction("actions.find")?.run(),
+          },
+          {
+            label: "Replace",
+            hint: "Ctrl H",
+            run: () =>
+              void editor
+                ?.getAction("editor.action.startFindReplaceAction")
+                ?.run(),
+          },
+          {
+            label: "Go to Line",
+            hint: "Ctrl G",
+            run: () => void editor?.getAction("editor.action.gotoLine")?.run(),
+          },
+          {
+            label: "Go to Symbol in File",
+            hint: "Ctrl Shift O",
+            run: () =>
+              void editor?.getAction("editor.action.quickOutline")?.run(),
+          },
+        ]
+      : []),
     {
       label: "Toggle Terminal",
       hint: inProject ? "Ctrl `" : "Open a folder first",
@@ -3114,17 +3153,31 @@ async function commandsFor(): Promise<Command[]> {
 }
 
 function renderPalette() {
-  const query = byId<HTMLInputElement>("palette-input").value.toLowerCase();
-  const commands = [...paletteCommands];
-  if (activeProjectId) {
+  const query = byId<HTMLInputElement>("palette-input").value;
+  const commands =
+    paletteMode === "files"
+      ? filterWorkspaceFiles(quickOpenFiles, query)
+          .slice(0, 60)
+          .map((path) => ({
+            label: path,
+            hint: "Open file",
+            run: () => openFile(path),
+          }))
+      : [...paletteCommands];
+  if (paletteMode === "commands" && activeProjectId) {
     commands.push(
       { label: "Widen Chat", run: () => split.resizeChat(32) },
       { label: "Narrow Chat", run: () => split.resizeChat(-32) },
     );
   }
-  const matches = commands.filter((c) =>
-    `${c.label} ${c.hint ?? ""}`.toLowerCase().includes(query),
-  );
+  const matches =
+    paletteMode === "files"
+      ? commands
+      : commands.filter((c) =>
+          `${c.label} ${c.hint ?? ""}`
+            .toLowerCase()
+            .includes(query.toLowerCase()),
+        );
   paletteIndex = Math.min(paletteIndex, Math.max(0, matches.length - 1));
   byId("palette-list").replaceChildren(
     ...matches.map((command, index) => {
@@ -3156,13 +3209,35 @@ function runCommand(command: Command) {
 }
 
 async function openPalette() {
+  paletteMode = "commands";
   paletteCommands = await commandsFor();
   paletteIndex = 0;
   const input = byId<HTMLInputElement>("palette-input");
+  input.placeholder = "Type a command or folder name";
   input.value = "";
   setOverlay(byId("palette"));
   renderPalette();
   input.focus();
+}
+
+async function openQuickOpen() {
+  if (!activeProjectId) return;
+  const projectId = activeProjectId;
+  paletteMode = "files";
+  quickOpenFiles = [];
+  paletteIndex = 0;
+  const input = byId<HTMLInputElement>("palette-input");
+  input.placeholder = "Type a file name or path";
+  input.value = "";
+  setOverlay(byId("palette"));
+  byId("palette-list").replaceChildren(
+    element("li", "hint", "Indexing workspace files..."),
+  );
+  input.focus();
+  const files = await collectWorkspaceFiles((dir) => desktop.list(dir));
+  if (projectId !== activeProjectId || byId("palette").hidden) return;
+  quickOpenFiles = files;
+  renderPalette();
 }
 
 function wirePalette() {
@@ -3236,6 +3311,7 @@ function runShortcut(command: string) {
       if (project) void closeFolder(project);
     },
     palette: openPalette,
+    "quick-open": openQuickOpen,
     settings: openSettings,
     "ollama-ssh": () => {
       void openSettings();
@@ -3297,6 +3373,25 @@ async function init() {
   window.addEventListener("keydown", (event) => {
     if (event.key === "Escape" && overlays.some((o) => !o.hidden)) {
       closeOverlays();
+      return;
+    }
+    const target = event.target as Node;
+    const inEditorNavigation =
+      byId("editor-pane").contains(target) ||
+      tree.contains(target) ||
+      tabsEl.contains(target);
+    if (
+      activeProjectId &&
+      !overlays.some((overlay) => !overlay.hidden) &&
+      (event.ctrlKey || event.metaKey) &&
+      !event.shiftKey &&
+      !event.altKey &&
+      event.key.toLowerCase() === "p" &&
+      inEditorNavigation
+    ) {
+      event.preventDefault();
+      event.stopPropagation();
+      void openQuickOpen();
     }
   });
 
