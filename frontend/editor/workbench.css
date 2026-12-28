@@ -948,6 +948,25 @@ code {
   color: var(--text);
 }
 
+#tabs .review-close-all {
+  flex: none;
+  align-self: center;
+  margin: 0 8px 0 auto;
+  padding: 4px 8px;
+  border: 1px solid var(--border-soft);
+  border-radius: 4px;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+#tabs .review-close-all:hover {
+  background: var(--raised);
+  color: var(--text);
+}
+
 #review-bar {
   display: flex;
   flex-wrap: wrap;
