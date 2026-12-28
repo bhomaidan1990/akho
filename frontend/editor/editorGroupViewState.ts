@@ -1,7 +1,3 @@
-/**
- * Stores view state per project, editor group, and file. A file can be shown
- * in multiple groups without the groups overwriting each other's cursor/scroll.
- */
 export class EditorGroupViewStateStore<T> {
   private readonly projects = new Map<string, Map<string, Map<string, T>>>();
 

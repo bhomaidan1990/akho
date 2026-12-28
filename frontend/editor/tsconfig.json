@@ -1,11 +1,7 @@
 {
   "extends": "../../tsconfig.base.json",
   "compilerOptions": {
-    "lib": [
-      "DOM",
-      "DOM.Iterable",
-      "ES2024"
-    ],
+    "lib": ["DOM", "DOM.Iterable", "ES2024"],
     "types": [],
     "noEmit": true,
     "noUncheckedSideEffectImports": false,

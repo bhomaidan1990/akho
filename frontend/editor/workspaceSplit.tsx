@@ -2,7 +2,11 @@ import { Allotment, LayoutPriority, type AllotmentHandle } from "allotment";
 import { createRef, useLayoutEffect, useRef } from "react";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
-import { isEditorSplit, type EditorGroupsState, type EditorLayoutNode } from "./editorGroups";
+import {
+  isEditorSplit,
+  type EditorGroupsState,
+  type EditorLayoutNode,
+} from "./editorGroups";
 
 export interface WorkspacePanes {
   explorer: HTMLElement;
@@ -123,6 +127,7 @@ function EditorGroupNode({
 
   return (
     <Allotment
+      key={node.id}
       vertical={node.orientation === "vertical"}
       defaultSizes={node.sizes.map((size) => size * 1000)}
       onChange={(sizes) => onResize(node.id, sizes)}
@@ -140,7 +145,6 @@ function EditorGroupNode({
   );
 }
 
-/** Mount a nested editor-group tree inside the existing workspace editor pane. */
 export function mountEditorGroupLayout(host: HTMLElement): EditorGroupLayout {
   const root = createRoot(host);
   return {

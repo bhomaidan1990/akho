@@ -3013,8 +3013,6 @@ html {
   box-sizing: border-box;
 }
 
-/* Independent Monaco editor groups. The outer workspace Allotment still
-   owns the Explorer/editor/chat panes; this inner layout owns editor groups. */
 .editor-group-layout {
   flex: 1;
   min-width: 0;
@@ -3022,7 +3020,9 @@ html {
   width: 100%;
   overflow: hidden;
 }
-.editor-group-layout[hidden] { display: none; }
+.editor-group-layout[hidden] {
+  display: none;
+}
 .editor-group-pane {
   display: flex;
   flex-direction: column;
@@ -3054,7 +3054,9 @@ html {
   overflow-x: auto;
   scrollbar-width: thin;
 }
-.editor-group-tabs:empty { display: none; }
+.editor-group-tabs:empty {
+  display: none;
+}
 .editor-group-toolbar {
   display: flex;
   flex: none;
@@ -3109,14 +3111,18 @@ html {
 .editor-group-image-preview[hidden],
 .editor-group-pdf-preview[hidden],
 .editor-group-plan-preview[hidden],
-.editor-group-empty[hidden] { display: none; }
+.editor-group-empty[hidden] {
+  display: none;
+}
 .editor-group-image-preview img {
   max-width: 100%;
   max-height: calc(100% - 28px);
   object-fit: contain;
   cursor: zoom-in;
 }
-.editor-group-image-preview.zoomed { place-items: start; }
+.editor-group-image-preview.zoomed {
+  place-items: start;
+}
 .editor-group-image-preview.zoomed img {
   max-width: none;
   max-height: none;
@@ -3142,14 +3148,19 @@ html {
   color: var(--muted);
   text-align: center;
 }
-.editor-group-empty img { width: 48px; margin: 0 auto 14px; }
+.editor-group-empty img {
+  width: 48px;
+  margin: 0 auto 14px;
+}
 .editor-group-empty h2 {
   margin: 0;
   color: var(--text);
   font-size: 17px;
   font-weight: 600;
 }
-.editor-group-empty p { margin: 8px 0 22px; }
+.editor-group-empty p {
+  margin: 8px 0 22px;
+}
 .editor-group-empty button {
   display: flex;
   align-items: center;
@@ -3166,7 +3177,9 @@ html {
   background: var(--raised);
   color: var(--text);
 }
-.has-file .editor-group-empty:not([hidden]) { display: grid; }
+.has-file .editor-group-empty:not([hidden]) {
+  display: grid;
+}
 .review-tabs {
   display: flex;
   flex: none;
@@ -3177,7 +3190,9 @@ html {
   border-bottom: 1px solid var(--border-soft);
   background: var(--surface);
 }
-.review-tabs:empty { display: none; }
+.review-tabs:empty {
+  display: none;
+}
 .review-tabs .review-close-all {
   flex: none;
   align-self: center;
@@ -3195,7 +3210,6 @@ html {
   background: var(--raised);
   color: var(--text);
 }
-
 
 #tabs.editor-group-tabs {
   flex: 1 1 auto;
