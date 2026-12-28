@@ -52,10 +52,6 @@ import { filterUntrustedWorkspaceServers } from "../context/mcp/workspaceTrust";
 import { getBaseToolDefinitions, serializeTool } from "../tools";
 import { resolveRelativePathInDir } from "@continuedev/shared/util/ideUtils";
 import { getWorkspaceRcConfigs } from "./json/loadRcConfigs";
-import {
-  legacyContextEntryErrors,
-  legacyDocsEntryErrors,
-} from "./legacyContextEntries";
 import { modifyAnyConfigWithSharedConfig } from "@continuedev/shared/config/sharedConfig";
 import {
   getModelByRole,
@@ -310,19 +306,6 @@ async function intermediateToFinalConfig({
   }
 
   applyRequestOptionsToModels(tabAutocompleteModels, config);
-
-  // Legacy context/docs entries are ignored, never rewritten.
-  const legacyEntries = Array.isArray(config.contextProviders)
-    ? config.contextProviders
-    : [];
-  errors.push(
-    ...legacyContextEntryErrors(
-      legacyEntries.map((entry: any) => entry?.name ?? entry?.provider),
-    ),
-    ...legacyDocsEntryErrors(
-      Array.isArray(config.docs) ? config.docs : undefined,
-    ),
-  );
 
   // Embeddings Provider
   function getEmbeddingsILLM(

@@ -2048,7 +2048,7 @@ export interface SerializedContinueConfig {
   requestOptions?: RequestOptions;
   slashCommands?: SlashCommandDescription[];
   customCommands?: CustomCommand[];
-  /** Legacy, ignored with a migration warning. Never rewritten. */
+  // Legacy entries are stripped on load and otherwise ignored.
   contextProviders?: unknown;
   disableIndexing?: boolean;
   disableSessionTitles?: boolean;
@@ -2060,7 +2060,7 @@ export interface SerializedContinueConfig {
   reranker?: RerankerDescription;
   experimental?: ExperimentalConfig;
   analytics?: AnalyticsConfig;
-  /** Legacy indexed-docs entries, ignored with a migration warning. */
+  // Legacy entries are stripped on load and otherwise ignored.
   docs?: unknown;
   data?: DataDestination[];
 }
@@ -2086,7 +2086,7 @@ export interface Config {
   requestOptions?: RequestOptions;
   /** The list of slash commands that will be available in the sidebar */
   slashCommands?: SlashCommandWithSource[];
-  /** Legacy, ignored with a migration warning. Never rewritten. */
+  // Legacy entries are stripped on load and otherwise ignored.
   contextProviders?: unknown;
   /** If set to true, Continue will not index your codebase for retrieval */
   disableIndexing?: boolean;
@@ -2108,7 +2108,7 @@ export interface Config {
   experimental?: ExperimentalConfig;
   /** Analytics configuration */
   analytics?: AnalyticsConfig;
-  /** Legacy indexed-docs entries, ignored with a migration warning. */
+  // Legacy entries are stripped on load and otherwise ignored.
   docs?: unknown;
   data?: DataDestination[];
 }

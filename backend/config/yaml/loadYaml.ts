@@ -34,10 +34,6 @@ import { loadJsonMcpConfigs } from "../../context/mcp/json/loadJsonMcpConfigs";
 import { filterUntrustedWorkspaceServers } from "../../context/mcp/workspaceTrust";
 import { getBaseToolDefinitions } from "../../tools";
 import { getCleanUriPath } from "@continuedev/shared/util/uri";
-import {
-  legacyContextEntryErrors,
-  legacyDocsEntryErrors,
-} from "../legacyContextEntries";
 import { getAllDotContinueDefinitionFiles } from "../loadLocalAssistants";
 import { unrollLocalYamlBlocks } from "./loadLocalYamlBlocks";
 import { LocalPlatformClient } from "./LocalPlatformClient";
@@ -308,15 +304,6 @@ export async function configYamlToContinueConfig(options: {
       new TransformersJsEmbeddingsProvider(),
     );
   }
-
-  // Legacy context/docs entries are ignored, never rewritten.
-  localErrors.push(
-    ...legacyContextEntryErrors(
-      (config.context ?? []).map((entry) => entry.provider),
-      sourceFile,
-    ),
-    ...legacyDocsEntryErrors(config.docs, sourceFile),
-  );
 
   // Trigger MCP server refreshes (Config is reloaded again once connected!)
   const mcpManager = MCPManagerSingleton.getInstance();

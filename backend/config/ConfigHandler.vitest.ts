@@ -79,7 +79,7 @@ test("legacy global config files are ignored, app config is loaded", async () =>
   );
 });
 
-test("legacy codebase entry is an info notice, not an error log", async () => {
+test("legacy context entry loads without migration notices", async () => {
   fs.writeFileSync(
     path.join(globalDir, "app-config.yaml"),
     [
@@ -103,30 +103,18 @@ test("legacy codebase entry is an info notice, not an error log", async () => {
     expect(config?.modelsByRole.chat.map((m) => m.title)).toContain(
       "Local Model",
     );
-    const notices = (errors ?? []).filter((e) =>
-      e.message.includes("codebase"),
-    );
-    expect(notices).toHaveLength(1);
-    expect(notices[0].fatal).toBe(false);
-    expect(notices[0].severity).toBe("info");
-    expect(notices[0].message).toContain("app-config.yaml");
-    expect(errorSpy).not.toHaveBeenCalled();
     expect(
-      infoSpy.mock.calls.filter(([msg]) => String(msg).includes("codebase")),
-    ).toHaveLength(1);
-
-    // Repeat reload: no repeat notice, still no error log.
-    infoSpy.mockClear();
-    const again = await handler.reloadConfig("test again");
-    expect(
-      (again.errors ?? []).filter((e) => e.message.includes("codebase")),
+      (errors ?? []).filter((e) =>
+        e.message.includes("was removed and is ignored"),
+      ),
     ).toEqual([]);
     expect(errorSpy).not.toHaveBeenCalled();
     expect(
-      infoSpy.mock.calls.filter(([msg]) => String(msg).includes("codebase")),
+      infoSpy.mock.calls.filter(([msg]) =>
+        String(msg).includes("Context provider"),
+      ),
     ).toHaveLength(0);
 
-    // Fatal errors still log as errors, plain text.
     await handler.reloadConfig("test fatal", [
       { fatal: true, message: "boom fatal" },
     ]);
