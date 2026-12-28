@@ -1699,9 +1699,11 @@ async function saveActive() {
   }
   await saveTab(activeTab, desktop, confirm);
   if (isLspLanguage(activeTab.model.getLanguageId())) {
-    await desktop.lspNotify("textDocument/didSave", {
-      textDocument: { uri: activeTab.model.uri.toString() },
-    });
+    await desktop
+      .lspNotify("textDocument/didSave", {
+        textDocument: { uri: activeTab.model.uri.toString() },
+      })
+      .catch(() => undefined);
   }
   renderTabs();
 }

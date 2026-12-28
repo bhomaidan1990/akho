@@ -63,3 +63,58 @@ test("LSP client initializes, syncs, reports diagnostics, and requests hover", a
   );
   client.dispose();
 });
+
+test("real TypeScript server resolves from the bundled output layout and initializes", async () => {
+  const { typescriptServerCommand } = await import("../src/main/lspClient.ts");
+  const { existsSync } = await import("node:fs");
+  const { join } = await import("node:path");
+  const command = typescriptServerCommand(join(process.cwd(), "out/main.cjs"));
+  assert.equal(existsSync(command.args[0]), true, command.args[0]);
+  assert.match(command.env?.TSSERVER_PATH ?? "", /tsserver\.js$/);
+  assert.equal(existsSync(command.env?.TSSERVER_PATH ?? ""), true);
+  const client = new LspClient(process.cwd(), () => undefined);
+  const uri = pathToFileURL(`${process.cwd()}/example.ts`).toString();
+  await client.notify("textDocument/didOpen", {
+    textDocument: {
+      uri,
+      languageId: "typescript",
+      version: 1,
+      text: "const x: number = 1;\n",
+    },
+  });
+  const hover = await client.request("textDocument/hover", {
+    textDocument: { uri },
+    position: { line: 0, character: 6 },
+  });
+  assert.ok(hover, "hover from the real server");
+  client.dispose();
+});
+
+test("missing server fails once gracefully, no throw on repeat notify or request", async () => {
+  const client = new LspClient(process.cwd(), () => undefined, {
+    file: process.execPath,
+    args: ["-e", "process.exit(1)"],
+  });
+  const uri = pathToFileURL(`${process.cwd()}/example.ts`).toString();
+  const params = {
+    textDocument: {
+      uri,
+      languageId: "typescript",
+      version: 1,
+      text: "const x = 1;",
+    },
+  };
+  await client.notify("textDocument/didOpen", params);
+  await client.notify("textDocument/didChange", {
+    textDocument: { uri, version: 2 },
+    contentChanges: [{ text: "const x = 2;" }],
+  });
+  assert.equal(
+    await client.request("textDocument/hover", {
+      textDocument: { uri },
+      position: { line: 0, character: 6 },
+    }),
+    null,
+  );
+  client.dispose();
+});

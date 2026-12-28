@@ -33,6 +33,7 @@ export class LspClient {
     { resolve: (value: unknown) => void; reject: (error: Error) => void }
   >();
   private started?: Promise<void>;
+  private failure?: Error;
 
   private root: string;
   private onDiagnostics: (value: LspDiagnostics) => void;
@@ -50,20 +51,42 @@ export class LspClient {
   private launch() {
     if (this.child) return;
     const command = this.command ?? typescriptServerCommand();
-    this.child = spawn(command.file, command.args, {
+    const child = spawn(command.file, command.args, {
       cwd: this.root,
       env: { ...process.env, ...command.env },
       stdio: ["pipe", "pipe", "pipe"],
     });
-    this.child.stdout.on("data", (chunk: Buffer) => this.read(chunk));
-    this.child.stderr.on("data", () => undefined);
-    this.child.on("exit", () => {
+    this.child = child;
+    child.stdout.on("data", (chunk: Buffer) => {
+      try {
+        this.read(chunk);
+      } catch (error) {
+        this.fail(error instanceof Error ? error : new Error(String(error)));
+      }
+    });
+    child.stderr.on("data", () => undefined);
+    child.stdin.on("error", () => undefined);
+    child.on("error", (error) => this.fail(error));
+    child.on("exit", () => {
+      if (this.child !== child) return;
       const error = new Error("Language server exited");
       for (const pending of this.pending.values()) pending.reject(error);
       this.pending.clear();
       this.child = undefined;
       this.started = undefined;
     });
+  }
+
+  private fail(error: Error) {
+    if (!this.failure) {
+      this.failure = error;
+      console.error(`LSP unavailable, language features off: ${error.message}`);
+    }
+    for (const pending of this.pending.values()) pending.reject(error);
+    this.pending.clear();
+    this.child?.kill();
+    this.child = undefined;
+    this.started = undefined;
   }
 
   private read(chunk: Buffer) {
@@ -87,7 +110,13 @@ export class LspClient {
       } else if (message.method === "textDocument/publishDiagnostics") {
         this.onDiagnostics(message.params);
       } else if (message.id !== undefined && message.method) {
-        this.send({ jsonrpc: "2.0", id: message.id, result: null });
+        const result =
+          message.method === "workspace/configuration"
+            ? (message.params?.items ?? []).map(() => null)
+            : message.method === "workspace/applyEdit"
+              ? { applied: false }
+              : null;
+        this.send({ jsonrpc: "2.0", id: message.id, result });
       }
     }
   }
@@ -137,7 +166,10 @@ export class LspClient {
         ],
       });
       this.send({ jsonrpc: "2.0", method: "initialized", params: {} });
-    })();
+    })().catch((error) => {
+      this.fail(error instanceof Error ? error : new Error(String(error)));
+      throw this.failure;
+    });
     return this.started;
   }
 
@@ -145,15 +177,25 @@ export class LspClient {
     if (!REQUEST_METHODS.has(method))
       throw new Error(`Unsupported LSP method: ${method}`);
     this.assertWorkspaceParams(params);
-    await this.ensureStarted();
-    return this.rawRequest(method, params);
+    if (this.failure) return null;
+    try {
+      await this.ensureStarted();
+      return await this.rawRequest(method, params);
+    } catch {
+      return null;
+    }
   }
 
   async notify(method: string, params: unknown) {
     if (!NOTIFY_METHODS.has(method))
       throw new Error(`Unsupported LSP method: ${method}`);
     this.assertWorkspaceParams(params);
-    await this.ensureStarted();
+    if (this.failure) return;
+    try {
+      await this.ensureStarted();
+    } catch {
+      return;
+    }
     this.send({ jsonrpc: "2.0", method, params });
   }
 
@@ -170,17 +212,24 @@ export class LspClient {
   }
 
   dispose() {
-    this.child?.kill();
+    const child = this.child;
     this.child = undefined;
     this.started = undefined;
+    this.failure = undefined;
+    for (const pending of this.pending.values())
+      pending.reject(new Error("Language server disposed"));
+    this.pending.clear();
+    child?.stdin.end();
+    child?.kill();
   }
 }
 
-function typescriptServerCommand() {
+export function typescriptServerCommand(base?: string) {
   const require = createRequire(
-    typeof __filename === "string"
-      ? __filename
-      : `${process.cwd()}/package.json`,
+    base ??
+      (typeof __filename === "string"
+        ? __filename
+        : `${process.cwd()}/package.json`),
   );
   const cli = require.resolve("typescript-language-server/lib/cli.mjs");
   const tsserver = join(

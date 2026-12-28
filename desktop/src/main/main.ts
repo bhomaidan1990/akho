@@ -3066,6 +3066,7 @@ function createWindow() {
     // Tree cleanup for every engine; before-quit awaits the same
     // registry stop, so this is belt-and-braces for window-only close.
     shellRuns.cancelAll();
+    lsp?.dispose();
     void engineRegistry.stopAll();
   });
   return { window, openProject };
