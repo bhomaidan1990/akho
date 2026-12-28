@@ -36,28 +36,56 @@ export function registerLsp(monacoApi: typeof monaco, transport: LspTransport) {
   }));
   const versions = new Map<string, number>();
   const open = new Set<string>();
+  const pendingSync = new Map<string, ReturnType<typeof setTimeout>>();
+  const notify = (method: string, params: unknown) =>
+    transport.notify(method, params).catch(() => undefined);
+  const request = (method: string, params: unknown): Promise<any> => {
+    flushSync();
+    return request(method, params).catch(() => null);
+  };
+  const flushSync = () => {
+    for (const [uri, timer] of pendingSync) {
+      clearTimeout(timer);
+      pendingSync.delete(uri);
+      const model = monacoApi.editor
+        .getModels()
+        .find((candidate) => candidate.uri.toString() === uri);
+      if (model && open.has(uri)) sendChange(model);
+    }
+  };
+  const sendChange = (model: monaco.editor.ITextModel) => {
+    const uri = model.uri.toString();
+    const version = (versions.get(uri) ?? 0) + 1;
+    versions.set(uri, version);
+    void notify("textDocument/didChange", {
+      textDocument: { uri, version },
+      contentChanges: [{ text: model.getValue() }],
+    });
+  };
 
   const sync = (model: monaco.editor.ITextModel) => {
     if (!isLspLanguage(model.getLanguageId()) || model.uri.scheme !== "file")
       return;
     const uri = model.uri.toString();
-    const version = (versions.get(uri) ?? 0) + 1;
-    versions.set(uri, version);
     if (!open.has(uri)) {
       open.add(uri);
-      void transport.notify("textDocument/didOpen", {
+      versions.set(uri, 1);
+      void notify("textDocument/didOpen", {
         textDocument: {
           uri,
           languageId: model.getLanguageId(),
-          version,
+          version: 1,
           text: model.getValue(),
         },
       });
-    } else {
-      void transport.notify("textDocument/didChange", {
-        textDocument: { uri, version },
-        contentChanges: [{ text: model.getValue() }],
-      });
+    } else if (!pendingSync.has(uri)) {
+      pendingSync.set(
+        uri,
+        setTimeout(() => {
+          pendingSync.delete(uri);
+          if (open.has(uri) && !model.isDisposed()) sendChange(model);
+        }, 200),
+      );
     }
   };
   for (const model of monacoApi.editor.getModels()) sync(model);
@@ -68,9 +96,12 @@ export function registerLsp(monacoApi: typeof monaco, transport: LspTransport) {
     }),
     monacoApi.editor.onWillDisposeModel((model) => {
       const uri = model.uri.toString();
+      const timer = pendingSync.get(uri);
+      if (timer) clearTimeout(timer);
+      pendingSync.delete(uri);
       if (!open.delete(uri)) return;
       versions.delete(uri);
-      void transport.notify("textDocument/didClose", {
+      void notify("textDocument/didClose", {
         textDocument: { uri },
       });
     }),
@@ -110,8 +141,8 @@ export function registerLsp(monacoApi: typeof monaco, transport: LspTransport) {
       range: toMonacoRange(item.targetSelectionRange ?? item.range),
     }));
   const edits = (result: any): monaco.languages.WorkspaceEdit => ({
-    edits: Object.entries(result?.changes ?? {}).flatMap(
-      ([uri, changes]: any) =>
+    edits: [
+      ...Object.entries(result?.changes ?? {}).flatMap(([uri, changes]: any) =>
         changes.map((change: any) => ({
           resource: monacoApi.Uri.parse(uri),
           textEdit: {
@@ -120,13 +151,24 @@ export function registerLsp(monacoApi: typeof monaco, transport: LspTransport) {
           },
           versionId: undefined,
         })),
-    ),
+      ),
+      ...(result?.documentChanges ?? []).flatMap((change: any) =>
+        (change.edits ?? []).map((edit: any) => ({
+          resource: monacoApi.Uri.parse(change.textDocument.uri),
+          textEdit: {
+            range: toMonacoRange(edit.range),
+            text: edit.newText,
+          },
+          versionId: undefined,
+        })),
+      ),
+    ],
   });
 
   disposables.push(
     monacoApi.languages.registerHoverProvider(selector, {
       async provideHover(model, pos) {
-        const result = await transport.request("textDocument/hover", {
+        const result = await request("textDocument/hover", {
           textDocument: textDocument(model),
           position: position(pos),
         });
@@ -148,7 +190,7 @@ export function registerLsp(monacoApi: typeof monaco, transport: LspTransport) {
     monacoApi.languages.registerDefinitionProvider(selector, {
       provideDefinition: async (model, pos) =>
         locations(
-          await transport.request("textDocument/definition", {
+          await request("textDocument/definition", {
             textDocument: textDocument(model),
             position: position(pos),
           }),
@@ -157,7 +199,7 @@ export function registerLsp(monacoApi: typeof monaco, transport: LspTransport) {
     monacoApi.languages.registerReferenceProvider(selector, {
       provideReferences: async (model, pos, context) =>
         locations(
-          await transport.request("textDocument/references", {
+          await request("textDocument/references", {
             textDocument: textDocument(model),
             position: position(pos),
             context: { includeDeclaration: context.includeDeclaration },
@@ -167,7 +209,7 @@ export function registerLsp(monacoApi: typeof monaco, transport: LspTransport) {
     monacoApi.languages.registerRenameProvider(selector, {
       async provideRenameEdits(model, pos, newName) {
         return edits(
-          await transport.request("textDocument/rename", {
+          await request("textDocument/rename", {
             textDocument: textDocument(model),
             position: position(pos),
             newName,
@@ -175,7 +217,7 @@ export function registerLsp(monacoApi: typeof monaco, transport: LspTransport) {
         );
       },
       async resolveRenameLocation(model, pos) {
-        const result = await transport.request("textDocument/prepareRename", {
+        const result = await request("textDocument/prepareRename", {
           textDocument: textDocument(model),
           position: position(pos),
         });
@@ -191,7 +233,7 @@ export function registerLsp(monacoApi: typeof monaco, transport: LspTransport) {
     monacoApi.languages.registerCodeActionProvider(selector, {
       async provideCodeActions(model, range, context) {
         const result =
-          (await transport.request("textDocument/codeAction", {
+          (await request("textDocument/codeAction", {
             textDocument: textDocument(model),
             range: {
               start: position(
@@ -247,7 +289,7 @@ export function registerLsp(monacoApi: typeof monaco, transport: LspTransport) {
     monacoApi.languages.registerDocumentFormattingEditProvider(selector, {
       async provideDocumentFormattingEdits(model, options) {
         const result =
-          (await transport.request("textDocument/formatting", {
+          (await request("textDocument/formatting", {
             textDocument: textDocument(model),
             options: {
               tabSize: options.tabSize,

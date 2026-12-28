@@ -30,14 +30,16 @@ function fixture(source: Message = chat) {
   const saved: string[] = [];
   const save = () =>
     saved.push(JSON.stringify(settings.contextApprovals ?? {}));
-  let reply: (choice: number) => void;
+  const replies: ((choice: number) => void)[] = [];
   const consent = createContextApprovals(
     settings,
     () => providers,
     (options) => {
       prompts.push(options);
       return new Promise<MessageBoxReturnValue>((resolve) => {
-        reply = (response) => resolve({ response, checkboxChecked: false });
+        replies.push((response) =>
+          resolve({ response, checkboxChecked: false }),
+        );
       });
     },
     save,
@@ -63,7 +65,7 @@ function fixture(source: Message = chat) {
         () => current,
         focused,
       ),
-    reply: (choice: number) => reply(choice),
+    reply: (choice: number) => replies.shift()!(choice),
     stale: () => {
       current = false;
     },
@@ -115,8 +117,32 @@ test("allow once never transfers to a different concurrent chat", async () => {
     () => true,
     false,
   );
+  assert.equal(f.prompts.length, 2);
   f.reply(1);
+  f.reply(0);
   assert.deepEqual(await Promise.all([first, other]), [true, false]);
+});
+
+test("unfocused window still prompts when remembered size is too small", async () => {
+  const f = fixture();
+  const base = { ...growth, current: 8192, required: 16384, proposed: 16384 };
+  const first = f.ask(base);
+  f.reply(2);
+  assert.equal(await first, true);
+  const exact = {
+    ...growth,
+    current: 16384,
+    required: 16869,
+    proposed: 32768,
+  };
+  const next = f.ask(exact, "b", false);
+  assert.equal(f.prompts.length, 2);
+  assert.match(f.prompts[1].detail!, /16869/);
+  assert.match(f.prompts[1].detail!, /32768/);
+  f.reply(2);
+  assert.equal(await next, true);
+  assert.equal(await f.ask(exact, "c", false), true);
+  assert.equal(f.prompts.length, 2);
 });
 
 test("remember only grants the same endpoint, model and digest through the approved size, until forgotten", async () => {

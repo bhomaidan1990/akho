@@ -34,6 +34,7 @@ import {
 import { colorsEnabled } from "@continuedev/shared/util/colorEnv";
 import { safeSend } from "./safeSend";
 import { LspClient } from "./lspClient";
+import { handleGitRequest, type GitRequest } from "./gitService";
 
 import {
   BrowserWindow,
@@ -2420,12 +2421,7 @@ function createWindow() {
       }
       return;
     }
-    if (
-      msg.messageType === "desktop/requestContextGrowth" ||
-      msg.messageType === "desktop/cancelContextGrowth" ||
-      msg.messageType === "desktop/notice"
-    )
-      return;
+    if (msg.messageType === "desktop/notice") return;
     // PR-1.3: strip plaintext provider secrets in main, before anything
     // reaches the engine or a config file. Config gets a secretRef only.
     let intercepted;
@@ -2967,6 +2963,9 @@ function createWindow() {
   );
   // safeFs: O_NOFOLLOW/fd-pinned reads and atomic verified writes;
   // narrows the authorize-then-open TOCTOU window, does not close it.
+  handleWorkbench("git:run", (_event, request: GitRequest) =>
+    handleGitRequest(requireActive(), request),
+  );
   handleWorkbench("fs:read", (_event, path: string) =>
     readAuthorizedText(workspaceFsPolicy(requireActive()), path),
   );
@@ -3066,6 +3065,7 @@ function createWindow() {
     // Tree cleanup for every engine; before-quit awaits the same
     // registry stop, so this is belt-and-braces for window-only close.
     shellRuns.cancelAll();
+    lsp?.dispose();
     void engineRegistry.stopAll();
   });
   return { window, openProject };

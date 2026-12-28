@@ -137,11 +137,14 @@ function modelDetail(
     ...(typeof entry.name === "string" ? { name: entry.name } : {}),
     ...(roles?.length ? { roles } : {}),
     ...(capabilities?.length ? { capabilities } : {}),
-    ...(boundedInt(entry.contextLength ?? completion?.contextLength, 1048576)
+    ...(boundedInt(
+      entry.contextLength ?? completion?.contextLength,
+      Number.MAX_SAFE_INTEGER,
+    )
       ? {
           contextLength: boundedInt(
             entry.contextLength ?? completion?.contextLength,
-            1048576,
+            Number.MAX_SAFE_INTEGER,
           ),
         }
       : {}),

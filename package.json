@@ -64,7 +64,8 @@
     "node-domexception": "$node-domexception",
     "qs": "^6.17.2",
     "parse5": "^8.1.1",
-    "domutils": "^4.1.2"
+    "domutils": "^4.1.2",
+    "node-forge": "^1.5.0"
   },
   "allowScripts": {
     "@parcel/watcher@2.6.0": true,

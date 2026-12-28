@@ -123,14 +123,14 @@ describe("Ollama", () => {
       expect(result.tool_calls).toBeDefined();
       expect(result.tool_calls).toHaveLength(1);
       expect(result.tool_calls[0]).toEqual({
+        id: "tc_123",
         function: {
           name: "get_weather",
           arguments: { city: "London" },
         },
       });
-      // Verify no index, id, or type fields leaked through
+      // Call id is preserved so the tool result can reference it.
       expect(result.tool_calls[0]).not.toHaveProperty("index");
-      expect(result.tool_calls[0]).not.toHaveProperty("id");
       expect(result.tool_calls[0]).not.toHaveProperty("type");
     });
 
@@ -161,15 +161,57 @@ describe("Ollama", () => {
       expect(result.tool_calls).toBeUndefined();
     });
 
-    it("should convert tool result messages", () => {
+    it("should convert tool result messages with name and call id", () => {
       const msg: ChatMessage = {
         role: "tool",
         content: '{"temp": 20}',
         toolCallId: "tc_123",
       };
-      const result = (ollama as any)._convertToOllamaMessage(msg);
-      expect(result.role).toBe("tool");
-      expect(result.content).toBe('{"temp": 20}');
+      const names = new Map([["tc_123", "get_weather"]]);
+      const result = (ollama as any)._convertToOllamaMessage(msg, names);
+      expect(result).toEqual({
+        role: "tool",
+        content: '{"temp": 20}',
+        tool_name: "get_weather",
+        tool_call_id: "tc_123",
+      });
+    });
+
+    it("maps parallel tool results to their own call names", () => {
+      const names = new Map([
+        ["a", "read_file"],
+        ["b", "grep_search"],
+      ]);
+      for (const [toolCallId, toolName] of [
+        ["a", "read_file"],
+        ["b", "grep_search"],
+      ]) {
+        const result = (ollama as any)._convertToOllamaMessage(
+          { role: "tool", content: "ok", toolCallId },
+          names,
+        );
+        expect(result.tool_name).toBe(toolName);
+        expect(result.tool_call_id).toBe(toolCallId);
+      }
+    });
+
+    it("uses metadata name for restored results and repairs orphans", () => {
+      const restored = (ollama as any)._convertToOllamaMessage({
+        role: "tool",
+        content: "mcp result",
+        toolCallId: "gone",
+        metadata: { toolName: "mcp_tool" },
+      });
+      expect(restored.tool_name).toBe("mcp_tool");
+      expect(restored.tool_call_id).toBe("gone");
+      const orphan = (ollama as any)._convertToOllamaMessage({
+        role: "tool",
+        content: "kept content",
+        toolCallId: "",
+      });
+      expect(orphan.role).toBe("user");
+      expect(orphan.content).toBe("Tool result: kept content");
+      expect(orphan).not.toHaveProperty("tool_name");
     });
 
     it("should filter out toolCalls without a function name", () => {

@@ -1,4 +1,7 @@
-import { resolveAutoCompactSettings } from "@continuedev/shared/util/compactionPolicy";
+import {
+  effectiveContextPercentage,
+  resolveAutoCompactSettings,
+} from "@continuedev/shared/util/compactionPolicy";
 import { BookmarkIcon, ServerIcon } from "@heroicons/react/24/outline";
 import { useContext, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
@@ -230,10 +233,19 @@ export function McpStatus() {
 
 const ContextMeter = ({ showLabel }: { showLabel: boolean }) => {
   const dispatch = useAppDispatch();
-  const contextPercentage = useAppSelector(
+  const storedContextPercentage = useAppSelector(
     (state) => state.session.contextPercentage,
   );
   const breakdown = useAppSelector((state) => state.session.contextBreakdown);
+  const currentWindow = useAppSelector((state) => {
+    const model = state.config.config.selectedModelByRole.chat;
+    return model?.effectiveContextLength ?? model?.contextLength;
+  });
+  const contextPercentage = effectiveContextPercentage({
+    storedPercentage: storedContextPercentage,
+    breakdown,
+    currentWindow,
+  });
   const selectedChatModel = useAppSelector(
     (state) => state.config.config.selectedModelByRole.chat?.model,
   );
@@ -282,7 +294,7 @@ const ContextMeter = ({ showLabel }: { showLabel: boolean }) => {
       ? "bg-warning"
       : "bg-description";
 
-  const windowTokens = breakdown?.contextLength;
+  const windowTokens = currentWindow ?? breakdown?.contextLength;
   const requiredTokens = breakdown
     ? (breakdown.demandTokens ?? breakdown.totalTokens) +
       (breakdown.outputReserve ?? 0)
@@ -372,7 +384,16 @@ const ContextMeter = ({ showLabel }: { showLabel: boolean }) => {
             className={`tabular-nums ${overWindow ? "text-error" : ""}`}
           >
             {compactTokens.format(requiredTokens)} /{" "}
-            {compactTokens.format(windowTokens!)} ctx
+            {compactTokens.format(windowTokens!)}{" "}
+            {breakdown?.contextLengthSource === "loaded"
+              ? "loaded ctx"
+              : breakdown?.contextLengthSource === "configured"
+                ? "configured ctx"
+                : breakdown?.contextLengthSource === "approved-growth"
+                  ? "approved growth ctx"
+                  : breakdown?.contextLengthSource === "model-default"
+                    ? "default ctx"
+                    : "ctx"}
           </span>
         ) : (
           <span>{percent}% context</span>

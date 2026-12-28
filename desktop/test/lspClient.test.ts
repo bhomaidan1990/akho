@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { LspClient } from "../src/main/lspClient.ts";
 
@@ -62,4 +65,102 @@ test("LSP client initializes, syncs, reports diagnostics, and requests hover", a
     /outside the workspace/,
   );
   client.dispose();
+});
+
+test("real TypeScript server resolves from the bundled output layout and initializes", async () => {
+  const { typescriptServerCommand } = await import("../src/main/lspClient.ts");
+  const { existsSync } = await import("node:fs");
+  const { join } = await import("node:path");
+  const command = typescriptServerCommand(join(process.cwd(), "out/main.cjs"));
+  assert.equal(existsSync(command.args[0]), true, command.args[0]);
+  assert.match(command.env?.TSSERVER_PATH ?? "", /tsserver\.js$/);
+  assert.equal(existsSync(command.env?.TSSERVER_PATH ?? ""), true);
+  const client = new LspClient(process.cwd(), () => undefined);
+  const uri = pathToFileURL(`${process.cwd()}/example.ts`).toString();
+  await client.notify("textDocument/didOpen", {
+    textDocument: {
+      uri,
+      languageId: "typescript",
+      version: 1,
+      text: "const x: number = 1;\n",
+    },
+  });
+  const hover = await client.request("textDocument/hover", {
+    textDocument: { uri },
+    position: { line: 0, character: 6 },
+  });
+  assert.ok(hover, "hover from the real server");
+  client.dispose();
+});
+
+test("missing server fails once gracefully, no throw on repeat notify or request", async () => {
+  const client = new LspClient(process.cwd(), () => undefined, {
+    file: process.execPath,
+    args: ["-e", "process.exit(1)"],
+  });
+  const uri = pathToFileURL(`${process.cwd()}/example.ts`).toString();
+  const params = {
+    textDocument: {
+      uri,
+      languageId: "typescript",
+      version: 1,
+      text: "const x = 1;",
+    },
+  };
+  await client.notify("textDocument/didOpen", params);
+  await client.notify("textDocument/didChange", {
+    textDocument: { uri, version: 2 },
+    contentChanges: [{ text: "const x = 2;" }],
+  });
+  assert.equal(
+    await client.request("textDocument/hover", {
+      textDocument: { uri },
+      position: { line: 0, character: 6 },
+    }),
+    null,
+  );
+  client.dispose();
+});
+
+test("LSP retries after a failed server becomes available", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "akho-lsp-retry-"));
+  const launches = join(dir, "launches");
+  const runner = `
+const fs = require("node:fs");
+const counter = ${JSON.stringify(launches)};
+let count = 0;
+try { count = Number(fs.readFileSync(counter, "utf8")); } catch {}
+fs.writeFileSync(counter, String(count + 1));
+if (count === 0) {
+  process.exit(1);
+} else {
+${server}
+}
+`;
+  const client = new LspClient(process.cwd(), () => undefined, {
+    file: process.execPath,
+    args: ["-e", runner],
+  });
+  const uri = pathToFileURL(`${process.cwd()}/retry.ts`).toString();
+  const hoverParams = {
+    textDocument: { uri },
+    position: { line: 0, character: 6 },
+  };
+
+  try {
+    assert.equal(await client.request("textDocument/hover", hoverParams), null);
+    assert.equal(readFileSync(launches, "utf8"), "1");
+    // Requests during the cooldown fail closed without respawning in a loop.
+    assert.equal(await client.request("textDocument/hover", hoverParams), null);
+    assert.equal(readFileSync(launches, "utf8"), "1");
+
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    assert.deepEqual(await client.request("textDocument/hover", hoverParams), {
+      contents: { kind: "markdown", value: "hover" },
+    });
+    assert.equal(readFileSync(launches, "utf8"), "2");
+  } finally {
+    client.dispose();
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

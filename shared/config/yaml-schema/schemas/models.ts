@@ -211,7 +211,12 @@ const baseModelFields = {
     .record(
       z.string(),
       z.object({
-        contextLength: z.number().int().positive().max(1048576).optional(),
+        contextLength: z
+          .number()
+          .int()
+          .positive()
+          .max(Number.MAX_SAFE_INTEGER)
+          .optional(),
         maxTokens: z.number().int().positive().max(262144).optional(),
       }),
     )

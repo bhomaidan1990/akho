@@ -180,6 +180,80 @@ export interface ShellOutcome {
   errorCode?: string;
 }
 
+export interface GitFileChange {
+  path: string;
+  origPath?: string;
+  index: string;
+  worktree: string;
+  additions?: number;
+  deletions?: number;
+}
+export interface GitState {
+  isRepo: boolean;
+  gitMissing?: boolean;
+  branch: string;
+  detached: boolean;
+  head?: string;
+  upstream?: string;
+  protectedBranch?: boolean;
+  ahead: number;
+  behind: number;
+  files: GitFileChange[];
+  truncated: boolean;
+  branches: string[];
+  history: {
+    hash: string;
+    shortHash: string;
+    subject: string;
+    author: string;
+    date: string;
+  }[];
+  stashes: { index: number; message: string }[];
+  error?: string;
+}
+export type GitRequest =
+  | { action: "state" }
+  | { action: "diff"; path: string; staged: boolean }
+  | { action: "stage" | "unstage"; path: string }
+  | { action: "discard" | "deleteUntracked"; path: string; confirm: boolean }
+  | {
+      action: "stageHunk" | "unstageHunk" | "discardHunk";
+      path: string;
+      patch: string;
+      confirm?: boolean;
+    }
+  | { action: "commit"; message: string }
+  | { action: "switchBranch"; name: string; create?: boolean }
+  | { action: "fetch" | "pull" }
+  | { action: "push"; confirmProtected?: boolean }
+  | { action: "commitDiff"; hash: string }
+  | { action: "stashPush"; message?: string }
+  | {
+      action: "stashApply" | "stashPop" | "stashDrop";
+      index: number;
+      confirm?: boolean;
+    };
+export interface GitResult {
+  ok: boolean;
+  message?: string;
+  state?: GitState;
+  diff?: {
+    path: string;
+    staged: boolean;
+    original: string;
+    modified: string;
+    hunks: {
+      path: string;
+      header: string;
+      patch: string;
+      additions: number;
+      deletions: number;
+    }[];
+    binary: boolean;
+  };
+  commitDiff?: { hash: string; text: string };
+}
+
 export interface Desktop {
   info(): Promise<{ path: string; name: string; branch: string }>;
   list(dir: string): Promise<Entry[]>;
@@ -255,6 +329,7 @@ export interface Desktop {
         remaining: PlaintextSecretInfo[];
       }
   >;
+  git(request: GitRequest): Promise<GitResult>;
   shellRunArgv(request: unknown): Promise<ShellOutcome>;
   shellRunRawShell(request: unknown): Promise<ShellOutcome>;
   shellCancel(runId: string): Promise<boolean>;

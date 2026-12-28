@@ -59,7 +59,7 @@ describe("ContextStatus capacity label", () => {
       trainedContextLength: 262144,
     });
     const label = screen.getByTestId("context-capacity");
-    expect(label).toHaveTextContent("7.9K / 32.8K ctx");
+    expect(label).toHaveTextContent("7.9K / 32.8K loaded ctx");
     expect(label.getAttribute("title")).toBe(
       "Current session only: required ctx 7,862 / Ollama loaded ctx 32,768 (trained max 262,144)",
     );
