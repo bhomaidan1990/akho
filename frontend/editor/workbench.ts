@@ -167,7 +167,7 @@ function reviewTabScopeKey(
   scope: ReviewState | undefined = reviewScope,
 ) {
   return projectId && scope?.sessionId
-    ? `${projectId}\\0${scope.sessionId}`
+    ? `${projectId}::${scope.sessionId}`
     : undefined;
 }
 
@@ -1035,6 +1035,9 @@ function closeReview(state: ApplyState) {
   const txId = reviewKey(state);
   reviewUndo.delete(txId);
   reviewTabState = closeReviewTabState(reviewTabState, txId);
+  for (const [key, state] of reviewTabsByScope) {
+    reviewTabsByScope.set(key, closeReviewTabState(state, txId));
+  }
   rememberReviewTabs();
   const remaining = removeReview(reviewQueue, state, review);
   const path = toRelative(state.filepath ?? "");
