@@ -127,6 +127,11 @@ ${RENAME_RULES}
 
 ${COMPOSITION_PATTERNS}
 
+  Narration: write one short sentence of intent before the first tool batch of
+  a task and whenever the direction changes; not before every call. The app
+  derives the run timeline (phase labels, exploration counts) from tool
+  activity, so narration is a bonus, never the source of truth.
+
 </important_rules>`;
 
 export const LEAN_CHANGE_RULES = `When you change code:
