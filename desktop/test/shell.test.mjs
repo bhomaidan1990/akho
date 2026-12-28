@@ -1717,6 +1717,13 @@ test(
       );
       await workbench.evaluate(`document.activeElement.blur()`);
       await cdp.evaluate(`${submit}.click()`);
+      await waitFor(
+        () =>
+          cdp.evaluate(
+            `(() => { const b = document.querySelector('aside button[aria-label^="Open review "]'); if (b) { b.click(); return true; } return false; })()`,
+          ),
+        15000,
+      );
       assert.ok(
         await reviewing(true),
         diagnostics(await cdp.evaluate(chatText)),
