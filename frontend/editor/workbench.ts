@@ -12,10 +12,20 @@ import type {
   ShellOutcome,
   SshConnection,
 } from "@continuedev/shared/editor";
-import * as monaco from "monaco-editor";
+import * as monaco from "monaco-editor/editor";
+import "monaco-editor/features/register.all";
+import { css, html, json, typescript } from "monaco-editor/languages/features/register.all";
+import "monaco-editor/languages/definitions/css/register";
+import "monaco-editor/languages/definitions/html/register";
+import "monaco-editor/languages/definitions/javascript/register";
+import "monaco-editor/languages/definitions/json/register";
+import "monaco-editor/languages/definitions/less/register";
+import "monaco-editor/languages/definitions/scss/register";
+import "monaco-editor/languages/definitions/typescript/register";
 
 import "./workbench.css";
 import { completionEndColumn } from "./autocomplete";
+import { workerFileForLabel } from "./monacoWorkers";
 import { fileIcon, folderIcon } from "./icons";
 import { sidebarModelLocation } from "./modelLocation";
 import {
@@ -70,8 +80,11 @@ const desktop = (window as unknown as { desktop: Desktop }).desktop;
 const byId = <T extends HTMLElement>(id: string) =>
   document.getElementById(id) as T;
 
+void [css, html, json, typescript];
+
 self.MonacoEnvironment = {
-  getWorkerUrl: () => "./editor.worker.js",
+  getWorker: (_moduleId: string, label: string) =>
+    new Worker(new URL(`./${workerFileForLabel(label)}`, location.href)),
 };
 
 monaco.editor.defineTheme("continue-dark", {
