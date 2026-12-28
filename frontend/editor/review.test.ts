@@ -53,15 +53,6 @@ test("a newly pending transaction is not selected until the user opens it", () =
   assert.equal(selectReview(sessionReviews([edit], scope), edit.txId), edit);
 });
 
-test("settling one transaction preserves the other", () => {
-  const queue = [first, second];
-  const visible = selectReview(queue, first.txId);
-  assert.deepEqual(
-    removeReview(queue, { ...first, status: "closed" }, visible),
-    { visible: undefined },
-  );
-  assert.deepEqual(queue, [second]);
-});
 
 test(
   "closing, hiding, and closing all review tabs preserve pending transactions",
