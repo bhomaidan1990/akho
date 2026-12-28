@@ -50,6 +50,18 @@ await esbuild.build({
     "editor.worker": createRequire(join(editorDir, "package.json")).resolve(
       "monaco-editor/editor/editor.worker.js",
     ),
+    "json.worker": createRequire(join(editorDir, "package.json")).resolve(
+      "monaco-editor/languages/features/json/json.worker.js",
+    ),
+    "css.worker": createRequire(join(editorDir, "package.json")).resolve(
+      "monaco-editor/languages/features/css/css.worker.js",
+    ),
+    "html.worker": createRequire(join(editorDir, "package.json")).resolve(
+      "monaco-editor/languages/features/html/html.worker.js",
+    ),
+    "ts.worker": createRequire(join(editorDir, "package.json")).resolve(
+      "monaco-editor/languages/features/typescript/ts.worker.js",
+    ),
     "pdf.worker": createRequire(join(editorDir, "package.json")).resolve(
       "pdfjs-dist/build/pdf.worker.mjs",
     ),
