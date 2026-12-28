@@ -86,6 +86,13 @@ import { parseArgvInput } from "./shellPanelInput";
 import { mountWorkspaceSplit, type WorkspaceSplit } from "./workspaceSplit";
 import { savedLine } from "./settingsStatus";
 import {
+  explorerAncestorDirectories,
+  explorerChildPath,
+  explorerDirectoryForEntry,
+  explorerParentDirectory,
+  isSingleFileName,
+} from "./explorerFileOperations";
+import {
   McpNoticeStore,
   mcpNoticeAutoDismissMs,
   type McpNotice,
@@ -792,8 +799,13 @@ function askGentle(
 ): Promise<string> {
   return new Promise((resolve) => {
     document.querySelector(".gentle-card")?.remove();
+    const previousFocus =
+      document.activeElement instanceof HTMLElement
+        ? document.activeElement
+        : undefined;
     const card = element("div", "gentle-card");
     card.setAttribute("role", "alertdialog");
+    card.setAttribute("aria-modal", "true");
     card.setAttribute("aria-label", title);
     const head = element("div", "gentle-card-head");
     const icon = element("span", "gentle-card-icon", "!");
@@ -808,6 +820,7 @@ function askGentle(
     const actions = element("div", "gentle-card-actions");
     const settle = (id: string) => {
       card.remove();
+      if (previousFocus?.isConnected) previousFocus.focus();
       resolve(id);
     };
     dismiss.onclick = () => settle("dismiss");
@@ -822,6 +835,52 @@ function askGentle(
     }
     card.append(head, actions);
     document.body.append(card);
+    actions.querySelector<HTMLButtonElement>("button")?.focus();
+    card.addEventListener("keydown", (event) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        settle("dismiss");
+      }
+    });
+  });
+}
+
+function askGentleInput(
+  title: string,
+  initial: string,
+): Promise<string | null> {
+  return new Promise((resolve) => {
+    document.querySelector(".gentle-card")?.remove();
+    const card = element("div", "gentle-card");
+    card.setAttribute("role", "alertdialog");
+    card.setAttribute("aria-label", title);
+    const head = element("div", "gentle-card-head");
+    const text = element("div", "gentle-card-text");
+    text.append(element("div", "gentle-card-title", title));
+    const dismiss = element("button", "gentle-card-dismiss", "\u00d7");
+    dismiss.setAttribute("aria-label", "Dismiss");
+    head.append(text, dismiss);
+    const input = element("input", "gentle-card-input");
+    input.value = initial;
+    const actions = element("div", "gentle-card-actions");
+    const settle = (value: string | null) => {
+      card.remove();
+      resolve(value);
+    };
+    dismiss.onclick = () => settle(null);
+    const cancel = element("button", "button secondary small", "Cancel");
+    cancel.onclick = () => settle(null);
+    const ok = element("button", "button primary small", "OK");
+    ok.onclick = () => settle(input.value);
+    input.onkeydown = (event) => {
+      if (event.key === "Enter") settle(input.value);
+      else if (event.key === "Escape") settle(null);
+    };
+    actions.append(cancel, ok);
+    card.append(head, input, actions);
+    document.body.append(card);
+    input.focus();
+    input.select();
   });
 }
 
@@ -1295,6 +1354,7 @@ const chevronIcon =
   '<svg aria-hidden="true" viewBox="0 0 16 16"><path d="M6 4l4 4-4 4" /></svg>';
 
 const openDirs = new Set<string>();
+let selectedExplorerDirectory = ".";
 
 function watchOpenDirs() {
   desktop.watchDirs([
@@ -1308,6 +1368,129 @@ function watchOpenDirs() {
         ),
     ),
   ]);
+}
+
+function openTabForPath(path: string) {
+  return tabs.find((tab) => tab.path === path);
+}
+
+async function renameExplorerFile(path: string) {
+  const name = await askGentleInput(
+    "Rename file",
+    path.split("/").pop() ?? path,
+  );
+  if (name === null) return;
+  const nextName = name.trim();
+  if (!isSingleFileName(nextName)) {
+    noticeGentle("Enter a valid file name without path separators.");
+    return;
+  }
+  const nextPath = explorerChildPath(explorerParentDirectory(path), nextName);
+  if (nextPath === path) return;
+
+  const tab = openTabForPath(path);
+  if (tab && tab.model.getAlternativeVersionId() !== tab.savedVersion) {
+    noticeGentle("Save or close the modified tab before renaming this file.");
+    return;
+  }
+
+  try {
+    await desktop.renameFile(path, nextPath);
+    if (tab) await closeTab(tab);
+    await openFile(nextPath);
+    await renderDir(".", tree, 0);
+    watchOpenDirs();
+  } catch (error) {
+    noticeGentle(
+      error instanceof Error ? error.message : "Could not rename file.",
+    );
+  }
+}
+
+async function deleteExplorerFile(path: string) {
+  const tab = openTabForPath(path);
+  if (tab && tab.model.getAlternativeVersionId() !== tab.savedVersion) {
+    noticeGentle("Save or close the modified tab before deleting this file.");
+    return;
+  }
+  const choice = await askGentle(
+    "Delete file?",
+    `Delete ${path}? This cannot be undone.`,
+    [
+      { id: "cancel", label: "Cancel" },
+      { id: "delete", label: "Delete", primary: true },
+    ],
+  );
+  if (choice !== "delete") return;
+
+  try {
+    await desktop.deleteFile(path);
+    if (tab) await closeTab(tab);
+    await renderDir(".", tree, 0);
+    watchOpenDirs();
+  } catch (error) {
+    noticeGentle(
+      error instanceof Error ? error.message : "Could not delete file.",
+    );
+  }
+}
+
+async function createExplorerFile(directory: string) {
+  const name = await askGentleInput("New file name", "");
+  if (name === null) return;
+  const filename = name.trim();
+  if (!isSingleFileName(filename)) {
+    noticeGentle("Enter a valid file name without path separators.");
+    return;
+  }
+
+  const target = explorerChildPath(directory, filename);
+  try {
+    for (const ancestor of explorerAncestorDirectories(directory)) {
+      openDirs.add(ancestor);
+    }
+    await desktop.createFile(target, "");
+    watchOpenDirs();
+    await renderDir(".", tree, 0);
+    await openFile(target);
+  } catch (error) {
+    noticeGentle(
+      error instanceof Error ? error.message : "Could not create file.",
+    );
+  }
+}
+
+function openExplorerContextActions(path: string, isDirectory: boolean) {
+  selectedExplorerDirectory = explorerDirectoryForEntry(path, isDirectory);
+  const choices = isDirectory
+    ? [
+        { id: "create", label: "New File" },
+        { id: "cancel", label: "Cancel" },
+      ]
+    : [
+        { id: "create", label: "New File in Folder" },
+        { id: "rename", label: "Rename" },
+        { id: "delete", label: "Delete", primary: true },
+        { id: "cancel", label: "Cancel" },
+      ];
+  void askGentle(
+    isDirectory ? "Folder actions" : "File actions",
+    path,
+    choices,
+  ).then((action) => {
+    if (action === "create") {
+      void createExplorerFile(selectedExplorerDirectory);
+    } else if (action === "rename" && !isDirectory) {
+      void renameExplorerFile(path);
+    } else if (action === "delete" && !isDirectory) {
+      void deleteExplorerFile(path);
+    }
+  });
+}
+
+function wireExplorerOperations() {
+  byId<HTMLButtonElement>("explorer-new-file").onclick = () =>
+    void createExplorerFile(selectedExplorerDirectory);
 }
 
 async function renderDir(dir: string, container: HTMLElement, depth: number) {
@@ -1346,6 +1529,16 @@ async function renderDir(dir: string, container: HTMLElement, depth: number) {
         : fileIcon(entry.name);
       node.append(twisty, icon, label);
       node.title = entry.name;
+      node.onfocus = () => {
+        selectedExplorerDirectory = explorerDirectoryForEntry(
+          path,
+          entry.isDir,
+        );
+      };
+      node.oncontextmenu = (event) => {
+        event.preventDefault();
+        openExplorerContextActions(path, entry.isDir);
+      };
       wrapper.append(node);
       if (entry.isDir) {
         const children = document.createElement("div");
@@ -1372,6 +1565,14 @@ async function renderDir(dir: string, container: HTMLElement, depth: number) {
         node.onclick = () => void openFile(path);
       }
       node.onkeydown = (event) => {
+        if (
+          event.key === "ContextMenu" ||
+          (event.shiftKey && event.key === "F10")
+        ) {
+          event.preventDefault();
+          openExplorerContextActions(path, entry.isDir);
+          return;
+        }
         if (event.key === "Enter" || event.key === " ") {
           event.preventDefault();
           node.click();
@@ -3737,6 +3938,7 @@ async function init() {
   wirePalette();
   wireShellPanel();
   wirePanel();
+  wireExplorerOperations();
   monaco.editor.onDidChangeMarkers(() => {
     if (openPanel === "problems") renderProblems();
   });
