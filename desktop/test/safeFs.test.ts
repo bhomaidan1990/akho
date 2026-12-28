@@ -221,12 +221,18 @@ test("renameAuthorized renames inside, refuses overwrite and escape", async () =
 
 test("createAuthorizedText creates once and refuses to overwrite", async () => {
   await createAuthorizedText(policy, "src/created.txt", "first");
-  assert.equal(readFileSync(path.join(ws, "src", "created.txt"), "utf8"), "first");
+  assert.equal(
+    readFileSync(path.join(ws, "src", "created.txt"), "utf8"),
+    "first",
+  );
   await assert.rejects(
     createAuthorizedText(policy, "src/created.txt", "second"),
     WorkspaceFsPolicyError,
   );
-  assert.equal(readFileSync(path.join(ws, "src", "created.txt"), "utf8"), "first");
+  assert.equal(
+    readFileSync(path.join(ws, "src", "created.txt"), "utf8"),
+    "first",
+  );
   await assert.rejects(
     createAuthorizedText(policy, "../outside/escape.txt", "denied"),
     WorkspaceFsPolicyError,
