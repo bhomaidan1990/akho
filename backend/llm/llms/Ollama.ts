@@ -39,7 +39,10 @@ type OllamaChatMessage = {
   content: string;
   images?: string[] | null;
   thinking?: string;
+  tool_name?: string;
+  tool_call_id?: string;
   tool_calls?: {
+    id?: string;
     function: {
       name: string;
       arguments: JSONSchema7Object;
@@ -794,13 +797,33 @@ class Ollama extends BaseLLM implements ModelInstaller {
     };
   }
 
-  private _convertToOllamaMessage(message: ChatMessage): OllamaChatMessage {
+  private _convertToOllamaMessage(
+    message: ChatMessage,
+    toolNames?: Map<string, string>,
+  ): OllamaChatMessage {
     const ollamaMessage: OllamaChatMessage = {
       role: message.role,
       content: "",
     };
 
     ollamaMessage.content = renderChatMessage(message);
+    if (message.role === "tool") {
+      const name =
+        toolNames?.get(message.toolCallId) ??
+        (typeof message.metadata?.toolName === "string"
+          ? message.metadata.toolName
+          : undefined) ??
+        (typeof message.metadata?.name === "string"
+          ? message.metadata.name
+          : undefined);
+      if (message.toolCallId) ollamaMessage.tool_call_id = message.toolCallId;
+      ollamaMessage.tool_name = name ?? "tool";
+      if (!message.toolCallId && !name) {
+        ollamaMessage.role = "user";
+        ollamaMessage.content = "Tool result: " + ollamaMessage.content;
+        delete ollamaMessage.tool_name;
+      }
+    }
 
     // Convert assistant tool calls to Ollama format, stripping unsupported
     // fields like `index` (which causes errors on Gemma3 models).
@@ -828,6 +851,7 @@ class Ollama extends BaseLLM implements ModelInstaller {
               : {};
           }
           return {
+            ...(tc.id ? { id: tc.id } : {}),
             function: {
               name: tc.function!.name!,
               arguments: args,
@@ -1197,10 +1221,18 @@ class Ollama extends BaseLLM implements ModelInstaller {
     omitNativeTools = false,
   ): AsyncGenerator<ChatMessage> {
     await this.ensureModelInfo();
+    const toolNames = new Map<string, string>();
+    for (const message of messages) {
+      if (message.role !== "assistant" && message.role !== "thinking") continue;
+      for (const call of message.toolCalls ?? []) {
+        if (call.id && call.function?.name)
+          toolNames.set(call.id, call.function.name);
+      }
+    }
     const ollamaMessages = this._reorderMessagesForToolCompat(
       messages.flatMap((message, index) => {
         if (message.role === "thinking") return [];
-        const converted = this._convertToOllamaMessage(message);
+        const converted = this._convertToOllamaMessage(message, toolNames);
         const previous = messages[index - 1];
         if (message.role === "assistant" && previous?.role === "thinking") {
           converted.thinking = renderChatMessage(previous);
