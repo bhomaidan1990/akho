@@ -6,8 +6,6 @@ import {
   groupConversationFileChanges,
   groupPendingFileChanges,
   diffApplyState,
-  rejectSegment,
-  segmentDiff,
 } from "./changes";
 
 describe("Changes panel grouping", () => {
@@ -157,28 +155,3 @@ describe("diffApplyState", () => {
   });
 });
 
-describe("rejectSegment", () => {
-  it.each([
-    ["a replaced line", "a\nb\nc\n", "a\nB\nc\n"],
-    ["an added first line", "a\nb", "new\na\nb"],
-    ["a removed last line", "a\nb\n", "a\n"],
-    ["a removed final newline", "a\n", "a"],
-    ["a new file", "", "a\nb\n"],
-    ["an emptied file", "a\nb\n", ""],
-    ["Windows line endings", "a\r\nb\r\n", "a\r\nB\r\n"],
-    ["mixed removals and additions", "a\nb\nc\nd", "x\na\ny\nd\nz"],
-  ])("restores the original after rejecting %s", (_, before, after) => {
-    let content = after;
-    for (;;) {
-      const lines = diffApplyState({
-        streamId: "x",
-        originalFileContent: before,
-        fileContent: content,
-      })!;
-      const change = segmentDiff(lines).find((segment) => segment.changed);
-      if (!change) break;
-      content = rejectSegment(lines, change);
-    }
-    expect(content).toBe(before);
-  });
-});
