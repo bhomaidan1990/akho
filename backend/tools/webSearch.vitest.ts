@@ -7,6 +7,7 @@ import {
   fetchWebSearchResults,
   getWebSearchStatus,
   validateWebSearchEngine,
+  bingSafeSearchParam,
   parseBingHtml,
   parseDdgsEngines,
   parseDuckDuckGoLite,
@@ -366,6 +367,85 @@ describe("DDGS adapter (text only, no books)", () => {
       auditSink: () => {},
     });
     expect(results.at(-1)?.description).toBe("https://example.com/from-bing");
+  });
+
+  test.each(["empty", "error"] as const)(
+    "DuckDuckGo-only built-in search never falls back to Bing on %s",
+    async (mode) => {
+      const runner = vi.fn(async () => {
+        throw Object.assign(new Error("spawn ddgs ENOENT"), {
+          code: "ENOENT",
+        });
+      });
+      const urls: string[] = [];
+      const fetchFn = vi.fn(async (url: any) => {
+        urls.push(String(url));
+        if (mode === "error") throw new Error("duckduckgo down");
+        return {
+          ok: true,
+          status: 200,
+          text: async () => "<html><body>no results</body></html>",
+        };
+      }) as any;
+      await expect(
+        fetchWebSearchResults("q", 5, fetchFn, {
+          searchProvider: "ddgs-duckduckgo",
+          env: {},
+          runner: runner as any,
+          auditSink: () => {},
+        }),
+      ).rejects.toThrow(/DuckDuckGo lite/);
+      expect(urls).toHaveLength(1);
+      expect(urls[0]).toContain("lite.duckduckgo.com");
+      expect(urls.join(" ")).not.toContain("bing.com");
+    },
+  );
+
+  test.each([
+    ["on", "strict", "kp=1"],
+    ["moderate", "moderate", ""],
+    ["off", "off", "kp=-1"],
+  ] as const)(
+    "SafeSearch %s is preserved on DuckDuckGo and Bing fallback",
+    async (safesearch, adlt, kp) => {
+      const runner = vi.fn(async () => {
+        throw Object.assign(new Error("spawn ddgs ENOENT"), {
+          code: "ENOENT",
+        });
+      });
+      const urls: string[] = [];
+      const fetchFn = vi.fn(async (url: any) => {
+        urls.push(String(url));
+        return {
+          ok: true,
+          status: 200,
+          text: async () =>
+            String(url).includes("duckduckgo")
+              ? "<html><body>blocked</body></html>"
+              : `<li class="b_algo"><h2><a href="https://example.com/from-bing">From Bing</a></h2><p>snippet</p></li>`,
+        };
+      }) as any;
+      const results = await fetchWebSearchResults("q", 5, fetchFn, {
+        searchProvider: "ddgs",
+        engines: ["brave"],
+        safesearch,
+        env: {},
+        runner: runner as any,
+        auditSink: () => {},
+      });
+      expect(results.at(-1)?.description).toBe("https://example.com/from-bing");
+      expect(urls[0]).toContain("lite.duckduckgo.com");
+      if (kp) expect(urls[0]).toContain(kp);
+      expect(urls[1]).toContain("bing.com");
+      expect(urls[1]).toContain(`adlt=${adlt}`);
+    },
+  );
+
+  test("Bing fallback is skipped when SafeSearch cannot be enforced", () => {
+    expect(bingSafeSearchParam("on")).toBe("strict");
+    expect(bingSafeSearchParam("moderate")).toBe("moderate");
+    expect(bingSafeSearchParam("off")).toBe("off");
+    expect(bingSafeSearchParam("unknown" as any)).toBeUndefined();
   });
 
   test("built-in failure diagnostics name each source and extraction failure", async () => {

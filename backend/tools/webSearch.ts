@@ -60,7 +60,7 @@ export const WEB_SEARCH_DISCLOSURE: Record<WebSearchProviderId, string> = {
   exa: "Web search sends queries to Exa MCP (keyless rate-limited, or with your optional API key).",
   ddgs: "Web search sends queries from this machine to the selected search engines via your installed ddgs CLI, or built-in DuckDuckGo/Bing when no CLI is installed. Text search only; no book/image/news/video search.",
   "ddgs-duckduckgo":
-    "Web search sends queries from this machine to DuckDuckGo via your installed ddgs CLI, or built-in DuckDuckGo/Bing when no CLI is installed. Text search only.",
+    "Web search sends queries from this machine to DuckDuckGo only, via your installed ddgs CLI or built-in DuckDuckGo when no CLI is installed. Text search only.",
   crawl4ai:
     "Web search sends queries to api.crawl4ai.com and spends Crawl4AI credits.",
 };
@@ -511,6 +511,7 @@ async function fetchDdgsResults(
   config: ResolvedWebSearchConfig,
   options: WebSearchOptions,
   fetchFn: FetchFunction,
+  engine: WebSearchEngineId,
 ): Promise<ContextItem[]> {
   const runner = options.runner ?? defaultRunner;
   const env = ddgsChildEnv(options.env ?? process.env);
@@ -613,7 +614,7 @@ async function fetchDdgsResults(
   const failures = perEngine.filter((r) => r.error);
   if (failures.length === perEngine.length) {
     if (failures.every((f) => (f as any).missingCli)) {
-      return fetchBuiltinResults(query, config, fetchFn);
+      return fetchBuiltinResults(query, config, fetchFn, engine);
     }
     const detail = [...new Set(failures.map((f) => f.error))].join(" ");
     if (!failures.every((f) => f.empty)) {
@@ -775,10 +776,17 @@ export function parseBingHtml(html: string, max: number): ContextItem[] {
   return builtinItems(rows, "Bing", max);
 }
 
+export function bingSafeSearchParam(
+  safesearch: ResolvedWebSearchConfig["safesearch"],
+): string | undefined {
+  return { on: "strict", moderate: "moderate", off: "off" }[safesearch];
+}
+
 async function fetchBuiltinResults(
   query: string,
   config: ResolvedWebSearchConfig,
   fetchFn: FetchFunction,
+  engine: WebSearchEngineId,
 ): Promise<ContextItem[]> {
   const headers = {
     "User-Agent":
@@ -795,13 +803,22 @@ async function fetchBuiltinResults(
       url: `https://lite.duckduckgo.com/lite/?q=${encodeURIComponent(query)}${config.safesearch === "on" ? "&kp=1" : config.safesearch === "off" ? "&kp=-1" : ""}`,
       parse: parseDuckDuckGoLite,
     },
-    {
-      label: "Bing",
-      url: `https://www.bing.com/search?q=${encodeURIComponent(query)}&count=${config.maxResults}`,
-      parse: parseBingHtml,
-    },
   ];
   const reasons: string[] = [];
+  if (engine !== "ddgs-duckduckgo") {
+    const adlt = bingSafeSearchParam(config.safesearch);
+    if (adlt) {
+      sources.push({
+        label: "Bing",
+        url: `https://www.bing.com/search?q=${encodeURIComponent(query)}&count=${config.maxResults}&adlt=${adlt}`,
+        parse: parseBingHtml,
+      });
+    } else {
+      reasons.push(
+        `Bing: skipped, cannot enforce SafeSearch "${config.safesearch}"`,
+      );
+    }
+  }
   for (const source of sources) {
     try {
       const response: any = await fetchFn(source.url, {
@@ -1063,7 +1080,13 @@ async function fetchEngineResults(
         ? await fetchExaResults(query, engineConfig, fetchFn, env)
         : engine === "crawl4ai"
           ? await fetchCrawl4aiResults(query, engineConfig, fetchFn, env)
-          : await fetchDdgsResults(query, engineConfig, options, fetchFn);
+          : await fetchDdgsResults(
+              query,
+              engineConfig,
+              options,
+              fetchFn,
+              engine,
+            );
     await auditWebSearch(engineConfig, query, options, "success").catch(
       () => {},
     );
