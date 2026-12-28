@@ -5,10 +5,8 @@ import {
   getReviewableApplyStates,
   groupConversationFileChanges,
   groupPendingFileChanges,
-  diffApplyState,
-  rejectSegment,
-  segmentDiff,
 } from "./changes";
+import { computeDiffSummary, DIFF_INPUT_BUDGET } from "./diffStats";
 
 describe("Changes panel grouping", () => {
   it("groups pending operations by filepath and preserves their stream IDs", () => {
@@ -96,10 +94,12 @@ describe("Changes panel grouping", () => {
       { streamId: "b", filepath: "/w/b.ts", status: "done", numDiffs: 1 },
     ];
     expect(
-      groupConversationFileChanges(states, []).map((f) => f.filepath),
+      groupConversationFileChanges(states, []).map((file) => file.filepath),
     ).toEqual(["/w/b.ts"]);
     expect(
-      groupConversationFileChanges(states, [], true).map((f) => f.filepath),
+      groupConversationFileChanges(states, [], true).map(
+        (file) => file.filepath,
+      ),
     ).toEqual(["/w/a.ts", "/w/b.ts"]);
   });
 
@@ -116,41 +116,50 @@ describe("Changes panel grouping", () => {
   });
 });
 
-describe("diffApplyState", () => {
-  it("does not count a phantom blank line for creations or deletions", async () => {
-    const { diffApplyState, diffStats } = await import("./changes");
-    const state = {
-      streamId: "edit",
-      originalFileContent: "",
-      fileContent: "line",
-    };
-    expect(diffStats(diffApplyState(state))).toEqual({ added: 1, removed: 0 });
-    expect(
-      diffStats(
-        diffApplyState({
-          ...state,
-          originalFileContent: "line",
-          fileContent: "",
-        }),
-      ),
-    ).toEqual({ added: 0, removed: 1 });
-  });
-
-  it("computes added/removed lines with line numbers", async () => {
-    const { diffApplyState, diffStats } = await import("./changes");
-    const lines = diffApplyState({
-      streamId: "x",
-      status: "done",
-      originalFileContent: "a\nb\nc",
-      fileContent: "a\nB\nc\nd",
+describe("bounded diff summaries", () => {
+  it("counts added and removed lines without creating a full renderer diff", () => {
+    expect(computeDiffSummary("a\nb\nc", "a\nB\nc\nd")).toEqual({
+      added: 2,
+      removed: 1,
     });
-    expect(lines).not.toBeNull();
-    expect(diffStats(lines)).toEqual({ added: 2, removed: 1 });
-    expect(lines?.find((l) => l.kind === "added")?.newLine).toBe(2);
   });
 
-  it("records synchronous diff cost for representative files and transaction batches", async () => {
-    const { diffApplyState } = await import("./changes");
+  it("does not count a phantom blank line for file creation or deletion", () => {
+    expect(computeDiffSummary("", "line")).toEqual({
+      added: 1,
+      removed: 0,
+    });
+    expect(computeDiffSummary("line", "")).toEqual({
+      added: 0,
+      removed: 1,
+    });
+  });
+
+  it("preserves existing newline and CRLF counting semantics", () => {
+    expect(computeDiffSummary("a\n", "a")).toEqual({
+      added: 0,
+      removed: 1,
+    });
+    expect(computeDiffSummary("a\r\nb\r\n", "a\r\nB\r\n")).toEqual({
+      added: 1,
+      removed: 1,
+    });
+  });
+
+  it("returns a lightweight fallback when the explicit input budget is exceeded", () => {
+    const large = "x".repeat(DIFF_INPUT_BUDGET.maxCharacters + 1);
+    expect(computeDiffSummary("", large)).toBeNull();
+  });
+
+  it("falls back when the combined line budget is exceeded", () => {
+    const large = Array.from(
+      { length: DIFF_INPUT_BUDGET.maxLines + 1 },
+      (_, index) => `line ${index}`,
+    ).join("\n");
+    expect(computeDiffSummary("", large)).toBeNull();
+  });
+
+  it("records the Myers diff baseline for the M0 synthetic workloads", () => {
     const measure = (lineCount: number) => {
       const before = Array.from(
         { length: lineCount },
@@ -158,13 +167,9 @@ describe("diffApplyState", () => {
       ).join("\n");
       const after = before.replace("value0 = 0", "value0 = -1");
       const started = performance.now();
-      const lines = diffApplyState({
-        streamId: `benchmark-${lineCount}`,
-        originalFileContent: before,
-        fileContent: after,
-      });
+      const summary = computeDiffSummary(before, after);
       const elapsedMs = performance.now() - started;
-      expect(lines).not.toBeNull();
+      expect(summary).toEqual({ added: 1, removed: 1 });
       return { lineCount, elapsedMs: Number(elapsedMs.toFixed(2)) };
     };
 
@@ -175,43 +180,10 @@ describe("diffApplyState", () => {
       (performance.now() - batchStarted).toFixed(2),
     );
 
-    // Record timings without machine-specific CI thresholds.
+    // Informational only: no machine-specific timing threshold in CI.
     console.info(
-      "[diff-performance-baseline]",
+      "[diff-performance-m3]",
       JSON.stringify({ singleTransaction, batch, batchElapsedMs }),
     );
-  });
-
-  it("returns null without both contents", async () => {
-    const { diffApplyState } = await import("./changes");
-    expect(
-      diffApplyState({ streamId: "x", status: "done", fileContent: "a" }),
-    ).toBeNull();
-  });
-});
-
-describe("rejectSegment", () => {
-  it.each([
-    ["a replaced line", "a\nb\nc\n", "a\nB\nc\n"],
-    ["an added first line", "a\nb", "new\na\nb"],
-    ["a removed last line", "a\nb\n", "a\n"],
-    ["a removed final newline", "a\n", "a"],
-    ["a new file", "", "a\nb\n"],
-    ["an emptied file", "a\nb\n", ""],
-    ["Windows line endings", "a\r\nb\r\n", "a\r\nB\r\n"],
-    ["mixed removals and additions", "a\nb\nc\nd", "x\na\ny\nd\nz"],
-  ])("restores the original after rejecting %s", (_, before, after) => {
-    let content = after;
-    for (;;) {
-      const lines = diffApplyState({
-        streamId: "x",
-        originalFileContent: before,
-        fileContent: content,
-      })!;
-      const change = segmentDiff(lines).find((segment) => segment.changed);
-      if (!change) break;
-      content = rejectSegment(lines, change);
-    }
-    expect(content).toBe(before);
   });
 });
