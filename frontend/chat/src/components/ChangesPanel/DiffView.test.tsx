@@ -4,7 +4,10 @@ import { updateApplyState } from "../../redux/slices/sessionSlice";
 import { renderWithProviders } from "../../util/test/render";
 import { ChangesPanel } from "./ChangesPanel";
 
-const original = Array.from({ length: 30 }, (_, index) => `const v${index} = 0;`);
+const original = Array.from(
+  { length: 30 },
+  (_, index) => `const v${index} = 0;`,
+);
 const edited = original.map((line, index) =>
   index === 2 || index === 25 ? line.replace("0", "1") : line,
 );
@@ -47,42 +50,56 @@ describe("ChangesPanel navigator", () => {
     });
   });
 
-  it("keeps same-file transactions independently selectable and settleable", async () => {
-    const { store, ideMessenger } = await setup();
-    const post = vi.spyOn(ideMessenger, "post");
-    act(() => {
-      store.dispatch(
-        updateApplyState({
-          ...edit,
-          streamId: "two",
-          txId: "tx-2",
-        }),
+  it(
+    "keeps same-file transactions independently selectable and settleable",
+    async () => {
+      const { store, ideMessenger } = await setup();
+      const post = vi.spyOn(ideMessenger, "post");
+      act(() => {
+        store.dispatch(
+          updateApplyState({
+            ...edit,
+            streamId: "two",
+            txId: "tx-2",
+          }),
+        );
+      });
+
+      expect(
+        screen.getByRole("button", { name: "Open review tx-1 in editor" }),
+      ).toBeVisible();
+      expect(
+        screen.getByRole("button", { name: "Open review tx-2 in editor" }),
+      ).toBeVisible();
+
+      fireEvent.click(
+        screen.getByTestId("changes-panel-transaction-tx-1-reject-button"),
       );
-    });
 
-    expect(screen.getByRole("button", { name: "Open review tx-1 in editor" })).toBeVisible();
-    expect(screen.getByRole("button", { name: "Open review tx-2 in editor" })).toBeVisible();
+      expect(post).toHaveBeenCalledWith(
+        "rejectDiff",
+        expect.objectContaining({ txId: "tx-1" }),
+      );
+      expect(post).not.toHaveBeenCalledWith(
+        "rejectDiff",
+        expect.objectContaining({ txId: "tx-2" }),
+      );
+    },
+  );
 
-    fireEvent.click(
-      screen.getByTestId("changes-panel-transaction-tx-1-reject-button"),
-    );
+  it(
+    "uses the Changes panel as a navigator instead of rendering a duplicate full diff",
+    async () => {
+      await setup();
 
-    expect(post).toHaveBeenCalledWith(
-      "rejectDiff",
-      expect.objectContaining({ txId: "tx-1" }),
-    );
-    expect(post).not.toHaveBeenCalledWith(
-      "rejectDiff",
-      expect.objectContaining({ txId: "tx-2" }),
-    );
-  });
-
-  it("uses the Changes panel as a navigator instead of rendering a duplicate full diff", async () => {
-    await setup();
-
-    expect(screen.getByTestId("changes-panel")).toBeVisible();
-    expect(screen.getByText("a.ts")).toBeVisible();
-    expect(screen.getByRole("button", { name: "Open review tx-1 in editor" })).toBeVisible();
-    expect(screen.queryByRole("group", { name: "Change 1 of 2" })).toBeNull();
-  });
+      expect(screen.getByTestId("changes-panel")).toBeVisible();
+      expect(screen.getByText("a.ts")).toBeVisible();
+      expect(
+        screen.getByRole("button", { name: "Open review tx-1 in editor" }),
+      ).toBeVisible();
+      expect(
+        screen.queryByRole("group", { name: "Change 1 of 2" }),
+      ).toBeNull();
+    },
+  );
 });
