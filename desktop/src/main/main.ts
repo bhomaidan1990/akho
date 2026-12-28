@@ -21,7 +21,7 @@ import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { rgPath } from "@vscode/ripgrep";
-import { defaultIgnoresGlob } from "core/engine";
+import { defaultIgnoresGlob } from "../../../backend/indexing/ignore.ts";
 import type {
   PlanPanelState,
   ReviewState,
