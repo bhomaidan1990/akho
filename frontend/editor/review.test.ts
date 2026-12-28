@@ -99,15 +99,17 @@ test("closing, hiding, and closing all review tabs preserve pending transactions
   assert.deepEqual(queue, [first, second]);
 });
 
-test("normal editor view state is retained independently on each file tab", () => {
+test(
+  "normal editor view state is retained independently on each file tab",
+  () => {
   const firstTab = setup().tab;
   const secondTab = setup().tab;
-  const firstViewState = { cursorState: [{ position: 7 }] } as unknown as NonNullable<
-    Tab["viewState"]
-  >;
-  const secondViewState = { cursorState: [{ position: 19 }] } as unknown as NonNullable<
-    Tab["viewState"]
-  >;
+  const firstViewState = {
+    cursorState: [{ position: 7 }],
+  } as unknown as NonNullable<Tab["viewState"]>;
+  const secondViewState = {
+    cursorState: [{ position: 19 }],
+  } as unknown as NonNullable<Tab["viewState"]>;
 
   storeTabViewState(firstTab, firstViewState);
   storeTabViewState(secondTab, secondViewState);
@@ -116,9 +118,12 @@ test("normal editor view state is retained independently on each file tab", () =
   storeTabViewState(firstTab, null);
   assert.equal(tabViewState(firstTab), null);
   assert.equal(tabViewState(secondTab), secondViewState);
-});
+  },
+);
 
-test("disposing a review model pair does not dispose other transaction tabs", () => {
+test(
+  "disposing a review model pair does not dispose other transaction tabs",
+  () => {
   const disposed: string[] = [];
   const model = (name: string) => ({
     dispose() {
@@ -126,8 +131,14 @@ test("disposing a review model pair does not dispose other transaction tabs", ()
     },
   });
   const store = new ReviewModelStore<ReturnType<typeof model>>();
-  const first = { original: model("first-original"), modified: model("first-modified") };
-  const second = { original: model("second-original"), modified: model("second-modified") };
+  const first = {
+    original: model("first-original"),
+    modified: model("first-modified"),
+  };
+  const second = {
+    original: model("second-original"),
+    modified: model("second-modified"),
+  };
   const sameIdOtherSession = {
     original: model("other-session-original"),
     modified: model("other-session-modified"),
@@ -155,7 +166,8 @@ test("disposing a review model pair does not dispose other transaction tabs", ()
     "other-session-modified",
   ]);
   assert.deepEqual([...store.keys()], []);
-});
+  },
+);
 
 const change = (
   originalStartLineNumber: number,
