@@ -31,7 +31,9 @@ test("porcelain parser handles branch counts and rename", () => {
   assert.equal(parsed.files[2].index, "?");
 });
 
-test("protected branch glob matching supports configurable release patterns", () => {
+test(
+  "protected branch glob matching supports configurable release patterns",
+  () => {
   assert.equal(
     matchesProtectedBranchPattern("release/2026.12", "release/*"),
     true,
@@ -192,7 +194,9 @@ test("integration status stage hunk commit branch stash remote", async () => {
   assert.equal(result.ok, true, result.message);
 });
 
-test("diff and untracked deletion reject symlinks resolving outside the workspace", {
+test(
+  "diff and untracked deletion reject symlinks resolving outside the workspace",
+  {
   skip: process.platform === "win32",
 }, async () => {
   const outside = join(root, "outside");
