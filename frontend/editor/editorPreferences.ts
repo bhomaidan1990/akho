@@ -23,7 +23,9 @@ export function readEditorPreferences(storage: PreferenceStorage) {
     }
     return {
       fontSize:
-        Number.isInteger(value.fontSize) && value.fontSize >= 11 && value.fontSize <= 22
+        Number.isInteger(value.fontSize) &&
+        value.fontSize >= 11 &&
+        value.fontSize <= 22
           ? value.fontSize
           : DEFAULT_EDITOR_PREFERENCES.fontSize,
       wordWrap: value.wordWrap === "on" ? "on" : "off",

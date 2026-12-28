@@ -32,13 +32,21 @@ test("loads defaults and persists supported editor preferences", () => {
 
 test("clamps invalid persisted values to safe defaults", () => {
   const local = storage(
-    JSON.stringify({ fontSize: 99, wordWrap: "invalid", minimap: "yes", tabSize: 8 }),
+    JSON.stringify({
+      fontSize: 99,
+      wordWrap: "invalid",
+      minimap: "yes",
+      tabSize: 8,
+    }),
   );
   assert.deepEqual(readEditorPreferences(local), DEFAULT_EDITOR_PREFERENCES);
 });
 
 test("handles malformed or unavailable browser storage", () => {
-  assert.deepEqual(readEditorPreferences(storage("{")), DEFAULT_EDITOR_PREFERENCES);
+  assert.deepEqual(
+    readEditorPreferences(storage("{")),
+    DEFAULT_EDITOR_PREFERENCES,
+  );
   const unavailable = {
     getItem: () => {
       throw new Error("storage disabled");
@@ -47,7 +55,10 @@ test("handles malformed or unavailable browser storage", () => {
       throw new Error("storage full");
     },
   };
-  assert.deepEqual(readEditorPreferences(unavailable), DEFAULT_EDITOR_PREFERENCES);
+  assert.deepEqual(
+    readEditorPreferences(unavailable),
+    DEFAULT_EDITOR_PREFERENCES,
+  );
   assert.doesNotThrow(() =>
     writeEditorPreferences(unavailable, DEFAULT_EDITOR_PREFERENCES),
   );
