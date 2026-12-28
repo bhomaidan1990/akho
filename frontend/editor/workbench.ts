@@ -2887,7 +2887,7 @@ function showTerminalNeedsProjectHint() {
   byId<HTMLButtonElement>("welcome-open")?.focus();
 }
 
-type PanelTab = "terminal" | "logs" | "plan" | "plan-execution";
+type PanelTab = "terminal" | "logs" | "problems" | "plan" | "plan-execution";
 let openPanel: PanelTab | null = null;
 
 function showPanel(next: PanelTab | null) {
@@ -2910,6 +2910,8 @@ function showPanel(next: PanelTab | null) {
     byId<HTMLInputElement>("shell-input").focus();
   } else if (next === "logs") {
     void refreshLogs(true);
+  } else if (next === "problems") {
+    renderProblems();
   }
 }
 
@@ -2975,6 +2977,62 @@ function wirePlanPanelBody(
       });
     };
   }
+}
+
+function renderProblems() {
+  const list = byId("problems-list");
+  const summary = byId("problems-summary");
+  const markers = tabs.flatMap((tab) =>
+    monaco.editor.getModelMarkers({ resource: tab.model.uri }).map((marker) => ({
+      path: tab.path,
+      marker,
+    })),
+  );
+  const severityRank = (severity: monaco.MarkerSeverity) =>
+    severity === monaco.MarkerSeverity.Error
+      ? 0
+      : severity === monaco.MarkerSeverity.Warning
+        ? 1
+        : severity === monaco.MarkerSeverity.Info
+          ? 2
+          : 3;
+  markers.sort((a, b) => severityRank(a.marker.severity) - severityRank(b.marker.severity));
+  const counts = {
+    errors: markers.filter((item) => item.marker.severity === monaco.MarkerSeverity.Error).length,
+    warnings: markers.filter((item) => item.marker.severity === monaco.MarkerSeverity.Warning).length,
+  };
+  summary.textContent = markers.length
+    ? `${markers.length} problems, ${counts.errors} errors, ${counts.warnings} warnings`
+    : "No problems in open files";
+  const rows = markers.slice(0, 200).map(({ path, marker }) => {
+    const row = element("button", "problem-row");
+    row.type = "button";
+    const severity =
+      marker.severity === monaco.MarkerSeverity.Error
+        ? "error"
+        : marker.severity === monaco.MarkerSeverity.Warning
+          ? "warning"
+          : "info";
+    row.append(
+      element("span", `problem-severity ${severity}`, severity),
+      element("span", "problem-file", `${path}:${marker.startLineNumber}`),
+      element("span", "problem-message", marker.message),
+    );
+    row.title = marker.message;
+    row.onclick = () => {
+      const tab = tabs.find((candidate) => candidate.path === path);
+      if (!tab) return;
+      activate(tab);
+      editor?.setPosition({
+        lineNumber: marker.startLineNumber,
+        column: marker.startColumn,
+      });
+      editor?.revealLineInCenter(marker.startLineNumber);
+      editor?.focus();
+    };
+    return row;
+  });
+  list.replaceChildren(...rows);
 }
 
 function wirePanel() {
@@ -3131,6 +3189,11 @@ async function commandsFor(): Promise<Command[]> {
             label: "Search Workspace",
             hint: "Ctrl Shift F",
             run: openWorkspaceSearch,
+          },
+          {
+            label: "Problems",
+            hint: "Ctrl Shift M",
+            run: () => showPanel("problems"),
           },
           {
             label: "Quick Open",
@@ -3503,6 +3566,9 @@ async function init() {
   wirePalette();
   wireShellPanel();
   wirePanel();
+  monaco.editor.onDidChangeMarkers(() => {
+    if (openPanel === "problems") renderProblems();
+  });
   byId("home").onclick = () => void desktop.activate(null);
   byId("welcome-open").onclick = () => void desktop.openFolder();
   byId("welcome-settings").onclick = () => void openSettings();
@@ -3552,6 +3618,19 @@ async function init() {
       event.stopPropagation();
       openWorkspaceSearch();
       return;
+    }
+    if (
+      activeProjectId &&
+      !overlays.some((overlay) => !overlay.hidden) &&
+      (event.ctrlKey || event.metaKey) &&
+      event.shiftKey &&
+      !event.altKey &&
+      event.key.toLowerCase() === "m" &&
+      inEditorNavigation
+    ) {
+      event.preventDefault();
+      event.stopPropagation();
+      showPanel("problems");
     }
   });
 
