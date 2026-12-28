@@ -3112,7 +3112,9 @@ async function commandsFor(): Promise<Command[]> {
             label: "Replace",
             hint: "Ctrl H",
             run: () =>
-              void editor?.getAction("editor.action.startFindReplaceAction")?.run(),
+              void editor
+                ?.getAction("editor.action.startFindReplaceAction")
+                ?.run(),
           },
           {
             label: "Go to Line",
@@ -3122,7 +3124,8 @@ async function commandsFor(): Promise<Command[]> {
           {
             label: "Go to Symbol in File",
             hint: "Ctrl Shift O",
-            run: () => void editor?.getAction("editor.action.quickOutline")?.run(),
+            run: () =>
+              void editor?.getAction("editor.action.quickOutline")?.run(),
           },
         ]
       : []),
@@ -3171,7 +3174,9 @@ function renderPalette() {
     paletteMode === "files"
       ? commands
       : commands.filter((c) =>
-          `${c.label} ${c.hint ?? ""}`.toLowerCase().includes(query.toLowerCase()),
+          `${c.label} ${c.hint ?? ""}`
+            .toLowerCase()
+            .includes(query.toLowerCase()),
         );
   paletteIndex = Math.min(paletteIndex, Math.max(0, matches.length - 1));
   byId("palette-list").replaceChildren(

@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { collectWorkspaceFiles, filterSettings, filterWorkspaceFiles } from "./searchSettings.ts";
+import {
+  collectWorkspaceFiles,
+  filterSettings,
+  filterWorkspaceFiles,
+} from "./searchSettings.ts";
 
 const item = (text: string) => {
   const hidden = new Set<string>();
