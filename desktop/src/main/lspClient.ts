@@ -85,14 +85,14 @@ export class LspClient {
     const child = this.child;
     if (!this.failure) {
       console.error(`LSP unavailable; retry scheduled: ${error.message}`);
+      this.failure = error;
+      this.retryAttempt += 1;
+      const delay = Math.min(
+        LspClient.RETRY_BASE_DELAY_MS * 2 ** (this.retryAttempt - 1),
+        LspClient.RETRY_MAX_DELAY_MS,
+      );
+      this.retryAfter = Date.now() + delay;
     }
-    this.failure = error;
-    this.retryAttempt += 1;
-    const delay = Math.min(
-      LspClient.RETRY_BASE_DELAY_MS * 2 ** (this.retryAttempt - 1),
-      LspClient.RETRY_MAX_DELAY_MS,
-    );
-    this.retryAfter = Date.now() + delay;
     for (const pending of this.pending.values()) pending.reject(error);
     this.pending.clear();
     this.child = undefined;
