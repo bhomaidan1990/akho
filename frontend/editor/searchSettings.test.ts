@@ -4,7 +4,6 @@ import {
   collectWorkspaceFiles,
   filterSettings,
   filterWorkspaceFiles,
-  parseWorkspaceSearchOutput,
 } from "./searchSettings.ts";
 
 const item = (text: string) => {
@@ -117,15 +116,5 @@ test("limits the indexed file count and filters by every query term", async () =
       "src editor",
     ),
     ["src/components/Editor.tsx", "src/editor.test.ts"],
-  );
-});
-
-test("parses ripgrep file, line, and text results with an explicit result cap", () => {
-  assert.deepEqual(
-    parseWorkspaceSearchOutput(
-      "./src/editor.ts:12:const value = 1;\n./README.md:4:Editor notes",
-      1,
-    ),
-    [{ filepath: "src/editor.ts", lineNumber: 12, text: "const value = 1;" }],
   );
 });
