@@ -35,6 +35,7 @@ interface PendingRequest {
 }
 
 const MAX_CACHE_ENTRIES = 128;
+const MAX_LATEST_REVISION_ENTRIES = 128;
 const DEFAULT_TIMEOUT_MS = 1_500;
 
 function hashContent(content: string, seed: number): string {
@@ -91,7 +92,13 @@ export class DiffStatsWorkerClient {
     }
 
     const revision = contentRevision(original, modified);
+    this.latestRevision.delete(transactionId);
     this.latestRevision.set(transactionId, revision);
+    while (this.latestRevision.size > MAX_LATEST_REVISION_ENTRIES) {
+      const oldest = this.latestRevision.keys().next().value;
+      if (oldest === undefined) break;
+      this.latestRevision.delete(oldest);
+    }
 
     const cached = this.cache.get(transactionId);
     if (cached?.revision === revision) {
