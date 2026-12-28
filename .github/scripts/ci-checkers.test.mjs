@@ -488,7 +488,21 @@ describe("CI checker scripts", () => {
       "shared/contracts.ts",
       "export const existing = 1;\\nexport const added = 2;\\n",
     );
-    git(root, "add", "backend/core.ts", "shared/contracts.ts");
+    write(
+      root,
+      "backend/large.ts",
+      Array.from(
+        { length: 20000 },
+        (_, index) => `export const large${index} = "${"x".repeat(48)}";`,
+      ).join("\n") + "\n",
+    );
+    git(
+      root,
+      "add",
+      "backend/core.ts",
+      "backend/large.ts",
+      "shared/contracts.ts",
+    );
     git(root, "commit", "-qm", "change production source");
 
     const lcov = [
