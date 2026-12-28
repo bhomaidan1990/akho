@@ -156,6 +156,7 @@ const projectTabs = new Map<string, { tabs: Tab[]; activeTab?: Tab }>();
  */
 let reviewQueue: ApplyState[] = [];
 let reviewScope: ReviewState | undefined;
+let pendingOpenTxId: string | undefined;
 let review: ApplyState | undefined;
 let reviewChanges: monaco.editor.ILineChange[] | undefined;
 let reviewTabState: ReviewTabState = { txIds: [] };
@@ -679,7 +680,11 @@ async function closeTab(tab: Tab) {
 
 async function openFile(path: string, txId?: string) {
   const pending = txId
-    ? selectReview(sessionReviews(reviewQueue, reviewScope), txId)
+    ? (selectReview(sessionReviews(reviewQueue, reviewScope), txId) ??
+      reviewQueue.find(
+        (item) =>
+          item.txId === txId && item.sessionId === reviewScope?.sessionId,
+      ))
     : undefined;
   if (pending) {
     openReviewTab(pending);
@@ -687,11 +692,11 @@ async function openFile(path: string, txId?: string) {
     diffEditor?.focus();
     if (pending.kind === "create") return;
   } else {
-    if (review) hideReview();
     if (txId) {
-      noticeGentle("This edit is no longer pending.");
+      pendingOpenTxId = txId;
       return;
     }
+    if (review) hideReview();
   }
   const relative = toRelative(pending?.filepath ?? path);
   const projectId = activeProjectId;
@@ -1030,6 +1035,11 @@ function showReview(state: ApplyState) {
   if (existing >= 0) reviewQueue[existing] = state;
   else reviewQueue.push(state);
 
+  if (pendingOpenTxId === key) {
+    pendingOpenTxId = undefined;
+    openReviewTab(state);
+    return;
+  }
   // Restore only an explicit selection; new proposals never steal focus.
   if (review?.txId === key || reviewTabState.activeTxId === key) {
     renderReview(state);
