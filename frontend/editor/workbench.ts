@@ -1310,6 +1310,74 @@ function watchOpenDirs() {
   ]);
 }
 
+function openTabForPath(path: string) {
+  return tabs.find((tab) => tab.path === path);
+}
+
+async function renameExplorerFile(path: string) {
+  const name = window.prompt("Rename file", path.split("/").pop() ?? path);
+  if (name === null) return;
+  const nextName = name.trim();
+  if (!nextName || nextName === "." || nextName === ".." || /[\\/\\0]/.test(nextName)) {
+    noticeGentle("Enter a valid file name without path separators.");
+    return;
+  }
+  const parent = path.includes("/") ? path.slice(0, path.lastIndexOf("/") + 1) : "";
+  const nextPath = parent + nextName;
+  if (nextPath === path) return;
+  const tab = openTabForPath(path);
+  if (tab && tab.model.getAlternativeVersionId() !== tab.savedVersion) {
+    noticeGentle("Save or close the modified tab before renaming this file.");
+    return;
+  }
+  try {
+    if (tab) await closeTab(tab);
+    await desktop.renameFile(path, nextPath);
+    await openFile(nextPath);
+    await renderDir(".", tree, 0);
+    watchOpenDirs();
+  } catch (error) {
+    noticeGentle(error instanceof Error ? error.message : "Could not rename file.");
+  }
+}
+
+async function deleteExplorerFile(path: string) {
+  const tab = openTabForPath(path);
+  if (tab && tab.model.getAlternativeVersionId() !== tab.savedVersion) {
+    noticeGentle("Save or close the modified tab before deleting this file.");
+    return;
+  }
+  if (!window.confirm(`Delete ${path}? This cannot be undone.`)) return;
+  try {
+    if (tab) await closeTab(tab);
+    await desktop.deleteFile(path);
+    await renderDir(".", tree, 0);
+    watchOpenDirs();
+  } catch (error) {
+    noticeGentle(error instanceof Error ? error.message : "Could not delete file.");
+  }
+}
+
+function wireExplorerOperations() {
+  byId<HTMLButtonElement>("explorer-new-file").onclick = async () => {
+    const name = window.prompt("New file name");
+    if (name === null) return;
+    const filename = name.trim();
+    if (!filename || filename === "." || filename === ".." || /[\\/\\0]/.test(filename)) {
+      noticeGentle("Enter a valid file name without path separators.");
+      return;
+    }
+    try {
+      await desktop.createFile(filename, "");
+      await renderDir(".", tree, 0);
+      watchOpenDirs();
+      await openFile(filename);
+    } catch (error) {
+      noticeGentle(error instanceof Error ? error.message : "Could not create file.");
+    }
+  };
+}
+
 async function renderDir(dir: string, container: HTMLElement, depth: number) {
   const projectId = activeProjectId;
   const entries = await desktop.list(dir);
@@ -1346,6 +1414,17 @@ async function renderDir(dir: string, container: HTMLElement, depth: number) {
         : fileIcon(entry.name);
       node.append(twisty, icon, label);
       node.title = entry.name;
+      if (!entry.isDir) {
+        node.oncontextmenu = (event) => {
+          event.preventDefault();
+          const action = window.prompt(
+            `File: ${path}\nType "r" to rename or "d" to delete.`,
+            "r",
+          );
+          if (action?.trim().toLowerCase() === "r") void renameExplorerFile(path);
+          else if (action?.trim().toLowerCase() === "d") void deleteExplorerFile(path);
+        };
+      }
       wrapper.append(node);
       if (entry.isDir) {
         const children = document.createElement("div");
@@ -3737,6 +3816,7 @@ async function init() {
   wirePalette();
   wireShellPanel();
   wirePanel();
+  wireExplorerOperations();
   monaco.editor.onDidChangeMarkers(() => {
     if (openPanel === "problems") renderProblems();
   });
