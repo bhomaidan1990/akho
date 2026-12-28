@@ -5,6 +5,8 @@ import { describe, expect, test, vi } from "vitest";
 import {
   ddgsChildEnv,
   fetchWebSearchResults,
+  getWebSearchStatus,
+  validateWebSearchEngine,
   parseDdgsEngines,
   parseDdgsTextOutput,
   resolveWebSearchConfig,
@@ -285,19 +287,80 @@ describe("DDGS adapter (text only, no books)", () => {
     },
   );
 
-  test("missing ddgs CLI gives install hint, not bundled-Python promise", async () => {
+  test("missing ddgs CLI falls back to built-in DuckDuckGo, no install needed", async () => {
     const runner = vi.fn(async () => {
       throw Object.assign(new Error("spawn ddgs ENOENT"), { code: "ENOENT" });
     });
+    const fetchFn = vi.fn(async (url: any) => {
+      expect(String(url)).toContain("lite.duckduckgo.com");
+      return {
+        ok: true,
+        status: 200,
+        text: async () =>
+          `<a rel="nofollow" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fexample.com%2Fhit&amp;rut=x" class='result-link'>Built-in hit</a>` +
+          `<td class='result-snippet'>Snippet text</td>`,
+      };
+    }) as any;
+    const results = await fetchWebSearchResults("q", 5, fetchFn, {
+      searchProvider: "ddgs",
+      engines: ["brave"],
+      env: {},
+      runner: runner as any,
+      auditSink: () => {},
+    });
+    expect(results[0].description).toBe("https://example.com/hit");
+    expect(results[0].content).toContain("built-in");
+  });
+
+  test("validate and status are ready without ddgs CLI via built-in fallback", async () => {
+    const env = { PATH: "/nonexistent" };
     await expect(
-      fetchWebSearchResults("q", 5, noFetch, {
-        searchProvider: "ddgs",
-        engines: ["brave"],
-        env: {},
-        runner: runner as any,
-        auditSink: () => {},
-      }),
-    ).rejects.toThrow(/pip install -U ddgs/);
+      validateWebSearchEngine("ddgs-duckduckgo", noFetch, { env }),
+    ).resolves.toMatchObject({ engine: "ddgs-duckduckgo" });
+    const status = await getWebSearchStatus(noFetch, { env });
+    expect(status.engines.find((e) => e.id === "ddgs-duckduckgo")?.state).toBe(
+      "ready",
+    );
+    expect(status.engines.find((e) => e.id === "crawl4ai")?.state).toBe(
+      "needs-setup",
+    );
+  });
+
+  test("all-fail aggregate lists each engine once, short, skips unconfigured", async () => {
+    const fetchFn = vi.fn(async (url: any) => {
+      if (String(url).includes("exa")) {
+        return {
+          ok: true,
+          status: 200,
+          text: async () =>
+            JSON.stringify({
+              result: {
+                isError: true,
+                content: [
+                  {
+                    text: "Failed to fetch web context: You've hit Exa's free MCP rate limit. Sign in to a free Exa account for dedicated rate limits, free starter credits, and access to all Exa MCP tools. No payment method required.\n\n1. Create a free API key at https://dashboard.exa.ai/mcp-key\n2. Send requests to https://mcp.exa.ai/mcp with the x-api-key header",
+                  },
+                ],
+              },
+            }),
+        };
+      }
+      return { ok: false, status: 403, text: async () => "blocked" };
+    }) as any;
+    const error = (await fetchWebSearchResults("q", 5, fetchFn, {
+      env: {},
+      runner: async () => {
+        throw Object.assign(new Error("missing"), { code: "ENOENT" });
+      },
+      auditSink: () => {},
+    }).catch((e) => e as Error)) as Error;
+    expect(error.message).toContain("Exa failed: rate limit");
+    expect(error.message).not.toContain("Crawl4AI");
+    expect(error.message).not.toContain("x-api-ke");
+    expect(error.message).not.toContain("pip install");
+    expect(error.message.match(/DDGS failed/g)).toHaveLength(1);
+    expect(error.message.match(/DuckDuckGo only failed/g)).toHaveLength(1);
+    expect(error.message.length).toBeLessThan(600);
   });
 
   test("timeout kill is reported per engine", async () => {
