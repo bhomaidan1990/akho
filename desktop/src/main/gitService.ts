@@ -27,6 +27,7 @@ export interface GitStashInfo {
 }
 
 export interface GitHunk {
+  path: string;
   header: string;
   patch: string;
   additions: number;
@@ -58,6 +59,7 @@ export type GitRequest =
   | { action: "discard" | "deleteUntracked"; path: string; confirm: boolean }
   | {
       action: "stageHunk" | "unstageHunk" | "discardHunk";
+      path: string;
       patch: string;
       confirm?: boolean;
     }
@@ -291,7 +293,7 @@ export function parseNumstat(output: string): Map<string, [number, number]> {
   return map;
 }
 
-export function parseHunks(diff: string): GitHunk[] {
+export function parseHunks(diff: string, path: string): GitHunk[] {
   const lines = diff.split("\n");
   const headerEnd = lines.findIndex((line) => line.startsWith("@@ "));
   if (headerEnd < 0) return [];
@@ -301,6 +303,7 @@ export function parseHunks(diff: string): GitHunk[] {
   const flush = () => {
     if (!current.length) return;
     hunks.push({
+      path,
       header: current[0],
       patch: fileHeader + current.join("\n") + "\n",
       additions: current.filter(
@@ -465,7 +468,7 @@ async function fileDiff(
     staged,
     original: binary ? "" : original,
     modified: binary ? "" : modified,
-    hunks: binary ? [] : parseHunks(diff.stdout),
+    hunks: binary ? [] : parseHunks(diff.stdout, path),
     binary,
   };
 }
@@ -555,12 +558,21 @@ export async function handleGitRequest(
         if (request.action === "discardHunk" && !request.confirm) {
           return fail("Discard hunk needs confirmation");
         }
+        const path = authorizeGitPath(fsPolicy, request.path, "write");
         if (
           typeof request.patch !== "string" ||
           !request.patch.startsWith("diff --git ") ||
           request.patch.length > 1024 * 1024
         ) {
           return fail("Invalid hunk patch");
+        }
+        // Never apply renderer-supplied patch text directly. Recompute the
+        // current diff for the authorized path and accept only an exact hunk
+        // produced by this service, preventing patch-path substitution.
+        const staged = request.action === "unstageHunk";
+        const currentDiff = await fileDiff(cwd, path, staged, fsPolicy);
+        if (!currentDiff.hunks.some((hunk) => hunk.patch === request.patch)) {
+          return fail("Hunk is stale or does not match the authorized file");
         }
         const args = ["apply", "--unidiff-zero", "--whitespace=nowarn"];
         if (request.action !== "discardHunk") args.push("--cached");
