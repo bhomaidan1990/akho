@@ -2145,6 +2145,7 @@ function syncModeSegmented(mode: string | undefined) {
 async function switchProject(state: ProjectState) {
   syncModeSegmented(state.mode);
   if (state.activeId !== activeProjectId) {
+    if (navigationTimer) clearTimeout(navigationTimer);
     recordCurrentNavigation();
     saveReviewViewState();
     if (
