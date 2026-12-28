@@ -680,45 +680,77 @@ function builtinItems(
   return dedupeAndCap(items, max);
 }
 
-export function parseDuckDuckGoLite(html: string, max: number): ContextItem[] {
-  const rows: { title: string; href: string; snippet: string }[] = [];
-  const links = [
+function htmlAttr(attrs: string, name: string): string {
+  const match = new RegExp(
+    `(?:^|\\s)${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s>]+))`,
+    "i",
+  ).exec(attrs);
+  return match?.[1] ?? match?.[2] ?? match?.[3] ?? "";
+}
+
+function hasClass(attrs: string, token: string): boolean {
+  return htmlAttr(attrs, "class").split(/\s+/).includes(token);
+}
+
+function anchors(html: string): { attrs: string; text: string }[] {
+  return [
     ...html.matchAll(
-      /<a[^>]+href="([^"]+)"[^>]*class='result-link'[^>]*>([\s\S]*?)<\/a>/g,
+      /<a\b([^>]*)>([\s\S]*?)(?:<\/a\s*>|(?=<a\b)|(?=<\/t[dr]\b)|$)/gi,
     ),
-  ];
+  ].map((match) => ({ attrs: match[1], text: match[2] }));
+}
+
+function resolveHref(href: string, base: string): string {
+  const decoded = decodeHtml(href);
+  if (!decoded.startsWith("/")) return decoded;
+  try {
+    return new URL(decoded, base).toString();
+  } catch {
+    return "";
+  }
+}
+
+export function parseDuckDuckGoLite(html: string, max: number): ContextItem[] {
   const snippets = [
-    ...html.matchAll(/class='result-snippet'[^>]*>([\s\S]*?)<\/td>/g),
-  ];
-  links.forEach((link, i) => {
-    let href = decodeHtml(link[1]);
-    const target = /[?&]uddg=([^&]+)/.exec(href)?.[1];
-    if (target) {
-      try {
-        href = decodeURIComponent(target);
-      } catch {
-        href = "";
+    ...html.matchAll(
+      /<(?:td|div|p)\b([^>]*)>([\s\S]*?)(?:<\/(?:td|div|p)\s*>|(?=<tr\b)|$)/gi,
+    ),
+  ]
+    .filter((match) => hasClass(match[1], "result-snippet"))
+    .map((match) => decodeHtml(match[2]));
+  const rows = anchors(html)
+    .filter((anchor) => hasClass(anchor.attrs, "result-link"))
+    .map((anchor, i) => {
+      let href = decodeHtml(htmlAttr(anchor.attrs, "href"));
+      const target = /[?&]uddg=([^&]+)/.exec(href)?.[1];
+      if (target) {
+        try {
+          href = decodeURIComponent(target);
+        } catch {
+          href = "";
+        }
+      } else {
+        href = resolveHref(href, "https://lite.duckduckgo.com/");
       }
-    } else if (href.startsWith("//")) {
-      href = `https:${href}`;
-    }
-    rows.push({
-      title: decodeHtml(link[2]),
-      href,
-      snippet: decodeHtml(snippets[i]?.[1] ?? ""),
+      return {
+        title: decodeHtml(anchor.text),
+        href,
+        snippet: snippets[i] ?? "",
+      };
     });
-  });
   return builtinItems(rows, "DuckDuckGo", max);
 }
 
 export function parseBingHtml(html: string, max: number): ContextItem[] {
   const rows: { title: string; href: string; snippet: string }[] = [];
-  for (const block of html.split(/<li class="b_algo"/).slice(1)) {
-    const link = /<h2[^>]*>\s*<a[^>]+href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/.exec(
-      block,
-    );
-    if (!link) continue;
-    let href = decodeHtml(link[1]);
+  const blocks = html.split(/(?=<li\b[^>]*>)/i).filter((block) => {
+    const attrs = /^<li\b([^>]*)>/i.exec(block)?.[1] ?? "";
+    return hasClass(attrs, "b_algo");
+  });
+  for (const block of blocks) {
+    const anchor = anchors(block)[0];
+    if (!anchor) continue;
+    let href = decodeHtml(htmlAttr(anchor.attrs, "href"));
     const encoded = /[?&]u=a1([^&]+)/.exec(href)?.[1];
     if (encoded) {
       try {
@@ -729,10 +761,13 @@ export function parseBingHtml(html: string, max: number): ContextItem[] {
       } catch {
         href = "";
       }
+    } else {
+      href = resolveHref(href, "https://www.bing.com/");
     }
-    const snippet = /<p[^>]*>([\s\S]*?)<\/p>/.exec(block)?.[1] ?? "";
+    const snippet =
+      [...block.matchAll(/<p\b[^>]*>([\s\S]*?)(?:<\/p\s*>|$)/gi)][0]?.[1] ?? "";
     rows.push({
-      title: decodeHtml(link[2]),
+      title: decodeHtml(anchor.text),
       href,
       snippet: decodeHtml(snippet),
     });
@@ -750,12 +785,18 @@ async function fetchBuiltinResults(
       "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36",
     Accept: "text/html",
   };
-  const sources: { url: string; parse: typeof parseDuckDuckGoLite }[] = [
+  const sources: {
+    label: string;
+    url: string;
+    parse: typeof parseDuckDuckGoLite;
+  }[] = [
     {
+      label: "DuckDuckGo lite",
       url: `https://lite.duckduckgo.com/lite/?q=${encodeURIComponent(query)}${config.safesearch === "on" ? "&kp=1" : config.safesearch === "off" ? "&kp=-1" : ""}`,
       parse: parseDuckDuckGoLite,
     },
     {
+      label: "Bing",
       url: `https://www.bing.com/search?q=${encodeURIComponent(query)}&count=${config.maxResults}`,
       parse: parseBingHtml,
     },
@@ -770,15 +811,17 @@ async function fetchBuiltinResults(
       });
       const html = String(await response.text()).slice(0, 1024 * 1024);
       if (!response.ok) {
-        reasons.push(`HTTP ${response.status}`);
+        reasons.push(`${source.label}: HTTP ${response.status}`);
         continue;
       }
       const items = source.parse(html, config.maxResults);
       if (items.length) return items;
-      reasons.push("no results (blocked or empty)");
+      reasons.push(
+        `${source.label}: no results extracted from ${html.length} chars (blocked, empty, or markup changed)`,
+      );
     } catch (e) {
       reasons.push(
-        e instanceof Error ? e.message.split("\n")[0].slice(0, 120) : "failed",
+        `${source.label}: ${e instanceof Error ? e.message.split("\n")[0].slice(0, 80) : "failed"}`,
       );
     }
   }
