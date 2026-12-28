@@ -78,7 +78,6 @@ export async function* llmStreamChat(
             msg.data.messages,
             completionOptions,
             abortController.signal,
-            ide,
           )
         : undefined;
     const describedMessages = await describeAttachedImages(

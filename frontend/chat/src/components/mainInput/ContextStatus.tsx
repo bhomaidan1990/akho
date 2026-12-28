@@ -1,4 +1,7 @@
-import { resolveAutoCompactSettings } from "@continuedev/shared/util/compactionPolicy";
+import {
+  effectiveContextPercentage,
+  resolveAutoCompactSettings,
+} from "@continuedev/shared/util/compactionPolicy";
 import { BookmarkIcon, ServerIcon } from "@heroicons/react/24/outline";
 import { useContext, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
@@ -230,10 +233,19 @@ export function McpStatus() {
 
 const ContextMeter = ({ showLabel }: { showLabel: boolean }) => {
   const dispatch = useAppDispatch();
-  const contextPercentage = useAppSelector(
+  const storedContextPercentage = useAppSelector(
     (state) => state.session.contextPercentage,
   );
   const breakdown = useAppSelector((state) => state.session.contextBreakdown);
+  const currentWindow = useAppSelector((state) => {
+    const model = state.config.config.selectedModelByRole.chat;
+    return model?.effectiveContextLength ?? model?.contextLength;
+  });
+  const contextPercentage = effectiveContextPercentage({
+    storedPercentage: storedContextPercentage,
+    breakdown,
+    currentWindow,
+  });
   const selectedChatModel = useAppSelector(
     (state) => state.config.config.selectedModelByRole.chat?.model,
   );
@@ -292,8 +304,8 @@ const ContextMeter = ({ showLabel }: { showLabel: boolean }) => {
       ? "Ollama loaded ctx"
       : breakdown?.contextLengthSource === "configured"
         ? "configured ctx"
-        : breakdown?.contextLengthSource === "approved-growth"
-          ? "approved growth ctx"
+        : breakdown?.contextLengthSource === "model-max"
+          ? "model max ctx"
           : breakdown?.contextLengthSource === "model-default"
             ? "model default ctx"
             : provider === "ollama"
@@ -377,8 +389,8 @@ const ContextMeter = ({ showLabel }: { showLabel: boolean }) => {
               ? "loaded ctx"
               : breakdown?.contextLengthSource === "configured"
                 ? "configured ctx"
-                : breakdown?.contextLengthSource === "approved-growth"
-                  ? "growth ctx"
+                : breakdown?.contextLengthSource === "model-max"
+                  ? "model max ctx"
                   : breakdown?.contextLengthSource === "model-default"
                     ? "default ctx"
                     : "ctx"}

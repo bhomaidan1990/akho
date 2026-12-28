@@ -116,7 +116,6 @@ export interface ILLM
     signal: AbortSignal,
     options?: LLMFullCompletionOptions,
     messageOptions?: MessageOption,
-    ide?: Pick<IDE, "requestContextGrowth">,
   ): AsyncGenerator<ChatMessage, PromptLog>;
 
   chat(
@@ -963,18 +962,6 @@ export interface IDE {
   getTags(artifactId: string): Promise<IndexTag[]>;
 
   getRepoName(dir: string): Promise<string | undefined>;
-
-  requestContextGrowth?(
-    request: {
-      apiBase: string;
-      model: string;
-      current: number;
-      proposed: number;
-      required: number;
-      digest?: string;
-    },
-    signal?: AbortSignal,
-  ): Promise<boolean>;
 
   showToast(
     type: ToastType,
@@ -2320,11 +2307,7 @@ export interface CompiledMessagesResult {
 }
 
 export type ContextLengthSource =
-  | "configured"
-  | "loaded"
-  | "model-default"
-  | "approved-growth"
-  | "unknown-default";
+  "configured" | "loaded" | "model-default" | "model-max" | "unknown-default";
 
 export interface ChatContextWindow {
   contextLength: number;

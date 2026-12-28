@@ -5,6 +5,7 @@
 import { JSONContent } from "@tiptap/react";
 import {
   countMessagesSinceSummary,
+  effectiveContextPercentage,
   resolveAutoCompactSettings,
   shouldAutoCompact,
 } from "@continuedev/shared/util/compactionPolicy";
@@ -56,10 +57,19 @@ export function assertCompactRequestSucceeded(result: any): void {
   }
 }
 
+export function currentContextPercentage(state: RootState): number | undefined {
+  const model = state.config.config.selectedModelByRole?.chat;
+  return effectiveContextPercentage({
+    storedPercentage: state.session.contextPercentage,
+    breakdown: state.session.contextBreakdown,
+    currentWindow: model?.effectiveContextLength ?? model?.contextLength,
+  });
+}
+
 export function shouldAutoCompactBeforeSend(state: RootState): boolean {
   const history = state.session.history;
   return shouldAutoCompact({
-    contextPercentage: state.session.contextPercentage,
+    contextPercentage: currentContextPercentage(state),
     settings: resolveAutoCompactSettings(state.config.config.experimental),
     historyLength: history.length,
     messagesSinceSummary: countMessagesSinceSummary(history),

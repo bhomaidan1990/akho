@@ -842,7 +842,7 @@ test("per-model overrides reach app config SSH routes", async () => {
         models: ["mistral-5-nano:latest"],
         ssh: gpu,
         modelOverrides: {
-          "mistral-5-nano:latest": { contextLength: 131072, maxTokens: 32768 },
+          "mistral-5-nano:latest": { contextLength: 2097152, maxTokens: 32768 },
           bad: { contextLength: -1, maxTokens: 999999 },
         },
       },
@@ -851,7 +851,7 @@ test("per-model overrides reach app config SSH routes", async () => {
       () => {},
     );
     assert.deepEqual(saved.provider.modelOverrides, {
-      "mistral-5-nano:latest": { contextLength: 131072, maxTokens: 32768 },
+      "mistral-5-nano:latest": { contextLength: 2097152, maxTokens: 32768 },
     });
     const connected = { ...saved.provider, apiBase: sshEndpoint(11435) };
     assert.deepEqual(parseYaml(sshModelsOverlayYaml([connected])).models[0], {
@@ -862,7 +862,7 @@ test("per-model overrides reach app config SSH routes", async () => {
       origin: "ssh",
       originName: "Jetson",
       modelOverrides: {
-        "mistral-5-nano:latest": { contextLength: 131072, maxTokens: 32768 },
+        "mistral-5-nano:latest": { contextLength: 2097152, maxTokens: 32768 },
       },
     });
     assert.deepEqual(saved.provider.models, []);
@@ -872,7 +872,7 @@ test("per-model overrides reach app config SSH routes", async () => {
     const entry = managed.models.find((m) => m.origin === "ssh");
     assert.equal(entry.model, "AUTODETECT");
     assert.deepEqual(entry.modelOverrides, {
-      "mistral-5-nano:latest": { contextLength: 131072, maxTokens: 32768 },
+      "mistral-5-nano:latest": { contextLength: 2097152, maxTokens: 32768 },
     });
   } finally {
     rmSync(dir, { recursive: true, force: true });

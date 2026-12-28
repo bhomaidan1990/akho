@@ -95,3 +95,12 @@ test("AUTODETECT providers get override rows and keep stored limits", async () =
     "mistral-5-nano:latest",
   ]);
 });
+
+test("context override above one million is kept, no arbitrary cap", () => {
+  assert.deepEqual(
+    collectModelOverrides({
+      big: { contextLength: "2097152", maxTokens: "" },
+    }),
+    { big: { contextLength: 2097152 } },
+  );
+});
