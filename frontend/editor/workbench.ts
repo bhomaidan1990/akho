@@ -102,7 +102,7 @@ import {
   filterWorkspaceFiles,
 } from "./searchSettings";
 import { parseArgvInput } from "./shellPanelInput";
-import { gitBadgeCount, renderGitPanel } from "./gitPanel";
+import { gitBadgeCount, refreshedGitDiff, renderGitPanel } from "./gitPanel";
 import {
   mountEditorGroupLayout,
   mountWorkspaceSplit,
@@ -3171,6 +3171,7 @@ function renderModelOverrideRows(overrides?: ProviderInfo["modelOverrides"]) {
       const context = document.createElement("input");
       context.type = "number";
       context.min = "256";
+      context.max = String(Number.MAX_SAFE_INTEGER);
       context.placeholder = "Context, e.g. 131072";
       context.dataset.overrideContext = "";
       context.value = values[model].contextLength;
@@ -3891,8 +3892,15 @@ async function runGitAction(request: GitRequest) {
         path: gitDiff.path,
         staged: gitDiff.staged,
       });
-      gitDiff = refreshed.diff;
-      showGitDiffModels();
+      gitDiff = refreshedGitDiff(gitDiff, refreshed);
+      if (refreshed.ok) {
+        if (gitDiff) showGitDiffModels();
+        else closeGitDiff();
+      } else {
+        gitMessage =
+          refreshed.message ??
+          "Could not refresh the diff; showing the previous version.";
+      }
     }
   } catch (error) {
     gitMessage = error instanceof Error ? error.message : String(error);

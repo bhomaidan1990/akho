@@ -44,7 +44,7 @@ export function describeCompileContextError(errorText: string): string | null {
   const counts = parts.length ? ` (${parts.join(", ")})` : "";
   return (
     `This model context is too small for the tools and system prompt${counts}. ` +
-    "Increase contextLength for this model in your config, choose a model with a larger context, or reduce attached context, then resubmit."
+    "Approve context growth if prompted, increase contextLength for this model in your config, choose a model with a larger loaded context, or reduce attached context, then resubmit."
   );
 }
 

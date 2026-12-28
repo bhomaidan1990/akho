@@ -102,6 +102,7 @@ export class NodeIde extends FileSystemIde {
 
   captureScreenshot?: () => Promise<Screenshot[]>;
   computerControl?: IDE["computerControl"];
+  requestContextGrowth?: IDE["requestContextGrowth"];
   browserRequest?: (request: BrowserRequest) => Promise<BrowserResult>;
   browserCancel?: (
     requestId: string,

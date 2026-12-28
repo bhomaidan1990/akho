@@ -43,6 +43,14 @@ export function gitBadgeCount(state?: GitState): number {
   return state?.isRepo ? state.files.length : 0;
 }
 
+// Keep visible diff if post-action refresh fails transiently.
+export function refreshedGitDiff(
+  current: GitResult["diff"],
+  refreshed: GitResult,
+): GitResult["diff"] {
+  return refreshed.ok ? refreshed.diff : current;
+}
+
 export interface GitPanelHandlers {
   action(request: GitRequest): Promise<void>;
   openDiff(file: GitFileChange, staged: boolean): Promise<void>;

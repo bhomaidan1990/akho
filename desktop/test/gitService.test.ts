@@ -221,6 +221,27 @@ test(
   },
 );
 
+test("unstage removes a staged new file from an unborn index without deleting it", async () => {
+  const unborn = join(root, "unborn");
+  mkdirSync(unborn, { recursive: true });
+  execFileSync("git", ["init", "-b", "devel", unborn]);
+  const file = join(unborn, "new.txt");
+  writeFileSync(file, "keep this worktree file\n");
+  execFileSync("git", ["add", "--", "new.txt"], { cwd: unborn });
+
+  const result = await handleGitRequest(unborn, {
+    action: "unstage",
+    path: "new.txt",
+  });
+
+  assert.equal(result.ok, true, result.message);
+  assert.equal(readFileSync(file, "utf8"), "keep this worktree file\n");
+  assert.equal(
+    git(unborn, "status", "--porcelain", "--", "new.txt").trim(),
+    "?? new.txt",
+  );
+});
+
 test("no repo state is explicit", async () => {
   const plain = join(root, "plain");
   execFileSync("mkdir", ["-p", plain]);

@@ -97,7 +97,6 @@ const MAX_FILES = 2000;
 const MAX_OUTPUT = 8 * 1024 * 1024;
 const DEFAULT_PROTECTED_BRANCHES = new Set(["devel", "main", "master"]);
 
-// Only * is special in protected-branch globs, rest is literal.
 export function matchesProtectedBranchPattern(
   branch: string,
   pattern: string,
@@ -544,8 +543,19 @@ export async function handleGitRequest(
       case "unstage": {
         const path = authorizeGitPath(fsPolicy, request.path, "write");
         result = await runGit(cwd, ["restore", "--staged", "--", path]);
-        if (result.code !== 0) {
-          result = await runGit(cwd, ["rm", "--cached", "-r", "--", path]);
+        // On an unborn branch, restore --staged cannot resolve HEAD. In
+        if (
+          result.code !== 0 &&
+          /could not resolve HEAD/i.test(result.stderr)
+        ) {
+          result = await runGit(cwd, [
+            "rm",
+            "--cached",
+            "-r",
+            "--ignore-unmatch",
+            "--",
+            path,
+          ]);
         }
         break;
       }
@@ -581,7 +591,7 @@ export async function handleGitRequest(
         ) {
           return fail("Invalid hunk patch");
         }
-        // Recompute diff, accept only exact service-produced hunk.
+        // Never apply renderer-supplied patch text directly. Recompute the
         const staged = request.action === "unstageHunk";
         const currentDiff = await fileDiff(cwd, path, staged, fsPolicy);
         if (!currentDiff.hunks.some((hunk) => hunk.patch === request.patch)) {

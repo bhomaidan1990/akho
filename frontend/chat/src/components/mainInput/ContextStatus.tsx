@@ -294,7 +294,7 @@ const ContextMeter = ({ showLabel }: { showLabel: boolean }) => {
       ? "bg-warning"
       : "bg-description";
 
-  const windowTokens = breakdown?.contextLength;
+  const windowTokens = currentWindow ?? breakdown?.contextLength;
   const requiredTokens = breakdown
     ? (breakdown.demandTokens ?? breakdown.totalTokens) +
       (breakdown.outputReserve ?? 0)
@@ -304,8 +304,8 @@ const ContextMeter = ({ showLabel }: { showLabel: boolean }) => {
       ? "Ollama loaded ctx"
       : breakdown?.contextLengthSource === "configured"
         ? "configured ctx"
-        : breakdown?.contextLengthSource === "model-max"
-          ? "model max ctx"
+        : breakdown?.contextLengthSource === "approved-growth"
+          ? "approved growth ctx"
           : breakdown?.contextLengthSource === "model-default"
             ? "model default ctx"
             : provider === "ollama"
@@ -389,8 +389,8 @@ const ContextMeter = ({ showLabel }: { showLabel: boolean }) => {
               ? "loaded ctx"
               : breakdown?.contextLengthSource === "configured"
                 ? "configured ctx"
-                : breakdown?.contextLengthSource === "model-max"
-                  ? "model max ctx"
+                : breakdown?.contextLengthSource === "approved-growth"
+                  ? "approved growth ctx"
                   : breakdown?.contextLengthSource === "model-default"
                     ? "default ctx"
                     : "ctx"}

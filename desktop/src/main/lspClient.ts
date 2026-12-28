@@ -34,6 +34,10 @@ export class LspClient {
   >();
   private started?: Promise<void>;
   private failure?: Error;
+  private retryAfter = 0;
+  private retryAttempt = 0;
+  private static readonly RETRY_BASE_DELAY_MS = 250;
+  private static readonly RETRY_MAX_DELAY_MS = 5_000;
 
   private root: string;
   private onDiagnostics: (value: LspDiagnostics) => void;
@@ -67,26 +71,41 @@ export class LspClient {
     child.stderr.on("data", () => undefined);
     child.stdin.on("error", () => undefined);
     child.on("error", (error) => this.fail(error));
-    child.on("exit", () => {
+    child.on("exit", (code, signal) => {
       if (this.child !== child) return;
-      const error = new Error("Language server exited");
-      for (const pending of this.pending.values()) pending.reject(error);
-      this.pending.clear();
-      this.child = undefined;
-      this.started = undefined;
+      this.fail(
+        new Error(
+          `Language server exited (code ${code ?? "unknown"}, signal ${signal ?? "none"})`,
+        ),
+      );
     });
   }
 
   private fail(error: Error) {
+    const child = this.child;
     if (!this.failure) {
-      this.failure = error;
-      console.error(`LSP unavailable, language features off: ${error.message}`);
+      console.error(`LSP unavailable; retry scheduled: ${error.message}`);
     }
+    this.failure = error;
+    this.retryAttempt += 1;
+    const delay = Math.min(
+      LspClient.RETRY_BASE_DELAY_MS * 2 ** (this.retryAttempt - 1),
+      LspClient.RETRY_MAX_DELAY_MS,
+    );
+    this.retryAfter = Date.now() + delay;
     for (const pending of this.pending.values()) pending.reject(error);
     this.pending.clear();
-    this.child?.kill();
     this.child = undefined;
     this.started = undefined;
+    this.buffer = Buffer.alloc(0);
+    child?.kill();
+  }
+
+  private canRetry(): boolean {
+    if (!this.failure) return true;
+    if (Date.now() < this.retryAfter) return false;
+    this.failure = undefined;
+    return true;
   }
 
   private read(chunk: Buffer) {
@@ -165,6 +184,9 @@ export class LspClient {
           { uri: pathToFileURL(this.root).toString(), name: "workspace" },
         ],
       });
+      this.failure = undefined;
+      this.retryAttempt = 0;
+      this.retryAfter = 0;
       this.send({ jsonrpc: "2.0", method: "initialized", params: {} });
     })().catch((error) => {
       this.fail(error instanceof Error ? error : new Error(String(error)));
@@ -177,7 +199,7 @@ export class LspClient {
     if (!REQUEST_METHODS.has(method))
       throw new Error(`Unsupported LSP method: ${method}`);
     this.assertWorkspaceParams(params);
-    if (this.failure) return null;
+    if (!this.canRetry()) return null;
     try {
       await this.ensureStarted();
       return await this.rawRequest(method, params);
@@ -190,7 +212,7 @@ export class LspClient {
     if (!NOTIFY_METHODS.has(method))
       throw new Error(`Unsupported LSP method: ${method}`);
     this.assertWorkspaceParams(params);
-    if (this.failure) return;
+    if (!this.canRetry()) return;
     try {
       await this.ensureStarted();
     } catch {
@@ -216,6 +238,9 @@ export class LspClient {
     this.child = undefined;
     this.started = undefined;
     this.failure = undefined;
+    this.retryAfter = 0;
+    this.retryAttempt = 0;
+    this.buffer = Buffer.alloc(0);
     for (const pending of this.pending.values())
       pending.reject(new Error("Language server disposed"));
     this.pending.clear();
