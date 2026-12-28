@@ -257,7 +257,9 @@ export function ChangesPanel({
     );
     const active =
       files.find((file) => file.filepath === activeFile) ??
-      files.find((file) => file.applyStates.some((state) => state.status === "done")) ??
+      files.find((file) =>
+        file.applyStates.some((state) => state.status === "done"),
+      ) ??
       files[0];
     return (
       <aside
@@ -321,7 +323,11 @@ export function ChangesPanel({
                       : "text-description hover:text-foreground"
                   }`}
                 >
-                  <FileIcon filename={file.filepath} height="16px" width="16px" />
+                  <FileIcon
+                    filename={file.filepath}
+                    height="16px"
+                    width="16px"
+                  />
                   {getUriPathBasename(file.filepath)}
                   <Stats file={file} />
                 </button>
@@ -334,7 +340,10 @@ export function ChangesPanel({
             )}
             {active && (
               <div className="flex flex-wrap items-center gap-2 border-b border-border px-3.5 py-2 text-xs">
-                <span className="min-w-0 flex-1 truncate font-mono text-description" title={active.filepath}>
+                <span
+                  className="min-w-0 flex-1 truncate font-mono text-description"
+                  title={active.filepath}
+                >
                   {active.filepath.replace(/^file:\/\//, "")}
                 </span>
                 <span className="text-description">{fileStatus(active)}</span>
@@ -350,7 +359,10 @@ export function ChangesPanel({
               </div>
             )}
             {active?.applyStates.length ? (
-              <div aria-label={`Transactions for ${getUriPathBasename(active.filepath)}`} className="min-h-0 flex-1 overflow-auto">
+              <div
+                aria-label={`Transactions for ${getUriPathBasename(active.filepath)}`}
+                className="min-h-0 flex-1 overflow-auto"
+              >
                 {active.applyStates.map((state, index) => {
                   const txId = state.txId ?? state.streamId;
                   const transaction: PendingFileChanges = {
@@ -361,12 +373,19 @@ export function ChangesPanel({
                   };
                   const reviewable = state.status === "done";
                   return (
-                    <div key={txId} className="flex min-w-0 items-center gap-2 border-b border-border px-3.5 py-2 last:border-b-0">
+                    <div
+                      key={txId}
+                      className="flex min-w-0 items-center gap-2 border-b border-border px-3.5 py-2 last:border-b-0"
+                    >
                       <span className="min-w-0 flex-1 truncate text-xs text-foreground">
-                        {state.txId ? `Transaction ${state.txId.slice(0, 8)}` : `Change ${index + 1}`}
+                        {state.txId
+                          ? `Transaction ${state.txId.slice(0, 8)}`
+                          : `Change ${index + 1}`}
                       </span>
                       <Stats file={transaction} />
-                      <span className="text-xs text-description">{fileStatus(transaction)}</span>
+                      <span className="text-xs text-description">
+                        {fileStatus(transaction)}
+                      </span>
                       {canOpen(transaction) && (
                         <button
                           type="button"
