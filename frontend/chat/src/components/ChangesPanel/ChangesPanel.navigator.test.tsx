@@ -116,8 +116,6 @@ describe("ChangesPanel navigator", () => {
     expect(
       screen.getByRole("button", { name: "Open review tx-1 in editor" }),
     ).toBeVisible();
-    expect(
-      screen.queryByRole("group", { name: "Change 1 of 2" }),
-    ).toBeNull();
+    expect(screen.queryByRole("group", { name: "Change 1 of 2" })).toBeNull();
   });
 });
