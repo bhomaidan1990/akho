@@ -1719,21 +1719,15 @@ test(
       await cdp.evaluate(`${submit}.click()`);
       await waitFor(
         () =>
-          cdp.evaluate(`!!document.querySelector('[aria-label^="Review "]')`),
-        15000,
-      );
-      await cdp.evaluate(
-        `document.querySelector('[aria-label^="Review "]').click()`,
-      );
-      await waitFor(
-        () =>
           cdp.evaluate(
-            `!!document.querySelector('aside button[aria-label^="Open review "]')`,
+            `(() => {
+              const open = document.querySelector('aside button[aria-label^="Open review "]');
+              if (open) { open.click(); return true; }
+              document.querySelector('[aria-label^="Review "]')?.click();
+              return false;
+            })()`,
           ),
         15000,
-      );
-      await cdp.evaluate(
-        `document.querySelector('aside button[aria-label^="Open review "]').click()`,
       );
       assert.ok(
         await reviewing(true),
@@ -1948,15 +1942,15 @@ test(
     const openButton = `document.querySelector('aside button[aria-label^="Open review "]')`;
     await check(
       `(() => {
+        const open = document.querySelector('aside button[aria-label^="Open review "]');
+        if (open) { open.click(); return true; }
         const tab = [...document.querySelectorAll('[role="tab"]')].find(t => t.title.endsWith("/${name}"));
-        if (tab) { tab.click(); return true; }
+        if (tab) { tab.click(); return false; }
         document.querySelector('[aria-label^="Review "]')?.click();
         return false;
       })()`,
       cdp,
     );
-    await check(`!!${openButton}`, cdp);
-    await cdp.evaluate(`${openButton}.click()`);
 
     const counter = (text) =>
       check(
