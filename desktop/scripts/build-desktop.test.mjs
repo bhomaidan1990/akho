@@ -145,6 +145,18 @@ test("asar is on and native/binary/worker/model paths are unpacked", () => {
     join(import.meta.dirname, "build-engine.mjs"),
     "utf8",
   );
+  const shellBuild = readFileSync(
+    join(import.meta.dirname, "build-shell.mjs"),
+    "utf8",
+  );
+  assert.ok(
+    shellBuild.includes('"@vscode/ripgrep"'),
+    "@vscode/ripgrep external in shell build, its ESM import.meta.url breaks the CJS main bundle",
+  );
+  assert.ok(
+    unpack.includes("node_modules/@vscode/ripgrep*/**"),
+    "ripgrep platform packages unpacked",
+  );
   for (const external of [
     "@vscode/sqlite3",
     "@vscode/ripgrep",
