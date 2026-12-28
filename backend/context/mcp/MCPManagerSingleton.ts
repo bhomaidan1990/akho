@@ -176,6 +176,8 @@ export class MCPManagerSingleton {
         a.command === b.command &&
         JSON.stringify(a.args ?? []) === JSON.stringify(b.args ?? []) &&
         a.cwd === b.cwd &&
+        JSON.stringify(a.agentPlugin ?? null) ===
+          JSON.stringify(b.agentPlugin ?? null) &&
         this.compareEnv(a.env, b.env)
       );
     } else if ("url" in a && "url" in b) {
@@ -186,7 +188,11 @@ export class MCPManagerSingleton {
         JSON.stringify(
           "requestOptions" in a ? (a.requestOptions ?? {}) : {},
         ) ===
-          JSON.stringify("requestOptions" in b ? (b.requestOptions ?? {}) : {})
+          JSON.stringify(
+            "requestOptions" in b ? (b.requestOptions ?? {}) : {},
+          ) &&
+        JSON.stringify(a.agentPlugin ?? null) ===
+          JSON.stringify(b.agentPlugin ?? null)
       );
     }
     return false;

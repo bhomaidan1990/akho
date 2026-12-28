@@ -5,7 +5,7 @@ import * as path from "node:path";
 import { pathToFileURL } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { IDE, InternalMcpOptions } from "../..";
+import { FileType, IDE, InternalMcpOptions } from "../..";
 import { DurableAuditLog } from "../../audit/durableAuditLog";
 import { applyAuditGate } from "@continuedev/shared/tools/permissions/autonomyPolicy";
 import {
@@ -16,7 +16,7 @@ import {
 import { loadJsonMcpConfigs } from "./json/loadJsonMcpConfigs";
 import { isMcpServerDisabled } from "./mcpDisabledStore";
 import { mcpServerFingerprint } from "./mcpFingerprint";
-import { setMcpServerTrust } from "./mcpManager";
+import { addMcpServers, setMcpServerTrust } from "./mcpManager";
 import { MCPManagerSingleton } from "./MCPManagerSingleton";
 import {
   filterUntrustedWorkspaceServers,
@@ -95,6 +95,19 @@ describe("MCP trust integration (workspace .mcp.json lifecycle)", () => {
     ide = {
       getWorkspaceDirs: async () => [pathToFileURL(workspaceDir).toString()],
       fileExists: async (uri: string) => fs.existsSync(new URL(uri)),
+      listDir: async (uri: string) =>
+        fs.readdirSync(new URL(uri)).map((name) => {
+          const childUri = `${uri.replace(/\/$/, "")}/${name}`;
+          const stat = fs.lstatSync(new URL(childUri));
+          return [
+            name,
+            (stat.isSymbolicLink()
+              ? 64
+              : stat.isDirectory()
+                ? 2
+                : 1) as FileType,
+          ];
+        }),
       readFile: async (uri: string) => fs.readFileSync(new URL(uri), "utf8"),
       writeFile: async (uri: string, contents: string) =>
         fs.writeFileSync(new URL(uri), contents),
@@ -118,6 +131,44 @@ describe("MCP trust integration (workspace .mcp.json lifecycle)", () => {
     (MCPManagerSingleton as any).instance = undefined;
     fs.rmSync(workspaceDir, { recursive: true, force: true });
     vi.restoreAllMocks();
+  });
+
+  it("does not load a plugin server that duplicates a legacy MCP identity", async () => {
+    writeMcpJson({ command: "node", args: [baseArg] });
+    const pluginRoot = path.join(
+      workspaceDir,
+      ".continue",
+      "plugins",
+      serverName,
+    );
+    fs.mkdirSync(pluginRoot, { recursive: true });
+    fs.writeFileSync(
+      path.join(pluginRoot, "plugin.json"),
+      JSON.stringify({
+        $schema: "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
+        name: serverName,
+      }),
+    );
+    fs.writeFileSync(
+      path.join(pluginRoot, "mcp.json"),
+      JSON.stringify({
+        $schema: "https://agent-plugins.org/schemas/1.1.0/mcp.schema.json",
+        mcpServers: {
+          [serverName]: {
+            type: "stdio",
+            command: "node",
+            args: ["plugin-server.mjs"],
+          },
+        },
+      }),
+    );
+
+    const { mcpServers, errors } = await loadJsonMcpConfigs(ide, false);
+    expect(mcpServers).toHaveLength(1);
+    expect(mcpServers[0].sourceFile).toContain(".mcp.json");
+    expect("args" in mcpServers[0] && mcpServers[0].args).toEqual([baseArg]);
+    expect(errors).toHaveLength(1);
+    expect(errors[0].message).toContain("legacy MCP source");
   });
 
   it("untrusted workspace .mcp.json server never starts; declining is not re-prompted for the same fingerprint", async () => {

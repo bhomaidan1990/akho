@@ -93,6 +93,39 @@ describe("loadMarkdownSkills discovery", () => {
     expect(skills[0].content).toContain("Do the thing.");
   });
 
+  it("discovers Skills from Agent Plugin packages using the standard skills location", async () => {
+    const pluginRoot = `${WS}/.continue/plugins/code-review`;
+    const ide = makeIde({
+      [`${pluginRoot}/plugin.json`]: JSON.stringify({
+        $schema: "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
+        name: "code-review",
+      }),
+      [`${pluginRoot}/mcp.json`]: JSON.stringify({
+        $schema: "https://agent-plugins.org/schemas/1.1.0/mcp.schema.json",
+        mcpServers: {},
+      }),
+      [`${pluginRoot}/skills/review/SKILL.md`]: validSkill("review"),
+      [`${pluginRoot}/skills/group/not-discovered/SKILL.md`]:
+        validSkill("not-discovered"),
+      [`${WS}/.continue/plugins/invalid/plugin.json`]: JSON.stringify({
+        $schema: "https://example.com/plugin.schema.json",
+        name: "invalid",
+      }),
+      [`${WS}/.continue/plugins/invalid/skills/ignored/SKILL.md`]:
+        validSkill("ignored"),
+    });
+    const { skills, errors } = await loadMarkdownSkills(ide, OPTIONS);
+    expect(skills.map((skill) => skill.name)).toContain("review");
+    expect(skills.find((skill) => skill.name === "review")).toMatchObject({
+      scope: "workspace",
+      directory: `${pluginRoot}/skills/review`,
+    });
+    expect(skills.map((skill) => skill.name)).not.toContain("ignored");
+    expect(skills.map((skill) => skill.name)).not.toContain("not-discovered");
+    expect(errors).toHaveLength(1);
+    expect(errors[0].message).toContain("Invalid Agent Plugin manifest");
+  });
+
   it("uses the dedicated filesystem only for user skills and their resources", async () => {
     const workspace = `${WS}/.agents/skills/local`;
     const user = `${HOME}/.continue/skills/personal`;

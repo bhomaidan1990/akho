@@ -15,6 +15,14 @@ import { getContinueGlobalPath } from "../../util/paths";
 import { localPathToUri } from "../../util/pathToUri";
 import { joinPathsToUri } from "@continuedev/shared/util/uri";
 import { MCPManagerSingleton } from "./MCPManagerSingleton";
+import { loadJsonMcpConfigs } from "./json/loadJsonMcpConfigs";
+import {
+  agentPluginServerDisplayName,
+  agentPluginServerId,
+  createAgentPluginPackage,
+  createAgentPluginServerConfig,
+  isAkhoManagedAgentPluginManifest,
+} from "./agentPlugins";
 import {
   isMcpServerDisabled,
   readDisabledMcpServers,
@@ -59,15 +67,10 @@ import {
 } from "@continuedev/shared/context/mcp/mcpSessionRecovery";
 
 /**
- * Backend for the MCP server manager GUI.
- *
- * Design adapted from aaif-goose/goose (Apache-2.0) extension manager
- * (ui/desktop/src/components/settings/extensions), reimplemented against
- * Continue's existing MCP loading, workspace trust (#24) and tool
- * pinning (#25). Adding/editing writes the same JSON/YAML files the
- * loader already reads; nothing here starts a server directly, so
- * trust and pinning are never bypassed. See MANAGE-RENAME-OAUTH.md
- * for the rename/YAML/OAuth rules (slice 3B).
+ * Backend for the MCP manager GUI. New managed integrations are stored
+ * as Agent Plugins 1.1 packages; legacy JSON/YAML definitions remain
+ * editable and load through the compatibility importers. Connections
+ * still start only through config loading and the existing trust path.
  */
 
 export type { McpServerScope, McpServerUpdateResult };
@@ -75,6 +78,10 @@ export type { McpServerScope, McpServerUpdateResult };
 export interface McpManagerStores {
   trustStorePath?: string;
   disabledStorePath?: string;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 function isEditableSourceFile(sourceFile: string | undefined): boolean {
@@ -123,7 +130,10 @@ function toManaged(
     transport: transportOf(options),
     command: "command" in options ? options.command : undefined,
     args: "command" in options ? options.args : undefined,
-    cwd: "command" in options ? options.cwd : undefined,
+    cwd:
+      "command" in options
+        ? (options.agentPlugin?.workingDirectory ?? options.cwd)
+        : undefined,
     url: "url" in options ? maskMcpUrl(options.url) : undefined,
     env: maskMcpRecord("command" in options ? options.env : undefined),
     headers: maskMcpHeaders(
@@ -203,6 +213,41 @@ export async function listManagedMcpServers(
   return managed.sort((a, b) => a.name.localeCompare(b.name));
 }
 
+function canonicalMcpServerIdentity(value: string): string {
+  return value
+    .normalize("NFKC")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+}
+
+async function removeAgentPluginPackageFiles(
+  ide: IDE,
+  pluginRootUri: string,
+): Promise<void> {
+  const manifestUri = joinPathsToUri(pluginRootUri, "plugin.json");
+  // Remove the manifest first. Skill discovery requires it, so a partial
+  // cleanup cannot leave bundled instructions active.
+  if (await ide.fileExists(manifestUri)) {
+    await ide.removeFile(manifestUri);
+  }
+
+  const removeContents = async (directoryUri: string): Promise<void> => {
+    const entries = await ide.listDir(directoryUri);
+    for (const [name, type] of entries) {
+      const childUri = joinPathsToUri(directoryUri, name);
+      const isDirectory = (Number(type) & 2) !== 0;
+      const isSymlink = (Number(type) & 64) !== 0;
+      if (isDirectory && !isSymlink) {
+        await removeContents(childUri);
+      } else {
+        await ide.removeFile(childUri);
+      }
+    }
+  };
+  await removeContents(pluginRootUri);
+}
+
 function findServerOptions(id: string): InternalMcpOptions | undefined {
   const connection = MCPManagerSingleton.getInstance().getConnection(id);
   if (connection) {
@@ -224,9 +269,9 @@ function ensureParentDir(fileUri: string) {
 }
 
 /**
- * Add servers as one JSON file per server in ~/.continue/mcpServers
- * (global, trusted by definition) or <workspace>/.continue/mcpServers
- * (workspace: still trust-gated on the next config load, by design).
+ * Store each added MCP integration as a standard Agent Plugin package
+ * under the user or workspace plugins directory. Workspace packages
+ * remain subject to the existing MCP fingerprint/trust gate.
  */
 export async function addMcpServers(
   ide: IDE,
@@ -234,45 +279,72 @@ export async function addMcpServers(
   scope: McpServerScope,
   options?: { disabled?: boolean; disabledStorePath?: string },
 ): Promise<string[]> {
-  if (inputs.length === 0) {
-    throw new Error("No MCP servers to add");
-  }
+  if (inputs.length === 0) throw new Error("No MCP servers to add");
+  const existingConfig = await loadJsonMcpConfigs(ide, true);
+  const existingServers = existingConfig.mcpServers;
+
   let dirUri: string;
+  let workspaceCwd: string | undefined;
   if (scope === "global") {
-    dirUri = localPathToUri(path.join(getContinueGlobalPath(), "mcpServers"));
+    dirUri = localPathToUri(path.join(getContinueGlobalPath(), "plugins"));
   } else {
     const workspaceDirs = await ide.getWorkspaceDirs();
-    if (workspaceDirs.length === 0) {
+    if (workspaceDirs.length === 0)
       throw new Error("No workspace folder is open");
-    }
-    dirUri = joinPathsToUri(workspaceDirs[0], ".continue", "mcpServers");
+    dirUri = joinPathsToUri(workspaceDirs[0], ".continue", "plugins");
+    workspaceCwd = workspaceDirs[0];
   }
 
   const files = new Map<string, string>();
-  const normalized = inputs.map(normalizeMcpServerInput);
-  for (const input of normalized) {
-    const slug = mcpServerFileSlug(input.name);
-    const fileUri = joinPathsToUri(dirUri, `${slug}.json`);
-    if (files.has(fileUri)) {
-      throw new Error(`Duplicate MCP server name "${slug}"`);
-    }
-    if (
-      findServerOptions(slug) ||
-      (slug !== input.name && findServerOptions(input.name))
-    ) {
-      throw new Error(
-        `An MCP server named "${input.name}" already exists; edit it instead of adding a duplicate`,
-      );
-    }
-    if (await ide.fileExists(fileUri)) {
-      throw new Error(
-        `${fileUri} already exists; refusing to overwrite it. Rename the server or edit that file.`,
-      );
-    }
-    files.set(
-      fileUri,
-      JSON.stringify(mcpServerInputToJsonConfig(input), null, 2) + "\n",
+  const serverIds: string[] = [];
+  const packageConfigUris: string[] = [];
+  for (const rawInput of inputs) {
+    const input = normalizeMcpServerInput(rawInput);
+    const plugin = createAgentPluginPackage(input, {
+      workingDirectory: input.cwd ? undefined : workspaceCwd,
+    });
+    const candidateIdentities = new Set(
+      [input.name, plugin.pluginName, plugin.serverId]
+        .map(canonicalMcpServerIdentity)
+        .filter(Boolean),
     );
+    const legacyCollision = existingServers.find((server) =>
+      [
+        server.id,
+        server.name,
+        server.agentPlugin?.serverKey,
+        server.agentPlugin?.pluginName,
+      ]
+        .filter((name): name is string => typeof name === "string")
+        .some((name) =>
+          candidateIdentities.has(canonicalMcpServerIdentity(name)),
+        ),
+    );
+    if (legacyCollision) {
+      throw new Error(
+        `MCP server "${input.name}" conflicts with existing "${legacyCollision.name}" from ${legacyCollision.sourceFile ?? "another MCP configuration"}; rename or remove the existing definition first`,
+      );
+    }
+    const pluginRoot = joinPathsToUri(dirUri, plugin.pluginName);
+    const pluginJson = joinPathsToUri(pluginRoot, "plugin.json");
+    const mcpJson = joinPathsToUri(pluginRoot, "mcp.json");
+    if (files.has(pluginJson)) {
+      throw new Error(
+        `Duplicate MCP server name "${input.name}" in this request`,
+      );
+    }
+    if (findServerOptions(plugin.serverId)) {
+      throw new Error(`MCP server "${input.name}" already exists`);
+    }
+    if ((await ide.fileExists(pluginJson)) || (await ide.fileExists(mcpJson))) {
+      throw new Error(
+        `Agent Plugin package already exists at ${pluginRoot}; refusing to overwrite it`,
+      );
+    }
+    files.set(pluginJson, plugin.pluginJson);
+    files.set(mcpJson, plugin.mcpJson);
+    serverIds.push(plugin.serverId);
+    packageConfigUris.push(mcpJson);
   }
   const written: string[] = [];
   const disabledPersisted: string[] = [];
@@ -283,40 +355,29 @@ export async function addMcpServers(
       written.push(fileUri);
     }
     if (options?.disabled) {
-      // Persist disabled before the caller reloads config, so a preset
-      // never starts (or injects its tools) until explicitly enabled.
-      for (const input of normalized) {
-        setMcpServerDisabled(input.name, true, options.disabledStorePath);
-        disabledPersisted.push(input.name);
+      for (const id of serverIds) {
+        setMcpServerDisabled(id, true, options.disabledStorePath);
+        disabledPersisted.push(id);
       }
     }
   } catch (error) {
-    // Roll back: a server definition must never be left behind without
-    // its intended disabled state (it could start on the next reload),
-    // and a partial multi-server add must not leave orphan files.
-    for (const name of disabledPersisted) {
+    for (const id of disabledPersisted) {
       try {
-        setMcpServerDisabled(name, false, options?.disabledStorePath);
-      } catch {
-        // Best effort; the original error is the one to surface.
-      }
+        setMcpServerDisabled(id, false, options?.disabledStorePath);
+      } catch {}
     }
     if (typeof ide.removeFile === "function") {
       for (const fileUri of written) {
         try {
           await ide.removeFile(fileUri);
-        } catch {
-          // Best effort; the original error is the one to surface.
-        }
+        } catch {}
       }
     }
     walkDirCache.invalidate();
     throw error;
   }
-  // loadJsonMcpConfigs walks the mcpServers dirs through a 30s directory
-  // cache; without this a just-added server is invisible on reload.
   walkDirCache.invalidate();
-  return [...files.keys()];
+  return packageConfigUris;
 }
 
 interface JsonFileEntry {
@@ -475,14 +536,29 @@ function optionsFromInput(
   input: McpServerInput,
   actualName: string,
   sourceFile: string,
+  pluginWorkingDirectory?: string,
 ): InternalMcpOptions {
+  const plugin = base.agentPlugin;
   const shared = {
-    id: actualName,
-    name: actualName,
+    id: plugin
+      ? agentPluginServerId(plugin.pluginName, actualName)
+      : actualName,
+    name: plugin
+      ? agentPluginServerDisplayName(plugin.pluginName, actualName)
+      : actualName,
     sessionRecovery: input.sessionRecovery,
     timeout: base.timeout,
     faviconUrl: base.faviconUrl,
     sourceFile,
+    ...(plugin
+      ? {
+          agentPlugin: {
+            ...plugin,
+            serverKey: actualName,
+            workingDirectory: pluginWorkingDirectory,
+          },
+        }
+      : {}),
   };
   if (input.command) {
     return {
@@ -539,9 +615,29 @@ export async function updateMcpServer(
     );
   }
   const sourceFile = options.sourceFile!;
+  // Omit cwd to keep the current Akho workingDirectory extension; pass
+  // cwd: "" to explicitly clear it.
+  const cwdWasProvided = Object.prototype.hasOwnProperty.call(input, "cwd");
   const normalized = dedupeMcpAuth(normalizeMcpServerInput(input));
-  const renaming = normalized.name !== options.name;
-  if (renaming && findServerOptions(normalized.name)) {
+  const plugin = options.agentPlugin;
+  const oldServerKey = plugin?.serverKey ?? options.name;
+  let actualName = plugin
+    ? normalized.name === options.name
+      ? oldServerKey
+      : normalized.name.startsWith(`${plugin.pluginName}.`)
+        ? normalized.name.slice(plugin.pluginName.length + 1)
+        : normalized.name
+    : normalized.name;
+  const renaming = actualName !== oldServerKey;
+  if (plugin && renaming) {
+    throw new Error(
+      "Renaming an Agent Plugin MCP server is not supported by the manager because the package folder and manifest identity must move together. Remove it and add a new package instead.",
+    );
+  }
+  const targetId = plugin
+    ? agentPluginServerId(plugin.pluginName, actualName)
+    : actualName;
+  if (renaming && findServerOptions(targetId)) {
     throw new Error(
       `An MCP server named "${normalized.name}" already exists; rename refused`,
     );
@@ -550,9 +646,9 @@ export async function updateMcpServer(
   const toolNames = connection?.tools.map((tool) => tool.name) ?? [];
   const content = await ide.readFile(sourceFile);
 
-  let actualName = normalized.name;
   let newSourceFile = sourceFile;
   let withSecrets: McpServerInput;
+  let nextPluginWorkingDirectory: string | undefined;
 
   if (isYamlSourceFile(sourceFile)) {
     const located = locateYamlEntry(content, options, sourceFile);
@@ -636,101 +732,151 @@ export async function updateMcpServer(
     }
     await ide.writeFile(sourceFile, located.doc.toString());
   } else {
-    const located = locateJsonEntry(content, options.name, sourceFile);
-    const previousEnv =
-      located.entry.env && typeof located.entry.env === "object"
+    const located = locateJsonEntry(content, oldServerKey, sourceFile);
+    const existingExtensions = isRecord(located.entry.extensions)
+      ? located.entry.extensions
+      : {};
+    const previousAkho = isRecord(existingExtensions["com.akho.desktop"])
+      ? existingExtensions["com.akho.desktop"]
+      : {};
+    const previousEnv = {
+      ...(isRecord(located.entry.env)
         ? (located.entry.env as Record<string, string>)
-        : undefined;
-    const previousHeaders =
-      located.entry.headers && typeof located.entry.headers === "object"
+        : {}),
+      ...(isRecord(previousAkho.secretEnv)
+        ? (previousAkho.secretEnv as Record<string, string>)
+        : {}),
+    };
+    const previousHeaders = {
+      ...(isRecord(located.entry.headers)
         ? (located.entry.headers as Record<string, string>)
-        : undefined;
+        : {}),
+      ...(isRecord(previousAkho.secretHeaders)
+        ? (previousAkho.secretHeaders as Record<string, string>)
+        : {}),
+    };
+    const previousUrl =
+      typeof previousAkho.secretUrl === "string"
+        ? previousAkho.secretUrl
+        : typeof located.entry.url === "string"
+          ? located.entry.url
+          : undefined;
     withSecrets = {
       ...normalized,
+      name: actualName,
       sessionRecovery: unmaskMcpSessionRecovery(
         normalized.sessionRecovery,
-        located.entry.sessionRecovery,
+        previousAkho.sessionRecovery ?? located.entry.sessionRecovery,
       ),
-      url: unmaskMcpUrl(
-        normalized.url,
-        typeof located.entry.url === "string" ? located.entry.url : undefined,
-      ),
+      url: unmaskMcpUrl(normalized.url, previousUrl),
       env: unmaskMcpRecord(normalized.env, previousEnv),
       headers: unmaskMcpRecord(normalized.headers, previousHeaders),
-      // JSON has no apiKey field; a masked placeholder here can only
-      // come from a YAML-shaped form state, so drop it rather than
-      // storing the mask as a credential.
-      apiKey: unmaskMcpValue(normalized.apiKey, undefined),
+      apiKey: unmaskMcpValue(
+        normalized.apiKey,
+        typeof previousAkho.apiKey === "string"
+          ? previousAkho.apiKey
+          : undefined,
+      ),
     };
-    const nextEntry: Record<string, unknown> = {
-      ...located.entry,
-      ...mcpServerInputToJsonConfig(withSecrets),
-    };
-    // Drop fields that no longer apply after a transport switch / clearing.
-    if (withSecrets.sessionRecovery === undefined) {
-      delete nextEntry.sessionRecovery;
-    }
-    if (withSecrets.command) {
-      delete nextEntry.url;
-      delete nextEntry.headers;
-      if (!withSecrets.args?.length) delete nextEntry.args;
-      if (!withSecrets.cwd) delete nextEntry.cwd;
-      if (!withSecrets.env) delete nextEntry.env;
-    } else {
-      delete nextEntry.command;
-      delete nextEntry.args;
-      delete nextEntry.cwd;
-      delete nextEntry.env;
-      delete nextEntry.envFile;
-      if (!withSecrets.headers && !withSecrets.apiKey) {
-        delete nextEntry.headers;
-      }
-    }
-    if (located.entry === located.root) {
-      // Single-server file: the loaded name is the filename slug.
-      actualName = mcpServerFileSlug(normalized.name);
+    if (plugin) {
+      const nextConfig = createAgentPluginServerConfig(withSecrets, {
+        workingDirectory: cwdWasProvided
+          ? undefined
+          : typeof previousAkho.workingDirectory === "string"
+            ? previousAkho.workingDirectory
+            : undefined,
+        timeout: options.timeout,
+      });
+      const nextEntry: Record<string, unknown> = { ...nextConfig };
+      const nextAkhoExtension =
+        isRecord(nextConfig.extensions) &&
+        isRecord(nextConfig.extensions["com.akho.desktop"])
+          ? nextConfig.extensions["com.akho.desktop"]
+          : {};
+      nextPluginWorkingDirectory =
+        typeof nextAkhoExtension.workingDirectory === "string"
+          ? nextAkhoExtension.workingDirectory
+          : undefined;
+      const nextExtensions = { ...existingExtensions };
+      delete nextExtensions["com.akho.desktop"];
+      if (isRecord(nextConfig.extensions))
+        Object.assign(nextExtensions, nextConfig.extensions);
+      if (Object.keys(nextExtensions).length)
+        nextEntry.extensions = nextExtensions;
       located.replace(nextEntry);
-      const serialized = JSONC.stringify(located.root, null, 2) + "\n";
-      if (actualName !== options.id) {
-        const dirUri = sourceFile.slice(0, sourceFile.lastIndexOf("/"));
-        newSourceFile = joinPathsToUri(dirUri, `${actualName}.json`);
-        if (await ide.fileExists(newSourceFile)) {
-          throw new Error(
-            `${newSourceFile} already exists; rename refused rather than overwriting it`,
-          );
-        }
-        // Write the new file before removing the old, so a failure
-        // cannot lose the definition.
-        await ide.writeFile(newSourceFile, serialized);
-        await ide.removeFile(sourceFile);
-      } else {
-        await ide.writeFile(sourceFile, serialized);
-      }
-    } else {
-      if (renaming) {
-        const record = located.root.mcpServers as Record<string, unknown>;
-        if (actualName in record) {
-          throw new Error(
-            `${sourceFile} already has an "mcpServers" entry named "${actualName}"; rename refused`,
-          );
-        }
-        // Rebuild preserving entry order and comment-json metadata.
-        const nextRecord: Record<string, unknown> = {};
-        for (const key of Object.keys(record)) {
-          nextRecord[key === options.name ? actualName : key] =
-            key === options.name ? nextEntry : record[key];
-        }
-        for (const symbol of Object.getOwnPropertySymbols(record)) {
-          (nextRecord as any)[symbol] = (record as any)[symbol];
-        }
-        located.root.mcpServers = nextRecord;
-      } else {
-        located.replace(nextEntry);
-      }
       await ide.writeFile(
         sourceFile,
         JSONC.stringify(located.root, null, 2) + "\n",
       );
+    } else {
+      const nextEntry: Record<string, unknown> = {
+        ...located.entry,
+        ...mcpServerInputToJsonConfig(withSecrets),
+      };
+      if (withSecrets.sessionRecovery === undefined)
+        delete nextEntry.sessionRecovery;
+      if (withSecrets.command) {
+        delete nextEntry.url;
+        delete nextEntry.headers;
+        if (!withSecrets.args?.length) delete nextEntry.args;
+        if (!withSecrets.cwd) delete nextEntry.cwd;
+        if (!withSecrets.env) delete nextEntry.env;
+      } else {
+        delete nextEntry.command;
+        delete nextEntry.args;
+        delete nextEntry.cwd;
+        delete nextEntry.env;
+        delete nextEntry.envFile;
+        if (!withSecrets.headers && !withSecrets.apiKey)
+          delete nextEntry.headers;
+      }
+      if (located.entry === located.root) {
+        // Single-server file: the loaded name is the filename slug.
+        const singleFileName = mcpServerFileSlug(normalized.name);
+        actualName = singleFileName;
+        located.replace(nextEntry);
+        const serialized = JSONC.stringify(located.root, null, 2) + "\n";
+        if (singleFileName !== options.id) {
+          const dirUri = sourceFile.slice(0, sourceFile.lastIndexOf("/"));
+          newSourceFile = joinPathsToUri(dirUri, `${singleFileName}.json`);
+          if (await ide.fileExists(newSourceFile)) {
+            throw new Error(
+              `${newSourceFile} already exists; rename refused rather than overwriting it`,
+            );
+          }
+          // Write the new file before removing the old, so a failure
+          // cannot lose the definition.
+          await ide.writeFile(newSourceFile, serialized);
+          await ide.removeFile(sourceFile);
+        } else {
+          await ide.writeFile(sourceFile, serialized);
+        }
+      } else {
+        if (renaming) {
+          const record = located.root.mcpServers as Record<string, unknown>;
+          if (actualName in record) {
+            throw new Error(
+              `${sourceFile} already has an "mcpServers" entry named "${actualName}"; rename refused`,
+            );
+          }
+          // Rebuild preserving entry order and comment-json metadata.
+          const nextRecord: Record<string, unknown> = {};
+          for (const key of Object.keys(record)) {
+            nextRecord[key === oldServerKey ? actualName : key] =
+              key === oldServerKey ? nextEntry : record[key];
+          }
+          for (const symbol of Object.getOwnPropertySymbols(record)) {
+            (nextRecord as any)[symbol] = (record as any)[symbol];
+          }
+          located.root.mcpServers = nextRecord;
+        } else {
+          located.replace(nextEntry);
+        }
+        await ide.writeFile(
+          sourceFile,
+          JSONC.stringify(located.root, null, 2) + "\n",
+        );
+      }
     }
   }
   walkDirCache.invalidate();
@@ -740,10 +886,11 @@ export async function updateMcpServer(
     withSecrets,
     actualName,
     newSourceFile,
+    plugin ? nextPluginWorkingDirectory : undefined,
   );
   const fingerprintChanged =
     mcpServerFingerprint(options) !== mcpServerFingerprint(renamedOptions);
-  const isRenamed = actualName !== options.id;
+  const isRenamed = renamedOptions.id !== options.id;
   let trustPreserved: boolean | undefined;
   if (isRenamed) {
     trustPreserved = renameMcpTrustIdentity(
@@ -752,7 +899,11 @@ export async function updateMcpServer(
       renamedOptions,
       stores?.trustStorePath,
     ).trustPreserved;
-    renameDisabledMcpServer(options.id, actualName, stores?.disabledStorePath);
+    renameDisabledMcpServer(
+      options.id,
+      renamedOptions.id,
+      stores?.disabledStorePath,
+    );
     await disconnectConnection(id);
   }
   const workspaceDirs = await ide.getWorkspaceDirs();
@@ -762,7 +913,7 @@ export async function updateMcpServer(
       "untrusted";
   return {
     renamed: isRenamed
-      ? { oldName: options.id, newName: actualName, toolNames }
+      ? { oldName: options.name, newName: renamedOptions.name, toolNames }
       : undefined,
     fingerprintChanged,
     requiresReconsent,
@@ -796,8 +947,47 @@ export async function removeMcpServer(
     located.seq.delete(located.index);
     await ide.writeFile(sourceFile, located.doc.toString());
   } else {
-    const located = locateJsonEntry(content, options.name, sourceFile);
-    if (located.entry === located.root) {
+    const located = locateJsonEntry(
+      content,
+      options.agentPlugin?.serverKey ?? options.name,
+      sourceFile,
+    );
+    if (options.agentPlugin) {
+      located.remove();
+      const remainingServers =
+        located.root.mcpServers && typeof located.root.mcpServers === "object"
+          ? Object.keys(located.root.mcpServers as Record<string, unknown>)
+          : [];
+      if (remainingServers.length === 0) {
+        const pluginRootUri = sourceFile.slice(0, sourceFile.lastIndexOf("/"));
+        const manifestUri = joinPathsToUri(pluginRootUri, "plugin.json");
+        let managerOwned = false;
+        if (await ide.fileExists(manifestUri)) {
+          try {
+            managerOwned = isAkhoManagedAgentPluginManifest(
+              JSON.parse(await ide.readFile(manifestUri)),
+            );
+          } catch {
+            // An unreadable or malformed manifest is never assumed to be ours.
+          }
+        }
+        if (managerOwned) {
+          await removeAgentPluginPackageFiles(ide, pluginRootUri);
+        } else {
+          // Third-party packages retain their manifest and Skills. Removing
+          // an MCP component must not delete user-authored plugin content.
+          await ide.writeFile(
+            sourceFile,
+            JSONC.stringify(located.root, null, 2) + "\n",
+          );
+        }
+      } else {
+        await ide.writeFile(
+          sourceFile,
+          JSONC.stringify(located.root, null, 2) + "\n",
+        );
+      }
+    } else if (located.entry === located.root) {
       await ide.removeFile(sourceFile);
     } else {
       located.remove();

@@ -4,6 +4,7 @@ import { ConfigValidationError, parseMarkdownRule } from "../yaml-schema";
 import type { FileType, IDE, Skill, SkillFs } from "../..";
 import { localPathToUri } from "../../util/pathToUri";
 import { getGlobalFolderWithName } from "../../util/paths";
+import { validateManifest } from "../../context/mcp/agentPlugins";
 import {
   findUriInDirs,
   getUriPathBasename,
@@ -47,6 +48,7 @@ const SKILL_NAME_PATTERN = /^[a-z0-9]+(-[a-z0-9]+)*$/;
 export interface SkillDiscoveryDir {
   uri: string;
   scope: "workspace" | "user";
+  standardPlugin?: boolean;
 }
 
 export interface LoadMarkdownSkillsOptions {
@@ -120,13 +122,128 @@ async function listDirSorted(
 }
 
 /** Collect skill directories (containing SKILL.md) under a skills root. */
+async function getAgentPluginSkillDirs(
+  ide: IDE,
+  workspaceDirs: string[],
+  errors: ConfigValidationError[],
+): Promise<SkillDiscoveryDir[]> {
+  const roots: SkillDiscoveryDir[] = [
+    ...workspaceDirs.map((workspaceDir) => ({
+      uri: joinPathsToUri(workspaceDir, ".continue", "plugins"),
+      scope: "workspace" as const,
+    })),
+    {
+      uri: localPathToUri(getGlobalFolderWithName("plugins")),
+      scope: "user",
+    },
+  ];
+  const seenRoots = new Set<string>();
+  const skillDirs: SkillDiscoveryDir[] = [];
+  for (const root of roots) {
+    if (seenRoots.has(root.uri)) continue;
+    seenRoots.add(root.uri);
+    const fs = getSkillFs(ide, root.scope);
+    if (!(await fs.fileExists(root.uri))) continue;
+    let plugins: [string, FileType][];
+    try {
+      plugins = await listDirSorted(fs, root.uri);
+    } catch (error) {
+      errors.push({
+        fatal: false,
+        message: `Failed to list Agent Plugin packages in ${root.uri}: ${error instanceof Error ? error.message : error}`,
+      });
+      continue;
+    }
+    for (const [folder, type] of plugins) {
+      if (!isDirectory(type) || isSymlink(type)) continue;
+      const pluginRoot = joinPathsToUri(root.uri, folder);
+      let entries: [string, FileType][];
+      try {
+        entries = await listDirSorted(fs, pluginRoot);
+      } catch {
+        continue;
+      }
+      const manifestEntry = entries.find(([name]) => name === "plugin.json");
+      if (!manifestEntry) continue;
+      const manifestUri = joinPathsToUri(pluginRoot, "plugin.json");
+      if (isDirectory(manifestEntry[1]) || isSymlink(manifestEntry[1])) {
+        errors.push({
+          fatal: false,
+          message: `Agent Plugin manifest is not a regular file: ${manifestUri}`,
+          uri: manifestUri,
+        });
+        continue;
+      }
+      try {
+        const validation = validateManifest(
+          JSON.parse(await fs.readFile(manifestUri)),
+        );
+        errors.push(
+          ...validation.warnings.map((message) => ({
+            fatal: false,
+            message: `${message} (${manifestUri})`,
+            uri: manifestUri,
+          })),
+        );
+        if (!validation.manifest) {
+          throw new Error(validation.errors.join("; "));
+        }
+      } catch (error) {
+        errors.push({
+          fatal: false,
+          message: `Invalid Agent Plugin manifest at ${manifestUri}: ${error instanceof Error ? error.message : error}`,
+          uri: manifestUri,
+        });
+        continue;
+      }
+      const skillsEntry = entries.find(([name]) => name === SKILLS_DIR);
+      if (!skillsEntry) continue;
+      if (!isDirectory(skillsEntry[1]) || isSymlink(skillsEntry[1])) {
+        errors.push({
+          fatal: false,
+          message: `Agent Plugin skills component is not a regular directory: ${joinPathsToUri(pluginRoot, SKILLS_DIR)}`,
+          uri: pluginRoot,
+        });
+        continue;
+      }
+      skillDirs.push({
+        uri: joinPathsToUri(pluginRoot, SKILLS_DIR),
+        scope: root.scope,
+        standardPlugin: true,
+      });
+    }
+  }
+  return skillDirs;
+}
+
 async function collectSkillDirs(
   ide: SkillFs,
   rootUri: string,
   errors: ConfigValidationError[],
+  standardPlugin = false,
 ): Promise<string[]> {
   if (!(await ide.fileExists(rootUri))) {
     return [];
+  }
+  if (standardPlugin) {
+    const skillDirs: string[] = [];
+    const entries = await listDirSorted(ide, rootUri);
+    for (const [name, type] of entries) {
+      if (!isDirectory(type) || isSymlink(type)) continue;
+      const skillDir = joinPathsToUri(rootUri, name);
+      const skillEntries = await listDirSorted(ide, skillDir);
+      if (
+        skillEntries.some(
+          ([fileName, fileType]) =>
+            fileName === SKILL_FILE &&
+            !isDirectory(fileType) &&
+            !isSymlink(fileType),
+        )
+      ) {
+        skillDirs.push(skillDir);
+      }
+    }
+    return skillDirs;
   }
   const skillDirs: string[] = [];
   const visit = async (dirUri: string, depth: number): Promise<void> => {
@@ -425,19 +542,36 @@ export async function loadMarkdownSkills(
 
   try {
     const workspaceDirs = await ide.getWorkspaceDirs();
-    const discoveryDirs = getSkillDiscoveryDirs(
+    const configuredSkillDirs = getSkillDiscoveryDirs(
       workspaceDirs,
       options.homeDirUri ?? localPathToUri(os.homedir()),
       options.continueGlobalSkillsDirUri ??
         localPathToUri(getGlobalFolderWithName(SKILLS_DIR)),
     );
+    const pluginSkillDirs = await getAgentPluginSkillDirs(
+      ide,
+      workspaceDirs,
+      errors,
+    );
+    const discoveryDirs = [
+      ...configuredSkillDirs.filter((dir) => dir.scope === "workspace"),
+      ...pluginSkillDirs.filter((dir) => dir.scope === "workspace"),
+      ...configuredSkillDirs.filter((dir) => dir.scope === "user"),
+      ...pluginSkillDirs.filter((dir) => dir.scope === "user"),
+    ];
 
     const byName = new Map<string, Skill>();
-    for (const { uri: rootUri, scope } of discoveryDirs) {
+    for (const discoveryDir of discoveryDirs) {
+      const { uri: rootUri, scope } = discoveryDir;
       const fs = getSkillFs(ide, scope);
       let skillDirs: string[];
       try {
-        skillDirs = await collectSkillDirs(fs, rootUri, errors);
+        skillDirs = await collectSkillDirs(
+          fs,
+          rootUri,
+          errors,
+          discoveryDir.standardPlugin,
+        );
       } catch (error) {
         errors.push({
           fatal: false,

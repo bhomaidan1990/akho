@@ -23,6 +23,7 @@ import {
   getUriPathBasename,
   joinPathsToUri,
 } from "@continuedev/shared/util/uri";
+import { loadAgentPluginMcpServers } from "../agentPlugins";
 
 /**
  * Loads MCP configs from JSON files in ~/.continue/mcpServers and workspace .continue/mcpServers
@@ -213,9 +214,27 @@ export async function loadJsonMcpConfigs(
       globalRequestOptions,
     );
   });
-  // Parse and convert files
+  const agentPlugins = await loadAgentPluginMcpServers(
+    ide,
+    globalRequestOptions,
+    includeGlobal,
+  );
+  errors.push(...agentPlugins.errors);
+  const knownIds = new Set(mcpServers.map((server) => server.id));
+  const pluginServers = agentPlugins.mcpServers.filter((server) => {
+    if (!knownIds.has(server.id)) {
+      knownIds.add(server.id);
+      return true;
+    }
+    errors.push({
+      fatal: false,
+      message: `Skipped Agent Plugin MCP server "${server.name}" because its server identity is already configured by a legacy MCP source.`,
+      uri: server.sourceFile,
+    });
+    return false;
+  });
   return {
-    mcpServers,
+    mcpServers: [...mcpServers, ...pluginServers],
     errors,
   };
 }
