@@ -198,6 +198,35 @@ describe("handleApplyStateUpdate", () => {
   });
 
   describe("closed status handling", () => {
+    it("does not treat a failed apply transaction as a successful edit", async () => {
+      vi.mocked(findToolCallById).mockReturnValue({
+        toolCallId: "test-tool-call",
+        status: "calling",
+        ...UNUSED_TOOL_CALL_PARAMS,
+      });
+      mockGetState.mockReturnValue({
+        session: {
+          history: [],
+          codeBlockApplyStates: { states: [] },
+        },
+        config: { config: {} },
+      });
+
+      await handleApplyStateUpdate({
+        streamId: "chat-stream",
+        toolCallId: "test-tool-call",
+        status: "closed",
+        filepath: "test.txt",
+        txOutcome: "failed",
+      })(mockDispatch, mockGetState, mockExtra);
+
+      expect(errorToolCall).toHaveBeenCalledWith({
+        toolCallId: "test-tool-call",
+      });
+      expect(acceptToolCall).not.toHaveBeenCalled();
+      expect(streamResponseAfterToolCall).not.toHaveBeenCalled();
+    });
+
     it("should handle accepted tool call closure", async () => {
       const toolCallState: ToolCallState = {
         toolCallId: "test-tool-call",

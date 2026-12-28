@@ -307,6 +307,7 @@ export const applyForEditTool = createAsyncThunk<
           streamId: applyState.streamId,
           filepath: payload.filepath,
           toolCallId,
+          txOutcome: "failed",
         }),
       );
     }
