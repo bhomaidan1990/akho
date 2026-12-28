@@ -39,9 +39,8 @@ export function visibleReview(
   if (!scope || previous?.sessionId !== scope.sessionId) return;
   const pending = sessionReviews(queue, scope);
   if (visible?.txId) return selectReview(pending, visible.txId);
-  if (!previous.txIds.length && pending.length === 1 && !pending[0].restored) {
-    return pending[0];
-  }
+  // Pending proposals are data, not a navigation command. Only retain an
+  // explicitly selected transaction; opening a review is always user-driven.
 }
 
 export const reviewKey = (state: ApplyState) => state.txId ?? state.streamId;
