@@ -166,14 +166,13 @@ export function createContextApprovals(
           Date.now() < expiresAt
         );
       }
-      // A remembered approval is prior consent: honor it even when
-      // the window lost focus after sending, instead of silently
-      // denying growth of a small loaded window (e.g. 4096 of a
-      // 131072 trained model) into a raw compile failure. A new
-      // prompt still requires focus, so consent never transfers
-      // to an unfocused chat.
+      // Remembered consent is honored without a prompt. A new
+      // prompt is shown even when the window lost focus after
+      // sending: silently denying here made growth look refused
+      // when the user was never asked. The native dialog itself
+      // is the consent gate, and it names model and destination.
+      void focused;
       if (remembered(key, proposed)) return true;
-      if (!focused) return false;
       const controller = new AbortController();
       const signal = controller.signal;
       // Own timer instead of AbortSignal.timeout so expiry is
