@@ -86,6 +86,13 @@ import { parseArgvInput } from "./shellPanelInput";
 import { mountWorkspaceSplit, type WorkspaceSplit } from "./workspaceSplit";
 import { savedLine } from "./settingsStatus";
 import {
+  explorerAncestorDirectories,
+  explorerChildPath,
+  explorerDirectoryForEntry,
+  explorerParentDirectory,
+  isSingleFileName,
+} from "./explorerFileOperations";
+import {
   McpNoticeStore,
   mcpNoticeAutoDismissMs,
   type McpNotice,
@@ -792,8 +799,13 @@ function askGentle(
 ): Promise<string> {
   return new Promise((resolve) => {
     document.querySelector(".gentle-card")?.remove();
+    const previousFocus =
+      document.activeElement instanceof HTMLElement
+        ? document.activeElement
+        : undefined;
     const card = element("div", "gentle-card");
     card.setAttribute("role", "alertdialog");
+    card.setAttribute("aria-modal", "true");
     card.setAttribute("aria-label", title);
     const head = element("div", "gentle-card-head");
     const icon = element("span", "gentle-card-icon", "!");
@@ -808,6 +820,7 @@ function askGentle(
     const actions = element("div", "gentle-card-actions");
     const settle = (id: string) => {
       card.remove();
+      if (previousFocus?.isConnected) previousFocus.focus();
       resolve(id);
     };
     dismiss.onclick = () => settle("dismiss");
@@ -822,6 +835,13 @@ function askGentle(
     }
     card.append(head, actions);
     document.body.append(card);
+    actions.querySelector<HTMLButtonElement>("button")?.focus();
+    card.addEventListener("keydown", (event) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        settle("dismiss");
+      }
+    });
   });
 }
 
@@ -1334,6 +1354,7 @@ const chevronIcon =
   '<svg aria-hidden="true" viewBox="0 0 16 16"><path d="M6 4l4 4-4 4" /></svg>';
 
 const openDirs = new Set<string>();
+let selectedExplorerDirectory = ".";
 
 function watchOpenDirs() {
   desktop.watchDirs([
@@ -1353,17 +1374,6 @@ function openTabForPath(path: string) {
   return tabs.find((tab) => tab.path === path);
 }
 
-function isSingleFileName(name: string): boolean {
-  return Boolean(
-    name &&
-    name !== "." &&
-    name !== ".." &&
-    !name.includes("/") &&
-    !name.includes("\\") &&
-    !name.includes("\0"),
-  );
-}
-
 async function renameExplorerFile(path: string) {
   const name = await askGentleInput(
     "Rename file",
@@ -1375,10 +1385,7 @@ async function renameExplorerFile(path: string) {
     noticeGentle("Enter a valid file name without path separators.");
     return;
   }
-  const parent = path.includes("/")
-    ? path.slice(0, path.lastIndexOf("/") + 1)
-    : "";
-  const nextPath = parent + nextName;
+  const nextPath = explorerChildPath(explorerParentDirectory(path), nextName);
   if (nextPath === path) return;
 
   const tab = openTabForPath(path);
@@ -1428,27 +1435,62 @@ async function deleteExplorerFile(path: string) {
   }
 }
 
-function wireExplorerOperations() {
-  byId<HTMLButtonElement>("explorer-new-file").onclick = async () => {
-    const name = await askGentleInput("New file name", "");
-    if (name === null) return;
-    const filename = name.trim();
-    if (!isSingleFileName(filename)) {
-      noticeGentle("Enter a valid file name without path separators.");
-      return;
-    }
+async function createExplorerFile(directory: string) {
+  const name = await askGentleInput("New file name", "");
+  if (name === null) return;
+  const filename = name.trim();
+  if (!isSingleFileName(filename)) {
+    noticeGentle("Enter a valid file name without path separators.");
+    return;
+  }
 
-    try {
-      await desktop.createFile(filename, "");
-      await renderDir(".", tree, 0);
-      watchOpenDirs();
-      await openFile(filename);
-    } catch (error) {
-      noticeGentle(
-        error instanceof Error ? error.message : "Could not create file.",
-      );
+  const target = explorerChildPath(directory, filename);
+  try {
+    for (const ancestor of explorerAncestorDirectories(directory)) {
+      openDirs.add(ancestor);
     }
-  };
+    await desktop.createFile(target, "");
+    watchOpenDirs();
+    await renderDir(".", tree, 0);
+    await openFile(target);
+  } catch (error) {
+    noticeGentle(
+      error instanceof Error ? error.message : "Could not create file.",
+    );
+  }
+}
+
+function openExplorerContextActions(path: string, isDirectory: boolean) {
+  selectedExplorerDirectory = explorerDirectoryForEntry(path, isDirectory);
+  const choices = isDirectory
+    ? [
+        { id: "create", label: "New File" },
+        { id: "cancel", label: "Cancel" },
+      ]
+    : [
+        { id: "create", label: "New File in Folder" },
+        { id: "rename", label: "Rename" },
+        { id: "delete", label: "Delete", primary: true },
+        { id: "cancel", label: "Cancel" },
+      ];
+  void askGentle(
+    isDirectory ? "Folder actions" : "File actions",
+    path,
+    choices,
+  ).then((action) => {
+    if (action === "create") {
+      void createExplorerFile(selectedExplorerDirectory);
+    } else if (action === "rename" && !isDirectory) {
+      void renameExplorerFile(path);
+    } else if (action === "delete" && !isDirectory) {
+      void deleteExplorerFile(path);
+    }
+  });
+}
+
+function wireExplorerOperations() {
+  byId<HTMLButtonElement>("explorer-new-file").onclick = () =>
+    void createExplorerFile(selectedExplorerDirectory);
 }
 
 async function renderDir(dir: string, container: HTMLElement, depth: number) {
@@ -1487,19 +1529,13 @@ async function renderDir(dir: string, container: HTMLElement, depth: number) {
         : fileIcon(entry.name);
       node.append(twisty, icon, label);
       node.title = entry.name;
-      if (!entry.isDir) {
-        node.oncontextmenu = (event) => {
-          event.preventDefault();
-          void askGentle("File actions", path, [
-            { id: "rename", label: "Rename" },
-            { id: "delete", label: "Delete", primary: true },
-            { id: "cancel", label: "Cancel" },
-          ]).then((action) => {
-            if (action === "rename") void renameExplorerFile(path);
-            else if (action === "delete") void deleteExplorerFile(path);
-          });
-        };
-      }
+      node.onfocus = () => {
+        selectedExplorerDirectory = explorerDirectoryForEntry(path, entry.isDir);
+      };
+      node.oncontextmenu = (event) => {
+        event.preventDefault();
+        openExplorerContextActions(path, entry.isDir);
+      };
       wrapper.append(node);
       if (entry.isDir) {
         const children = document.createElement("div");
@@ -1526,6 +1562,14 @@ async function renderDir(dir: string, container: HTMLElement, depth: number) {
         node.onclick = () => void openFile(path);
       }
       node.onkeydown = (event) => {
+        if (
+          event.key === "ContextMenu" ||
+          (event.shiftKey && event.key === "F10")
+        ) {
+          event.preventDefault();
+          openExplorerContextActions(path, entry.isDir);
+          return;
+        }
         if (event.key === "Enter" || event.key === " ") {
           event.preventDefault();
           node.click();
