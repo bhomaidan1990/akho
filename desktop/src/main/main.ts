@@ -29,6 +29,7 @@ import {
   errorNotice,
   redactSecrets,
 } from "@continuedev/shared/util/errorReport";
+import { colorsEnabled } from "@continuedev/shared/util/colorEnv";
 import { safeSend } from "./safeSend";
 
 import {
@@ -417,6 +418,10 @@ function writeAppConfig() {
 
 const withheldEnvLog = new WithheldEnvLog();
 
+function engineChildForceColor(parentEnv: NodeJS.ProcessEnv): boolean {
+  return colorsEnabled(parentEnv, Boolean(process.stderr?.isTTY));
+}
+
 function engineEnv(workspacePath: string) {
   // SecretStore values (keychain-decrypted or session-only) are injected
   // by name into the engine env; config only holds secret references.
@@ -434,10 +439,12 @@ function engineEnv(workspacePath: string) {
     process.env.CONTINUE_DEBUG_ENGINE_ENV === "1",
   );
   if (withheldNotice) console.info(withheldNotice);
+  const { FORCE_COLOR: _inheritedForceColor, ...envWithoutForceColor } = env;
   return {
-    ...env,
+    ...envWithoutForceColor,
     ELECTRON_RUN_AS_NODE: "1",
     OLLAMA_HOST: settings.ollamaUrl,
+    ...(engineChildForceColor(process.env) ? { FORCE_COLOR: "1" } : {}),
   };
 }
 
