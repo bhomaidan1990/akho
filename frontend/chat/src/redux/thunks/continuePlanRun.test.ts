@@ -140,7 +140,7 @@ function setup({
             type: "doc",
             content: [{ type: "paragraph", content: [{ type: "text", text }] }],
           },
-          modifiers: { useCodebase: false, noContext: true },
+          modifiers: {},
         }) as any,
       ),
     start: () => store.dispatch(startPlanImplementation()).unwrap(),

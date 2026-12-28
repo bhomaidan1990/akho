@@ -2,12 +2,14 @@
 // Run: node --test desktop/scripts/build-desktop.test.mjs
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 
 import { buildPlan } from "./build-desktop.mjs";
+import { assertInstalledVersion, satisfiesRange } from "./installedVersion.mjs";
 import {
   normalizeVersion,
   resolveVersion,
@@ -74,7 +76,10 @@ test("stampVersion writes package.json and lockfile roots", () => {
   );
   writeFileSync(
     join(dir, "package-lock.json"),
-    JSON.stringify({ version: "0.0.1", packages: { "": { version: "0.0.1" } } }),
+    JSON.stringify({
+      version: "0.0.1",
+      packages: { "": { version: "0.0.1" } },
+    }),
   );
   assert.equal(stampVersion("desktop-v0.12.0", dir), "2.12.0");
   assert.equal(
@@ -97,7 +102,9 @@ test("build plan enforces workspace -> desktop install -> backend -> chat -> des
     "desktop-build",
   ];
   assert.deepEqual(ids, order);
-  const native = buildPlan({}).filter((s) => s.native).map((s) => s.id);
+  const native = buildPlan({})
+    .filter((s) => s.native)
+    .map((s) => s.id);
   assert.deepEqual(native, [
     "native-install-workspace",
     "native-install-desktop",
@@ -123,7 +130,10 @@ test("dry-run prints the ordered plan without executing it", () => {
     "desktop-build",
   ].map((id) => out.indexOf(id));
   assert.ok(positions.every((p) => p >= 0));
-  assert.deepEqual([...positions].sort((a, b) => a - b), positions);
+  assert.deepEqual(
+    [...positions].sort((a, b) => a - b),
+    positions,
+  );
 });
 
 test("asar is on and native/binary/worker/model paths are unpacked", () => {
@@ -134,6 +144,18 @@ test("asar is on and native/binary/worker/model paths are unpacked", () => {
   const engineBuild = readFileSync(
     join(import.meta.dirname, "build-engine.mjs"),
     "utf8",
+  );
+  const shellBuild = readFileSync(
+    join(import.meta.dirname, "build-shell.mjs"),
+    "utf8",
+  );
+  assert.ok(
+    shellBuild.includes('"@vscode/ripgrep"'),
+    "@vscode/ripgrep external in shell build, its ESM import.meta.url breaks the CJS main bundle",
+  );
+  assert.ok(
+    unpack.includes("node_modules/@vscode/ripgrep*/**"),
+    "ripgrep platform packages unpacked",
   );
   for (const external of [
     "@vscode/sqlite3",
@@ -156,9 +178,28 @@ test("asar is on and native/binary/worker/model paths are unpacked", () => {
       `${external} covered by asarUnpack`,
     );
   }
-  for (const pattern of ["models/**", "out/*.wasm", "out/tree-sitter-wasms/**", "out/pdfjs/**"]) {
+  for (const pattern of [
+    "models/**",
+    "out/*.wasm",
+    "out/tree-sitter-wasms/**",
+    "out/pdfjs/**",
+  ]) {
     assert.ok(unpack.includes(pattern), pattern);
   }
+});
+
+test("engine build copies the complete bundled models directory", () => {
+  const engineBuild = readFileSync(
+    join(import.meta.dirname, "build-engine.mjs"),
+    "utf8",
+  );
+  assert.ok(engineBuild.includes('join(backendDir, "models")'));
+  assert.ok(engineBuild.includes('join(appDir, "models")'));
+  assert.ok(!engineBuild.includes("all-MiniLM-L6-v2"));
+  assert.ok(
+    existsSync(join(repoRoot, "backend/models/bundled-embedder.json")),
+    "bundled embedder manifest ships with the model files",
+  );
 });
 
 test("node-pty is pinned, rebuilt for Electron and unpacked from ASAR", () => {
@@ -173,7 +214,8 @@ test("node-pty is pinned, rebuilt for Electron and unpacked from ASAR", () => {
     "1.2.0-beta.19",
   );
   assert.equal(
-    desktopLock.packages["node_modules/node-pty/node_modules/node-addon-api"]?.version,
+    desktopLock.packages["node_modules/node-pty/node_modules/node-addon-api"]
+      ?.version,
     "7.1.1",
   );
   assert.equal(
@@ -205,7 +247,10 @@ test("packages the pinned browser extension and fixed Native Messaging host outs
     enableNodeCliInspectArguments: false,
     onlyLoadAppFromAsar: true,
   });
-  assert.equal(desktopPkg.build.deb?.afterRemove, "resources/native-host/after-remove.sh");
+  assert.equal(
+    desktopPkg.build.deb?.afterRemove,
+    "resources/native-host/after-remove.sh",
+  );
   const mainSource = readFileSync(
     join(repoRoot, "desktop/src/main/main.ts"),
     "utf8",
@@ -229,18 +274,27 @@ test("packages the pinned browser extension and fixed Native Messaging host outs
       '"path": "/opt/Continue Desktop/resources/native-host/launcher.sh"',
     ),
   );
-  assert.ok(resources.some((entry) =>
-    entry.from === "out/native-host/launcher.sh" &&
-    entry.to === "native-host/launcher.sh"
-  ));
-  assert.ok(resources.some((entry) =>
-    entry.from === "out/native-host/native-host.cjs" &&
-    entry.to === "native-host/native-host.cjs"
-  ));
-  assert.ok(resources.some((entry) =>
-    entry.from === "out/browser-extension" &&
-    entry.to === "browser-extension"
-  ));
+  assert.ok(
+    resources.some(
+      (entry) =>
+        entry.from === "out/native-host/launcher.sh" &&
+        entry.to === "native-host/launcher.sh",
+    ),
+  );
+  assert.ok(
+    resources.some(
+      (entry) =>
+        entry.from === "out/native-host/native-host.cjs" &&
+        entry.to === "native-host/native-host.cjs",
+    ),
+  );
+  assert.ok(
+    resources.some(
+      (entry) =>
+        entry.from === "out/browser-extension" &&
+        entry.to === "browser-extension",
+    ),
+  );
   const files = desktopPkg.build.files.join("\n");
   assert.ok(files.includes("!out/browser-extension/**"));
   assert.ok(files.includes("!out/native-host/**"));
@@ -254,13 +308,33 @@ test("packages the pinned browser extension and fixed Native Messaging host outs
     join(repoRoot, "desktop/resources/native-host/after-remove.sh"),
     "utf8",
   );
-  execFileSync("sh", ["-n", join(repoRoot, "desktop/resources/native-host/launcher.sh")]);
-  execFileSync("sh", ["-n", join(repoRoot, "desktop/resources/native-host/after-remove.sh")]);
+  execFileSync("sh", [
+    "-n",
+    join(repoRoot, "desktop/resources/native-host/launcher.sh"),
+  ]);
+  execFileSync("sh", [
+    "-n",
+    join(repoRoot, "desktop/resources/native-host/after-remove.sh"),
+  ]);
   assert.ok(afterRemove.includes("com.continue.desktop.json"));
-  assert.ok(afterRemove.includes("/opt/Continue Desktop/resources/native-host/launcher.sh"));
-  assert.ok(afterRemove.includes("chrome-extension://pjnnfabgdliijhdadaiaagbagjgehfnf/"));
-  assert.ok(afterRemove.includes("update-alternatives --remove '${executable}' '/opt/${sanitizedProductName}/${executable}'"));
-  assert.ok(afterRemove.includes("apparmor_profile='/etc/apparmor.d/${executable}'"));
+  assert.ok(
+    afterRemove.includes(
+      "/opt/Continue Desktop/resources/native-host/launcher.sh",
+    ),
+  );
+  assert.ok(
+    afterRemove.includes(
+      "chrome-extension://pjnnfabgdliijhdadaiaagbagjgehfnf/",
+    ),
+  );
+  assert.ok(
+    afterRemove.includes(
+      "update-alternatives --remove '${executable}' '/opt/${sanitizedProductName}/${executable}'",
+    ),
+  );
+  assert.ok(
+    afterRemove.includes("apparmor_profile='/etc/apparmor.d/${executable}'"),
+  );
   assert.deepEqual(
     new Set(afterRemove.match(/\$\{[a-zA-Z]+\}/g)),
     new Set(["${executable}", "${sanitizedProductName}"]),
@@ -275,4 +349,45 @@ test("packages the pinned browser extension and fixed Native Messaging host outs
   );
   assert.ok(shellBuild.includes('src", "nativeHost", "main.mjs"'));
   assert.ok(shellBuild.includes('browser-extension", "dist"'));
+});
+
+test("bundled import.meta.url shim exports a string file URL", () => {
+  const shim = readFileSync(
+    join(repoRoot, "desktop/scripts/importMetaUrl.js"),
+    "utf8",
+  );
+  // Evaluate the shim the way the CJS bundle sees it: require and
+  // __filename are bundle globals.
+  const evaluate = new Function(
+    "require",
+    "__filename",
+    shim.replace("export var importMetaUrl", "var importMetaUrl") +
+      "; return importMetaUrl;",
+  );
+  const value = evaluate(createRequire(import.meta.url), "/tmp/engine.cjs");
+  assert.equal(typeof value, "string");
+  assert.ok(value.startsWith("file:///tmp/engine.cjs"));
+  // String consumers in the bundle must not throw.
+  assert.equal(new URL(value).protocol, "file:");
+});
+
+test("installed version guard rejects stale runtime dependencies", () => {
+  assert.equal(satisfiesRange("0.25.10", "^0.25.10"), true);
+  assert.equal(satisfiesRange("0.25.99", "^0.25.10"), true);
+  assert.equal(satisfiesRange("0.21.0", "^0.25.10"), false);
+  assert.equal(satisfiesRange("0.26.0", "^0.25.10"), false);
+  assert.equal(satisfiesRange("0.1.13", "^0.1.13"), true);
+  assert.equal(satisfiesRange("0.2.0", "^0.1.13"), false);
+  assert.equal(satisfiesRange("6.5.438", "^6.5.438"), true);
+  assert.equal(satisfiesRange("7.0.0", "^6.5.438"), false);
+  assert.equal(satisfiesRange("1.2.3", "1.2.3"), true);
+  assert.equal(satisfiesRange("1.2.4", "~1.2.3"), true);
+  assert.equal(satisfiesRange("1.3.0", "~1.2.3"), false);
+  assert.throws(
+    () => assertInstalledVersion("web-tree-sitter", "0.21.0", "^0.25.10"),
+    /web-tree-sitter.*0\.21\.0.*\^0\.25\.10.*npm ci/s,
+  );
+  assert.doesNotThrow(() =>
+    assertInstalledVersion("web-tree-sitter", "0.25.10", "^0.25.10"),
+  );
 });

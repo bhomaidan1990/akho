@@ -291,6 +291,16 @@ export function mcpFingerprintFields(
     raw.env && typeof raw.env === "object" && !Array.isArray(raw.env)
       ? (raw.env as Record<string, unknown>)
       : {};
+  const agentPlugin =
+    raw.agentPlugin &&
+    typeof raw.agentPlugin === "object" &&
+    !Array.isArray(raw.agentPlugin)
+      ? (raw.agentPlugin as Record<string, unknown>)
+      : {};
+  // Match MCPConnection: the Akho workingDirectory extension overrides
+  // portable mcp.json cwd when both are present.
+  const configuredWorkingDirectory =
+    stringOrNull(agentPlugin.workingDirectory) ?? stringOrNull(raw.cwd);
   const explicitType =
     typeof raw.type === "string" && KNOWN_TRANSPORTS.has(raw.type)
       ? raw.type
@@ -311,7 +321,7 @@ export function mcpFingerprintFields(
         )
       : [],
     command,
-    cwd: normalizePath(stringOrNull(raw.cwd)),
+    cwd: normalizePath(configuredWorkingDirectory),
     // Code-unit sort, never localeCompare: fingerprints must not depend
     // on the host locale.
     envKeys: Object.keys(env).sort(),

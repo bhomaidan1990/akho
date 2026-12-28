@@ -31,11 +31,16 @@ export async function compactConversation({
 }: CompactionParams): Promise<string> {
   // Get the current session
   const session = historyManager.load(sessionId);
-  if (index < 0 || index >= session.history.length) {
+  if (session.history.length === 0) {
+    throw new Error("Cannot compact an empty conversation history");
+  }
+  if (!Number.isInteger(index) || index < 0) {
     throw new Error(
-      `Cannot compact at index ${index}: history has ${session.history.length} items`,
+      `Invalid compaction index ${index}: expected a non-negative integer.`,
     );
   }
+  // Compact what is persisted when the GUI index is ahead of it.
+  index = Math.min(index, session.history.length - 1);
   const historyUpToIndex = session.history.slice(0, index + 1);
 
   // Apply the same filtering logic as in constructMessages, but exclude the target message

@@ -141,7 +141,7 @@ export function ModeSelect() {
           <ListboxOption
             value="plan"
             className={"gap-1"}
-            aria-label="Plan mode: read-only tools only; writes PLAN.md, acting starts fresh Agent sessions per task"
+            aria-label="Plan mode: read-only built-in tools plus trusted MCP tools; writes PLAN.md, acting starts fresh Agent sessions per task"
           >
             <div className="flex flex-row items-center gap-1.5">
               <ModeIcon mode="plan" />

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { PlanDocument } from "../index";
+import type { WorkerResult } from "../subagents/workerResult";
 import {
   parsePlanMarkdown,
   planMarkdownPath,
@@ -79,6 +80,225 @@ describe("PLAN.md markdown handoff", () => {
         check,
       })),
     );
+  });
+
+  it("round-trips full typed research evidence but distrusts verified flags loaded from editable PLAN.md", () => {
+    const researchResult: WorkerResult = {
+      schemaVersion: 1,
+      status: "completed",
+      summary: "Located the model selection path.",
+      findings: [
+        {
+          claim: "The router uses the selected model.",
+          evidence: [
+            {
+              path: "src/settings.ts",
+              line: 42,
+              observation: "Selected model is read here.",
+              verified: true,
+            },
+          ],
+        },
+      ],
+      filesRead: ["src/settings.ts"],
+      blockers: [],
+    };
+    const researchPlan: PlanDocument = {
+      ...plan,
+      tasks: [
+        {
+          ...plan.tasks[0],
+          execution: "research",
+          researchResult,
+          context: "Keep this task-specific context separate.",
+          contextBudget: {
+            sessionId: "research-session",
+            packetChars: 12000,
+            estimatedTokens: 3600,
+            dependencyResults: 1,
+            truncatedSections: ["Plan context and user constraints"],
+            sources: {
+              originalRequest: 100,
+              objective: 40,
+              decisions: 20,
+              dependencies: 500,
+              task: 200,
+            },
+          },
+        },
+        ...plan.tasks.slice(1),
+      ],
+    };
+
+    const markdown = renderPlanMarkdown(researchPlan);
+    expect(markdown).toContain('"researchResult"');
+    const parsed = parsePlanMarkdown(markdown, researchPlan);
+    expect(parsed.tasks[0].researchResult?.summary).toBe(
+      researchResult.summary,
+    );
+    expect(parsed.tasks[0].context).toBe(
+      "Keep this task-specific context separate.",
+    );
+    expect(
+      parsed.tasks[0].researchResult?.findings[0].evidence[0],
+    ).toMatchObject({
+      path: "src/settings.ts",
+      line: 42,
+      verified: false,
+    });
+    expect(parsed.tasks[0].researchResult?.blockers.join(" ")).toContain(
+      "historical",
+    );
+    expect(parsed.tasks[0].contextBudget?.truncatedSections).toEqual([
+      "Plan context and user constraints",
+    ]);
+  });
+
+  it("round-trips explicit research execution and preserves it when metadata is stripped", () => {
+    const researchPlan: PlanDocument = {
+      ...plan,
+      tasks: [{ ...plan.tasks[0], execution: "research" }, plan.tasks[1]],
+    };
+    const markdown = renderPlanMarkdown(researchPlan);
+    expect(markdown).toContain('"execution":"research"');
+    expect(parsePlanMarkdown(markdown, researchPlan).tasks[0].execution).toBe(
+      "research",
+    );
+
+    const explicitlyChangedToAgent = markdown.replace(
+      '"execution":"research"',
+      '"execution":"agent"',
+    );
+    expect(
+      parsePlanMarkdown(explicitlyChangedToAgent, researchPlan).tasks[0]
+        .execution,
+    ).toBe("agent");
+
+    const stripped = markdown.replace(/<!-- continue-task: .*? -->/g, "");
+    const restored = parsePlanMarkdown(stripped, researchPlan);
+    expect(restored.tasks[0].execution).toBe("research");
+    expect(restored.markdownWarnings?.join(" ")).toMatch(/metadata/i);
+  });
+
+  it("round-trips Phase B write intent, bounds, dispatch identity and Apply state", () => {
+    const writePlan: PlanDocument = {
+      ...plan,
+      tasks: [
+        {
+          ...plan.tasks[0],
+          status: "in_progress",
+          execution: "write",
+          writeCapabilities: ["edit_file", "write_file"],
+          risk: "high",
+          writeBudget: {
+            contextTokens: 12000,
+            toolCalls: 18,
+            timeSeconds: 240,
+            costUsd: 0.75,
+          },
+          writeDispatchId: "plan-write-plan-1-task-1-1",
+          writeWorkerRunId: "write-0123456789abcdef0123456789abcdef",
+          writeApplyState: "pending",
+          attempts: 1,
+        },
+      ],
+    };
+    const markdown = renderPlanMarkdown(writePlan);
+    expect(markdown).toContain('"execution":"write"');
+    expect(markdown).toContain(
+      '"writeCapabilities":["edit_file","write_file"]',
+    );
+    expect(markdown).toContain(
+      '"writeDispatchId":"plan-write-plan-1-task-1-1"',
+    );
+    const parsed = parsePlanMarkdown(markdown, writePlan);
+
+    expect(parsed.tasks[0]).toMatchObject({
+      execution: "write",
+      writeCapabilities: ["edit_file", "write_file"],
+      risk: "high",
+      writeBudget: {
+        contextTokens: 12000,
+        toolCalls: 18,
+        timeSeconds: 240,
+        costUsd: 0.75,
+      },
+      writeDispatchId: "plan-write-plan-1-task-1-1",
+      writeWorkerRunId: "write-0123456789abcdef0123456789abcdef",
+      writeApplyState: "pending",
+    });
+
+    const stripped = markdown.replace(/<!-- continue-task: .*? -->/g, "");
+    const restored = parsePlanMarkdown(stripped, writePlan);
+    expect(restored.tasks[0]).toMatchObject({
+      execution: "write",
+      writeCapabilities: ["edit_file", "write_file"],
+      writeDispatchId: "plan-write-plan-1-task-1-1",
+      writeApplyState: "pending",
+    });
+    expect(restored.markdownWarnings?.join(" ")).toMatch(/metadata/i);
+  });
+
+  it("rejects malformed Phase B write metadata", () => {
+    const writePlan: PlanDocument = {
+      ...plan,
+      tasks: [
+        {
+          ...plan.tasks[0],
+          execution: "write",
+          writeCapabilities: ["edit_file"],
+          writeBudget: {
+            contextTokens: 1000,
+            toolCalls: 5,
+            timeSeconds: 60,
+          },
+          writeDispatchId: "plan-write-plan-1-task-1-1",
+          writeWorkerRunId: "write-0123456789abcdef0123456789abcdef",
+          writeApplyState: "pending",
+        },
+      ],
+    };
+    const markdown = renderPlanMarkdown(writePlan);
+    const metadata = markdown.match(/<!-- continue-task: (\{.*?\}) -->/);
+    if (!metadata) throw new Error("Expected task metadata comment");
+    const base = JSON.parse(metadata[1]);
+    const cases = [
+      {
+        field: "writeCapabilities",
+        value: ["run_terminal_command"],
+        expected: /invalid writeCapabilities/,
+      },
+      {
+        field: "writeBudget",
+        value: { contextTokens: 0, toolCalls: 1, timeSeconds: 10 },
+        expected: /"writeBudget" is malformed/,
+      },
+      {
+        field: "writeDispatchId",
+        value: "../escape",
+        expected: /malformed writeDispatchId/,
+      },
+      {
+        field: "writeWorkerRunId",
+        value: "../escape",
+        expected: /malformed writeWorkerRunId/,
+      },
+      {
+        field: "writeApplyState",
+        value: "completed",
+        expected: /"writeApplyState" is malformed/,
+      },
+    ];
+    for (const testCase of cases) {
+      const replacement = `<!-- continue-task: ${JSON.stringify({
+        ...base,
+        [testCase.field]: testCase.value,
+      })} -->`;
+      const broken = markdown.replace(metadata[0], replacement);
+      expect(() => parsePlanMarkdown(broken, writePlan)).toThrow(
+        testCase.expected,
+      );
+    }
   });
 
   it("honors user edits in the file over the stored plan", () => {

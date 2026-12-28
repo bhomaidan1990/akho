@@ -1,10 +1,11 @@
 import { ToolImpl } from ".";
-import { RangeInFile } from "../..";
 import { retrieveContextItemsFromEmbeddings } from "../../context/retrieval/retrieval";
-import { getStringArg } from "../parseArgs";
+import { getOptionalStringArg, getStringArg } from "../parseArgs";
+import { resolveInputPath } from "../../util/pathResolver";
 
 export const codebaseToolImpl: ToolImpl = async (args, extras) => {
   const query = getStringArg(args, "query");
+  const directory = getOptionalStringArg(args, "directory");
 
   try {
     const contextExtras = {
@@ -14,16 +15,27 @@ export const codebaseToolImpl: ToolImpl = async (args, extras) => {
       reranker: extras.config.selectedModelByRole.rerank,
       llm: extras.llm,
       ide: extras.ide,
-      selectedCode: [] as RangeInFile[],
       fetch: extras.fetch,
-      isInAgentMode: true, // always true in tool call
     };
 
-    // Use the existing retrieval function to get context items
+    let filterDirectory: string | undefined;
+    if (directory) {
+      const resolved = await resolveInputPath(extras.ide, directory);
+      if (!resolved) {
+        return [
+          {
+            name: "Error",
+            description: "Codebase search error",
+            content: `Directory "${directory}" was not found in the workspace. Omit directory to search the whole workspace.`,
+          },
+        ];
+      }
+      filterDirectory = resolved.uri;
+    }
     const results = await retrieveContextItemsFromEmbeddings(
       contextExtras,
       undefined,
-      undefined,
+      filterDirectory,
     );
 
     // If no results found, return helpful message

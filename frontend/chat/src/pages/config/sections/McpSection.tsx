@@ -12,7 +12,6 @@ import type {
 } from "@continuedev/shared";
 import { BUILT_IN_GROUP_NAME } from "@continuedev/shared/tools/builtIn";
 import {
-  isMcpPresetAdded,
   MCP_PRESETS,
   type McpPreset,
 } from "@continuedev/shared/context/mcp/mcpPresets";
@@ -47,6 +46,7 @@ import {
 import { ConfigHeader } from "../components/ConfigHeader";
 import { ToolPolicyItem } from "../components/ToolPolicyItem";
 import { mcpOAuthAction } from "./mcpOAuth";
+import { mcpPresetRowState } from "./mcpPresetRow";
 import { mcpToolPinningState, planToolPolicyRename } from "./mcpPinning";
 import { duplicateToolNames, MCP_ACCESS_TOOLS } from "./ToolsSection";
 
@@ -598,7 +598,7 @@ export function McpSection() {
       );
       setNotice(
         preset.startDisabled
-          ? `${preset.title} added to this workspace, disabled. Enable it below when you need it; enabling asks for workspace trust before it starts.`
+          ? `${preset.title} added to this workspace, disabled. Use Trust & start or Enable & start in its preset row when you need it.`
           : `${preset.title} added to this workspace, enabled by default. Workspace trust still gates starting it: review it below and choose Trust & start. Disable it any time; that choice persists.`,
       );
       return result;
@@ -682,7 +682,7 @@ export function McpSection() {
           <p className="mb-2 text-sm font-medium">Optional presets</p>
           <div className="space-y-3">
             {MCP_PRESETS.map((preset) => {
-              const added = isMcpPresetAdded(preset, servers);
+              const row = mcpPresetRowState(preset, servers);
               return (
                 <div key={preset.id}>
                   <div className="flex flex-wrap items-center gap-2">
@@ -692,18 +692,34 @@ export function McpSection() {
                         ? "disabled by default"
                         : "enabled by default"}
                     </Badge>
+                    {row.added && row.statusLabel && (
+                      <Badge>
+                        <span role="status">{row.statusLabel}</span>
+                      </Badge>
+                    )}
                     <div className="flex-1" />
                     <Button
                       variant="secondary"
                       size="sm"
-                      disabled={busy !== undefined || added}
-                      onClick={() => onAddPreset(preset)}
+                      disabled={busy !== undefined || row.action === "none"}
+                      aria-label={
+                        row.action === "trust" && row.server
+                          ? `Trust and start ${row.server.name}`
+                          : row.action === "enable" && row.server
+                            ? `Enable and start ${row.server.name}`
+                            : undefined
+                      }
+                      onClick={() => {
+                        if (row.action === "add") {
+                          onAddPreset(preset);
+                        } else if (row.action === "trust" && row.server) {
+                          void onSetTrust(row.server, true);
+                        } else if (row.action === "enable" && row.server) {
+                          void onToggleEnabled(row.server);
+                        }
+                      }}
                     >
-                      {added
-                        ? "Added"
-                        : preset.startDisabled
-                          ? "Add preset (disabled)"
-                          : "Add preset"}
+                      {row.buttonLabel}
                     </Button>
                   </div>
                   <p className="mt-1 text-xs text-description">
@@ -918,6 +934,9 @@ export function McpSection() {
                       <Badge>
                         {server.tools.length} tool
                         {server.tools.length === 1 ? "" : "s"}
+                        {server.status === "connected" && server.enabled
+                          ? " active"
+                          : ""}
                       </Badge>
                     </div>
                     <p className="my-0 whitespace-pre-wrap break-all text-xs text-description">

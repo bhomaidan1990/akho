@@ -17,8 +17,8 @@
     "test:model-selection": "node --test test/modelSelection.test.mjs",
     "dist": "node scripts/desktop-version.mjs --write && npm run build && electron-builder --publish never",
     "test:security": "node --test test/workspaceFsPolicy.test.ts test/safeFs.test.ts test/contextApprovals.test.ts test/processExecution.test.ts test/webContentsPolicy.test.ts",
-    "test:main-helpers": "node --test test/contextMenu.test.ts test/logThrottle.test.ts test/cappedLog.test.ts test/settingsFile.test.ts test/screenCapture.test.ts test/computerControlLease.test.ts test/computerControlX11.test.ts test/computerControlPolicyGrant.test.ts test/computerControlExecute.test.ts test/toastMessage.test.ts test/safeSend.test.ts test/noticeManager.test.ts",
-    "test:secrets": "node --test test/secretStore.test.mjs test/configSecrets.test.ts test/engineEnv.test.ts",
+    "test:main-helpers": "node --test test/contextMenu.test.ts test/logThrottle.test.ts test/cappedLog.test.ts test/settingsFile.test.ts test/screenCapture.test.ts test/computerControlLease.test.ts test/computerControlX11.test.ts test/computerControlPolicyGrant.test.ts test/computerControlExecute.test.ts test/toastMessage.test.ts test/safeSend.test.ts test/noticeManager.test.ts test/theme.test.ts test/lspClient.test.ts",
+    "test:secrets": "node --test test/secretStore.test.mjs test/engineEnv.test.ts test/legacyConfigMigration.test.mjs",
     "test:ipc": "node --test test/ipcEnvelope.test.ts",
     "test:engine-lifecycle": "node --test test/engineManager.test.ts",
     "test:edit-transactions": "node --test test/editTransactions.test.ts",
@@ -30,13 +30,14 @@
     "test:stderr-filters": "node --test test/stderrFilters.test.mjs",
     "test:start-preflight": "node --test test/startPreflight.test.mjs test/chromiumFeatures.test.ts",
     "install:desktop-entry": "node scripts/install-desktop-entry.mjs",
-    "test:all": "npm run test:engine && npm run test:shell && npm run test:resume && npm run test:model-selection && npm run test:security && npm run test:main-helpers && npm run test:secrets && npm run test:ipc && npm run test:engine-lifecycle && npm run test:edit-transactions && npm run test:providers && npm run test:shell-service && npm run test:installation-id && npm run test:bundled-skills && npm run test:packaging && npm run test:stderr-filters && npm run test:start-preflight && npm run test:native-host-protocol && npm run test:browser-bridge && npm run test:browser-broker && npm run test:native-host-registration",
+    "test:all": "npm run test:engine && npm run test:shell && npm run test:resume && npm run test:model-selection && npm run test:security && npm run test:main-helpers && npm run test:secrets && npm run test:ipc && npm run test:engine-lifecycle && npm run test:edit-transactions && npm run test:providers && npm run test:shell-service && npm run test:installation-id && npm run test:bundled-skills && npm run test:packaging && npm run test:stderr-filters && npm run test:start-preflight && npm run test:native-host-protocol && npm run test:browser-bridge && npm run test:browser-broker && npm run test:native-host-registration && npm run test:git",
     "test:native-host-protocol": "node --test test/nativeHostProtocol.test.mjs",
     "test:browser-bridge": "node --test test/browserBridge.test.ts",
     "build:browser-extension": "npm run build --workspace @continuedev/browser-extension --prefix ..",
     "test:native-host-registration": "node --test test/nativeHostManifest.test.mjs",
     "test:browser-broker": "node --test test/browserBroker.test.ts",
-    "postinstall": "electron-rebuild --force --only node-pty"
+    "postinstall": "electron-rebuild --force --only node-pty",
+    "test:git": "node --test test/gitService.test.ts"
   },
   "dependencies": {
     "@lancedb/lancedb": "^0.42.1",
@@ -47,18 +48,19 @@
     "ignore": "^7.0.17",
     "node-domexception": "file:../backend/vendor/node-domexception",
     "node-pty": "1.2.0-beta.19",
-    "onnxruntime-node": "1.14.0",
+    "onnxruntime-node": "1.31.1",
     "puppeteer-chromium-resolver": "^25.0.0",
-    "zod": "^4.6.7"
+    "typescript-language-server": "6.1.0",
+    "zod": "^4.6.7",
+    "typescript": "6.0.3"
   },
   "devDependencies": {
     "@electron/rebuild": "4.2.1",
-    "@types/node": "^24.19.5",
+    "@types/node": "^26.6.12",
     "core": "file:../backend",
-    "electron": "45.7.0",
+    "electron": "45.8.2",
     "electron-builder": "^26.18.0",
-    "esbuild": "^0.28.2",
-    "typescript": "^6.0.3"
+    "esbuild": "^0.28.2"
   },
   "engines": {
     "node": ">=24.0.0"
@@ -98,7 +100,8 @@
     },
     "parse5": "^8.1.1",
     "plist": "^5.2.2",
-    "domutils": "^4.1.2"
+    "domutils": "^4.1.2",
+    "node-forge": "^1.5.0"
   },
   "main": "out/main.cjs",
   "description": "Continue desktop editor for local and bring-your-own-key LLMs",
@@ -119,12 +122,15 @@
       "node_modules/@parcel/watcher*/**",
       "node_modules/@puppeteer/**",
       "node_modules/@vscode/ripgrep/**",
+      "node_modules/@vscode/ripgrep*/**",
       "node_modules/@vscode/sqlite3/**",
       "node_modules/esbuild/**",
       "node_modules/@esbuild/**",
       "node_modules/onnxruntime-node/**",
       "node_modules/puppeteer*/**",
-      "node_modules/node-pty/**"
+      "node_modules/node-pty/**",
+      "node_modules/typescript-language-server/**",
+      "node_modules/typescript/**"
     ],
     "icon": "resources/icon.png",
     "directories": {

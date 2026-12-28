@@ -24,6 +24,7 @@ import {
   LLMOptions,
   MessageOption,
   ModelCapability,
+  ModelRoutingMetadata,
   ModelInstaller,
   PromptLog,
   PromptTemplate,
@@ -42,13 +43,15 @@ import { isOllamaInstalled } from "../util/ollamaHelper.js";
 import {
   type APIError,
   withExponentialBackoff,
+  isOllamaLlamaServerStartTimeout,
+  waitForOllamaLlamaServer,
 } from "../util/withExponentialBackoff.js";
 
 import {
   autodetectPromptTemplates,
   autodetectTemplateFunction,
-  autodetectTemplateType,
   modelSupportsImages,
+  resolveTemplateType,
 } from "./autodetect.js";
 import {
   DEFAULT_ARGS,
@@ -171,10 +174,12 @@ export abstract class BaseLLM implements ILLM {
   apiBase?: string;
   origin?: "ssh";
   originName?: string;
+  unavailable?: boolean;
   onPremProxyUrl?: string | null;
 
   cacheBehavior?: CacheBehavior;
   capabilities?: ModelCapability;
+  routing?: ModelRoutingMetadata;
   roles?: ModelRole[];
 
   deployment?: string;
@@ -225,8 +230,11 @@ export abstract class BaseLLM implements ILLM {
     // Use llm-info to autodetect certain parameters
     const llmInfo = findLlmInfo(this.model, this.underlyingProviderName);
 
-    const templateType =
-      options.template ?? autodetectTemplateType(options.model);
+    const templateType = resolveTemplateType(
+      options.template,
+      llmInfo?.chatTemplate,
+    );
+    this.template = templateType;
 
     this.title = options.title;
     this.uniqueId = options.uniqueId ?? "None";
@@ -237,7 +245,7 @@ export abstract class BaseLLM implements ILLM {
     this.maxStopWords = options.maxStopWords ?? this.maxStopWords;
     this.completionOptions = {
       ...options.completionOptions,
-      model: options.model || "gpt-4",
+      model: options.model || "",
       maxTokens:
         options.completionOptions?.maxTokens ??
         (llmInfo?.maxCompletionTokens
@@ -251,16 +259,13 @@ export abstract class BaseLLM implements ILLM {
     };
     this.requestOptions = options.requestOptions;
     this.promptTemplates = {
-      ...autodetectPromptTemplates(options.model, templateType),
+      ...autodetectPromptTemplates(templateType),
+      ...(llmInfo?.promptTemplates ?? {}),
       ...options.promptTemplates,
     };
     this.templateMessages =
       options.templateMessages ??
-      autodetectTemplateFunction(
-        options.model,
-        this.providerName,
-        options.template,
-      ) ??
+      autodetectTemplateFunction(this.providerName, templateType) ??
       undefined;
     this.logger = options.logger;
     this.llmRequestHook = options.llmRequestHook;
@@ -272,6 +277,7 @@ export abstract class BaseLLM implements ILLM {
     this.apiBase = options.apiBase;
     this.origin = options.origin;
     this.originName = options.originName;
+    this.unavailable = options.unavailable;
 
     this.onPremProxyUrl = options.onPremProxyUrl;
 
@@ -285,7 +291,22 @@ export abstract class BaseLLM implements ILLM {
       this.apiBase = `${this.apiBase}/`;
     }
     this.accountId = options.accountId;
-    this.capabilities = options.capabilities;
+    // Capability order: user override (options, already merged with
+    // any server metadata by the loader) wins over catalog metadata.
+    // Catalog media types are catalog data, not a name heuristic.
+    this.capabilities = {
+      ...(llmInfo?.defaultCapabilities ?? {}),
+      ...(llmInfo?.mediaTypes
+        ? { uploadImage: llmInfo.mediaTypes.includes("image" as never) }
+        : {}),
+      ...(llmInfo?.capabilities ?? {}),
+      ...Object.fromEntries(
+        Object.entries(options.capabilities ?? {}).filter(
+          ([, value]) => value !== undefined,
+        ),
+      ),
+    };
+    this.routing = options.routing;
     this.roles = options.roles;
 
     this.deployment = options.deployment;
@@ -313,6 +334,27 @@ export abstract class BaseLLM implements ILLM {
 
   get contextLength() {
     return this._contextLength ?? DEFAULT_CONTEXT_LENGTH;
+  }
+
+  /** Explicit or provider-reported context; undefined stays unknown. */
+  get knownContextLength(): number | undefined {
+    return this._contextLength;
+  }
+
+  get trainedContextLength(): number | undefined {
+    return undefined;
+  }
+
+  get loadedContextLength(): number | undefined {
+    return undefined;
+  }
+
+  get configuredContextLength(): number | undefined {
+    return this._contextLength;
+  }
+
+  get effectiveContextLength(): number | undefined {
+    return this.knownContextLength;
   }
 
   getConfigurationStatus() {
@@ -441,6 +483,24 @@ export abstract class BaseLLM implements ILLM {
       text =
         "You may need to add pre-paid credits before using the OpenAI API.";
     } else if (
+      this.providerName === "ollama" &&
+      /timed out waiting for llama-server/i.test(text)
+    ) {
+      const where = this.originName ? ` (${this.originName})` : "";
+      const model = this.model;
+      const warm =
+        model && model !== "AUTODETECT" && /^[A-Za-z0-9._:\/-]+$/.test(model)
+          ? ` On the Ollama host, run \`ollama run ${model}\` once to warm the model, then retry.`
+          : " On the Ollama host, run the model once to warm it up, then retry.";
+      const err = new LLMError(
+        `Ollama${where} timed out while starting the model runtime.${warm}`,
+        this,
+      );
+      (
+        err as Error & { ollamaLlamaServerStart?: boolean }
+      ).ollamaLlamaServerStart = true;
+      return err;
+    } else if (
       resp.status === 401 &&
       (resp.url.includes("api.mistral.ai") ||
         resp.url.includes("codestral.mistral.ai"))
@@ -502,7 +562,7 @@ export abstract class BaseLLM implements ILLM {
           String(input).includes("/api/show") ||
           String(input).includes("/api/tags") ||
           String(input).includes("/api/ps");
-        if (!isProbe) {
+        if (!isProbe && !isOllamaLlamaServerStartTimeout(e)) {
           Logger.error(e, {
             context: "llm_fetch",
             url: String(input),
@@ -516,12 +576,6 @@ export abstract class BaseLLM implements ILLM {
         if (e.message.includes("/api/tags")) {
           throw new Error(`Error fetching tags: ${e.message}`);
         } else {
-          if (!isAbortError(e)) {
-            // Don't pollute console with abort errors. Check on name instead of instanceof, to avoid importing node-fetch here
-            console.debug(
-              `${e.message}\n\nCode: ${e.code}\nError number: ${e.errno}\nSyscall: ${e.erroredSysCall}\nType: ${e.type}\n\n${e.stack}`,
-            );
-          }
           if (
             e.code === "ECONNREFUSED" &&
             e.message.includes("http://127.0.0.1:11434")
@@ -553,11 +607,38 @@ export abstract class BaseLLM implements ILLM {
         throw e;
       }
     };
-    return withExponentialBackoff<Response>(
-      () => customFetch(url, init) as any,
-      5,
-      0.5,
-    );
+    const probeUrl = String(url);
+    const isProbe =
+      probeUrl.includes("/api/show") ||
+      probeUrl.includes("/api/tags") ||
+      probeUrl.includes("/api/ps");
+    // Discovery probes get one attempt. Retrying a dead SSH tunnel or
+    // offline local provider only delays config load and spams logs.
+    if (isProbe) {
+      return customFetch(url, init) as unknown as Promise<Response>;
+    }
+    const signal = init?.signal ?? undefined;
+    const call = () =>
+      withExponentialBackoff<Response>(
+        () => customFetch(url, init) as any,
+        5,
+        0.5,
+      );
+    if (this.providerName !== "ollama") {
+      return call();
+    }
+    return waitForOllamaLlamaServer(call, {
+      signal,
+      onWaiting: ({ attempt }) => {
+        if (attempt !== 0) {
+          return;
+        }
+        const where = this.originName ? ` on ${this.originName}` : "";
+        Logger.info(
+          `Waiting for Ollama${where} to finish starting the model runtime (may take a few minutes on first load)...`,
+        );
+      },
+    });
   }
 
   private _parseCompletionOptions(options: LLMFullCompletionOptions) {
@@ -1036,7 +1117,10 @@ export abstract class BaseLLM implements ILLM {
     return {
       modelName: completionOptions.model,
       msgs: messages,
-      knownContextLength: window?.contextLength ?? this._contextLength,
+      knownContextLength: window?.contextLength ?? this.knownContextLength,
+      contextLengthSource: window?.source,
+      trainedContextLength:
+        window?.trainedContextLength ?? this.trainedContextLength,
       maxTokens:
         window?.maxTokens ?? completionOptions.maxTokens ?? DEFAULT_MAX_TOKENS,
       supportsImages: this.supportsImages(),
@@ -1646,9 +1730,8 @@ export abstract class BaseLLM implements ILLM {
       // So we have to manually compile the prompt template and use
       // raw /completions, not /chat/completions
       const templateMessages = autodetectTemplateFunction(
-        this.model,
         this.providerName,
-        autodetectTemplateType(this.model),
+        this.template,
       );
       if (templateMessages) {
         return templateMessages(rendered);

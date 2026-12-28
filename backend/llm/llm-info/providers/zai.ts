@@ -33,4 +33,7 @@ export const zAI: ModelProvider = {
   ],
   id: "zAI",
   displayName: "Z.ai",
+  provenance:
+    "Bundled catalog maintained in this repository from Z.AI model documentation; verify against Z.AI docs before updating.",
+  defaultCapabilities: { tools: true, reasoning: true },
 };

@@ -40,14 +40,13 @@ describe("buildDashboardMetrics", () => {
         embed: [],
       },
       mcpServers: [],
-      indexingStatuses: [],
     });
 
     expect(metrics.configuredModels).toBe(3);
     expect(metrics.providers).toBe(2);
   });
 
-  it("summarizes MCP and indexing states without inferring unavailable states", () => {
+  it("summarizes MCP states without inferring unavailable states", () => {
     const metrics = buildDashboardMetrics({
       modelsByRole: {},
       mcpServers: [
@@ -58,12 +57,6 @@ describe("buildDashboardMetrics", () => {
         { status: "disabled" },
         { status: "not-connected" },
       ],
-      indexingStatuses: [
-        { status: "indexing" },
-        { status: "complete" },
-        { status: "failed" },
-        { status: "paused" },
-      ],
     });
 
     expect(metrics).toMatchObject({
@@ -73,10 +66,6 @@ describe("buildDashboardMetrics", () => {
       connectedMcpServers: 1,
       pendingMcpServers: 2,
       failedMcpServers: 1,
-      indexingSources: 4,
-      activeIndexing: 1,
-      completedIndexing: 1,
-      failedIndexing: 1,
     });
   });
 });

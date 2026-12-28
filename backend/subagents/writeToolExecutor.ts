@@ -5,9 +5,10 @@ import * as path from "node:path";
 import type { Tool } from "..";
 import { redactSecrets } from "@continuedev/shared/util/errorReport";
 
+import { isProtectedPath } from "../indexing/ignore";
 import { WorkerToolExecutor } from "./orchestrator";
 import { guardWorkerArgs } from "./toolExecutor";
-import { resolveContainedPath } from "./worktree";
+import { assertNoSymlinkComponents, resolveContainedPath } from "./worktree";
 
 export { resolveContainedPath as resolveInWorktree };
 
@@ -68,8 +69,8 @@ export function writeWorkerToolDefinitions(): Tool[] {
     ),
     toolDef(
       "grep_search",
-      "Search file contents in the worktree for a literal string.",
-      { query: { type: "string" } },
+      "Search file contents in the worktree for a literal string. Pass filepath to search only that single file; leave it out to search the whole worktree.",
+      { query: { type: "string" }, filepath: { type: "string" } },
       ["query"],
     ),
     toolDef(
@@ -118,7 +119,7 @@ export const ALLOWED_TEST_COMMANDS: Record<string, string[]> = {
 };
 
 export const TEST_EXECUTION_BLOCKED_MESSAGE =
-  "Blocked: run_tests is disabled. Running the repository test script executes repository code with host permissions; it is not sandboxed. Enable experimental.enableSubagentsPhaseBTestExecution in Settings to explicitly approve test execution for write workers, or submit without running tests.";
+  "Blocked: host test execution is off. To allow write workers to run repository tests, enable “Allow write workers to run tests (host execution)” in Settings > Experimental. Tests execute with your user permissions and are not sandboxed (no OS sandbox isolation); otherwise submit the change without running tests.";
 
 function killProcessTree(
   pid: number | undefined,
@@ -285,12 +286,30 @@ export function createWriteWorkerToolExecutor(
     if (filepath && !resolved) {
       return `Blocked: "${filepath}" is outside the worker worktree. Use a relative path inside the worktree.`;
     }
+    if (resolved) {
+      // Symlink rejection at the worker boundary, issue #24: never
+      // read, write, edit, or delete through a symlink component,
+      // even one whose target stays inside the worktree.
+      try {
+        assertNoSymlinkComponents(worktreeDir, resolved);
+      } catch {
+        return `Blocked: "${filepath}" crosses a symlink. Symlink paths are not available to write workers.`;
+      }
+    }
     let output: string;
     switch (toolName) {
       case "ls": {
         const dirPath =
           typeof args.dirPath === "string" && args.dirPath ? args.dirPath : ".";
         const dir = resolveContainedPath(worktreeDir, dirPath);
+        if (dir) {
+          try {
+            assertNoSymlinkComponents(worktreeDir, dir);
+          } catch {
+            output = `Blocked: "${dirPath}" crosses a symlink.`;
+            break;
+          }
+        }
         if (!dir || !fs.existsSync(dir)) {
           output = `Tool error: directory "${dirPath}" not found in worktree.`;
           break;
@@ -306,8 +325,26 @@ export function createWriteWorkerToolExecutor(
           output = "Tool error: grep_search requires a query.";
           break;
         }
+        if (filepath && isProtectedPath(filepath)) {
+          output = `Blocked: "${filepath}" is a protected path and cannot be searched.`;
+          break;
+        }
         const files: string[] = [];
-        walk(worktreeDir, worktreeDir, files);
+        if (filepath) {
+          // filepath scopes the search to that single file, matching
+          // the main grep_search contract; never widen to the tree.
+          if (!resolved || !fs.existsSync(resolved)) {
+            output = `Tool error: file "${filepath}" not found in worktree.`;
+            break;
+          }
+          if (!fs.statSync(resolved).isFile()) {
+            output = `Tool error: "${filepath}" is a directory, and filepath scopes grep_search to one file. Leave filepath out to search the whole worktree.`;
+            break;
+          }
+          files.push(filepath);
+        } else {
+          walk(worktreeDir, worktreeDir, files);
+        }
         const hits: string[] = [];
         for (const file of files) {
           try {

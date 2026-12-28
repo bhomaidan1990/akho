@@ -1,30 +1,33 @@
-import { SyntaxNode } from "web-tree-sitter";
+import type { Node } from "web-tree-sitter";
 
 import { ChunkWithoutID } from "../../index.js";
 import { countTokensAsync } from "../../llm/countTokens.js";
 import { getParserForFile } from "../../util/treeSitter.js";
 
-function collapsedReplacement(node: SyntaxNode): string {
+function collapsedReplacement(node: Node): string {
   if (node.type === "statement_block") {
     return "{ ... }";
   }
   return "...";
 }
 
-function firstChild(
-  node: SyntaxNode,
-  grammarName: string | string[],
-): SyntaxNode | null {
+function firstChild(node: Node, grammarName: string | string[]): Node | null {
   if (Array.isArray(grammarName)) {
     return (
-      node.children.find((child) => grammarName.includes(child.type)) || null
+      node.children.find(
+        (child): child is Node => !!child && grammarName.includes(child.type),
+      ) || null
     );
   }
-  return node.children.find((child) => child.type === grammarName) || null;
+  return (
+    node.children.find(
+      (child): child is Node => !!child && child.type === grammarName,
+    ) || null
+  );
 }
 
 async function collapseChildren(
-  node: SyntaxNode,
+  node: Node,
   code: string,
   blockTypes: string[],
   collapseTypes: string[],
@@ -36,8 +39,8 @@ async function collapseChildren(
   const collapsedChildren = [];
 
   if (block) {
-    const childrenToCollapse = block.children.filter((child) =>
-      collapseTypes.includes(child.type),
+    const childrenToCollapse = block.children.filter(
+      (child): child is Node => !!child && collapseTypes.includes(child.type),
     );
     for (const child of childrenToCollapse.reverse()) {
       const grandChild = firstChild(child, collapseBlockTypes);
@@ -108,7 +111,7 @@ export const FUNCTION_DECLARATION_NODE_TYPEs = [
 ];
 
 async function constructClassDefinitionChunk(
-  node: SyntaxNode,
+  node: Node,
   code: string,
   maxChunkSize: number,
 ): Promise<string> {
@@ -123,11 +126,11 @@ async function constructClassDefinitionChunk(
 }
 
 async function constructFunctionDefinitionChunk(
-  node: SyntaxNode,
+  node: Node,
   code: string,
   maxChunkSize: number,
 ): Promise<string> {
-  const bodyNode = node.children[node.children.length - 1];
+  const bodyNode = node.children[node.children.length - 1]!;
   const collapsedBody = collapsedReplacement(bodyNode);
   const signature = code.slice(node.startIndex, bodyNode.startIndex);
   const funcText = signature + collapsedBody;
@@ -172,7 +175,7 @@ async function constructFunctionDefinitionChunk(
 
 const collapsedNodeConstructors: {
   [key: string]: (
-    node: SyntaxNode,
+    node: Node,
     code: string,
     maxChunkSize: number,
   ) => Promise<string>;
@@ -191,7 +194,7 @@ const collapsedNodeConstructors: {
 };
 
 async function maybeYieldChunk(
-  node: SyntaxNode,
+  node: Node,
   code: string,
   maxChunkSize: number,
   root = true,
@@ -211,7 +214,7 @@ async function maybeYieldChunk(
 }
 
 async function* getSmartCollapsedChunks(
-  node: SyntaxNode,
+  node: Node,
   code: string,
   maxChunkSize: number,
   root = true,
@@ -235,9 +238,9 @@ async function* getSmartCollapsedChunks(
   }
 
   // Recurse (because even if collapsed version was shown, want to show the children in full somewhere)
-  const generators = node.children.map((child) =>
-    getSmartCollapsedChunks(child, code, maxChunkSize, false),
-  );
+  const generators = node.children
+    .filter((child): child is Node => child !== null)
+    .map((child) => getSmartCollapsedChunks(child, code, maxChunkSize, false));
   for (const generator of generators) {
     yield* generator;
   }
@@ -258,6 +261,9 @@ export async function* codeChunker(
   }
 
   const tree = parser.parse(contents);
+  if (!tree) {
+    return;
+  }
 
   yield* getSmartCollapsedChunks(tree.rootNode, contents, maxChunkSize);
 }

@@ -68,6 +68,7 @@ const mockClaudeModel: ModelDescription = {
   provider: "anthropic",
   underlyingProviderName: "anthropic",
   completionOptions: { reasoningBudgetTokens: 2048 },
+  capabilities: { tools: true, uploadImage: true },
 };
 
 // Mock editor state (what user types in the input)
@@ -82,10 +83,7 @@ const mockEditorState: JSONContent = {
 };
 
 // Mock input modifiers (codebase context, etc.)
-const mockModifiers: InputModifiers = {
-  useCodebase: true,
-  noContext: false,
-};
+const mockModifiers: InputModifiers = {};
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -1491,6 +1489,7 @@ describe("streamResponseThunk - tool calls", () => {
         },
       },
       sessionId: "session-123",
+      autonomousOptedIn: false,
       mcpSessionRecoveryApproved: false,
     });
 
@@ -2919,6 +2918,7 @@ describe("streamResponseThunk - tool calls", () => {
         },
       },
       sessionId: "session-123",
+      autonomousOptedIn: false,
       mcpSessionRecoveryApproved: false,
     });
 

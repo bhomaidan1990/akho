@@ -3,6 +3,10 @@ import { v4 as uuidv4 } from "uuid";
 import { BaseSessionMetadata, ChatMessage, Session } from "@continuedev/shared";
 import { NEW_SESSION_TITLE } from "@continuedev/shared/util/constants";
 import { renderChatMessage } from "@continuedev/shared/util/messageContent";
+import {
+  SESSION_INLINE_MAX_CHARS,
+  splitSessionJson,
+} from "@continuedev/shared/util/sessionChunks";
 import { IIdeMessenger } from "../../context/IdeMessenger";
 import { selectSelectedChatModel } from "../slices/configSlice";
 import { selectSelectedProfile } from "../slices/profilesSlice";
@@ -50,16 +54,31 @@ export function hasComposerDraft(value: unknown): boolean {
 // overwrite a newer explicit save.
 let sessionSaveQueue: Promise<void> = Promise.resolve();
 
-async function persistSession(
+export async function persistSession(
   ideMessenger: IIdeMessenger,
   session: Session,
 ): Promise<void> {
   const write = sessionSaveQueue
     .catch(() => undefined)
     .then(async () => {
-      const result = await ideMessenger.request("history/save", session);
-      if (result.status === "error") {
-        throw new Error(result.error);
+      const serialized = JSON.stringify(session);
+      if (serialized.length <= SESSION_INLINE_MAX_CHARS) {
+        const result = await ideMessenger.request("history/save", session);
+        if (result.status === "error") {
+          throw new Error(result.error);
+        }
+        return;
+      }
+      const transferId = uuidv4();
+      for (const chunk of splitSessionJson(serialized)) {
+        const result = await ideMessenger.request("history/saveChunk", {
+          sessionId: session.sessionId,
+          transferId,
+          ...chunk,
+        });
+        if (result.status === "error") {
+          throw new Error(result.error);
+        }
       }
     });
   sessionSaveQueue = write.catch(() => undefined);
@@ -74,10 +93,40 @@ export async function getSession(
   id: string,
 ): Promise<Session> {
   const result = await ideMessenger.request("history/load", { id });
-  if (result.status === "error") {
+  if (result.status === "success") {
+    return result.content;
+  }
+  if (!/IPC limit/.test(result.error ?? "")) {
     throw new Error(result.error);
   }
-  return result.content;
+  const parts: string[] = [];
+  const transferId = uuidv4();
+  let total = -1;
+  let received = 0;
+  for (let index = 0; total < 0 || received < total; index++) {
+    const chunk = await ideMessenger.request("history/loadChunk", {
+      id,
+      index,
+      transferId,
+    });
+    if (chunk.status === "error") {
+      throw new Error(chunk.error);
+    }
+    if (chunk.content.index !== index) {
+      throw new Error(
+        "Saved chat changed while loading; try opening it again.",
+      );
+    }
+    total = chunk.content.total;
+    parts.push(chunk.content.data);
+    received += chunk.content.data.length;
+    if (received < total && index + 1 >= chunk.content.count) break;
+  }
+  const serialized = parts.join("");
+  if (received !== total || serialized.length !== total) {
+    throw new Error("Saved chat changed while loading; try opening it again.");
+  }
+  return JSON.parse(serialized) as Session;
 }
 
 /**
@@ -284,7 +333,9 @@ export const loadSession = createAsyncThunk<
         (model) => modelSelectionKey(model) === parked.runModelKey,
       );
       if (model) {
-        await dispatch(selectChatModelForProfile(model.title)).unwrap();
+        await dispatch(
+          selectChatModelForProfile(modelSelectionKey(model)),
+        ).unwrap();
       }
       return;
     }
@@ -354,9 +405,12 @@ export const selectChatModelForProfile = createAsyncThunk<
   "session/selectModelForCurrentProfile",
   async (modelTitle, { extra, dispatch, getState }) => {
     const state = getState();
-    const modelMatch = state.config.config?.modelsByRole?.chat?.find(
-      (m) => m.title === modelTitle,
-    );
+    const models = state.config.config?.modelsByRole?.chat ?? [];
+    const titleMatches = models.filter((m) => m.title === modelTitle);
+    const modelMatch =
+      models.find((m) => modelSelectionKey(m) === modelTitle) ??
+      titleMatches.find((m) => !m.unavailable) ??
+      titleMatches[0];
     const selectedProfile = selectSelectedProfile(state);
     if (selectedProfile && modelMatch) {
       await dispatch(
@@ -454,7 +508,9 @@ export const autosaveCurrentSession = createAsyncThunk<
       currentSession.workspaceDirectory || currentWorkspaceDirectory(),
     history: currentSession.history,
     mode: currentSession.mode,
-    chatModelTitle: selectedChatModel?.title ?? null,
+    chatModelTitle: selectedChatModel
+      ? modelSelectionKey(selectedChatModel)
+      : null,
     plan: currentSession.plan,
     composerState: currentSession.composerDraft,
     running: isUnfinished(currentSession),
@@ -592,7 +648,9 @@ export const saveCurrentSession = createAsyncThunk<
         session.workspaceDirectory || currentWorkspaceDirectory(),
       history: latest.history,
       mode: latest.mode,
-      chatModelTitle: selectedChatModel?.title ?? null,
+      chatModelTitle: selectedChatModel
+        ? modelSelectionKey(selectedChatModel)
+        : null,
       plan: latest.plan,
       composerState: latest.composerDraft,
       running: isUnfinished(latest),

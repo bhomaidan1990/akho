@@ -7,6 +7,8 @@ import {
   MIN_AUTO_COMPACT_THRESHOLD_PERCENT,
   resolveAutoCompactSettings,
 } from "@continuedev/shared/util/compactionPolicy";
+import { deriveOrchestrationAvailability } from "@continuedev/shared/subagents/orchestrationAvailability";
+import type { OrchestrationRuntimeState } from "@continuedev/shared/subagents/orchestrationRuntime";
 import { useContext, useEffect, useState } from "react";
 import { Card, Toggle, useFontSize } from "../../../components/ui";
 import { IdeMessengerContext } from "../../../context/IdeMessenger";
@@ -29,6 +31,75 @@ export function UserSettingsSection() {
   const config = useAppSelector((state) => state.config.config);
 
   const [showExperimental, setShowExperimental] = useState(false);
+  const [runtimeState, setRuntimeState] = useState<OrchestrationRuntimeState>();
+  const [runtimeStateStatus, setRuntimeStateStatus] = useState<
+    "idle" | "loading" | "ready" | "error"
+  >("idle");
+
+  const selectedChatModel = config.selectedModelByRole.chat;
+  const runtimeRequestKey = JSON.stringify({
+    selectedModel: selectedChatModel
+      ? {
+          title: selectedChatModel.title,
+          model: selectedChatModel.model,
+          provider: selectedChatModel.provider,
+          underlyingProviderName: selectedChatModel.underlyingProviderName,
+          apiHost: (() => {
+            try {
+              return selectedChatModel.apiBase
+                ? new URL(selectedChatModel.apiBase).host
+                : undefined;
+            } catch {
+              return "invalid-api-base";
+            }
+          })(),
+          origin: selectedChatModel.origin,
+          originName: selectedChatModel.originName,
+        }
+      : null,
+    orchestrationFlags: {
+      enableSubagentsPhaseA: config.experimental?.enableSubagentsPhaseA,
+      enableSubagentsPhaseB: config.experimental?.enableSubagentsPhaseB,
+      enableSubagentsPhaseBTestExecution:
+        config.experimental?.enableSubagentsPhaseBTestExecution,
+      enableSubagentsPhaseC: config.experimental?.enableSubagentsPhaseC,
+      enableDecompositionPlanning:
+        config.experimental?.enableDecompositionPlanning,
+      enableParallelReadOnlyWorkers:
+        config.experimental?.enableParallelReadOnlyWorkers,
+    },
+    workerCapacity: config.experimental?.workerCapacity,
+    subagentsMaxWorkers: config.experimental?.subagentsMaxWorkers,
+    subagentsMaxWriters: config.experimental?.subagentsMaxWriters,
+  });
+
+  useEffect(() => {
+    if (!showExperimental) {
+      return;
+    }
+    let current = true;
+    setRuntimeStateStatus("loading");
+    void ideMessenger
+      .request("subagents/getOrchestrationState", undefined)
+      .then((result) => {
+        if (!current) return;
+        if (result.status === "success") {
+          setRuntimeState(result.content);
+          setRuntimeStateStatus("ready");
+        } else {
+          setRuntimeState(undefined);
+          setRuntimeStateStatus("error");
+        }
+      })
+      .catch(() => {
+        if (!current) return;
+        setRuntimeState(undefined);
+        setRuntimeStateStatus("error");
+      });
+    return () => {
+      current = false;
+    };
+  }, [ideMessenger, runtimeRequestKey, showExperimental]);
 
   function handleUpdate(sharedConfig: SharedConfigSchema) {
     // Optimistic update
@@ -79,18 +150,23 @@ export function UserSettingsSection() {
     autoCompactOptions.push({ label: `${percent}%`, value: String(percent) });
   }
   const enableSkillCatalog = config.experimental?.enableSkillCatalog ?? false;
-  const useCurrentFileAsContext =
-    config.experimental?.useCurrentFileAsContext ?? false;
   const enableExperimentalTools =
     config.experimental?.enableExperimentalTools ?? false;
   const enableSubagentsPhaseA =
     config.experimental?.enableSubagentsPhaseA ?? false;
+  const enableDecompositionPlanning =
+    config.experimental?.enableDecompositionPlanning ?? false;
+  const enableParallelReadOnlyWorkers =
+    config.experimental?.enableParallelReadOnlyWorkers ?? false;
   const enableSubagentsPhaseB =
     config.experimental?.enableSubagentsPhaseB ?? false;
   const enableSubagentsPhaseBTestExecution =
     config.experimental?.enableSubagentsPhaseBTestExecution ?? false;
   const enableSubagentsPhaseC =
     config.experimental?.enableSubagentsPhaseC ?? false;
+  const orchestration = deriveOrchestrationAvailability(
+    config.experimental ?? {},
+  );
   const onlyUseSystemMessageTools =
     config.experimental?.onlyUseSystemMessageTools ?? false;
   const codebaseToolCallingOnly =
@@ -116,6 +192,58 @@ export function UserSettingsSection() {
   };
 
   const disableTelemetryToggle = false;
+  const availabilityRows = [
+    {
+      id: "orchestration-status-research-workers",
+      label: "Read-only research workers",
+      state: orchestration.researchWorkers,
+    },
+    {
+      id: "orchestration-status-write-workers",
+      label: "Isolated write workers",
+      state: orchestration.writeWorkers,
+    },
+    {
+      id: "orchestration-status-research-plan-decomposition",
+      label: "Research-plan decomposition",
+      state: orchestration.researchPlanDecomposition,
+    },
+    {
+      id: "orchestration-status-write-plan-decomposition",
+      label: "Write-plan decomposition",
+      state: orchestration.writePlanDecomposition,
+    },
+    {
+      id: "orchestration-status-parallel-plan-research",
+      label: "Parallel research-plan subtasks",
+      state: orchestration.parallelResearchPlanSubtasks,
+    },
+    {
+      id: "orchestration-status-research-batches",
+      label: "Regular multi-task research batches",
+      state: orchestration.researchBatchWorkers,
+    },
+    {
+      id: "orchestration-status-async-research",
+      label: "Asynchronous research launch",
+      state: orchestration.asynchronousResearchLaunch,
+    },
+    {
+      id: "orchestration-status-run-tracking",
+      label: "Run tracking and control",
+      state: orchestration.runTrackingAndControl,
+    },
+    {
+      id: "orchestration-status-parallel-writers",
+      label: "Parallel write scheduling",
+      state: orchestration.parallelWriters,
+    },
+    {
+      id: "orchestration-status-host-tests",
+      label: "Host test execution",
+      state: orchestration.hostTestExecution,
+    },
+  ] as const;
 
   return (
     <div>
@@ -308,15 +436,6 @@ export function UserSettingsSection() {
                 <div className="flex flex-col gap-x-1 gap-y-4">
                   <UserSetting
                     type="toggle"
-                    title="Add Current File by Default"
-                    description=" the currently open file is added as context in every new conversation."
-                    value={useCurrentFileAsContext}
-                    onChange={(value) =>
-                      handleUpdate({ useCurrentFileAsContext: value })
-                    }
-                  />
-                  <UserSetting
-                    type="toggle"
                     title="Enable experimental tools"
                     description=" enables access to experimental tools that are still in development."
                     value={enableExperimentalTools}
@@ -326,27 +445,50 @@ export function UserSettingsSection() {
                   />
                   <UserSetting
                     type="toggle"
-                    title="Enable read-only research workers (Phase A)"
-                    description=" lets the model delegate independent research to up to 3 read-only workers with typed evidence results and per-worker cancel. Workers cannot edit files, run commands, or browse."
+                    title="Enable read-only research workers"
+                    description={`Allows read-only workers for independent research. Regular multi-task research batches and validated research plans can use up to ${orchestration.researchWorkerLimit} workers, subject to trusted host capacity.`}
                     value={enableSubagentsPhaseA}
+                    ariaDescribedBy="orchestration-status-research-workers orchestration-status-research-batches orchestration-status-research-plan-decomposition orchestration-runtime-research-capacity"
                     onChange={(value) =>
                       handleUpdate({ enableSubagentsPhaseA: value })
                     }
                   />
                   <UserSetting
                     type="toggle"
-                    title="Enable write worker (Phase B)"
-                    description=" lets the model delegate one write task to a worker in an isolated git worktree. You review the diff and explicitly apply or reject it. Main tree is untouched until you apply."
+                    title="Enable task decomposition"
+                    description="Allows validated multi-step plans to be decomposed. Eligible Plan-to-Act research tasks can be dispatched to read-only workers when that capability is enabled; implementation tasks remain on the separate write path, with human approval for applied changes."
+                    value={enableDecompositionPlanning}
+                    ariaDescribedBy="orchestration-status-research-plan-decomposition orchestration-status-write-plan-decomposition orchestration-runtime-research-capacity orchestration-runtime-write-capacity"
+                    onChange={(value) =>
+                      handleUpdate({ enableDecompositionPlanning: value })
+                    }
+                  />
+                  <UserSetting
+                    type="toggle"
+                    title="Run independent research-plan subtasks in parallel"
+                    description="Only affects validated research plans: independent ready subtasks may run concurrently, bounded by the research worker cap and trusted host capacity. This does not control regular multi-task research batches."
+                    value={enableParallelReadOnlyWorkers}
+                    ariaDescribedBy="orchestration-status-parallel-plan-research orchestration-runtime-research-capacity"
+                    onChange={(value) =>
+                      handleUpdate({ enableParallelReadOnlyWorkers: value })
+                    }
+                  />
+                  <UserSetting
+                    type="toggle"
+                    title="Enable isolated write workers"
+                    description={`Allows one-task writes in isolated git worktrees with human Apply/Reject. Parallel write batches are capped at ${orchestration.writerLimit} concurrent writer(s) (default 2, hard maximum 3); trusted host capacity can lower the effective limit.`}
                     value={enableSubagentsPhaseB}
+                    ariaDescribedBy="orchestration-status-write-workers orchestration-status-write-plan-decomposition orchestration-runtime-write-capacity"
                     onChange={(value) =>
                       handleUpdate({ enableSubagentsPhaseB: value })
                     }
                   />
                   <UserSetting
                     type="toggle"
-                    title="Allow write worker to run tests (host execution)"
-                    description=" lets the write worker run the repository test script (npm test). This executes repository code with your user permissions and is not sandboxed. Leave off unless you trust the repository code."
+                    title="Allow write workers to run tests (host execution)"
+                    description="Allows repository test scripts to execute with your user permissions. This is not an OS sandbox; leave off unless you trust the repository code."
                     value={enableSubagentsPhaseBTestExecution}
+                    ariaDescribedBy="orchestration-status-host-tests"
                     onChange={(value) =>
                       handleUpdate({
                         enableSubagentsPhaseBTestExecution: value,
@@ -355,13 +497,144 @@ export function UserSettingsSection() {
                   />
                   <UserSetting
                     type="toggle"
-                    title="Enable parallel writers and async workers (Phase C)"
-                    description=" lets the model run up to 2 write workers in parallel, each in its own isolated worktree with human apply, plus asynchronous research workers with a durable journal. Off restores single-writer Phase B."
+                    title="Enable async research, run tracking, and parallel writers"
+                    description="Enables asynchronous return for regular research batches, durable run inspection/cancel/retry controls, and parallel write scheduling when isolated write workers and trusted host capacity allow it."
                     value={enableSubagentsPhaseC}
+                    ariaDescribedBy="orchestration-status-async-research orchestration-status-run-tracking orchestration-status-parallel-writers orchestration-runtime-research-capacity orchestration-runtime-write-capacity"
                     onChange={(value) =>
                       handleUpdate({ enableSubagentsPhaseC: value })
                     }
                   />
+                  <section
+                    role="region"
+                    aria-labelledby="orchestration-availability-title"
+                    className="rounded border border-border p-3"
+                  >
+                    <h3
+                      id="orchestration-availability-title"
+                      className="mb-2 text-sm font-medium"
+                    >
+                      Effective orchestration state
+                    </h3>
+                    <ul
+                      aria-label="Orchestration capability states"
+                      className="space-y-2"
+                    >
+                      {availabilityRows.map((row) => {
+                        const stateLabel =
+                          row.state.status === "enabled"
+                            ? "Available"
+                            : row.state.status === "requires"
+                              ? "Needs prerequisite"
+                              : row.state.status === "serial"
+                                ? "Serial"
+                                : "Off";
+                        return (
+                          <li
+                            key={row.id}
+                            id={row.id}
+                            role="status"
+                            aria-live="polite"
+                            aria-atomic="true"
+                            className="rounded border border-border px-2 py-1.5 text-xs"
+                          >
+                            <div className="flex flex-wrap items-baseline justify-between gap-x-2">
+                              <span className="font-medium">{row.label}</span>
+                              <span className="shrink-0 font-semibold">
+                                {stateLabel}
+                              </span>
+                            </div>
+                            <p className="mt-0.5 leading-relaxed text-description">
+                              {row.state.explanation}
+                            </p>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                    <div className="mt-3 border-t border-border pt-3">
+                      <h4 className="mb-2 text-sm font-medium">
+                        Selected model and effective capacity
+                      </h4>
+                      {runtimeStateStatus === "loading" && (
+                        <p
+                          role="status"
+                          aria-live="polite"
+                          className="text-xs text-description"
+                        >
+                          Loading selected model capacity…
+                        </p>
+                      )}
+                      {runtimeStateStatus === "error" && (
+                        <p
+                          role="status"
+                          aria-live="polite"
+                          className="text-xs text-description"
+                        >
+                          Effective capacity could not be loaded. Dispatch
+                          remains fail-closed when trusted capacity is
+                          unavailable.
+                        </p>
+                      )}
+                      {runtimeStateStatus === "ready" && runtimeState && (
+                        <ul className="space-y-2">
+                          <li
+                            id="orchestration-runtime-selected-model"
+                            role="status"
+                            aria-live="polite"
+                            className="rounded border border-border px-2 py-1.5 text-xs"
+                          >
+                            <span className="font-medium">
+                              Selected chat model
+                            </span>
+                            <p className="mt-0.5 leading-relaxed text-description">
+                              {runtimeState.selectedModel
+                                ? `${runtimeState.selectedModel.title} · origin ${runtimeState.selectedModel.origin}`
+                                : (runtimeState.unavailableReason ??
+                                  "No chat model is selected.")}
+                            </p>
+                          </li>
+                          <li
+                            id="orchestration-runtime-research-capacity"
+                            role="status"
+                            aria-live="polite"
+                            aria-atomic="true"
+                            className="rounded border border-border px-2 py-1.5 text-xs"
+                          >
+                            <span className="font-medium">
+                              Research worker capacity
+                            </span>
+                            <p className="mt-0.5 leading-relaxed text-description">
+                              {runtimeState.research?.explanation ??
+                                runtimeState.unavailableReason ??
+                                "Research capacity is unavailable."}
+                            </p>
+                          </li>
+                          <li
+                            id="orchestration-runtime-write-capacity"
+                            role="status"
+                            aria-live="polite"
+                            aria-atomic="true"
+                            className="rounded border border-border px-2 py-1.5 text-xs"
+                          >
+                            <span className="font-medium">
+                              Isolated write capacity
+                            </span>
+                            <p className="mt-0.5 leading-relaxed text-description">
+                              {runtimeState.writes?.explanation ??
+                                runtimeState.unavailableReason ??
+                                "Write capacity is unavailable."}
+                            </p>
+                          </li>
+                        </ul>
+                      )}
+                      {runtimeStateStatus === "idle" && (
+                        <p className="text-xs text-description">
+                          Open Experimental Settings to inspect the selected
+                          model’s effective capacity.
+                        </p>
+                      )}
+                    </div>
+                  </section>
                   <UserSetting
                     type="toggle"
                     title="Only use system message tools"
@@ -373,8 +646,8 @@ export function UserSettingsSection() {
                   />
                   <UserSetting
                     type="toggle"
-                    title="@Codebase: use tool calling only"
-                    description=" @codebase context provider will only use tool calling for code retrieval."
+                    title="Codebase tool: tool-based retrieval only"
+                    description=" the codebase Agent tool uses tool-based retrieval instead of embeddings and full-text search."
                     value={codebaseToolCallingOnly}
                     onChange={(value) =>
                       handleUpdate({ codebaseToolCallingOnly: value })
@@ -392,7 +665,7 @@ export function UserSettingsSection() {
                   <UserSetting
                     type="select"
                     title="Complex requests"
-                    description=" Always ask shows a Plan switch card with a 10 second countdown, Never stays in Agent, Always run switches to Plan without asking. Nothing is sent until you do."
+                    description="Your message appears in chat immediately. Before tools run, Ask offers a Plan choice for 10 seconds, Never stays in Agent, and Always selects Plan when the assessment recommends it. A skipped or expired choice continues in Agent."
                     value={resolvePlanSwitchPreference(config.ui)}
                     onChange={(value) =>
                       handleUpdate({

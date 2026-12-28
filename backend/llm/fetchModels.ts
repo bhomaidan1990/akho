@@ -12,53 +12,9 @@ export interface FetchedModel {
 
 const OLLAMA_EXCLUDED_CAPABILITIES = ["vision", "audio", "embedding"];
 
-const OLLAMA_ICON_MAP: Record<string, string> = {
-  llama: "meta.png",
-  codellama: "meta.png",
-  "phind-codellama": "meta.png",
-  deepseek: "deepseek.png",
-  deepcoder: "deepseek.png",
-  deepscaler: "deepseek.png",
-  mistral: "mistral.png",
-  mixtral: "mistral.png",
-  codestral: "mistral.png",
-  devstral: "mistral.png",
-  magistral: "mistral.png",
-  mathstral: "mistral.png",
-  ministral: "mistral.png",
-  gemma: "gemini.png",
-  codegemma: "gemini.png",
-  "gemini-": "gemini.png",
-  qwen: "qwen.png",
-  codeqwen: "qwen.png",
-  qwq: "qwen.png",
-  command: "cohere.png",
-  aya: "cohere.png",
-  granite: "ibm.png",
-  nemotron: "nvidia.png",
-  kimi: "moonshot.png",
-  glm: "zai.svg",
-  codegeex: "zai.svg",
-  wizardcoder: "wizardlm.png",
-  wizardlm: "wizardlm.png",
-  "wizard-": "wizardlm.png",
-  olmo: "allenai.png",
-  tulu: "allenai.png",
-  firefunction: "fireworks.png",
-  "gpt-oss": "openai.png",
-};
-
-function getOllamaIcon(modelName: string): string {
-  if (OLLAMA_ICON_MAP[modelName]) {
-    return OLLAMA_ICON_MAP[modelName];
-  }
-  let bestMatch = "";
-  for (const prefix of Object.keys(OLLAMA_ICON_MAP)) {
-    if (modelName.startsWith(prefix) && prefix.length > bestMatch.length) {
-      bestMatch = prefix;
-    }
-  }
-  return bestMatch ? OLLAMA_ICON_MAP[bestMatch] : "ollama.png";
+function getOllamaIcon(_modelName: string): string {
+  // Discovered names are data; icon choice is not inferred from them.
+  return "ollama.png";
 }
 
 async function fetchOllamaModels(): Promise<FetchedModel[]> {
@@ -189,20 +145,13 @@ async function fetchGeminiModels(
     .filter((m: any) => {
       const id: string = m.name?.replace("models/", "") ?? "";
       const methods: string[] = m.supportedGenerationMethods ?? [];
+      // Server metadata only: supported generation methods decide.
       return (
-        !id.startsWith("gemini-2.0") &&
-        !id.startsWith("gemma-") && // Gemma models are supported through Ollama, not the Gemini API
-        !id.startsWith("nano-banana") &&
-        !id.startsWith("lyria") &&
         methods.includes("generateContent") &&
         !methods.includes("embedContent") &&
         !methods.includes("predict") &&
         !methods.includes("predictLongRunning") &&
-        !methods.includes("bidiGenerateContent") &&
-        !id.includes("tts") &&
-        !id.includes("image") &&
-        !id.includes("robotics") &&
-        !id.includes("computer-use")
+        !methods.includes("bidiGenerateContent")
       );
     })
     .map((m: any) => ({

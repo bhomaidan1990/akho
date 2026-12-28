@@ -166,6 +166,7 @@ before(async () => {
       "  - name: next-edit",
       "    provider: mock",
       "    model: instinct",
+      '    capabilities: [next_edit, "next_edit_template:instinct"]',
       "    roles: [autocomplete]",
       "    requestOptions:",
       "      extraBodyProperties:",
@@ -925,6 +926,16 @@ test("workbench reviews an applied edit and accepts it", { skip }, async () => {
       )}, isSearchAndReplace: true },
     })`,
   );
+  await waitFor(
+    () =>
+      cdp.evaluate(
+        `(() => { if (document.querySelector('aside button[aria-label^="Open review "]')) return true; document.querySelector('[aria-label^="Review "]')?.click(); return false; })()`,
+      ),
+    15000,
+  );
+  await cdp.evaluate(
+    `document.querySelector('aside button[aria-label^="Open review "]').click()`,
+  );
   const reviewing = await waitFor(
     () =>
       workbench.evaluate(
@@ -1048,7 +1059,7 @@ test("Show Logs opens the logs tab in the bottom panel", { skip }, async () => {
 });
 
 test(
-  "settings page shows servers, task models, compact and YAML",
+  "settings page shows servers, task models and compact",
   { skip },
   async () => {
     await workbench.evaluate(
@@ -1100,67 +1111,6 @@ test(
     input.dispatchEvent(new Event("input"));
   })()`);
 
-    await workbench.evaluate(
-      `document.getElementById("settings-yaml-toggle").click()`,
-    );
-    const yamlShown = await waitFor(
-      () =>
-        workbench.evaluate(
-          `document.getElementById("yaml-text").value.includes("name: shell-test")`,
-        ),
-      5000,
-    );
-    assert.ok(yamlShown, "YAML view did not load config.yaml");
-    const original = await workbench.evaluate(
-      `document.getElementById("yaml-text").value`,
-    );
-    await workbench.evaluate(`(async () => {
-    document.getElementById("yaml-text").value = "models: [";
-    document.getElementById("yaml-save").click();
-  })()`);
-    assert.ok(
-      await waitFor(
-        () =>
-          workbench.evaluate(
-            `document.getElementById("yaml-status").classList.contains("bad") && document.getElementById("yaml-status").textContent.length > 0`,
-          ),
-        5000,
-      ),
-      "invalid YAML was not flagged",
-    );
-    await workbench.evaluate(`(async () => {
-    document.getElementById("yaml-text").value = ${JSON.stringify(`${original}\napiKey: fake-typed-key\n`)};
-    document.getElementById("yaml-save").click();
-  })()`);
-    assert.ok(
-      await waitFor(
-        () =>
-          workbench.evaluate(
-            `/Not saved|moved to the system keychain/.test(document.getElementById("yaml-status").textContent)`,
-          ),
-        30000,
-      ),
-      "a typed key was neither refused nor moved to the keychain",
-    );
-    assert.equal(
-      await workbench.evaluate(
-        `document.getElementById("yaml-text").value.includes("fake-typed-key") === document.getElementById("yaml-status").textContent.startsWith("Not saved")`,
-      ),
-      true,
-    );
-    await workbench.evaluate(`(async () => {
-    document.getElementById("yaml-text").value = ${JSON.stringify(original)};
-    document.getElementById("yaml-save").click();
-  })()`);
-    assert.ok(
-      await waitFor(
-        () =>
-          workbench.evaluate(
-            `document.getElementById("yaml-status").textContent === "Valid"`,
-          ),
-        30000,
-      ),
-    );
     await workbench.evaluate(
       `document.querySelector("#settings .settings-back").click()`,
     );
@@ -1444,7 +1394,7 @@ test(
         assert.deepEqual(await workbench.evaluate(state), editor);
         if (!narrow) {
           await cdp.evaluate(
-            `document.querySelector('[data-testid="model-select-button"]').click()`,
+            `[...document.querySelectorAll('[data-testid="model-select-button"]')].find((b) => b.checkVisibility())?.click()`,
           );
           assert.ok(
             await waitFor(
@@ -1454,7 +1404,11 @@ test(
                 ),
               5000,
             ),
-            "Model picker did not offer Configure models",
+            diagnostics(
+              await cdp.evaluate(
+                `[...document.querySelectorAll('[data-testid="model-select-button"]')].map((b) => b.getAttribute("aria-expanded") + ":" + b.checkVisibility()).join(",") + " | " + document.body.innerText.slice(-2000)`,
+              ),
+            ),
           );
           await cdp.evaluate(
             `document.querySelector('[aria-label="Configure models"]').click()`,
@@ -1864,7 +1818,7 @@ test(
     const openFirst = async () => {
       await click(`[role="tab"][title$="/${first}"]`);
       await cdp.evaluate(
-        `[...document.querySelectorAll("aside button")].find(b => b.textContent.trim() === "Open in editor").click()`,
+        `document.querySelector('aside button[aria-label^="Open review "]').click()`,
       );
       await check(
         `document.getElementById("accept").checkVisibility() && document.getElementById("review-file").title === "${first}"`,
@@ -1911,7 +1865,9 @@ test(
     await click('[aria-label="Review 2"]');
     assert.deepEqual((await projects()).reviewState, reviewState);
     await click(`[role="tab"][title$="/${second}"]`);
-    await click(`aside [data-testid$="/${second}-reject-button"]`);
+    await click(
+      'aside [data-testid^="changes-panel-transaction-"][data-testid$="-reject-button"]',
+    );
     await check(`!!document.querySelector('[aria-label="Review 1"]')`);
     await openFirst();
     await workbench.evaluate(`document.getElementById("accept").click()`);
@@ -1973,25 +1929,25 @@ test(
         },
       })})`,
     );
-    const openButton = `[...document.querySelectorAll("aside button")].find(b => b.textContent.trim() === "Open in editor")`;
+    const openButton = `document.querySelector('aside button[aria-label^="Open review "]')`;
     await check(
       `(() => {
+        const open = document.querySelector('aside button[aria-label^="Open review "]');
+        if (open) { open.click(); return true; }
         const tab = [...document.querySelectorAll('[role="tab"]')].find(t => t.title.endsWith("/${name}"));
-        if (tab) { tab.click(); return true; }
+        if (tab) { tab.click(); return false; }
         document.querySelector('[aria-label^="Review "]')?.click();
         return false;
       })()`,
       cdp,
     );
-    await check(`!!${openButton}`, cdp);
-    await cdp.evaluate(`${openButton}.click()`);
 
     const counter = (text) =>
       check(
         `document.getElementById("review-change").textContent === ${JSON.stringify(text)}`,
       );
     await check(
-      `document.hasFocus() && document.getElementById("editor").contains(document.activeElement)`,
+      `document.hasFocus() && document.getElementById("diff-editor").contains(document.activeElement)`,
     );
     await counter("Change 1 of 3");
     await press("ArrowDown", alt);
@@ -2031,6 +1987,126 @@ test(
     await active(next);
     await press("ArrowLeft");
     await active("calc.py");
+  },
+);
+
+test(
+  "language navigation commands are discoverable from the command palette",
+  { skip },
+  async () => {
+    await workbench.evaluate(
+      `document.querySelector('[data-command="palette"]').click()`,
+    );
+
+    for (const label of [
+      "Go to Definition",
+      "Peek Definition",
+      "Find References",
+      "Rename Symbol",
+      "Code Actions",
+      "Format Document",
+    ]) {
+      await workbench.evaluate(`(() => {
+        const input = document.getElementById("palette-input");
+        input.value = ${JSON.stringify(label)};
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+      })()`);
+      const visible = await workbench.evaluate(
+        `[...document.querySelectorAll("#palette-list li")].some((item) => item.textContent.includes(${JSON.stringify(label)}))`,
+      );
+      assert.equal(visible, true, label);
+    }
+
+    await workbench.evaluate(
+      `document.querySelector("#palette .close-overlay")?.click()`,
+    );
+  },
+);
+
+test(
+  "workspace search returns bounded matches from the active workspace",
+  { skip },
+  async () => {
+    const results = await workbench.evaluate(
+      `desktop.searchWorkspace("def add", 50)`,
+    );
+    assert.ok(
+      results.some(
+        (result) =>
+          result.filepath === "calc.py" &&
+          result.lineNumber === 1 &&
+          result.text.includes("def add"),
+      ),
+      JSON.stringify(results),
+    );
+  },
+);
+
+test(
+  "Problems view is discoverable and opens in the bottom panel",
+  { skip },
+  async () => {
+    await workbench.evaluate(
+      `document.querySelector('[data-command="palette"]').click()`,
+    );
+    await workbench.evaluate(`() => {
+      const input = document.getElementById("palette-input");
+      input.value = "Problems";
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    }`);
+    for (let attempt = 0; attempt < 50; attempt++) {
+      const ready = await workbench.evaluate(
+        `!document.getElementById("palette").hidden &&
+         [...document.querySelectorAll("#palette-list li")].some(
+           (item) => item.textContent.includes("Problems"),
+         )`,
+      );
+      if (ready) break;
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    await workbench.evaluate(`(() => {
+      const input = document.getElementById("palette-input");
+      input.value = "Problems";
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+      [...document.querySelectorAll("#palette-list li")]
+        .find((item) => item.textContent.includes("Problems"))
+        ?.click();
+    })()`);
+    assert.equal(
+      await workbench.evaluate(
+        `document.getElementById("panel-problems").hidden`,
+      ),
+      false,
+    );
+    assert.ok(
+      await workbench.evaluate(
+        `document.getElementById("problems-summary").textContent.length > 0`,
+      ),
+    );
+  },
+);
+
+test(
+  "editor Back and Forward commands are discoverable",
+  { skip },
+  async () => {
+    for (const label of ["Back", "Forward"]) {
+      await workbench.evaluate(
+        `document.querySelector('[data-command="palette"]').click()`,
+      );
+      await workbench.evaluate(`() => {
+        const input = document.getElementById("palette-input");
+        input.value = ${JSON.stringify(label)};
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+      }`);
+      const visible = await workbench.evaluate(
+        `[...document.querySelectorAll("#palette-list li")].some((item) => item.textContent.includes(${JSON.stringify(label)}))`,
+      );
+      assert.equal(visible, true, label);
+      await workbench.evaluate(
+        `document.querySelector("#palette-list li")?.click()`,
+      );
+    }
   },
 );
 

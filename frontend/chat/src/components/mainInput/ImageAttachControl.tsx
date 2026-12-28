@@ -22,7 +22,7 @@ export function ImageAttachControl(props: ImageAttachControlProps) {
         multiple
         ref={fileInputRef}
         style={{ display: "none" }}
-        accept=".jpg,.jpeg,.png,.gif,.svg,.webp"
+        accept="image/*"
         disabled={!props.supportsImages}
         aria-hidden="true"
         tabIndex={-1}

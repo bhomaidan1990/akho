@@ -43,23 +43,117 @@ test("a new user gets one local profile with the default config", async () => {
   expect(handler.profileDescriptions.map(({ id }) => id)).toEqual(["local"]);
   expect(handler.currentProfile?.profileDescription.id).toBe("local");
   expect(config?.modelsByRole.chat).toEqual([]);
-  expect(fs.existsSync(path.join(globalDir, "config.yaml"))).toBe(true);
+  expect(fs.existsSync(path.join(globalDir, "app-config.yaml"))).toBe(true);
+  expect(fs.existsSync(path.join(globalDir, "config.yaml"))).toBe(false);
 });
 
-test("a workspace .continuerc.json overrides config.json on reload", async () => {
+test("legacy global config files are ignored, app config is loaded", async () => {
   fs.writeFileSync(
-    path.join(globalDir, "config.json"),
-    JSON.stringify({ models: [], systemMessage: "GLOBAL" }),
+    path.join(globalDir, "config.yaml"),
+    "name: Legacy\nversion: 1.0.0\nmodels:\n  - name: Legacy Model\n    provider: ollama\n    model: legacy-model\n",
+  );
+  fs.writeFileSync(
+    path.join(globalDir, "app-config.yaml"),
+    [
+      "name: App Settings",
+      "version: 1.0.0",
+      "schema: v1",
+      "models:",
+      "  - name: App Model",
+      "    provider: ollama",
+      "    model: app-model",
+      "    apiBase: http://127.0.0.1:9",
+      "",
+    ].join("\n"),
   );
   const handler = await createHandler();
-  const systemRules = (config?: { rules: { rule: string }[] }) =>
-    config?.rules.map(({ rule }) => rule);
-  expect(systemRules((await handler.loadConfig()).config)).toEqual(["GLOBAL"]);
-
-  fs.writeFileSync(
-    path.join(workspace, ".continuerc.json"),
-    JSON.stringify({ systemMessage: "WORKSPACE" }),
+  const { config } = await handler.loadConfig();
+  expect(config?.modelsByRole.chat.map((m) => m.title)).toEqual(["App Model"]);
+  fs.writeFileSync(path.join(globalDir, "config.yaml"), "models: [unclosed");
+  const again = await handler.reloadConfig("test legacy changed");
+  expect(again.config?.modelsByRole.chat.map((m) => m.title)).toEqual([
+    "App Model",
+  ]);
+  expect(fs.readFileSync(path.join(globalDir, "config.yaml"), "utf8")).toBe(
+    "models: [unclosed",
   );
-  const { config } = await handler.reloadConfig("test");
-  expect(systemRules(config)).toEqual(["WORKSPACE"]);
+});
+
+test("legacy context entry loads without migration notices", async () => {
+  fs.writeFileSync(
+    path.join(globalDir, "app-config.yaml"),
+    [
+      "name: Legacy Test",
+      "version: 1.0.0",
+      "models:",
+      "  - name: Local Model",
+      "    provider: ollama",
+      "    model: local-model:latest",
+      "context:",
+      "  - provider: codebase",
+      "",
+    ].join("\n"),
+  );
+  const { Logger } = await import("../util/Logger");
+  const errorSpy = vi.spyOn(Logger, "error").mockImplementation(() => {});
+  const infoSpy = vi.spyOn(Logger, "info").mockImplementation(() => {});
+  try {
+    const handler = await createHandler();
+    const { config, errors } = await handler.loadConfig();
+    expect(config?.modelsByRole.chat.map((m) => m.title)).toContain(
+      "Local Model",
+    );
+    expect(
+      (errors ?? []).filter((e) =>
+        e.message.includes("was removed and is ignored"),
+      ),
+    ).toEqual([]);
+    expect(errorSpy).not.toHaveBeenCalled();
+    expect(
+      infoSpy.mock.calls.filter(([msg]) =>
+        String(msg).includes("Context provider"),
+      ),
+    ).toHaveLength(0);
+
+    await handler.reloadConfig("test fatal", [
+      { fatal: true, message: "boom fatal" },
+    ]);
+    expect(errorSpy).toHaveBeenCalledWith("Error loading config: boom fatal");
+  } finally {
+    errorSpy.mockRestore();
+    infoSpy.mockRestore();
+  }
+});
+
+test("generated app config without context loads with zero migration notices", async () => {
+  fs.writeFileSync(
+    path.join(globalDir, "app-config.yaml"),
+    [
+      "name: Continue Desktop",
+      "version: 1.0.0",
+      "schema: v1",
+      "models:",
+      "  - name: Ollama",
+      "    provider: ollama",
+      "    model: AUTODETECT",
+      "",
+    ].join("\n"),
+  );
+  const { Logger } = await import("../util/Logger");
+  const infoSpy = vi.spyOn(Logger, "info").mockImplementation(() => {});
+  const errorSpy = vi.spyOn(Logger, "error").mockImplementation(() => {});
+  try {
+    const handler = await createHandler();
+    const { errors } = await handler.loadConfig();
+    expect((errors ?? []).filter((e) => e.severity === "info")).toEqual([]);
+    expect(
+      infoSpy.mock.calls.filter(([msg]) =>
+        String(msg).includes("Context provider"),
+      ),
+    ).toHaveLength(0);
+    expect(errorSpy).not.toHaveBeenCalled();
+  } finally {
+    infoSpy.mockRestore();
+    errorSpy.mockRestore();
+  }
 });

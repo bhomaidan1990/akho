@@ -172,7 +172,7 @@ export async function llmFromDescription(
     ...desc,
     completionOptions: {
       ...finalCompletionOptions,
-      model: (desc.model || cls.defaultOptions?.model) ?? "codellama-7b",
+      model: desc.model || cls.defaultOptions?.model || "",
       maxTokens:
         finalCompletionOptions.maxTokens ??
         cls.defaultOptions?.completionOptions?.maxTokens,

@@ -32,19 +32,16 @@ function getContentsForNewBlock(blockType: BlockType): ConfigYaml {
   };
   switch (blockType) {
     case "context":
-      configYaml.context = [
-        {
-          provider: "file",
-        },
-      ];
-      break;
+      throw new Error(
+        "Context providers were removed. The Agent gathers context itself with tools such as read_file, grep_search, and codebase.",
+      );
     case "models":
       configYaml.models = [
         {
-          provider: "anthropic",
-          model: "claude-sonnet-4-6",
+          provider: "openai-compatible",
+          model: "example-model-id-from-provider-docs",
           apiKey: "${{ secrets.ANTHROPIC_API_KEY }}",
-          name: "Claude Sonnet 4.6",
+          name: "Example model",
           roles: ["chat", "edit"],
         },
       ];
@@ -53,13 +50,9 @@ function getContentsForNewBlock(blockType: BlockType): ConfigYaml {
       configYaml.rules = ["Always give concise responses"];
       break;
     case "docs":
-      configYaml.docs = [
-        {
-          name: "New docs",
-          startUrl: "https://docs.continue.dev",
-        },
-      ];
-      break;
+      throw new Error(
+        "Indexed docs were removed. Use the search_web or fetch_url_content Agent tools instead.",
+      );
     case "prompts":
       configYaml.prompts = [
         {

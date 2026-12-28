@@ -12,3 +12,4 @@ export {
 export { LLMLogger } from "./llm/logger";
 export type { FromCoreProtocol, ToCoreProtocol } from "./protocol";
 export { default as FileSystemIde } from "./util/filesystem";
+export { shutdownSubagents } from "./subagents/orchestrator";

@@ -14,6 +14,9 @@ export function BlockSettingsTopToolbar() {
   const navigate = useNavigate();
   const ideMessenger = useContext(IdeMessengerContext);
   const configError = useAppSelector((store) => store.config.configError);
+  const hasActionableConfigError = configError?.some(
+    (error) => error.severity !== "info",
+  );
   const [workspaceDirs, setWorkspaceDirs] = useState<string[]>([]);
 
   useEffect(() => {
@@ -22,7 +25,7 @@ export function BlockSettingsTopToolbar() {
 
   return (
     <div className="flex flex-1 items-center gap-1.5">
-      {!!configError?.length && (
+      {hasActionableConfigError && (
         <ToolTip delayShow={700} content="View configuration errors">
           <button
             type="button"

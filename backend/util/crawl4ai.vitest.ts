@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { getUrlContextItems } from "../context/providers/URLContextProvider";
+import { getUrlContextItems } from "../tools/urlContent";
 import {
   getWebReaderStatus,
   noteWebReaderKeySaved,
@@ -158,6 +158,8 @@ describe("Crawl4AI page reader", () => {
     expect(await refreshWebReader(fetchFn as any)).toEqual({
       hasKey: false,
       mode: "free",
+      preference: "automatic",
+      error: undefined,
     });
     expect(paidUrls()).toEqual([]);
   });

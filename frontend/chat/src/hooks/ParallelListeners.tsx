@@ -6,6 +6,7 @@ import {
 } from "@continuedev/shared/config/sharedConfig";
 import { ModelRole } from "@continuedev/shared/config/yaml-schema/browser";
 import { resolveAutoCompactSettings } from "@continuedev/shared/util/compactionPolicy";
+import { modelSelectionKey } from "@continuedev/shared/llm/modelSelection";
 import { useCallback, useContext, useEffect, useRef, useState } from "react";
 import { useStore } from "react-redux";
 import { IdeMessengerContext } from "../context/IdeMessenger";
@@ -21,7 +22,6 @@ import {
   updateConfig,
 } from "../redux/slices/configSlice";
 import { setLastNonEditSessionEmpty } from "../redux/slices/editState";
-import { updateIndexingStatus } from "../redux/slices/indexingSlice";
 import {
   initializeProfilePreferences,
   setProfiles,
@@ -91,16 +91,20 @@ const selectDesktopModelState = createSelector(
         desktopRoles.map((role) => [
           role,
           {
-            models: (modelsByRole[role] ?? []).map(
-              ({ title, provider, apiBase, origin, originName }) => ({
+            models: (modelsByRole[role] ?? []).map((model) => {
+              const { title, provider, apiBase, origin, originName } = model;
+              return {
+                key: modelSelectionKey(model),
                 title,
                 provider,
                 apiBase,
                 origin,
                 originName,
-              }),
-            ),
-            selected: selectedModelByRole[role]?.title ?? null,
+              };
+            }),
+            selected: selectedModelByRole[role]
+              ? modelSelectionKey(selectedModelByRole[role])
+              : null,
           },
         ]),
       ),
@@ -114,13 +118,17 @@ const selectDesktopModelState = createSelector(
               model.capabilities,
             ),
           )
-          .map(({ title, provider, apiBase, origin, originName }) => ({
-            title,
-            provider,
-            apiBase,
-            origin,
-            originName,
-          })),
+          .map((model) => {
+            const { title, provider, apiBase, origin, originName } = model;
+            return {
+              key: modelSelectionKey(model),
+              title,
+              provider,
+              apiBase,
+              origin,
+              originName,
+            };
+          }),
         selected: experimental?.modelRoles?.imageDescription ?? null,
       },
     },
@@ -238,7 +246,6 @@ function ParallelListeners() {
     const interval = setInterval(() => {
       if (hasDoneInitialConfigLoad.current) {
         // Init to run on initial config load
-        ideMessenger.post("docs/initStatuses", undefined);
         void dispatch(updateFileSymbolsFromHistory());
         void dispatch(refreshSessionMetadata({}));
 
@@ -304,6 +311,28 @@ function ParallelListeners() {
   const mcpStatuses = useAppSelector(
     (store) => store.config.config.mcpServerStatuses,
   );
+  // MCP cards render in the shell center editor, under Start
+  // working, outside the chat section. Same BroadcastChannel
+  // mechanism as settings. Without a desktop window id (VS Code)
+  // cards stay in chat as before.
+  const mcpNoticeChannel = useRef<BroadcastChannel | undefined>(undefined);
+  if (!mcpNoticeChannel.current && window.windowId) {
+    mcpNoticeChannel.current = new BroadcastChannel(
+      `mcp-notices:${window.windowId}`,
+    );
+    mcpNoticeChannel.current.onmessage = ({ data }) => {
+      if (typeof data?.retry === "string") {
+        void ideMessenger?.request("mcp/reloadServer", { id: data.retry });
+      }
+    };
+  }
+  const postMcpNotice = (notice: Record<string, unknown>) => {
+    if (mcpNoticeChannel.current) {
+      mcpNoticeChannel.current.postMessage({ notice });
+    } else {
+      dispatch(pushUserNotice(notice as never));
+    }
+  };
   const previousMcpStatus = useRef(new Map<string, string>());
   useEffect(() => {
     for (const server of Array.isArray(mcpStatuses) ? mcpStatuses : []) {
@@ -316,60 +345,56 @@ function ParallelListeners() {
         continue;
       }
       if (server.status === "disabled" || server.status === "not-connected") {
-        dispatch(dismissUserNoticeByDedupeKey(`mcp-connection:${server.id}`));
+        if (mcpNoticeChannel.current) {
+          mcpNoticeChannel.current.postMessage({
+            dismiss: `mcp-connection:${server.id}`,
+          });
+        } else {
+          dispatch(dismissUserNoticeByDedupeKey(`mcp-connection:${server.id}`));
+        }
         continue;
       }
       const titled = server.name.charAt(0).toUpperCase() + server.name.slice(1);
       const display = /mcp$/i.test(titled) ? titled : `${titled} MCP`;
       if (server.status === "connecting") {
-        dispatch(
-          pushUserNotice({
-            level: "info",
-            title: `Connecting to ${display}`,
-            message: "Connecting...",
-            progress: null,
-            dedupeKey: `mcp-connection:${server.id}`,
-            autoDismissMs: 0,
-          }),
-        );
+        postMcpNotice({
+          level: "info",
+          title: `Connecting to ${display}`,
+          message: "Connecting...",
+          progress: null,
+          dedupeKey: `mcp-connection:${server.id}`,
+          autoDismissMs: 0,
+        });
       } else if (server.status === "connected") {
-        dispatch(
-          pushUserNotice({
-            level: "success",
-            title: `${display} connected`,
-            message: `${server.tools.length} tools available.`,
-            progress: 1,
-            dedupeKey: `mcp-connection:${server.id}`,
-          }),
-        );
+        postMcpNotice({
+          level: "success",
+          title: `${display} connected`,
+          message: `${server.tools.length} tools available.`,
+          progress: 1,
+          dedupeKey: `mcp-connection:${server.id}`,
+        });
       } else if (server.status === "error") {
-        dispatch(
-          pushUserNotice({
-            level: "error",
-            title: `${display} could not start`,
-            message:
-              server.errors[0] ??
-              "The connection failed. Your chat was not interrupted.",
-            details: [...server.errors, server.lastStderr]
-              .filter(Boolean)
-              .join("\n"),
-            dedupeKey: `mcp-connection:${server.id}`,
-            actions: [
-              {
-                id: `mcp-retry:${server.id}`,
-                label: "Retry",
-                style: "primary",
-              },
-            ],
-          }),
-        );
+        postMcpNotice({
+          level: "error",
+          title: `${display} could not start`,
+          message:
+            server.errors[0] ??
+            "The connection failed. Your chat was not interrupted.",
+          details: [...server.errors, server.lastStderr]
+            .filter(Boolean)
+            .join("\n"),
+          dedupeKey: `mcp-connection:${server.id}`,
+          actions: [
+            {
+              id: `mcp-retry:${server.id}`,
+              label: "Retry",
+              style: "primary",
+            },
+          ],
+        });
       }
     }
   }, [dispatch, mcpStatuses]);
-
-  useWebviewListener("indexing/statusUpdate", async (data) => {
-    dispatch(updateIndexingStatus(data));
-  });
 
   useWebviewListener(
     "updateApplyState",
@@ -416,6 +441,35 @@ function ParallelListeners() {
       );
     }
   }, [ideMessenger, sessionId, plan, isStreaming]);
+
+  const sessionMode = useAppSelector((store) => store.session.mode);
+  useEffect(() => {
+    if (isDesktopShell()) {
+      ideMessenger.post("desktop/modeState", { mode: sessionMode });
+    }
+  }, [ideMessenger, sessionMode]);
+
+  useWebviewListener("desktop/setMode", async ({ mode: nextMode }) => {
+    if (!isDesktopShell()) return;
+    const state = store.getState();
+    if (nextMode === state.session.mode) return;
+    if (nextMode === "agent") {
+      const plan = state.session.plan;
+      if (
+        state.session.mode === "plan" &&
+        plan &&
+        plan.tasks.length > 0 &&
+        plan.tasks.some((task) => task.status !== "completed") &&
+        !state.session.isStreaming
+      ) {
+        void dispatch(startPlanImplementation());
+        return;
+      }
+      dispatch(setMode("agent"));
+    } else if (nextMode === "chat" || nextMode === "plan") {
+      dispatch(setMode(nextMode));
+    }
+  });
 
   useWebviewListener(
     "desktop/planAction",

@@ -340,6 +340,12 @@ describe("MCP GUI gate PR compliance", () => {
     const ready = check({ body: body({ rows: notRunRows }) });
     assert.equal(ready.ok, false);
     assert.match(errorsText(ready), /draft/);
+    const waived = check({
+      body:
+        body({ rows: notRunRows }) +
+        "\nOwner waiver: approver=Owner date=2026-12-26 scenarios=A,B reason=owner tested himself looks good\n",
+    });
+    assert.equal(waived.ok, true, errorsText(waived));
   });
 
   it("rejects secret-shaped tokens without echoing them", () => {

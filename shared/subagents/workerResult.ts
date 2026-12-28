@@ -1,5 +1,9 @@
 import { z } from "zod";
 
+import { CapacitySnapshot, parseCapacitySnapshot } from "./capacityTelemetry";
+import { parseRepairReplanState, RepairReplanState } from "./repairReplan";
+import { CheckOutcome, CheckRecord, parseCheckRecords } from "./verification";
+
 /**
  * Phase A subagent contracts (issue #418).
  *
@@ -376,9 +380,15 @@ export function parseWorkerResult(
     Array.isArray(value)
       ? value.slice(0, maxItems).map((item) => capStr(item, maxChars))
       : [];
+  // A model may honestly declare blocked or failed, never a
+  // terminal state owned by the orchestrator such as cancelled.
+  const declaredStatus =
+    record.status === "blocked" || record.status === "failed"
+      ? record.status
+      : status;
   const normalized = {
     schemaVersion: WORKER_RESULT_SCHEMA_VERSION,
-    status,
+    status: declaredStatus,
     summary:
       typeof record.summary === "string"
         ? capStr(record.summary, RESULT_CAPS.summaryChars)
@@ -421,6 +431,55 @@ export interface WorkerDiffSummary {
   files: WorkerDiffFile[];
   patchPreview: string;
   truncated?: boolean;
+  /** Complete-diff content hash rechecked at Apply, issue #24. */
+  contentHash?: string;
+}
+
+/**
+ * Truthful isolation state for a write worker, issue #24. A git
+ * worktree is workspace isolation only, never an OS sandbox.
+ * Repository test execution is either blocked or explicitly
+ * approved host execution; there is no implicit sandbox claim.
+ */
+export interface WorkerIsolationState {
+  workspace: "git-worktree";
+  process: "host";
+  testExecution: "blocked" | "host-approved";
+  description: string;
+}
+
+/** Bounded scheduling explanation for one worker, issue #23. */
+export interface WorkerSchedulingState {
+  /** Parallel read-only admission enabled for this run. */
+  parallelEnabled: boolean;
+  origin: "local" | "ssh" | "remote" | "cloud" | "unknown";
+  /** Effective resource limit governing this worker. */
+  resourceLimit: number;
+  poolKey: string;
+  capacityStatus: string;
+  /** Bounded usage. Undefined cost means unknown, never zero. */
+  usage: {
+    contextTokens: number;
+    toolCalls: number;
+    tokens: number;
+    costUsd?: number;
+  };
+}
+
+export interface WorkerRoutingTrace {
+  traceVersion: 1;
+  policyVersion: 1;
+  modelSetVersion: string;
+  modelId: string;
+  source: "explicit" | "pinned" | "automatic" | "default" | "none";
+  origin: "local" | "ssh" | "remote" | "cloud" | "unknown";
+  tier?: "fast" | "balanced" | "strong";
+  estimatedCost?: number;
+  reason: string;
+  excluded: Array<{
+    modelId: string;
+    reasons: string[];
+  }>;
 }
 
 export interface WorkerSnapshot {
@@ -429,6 +488,14 @@ export interface WorkerSnapshot {
   attempt?: number;
   /** Owning run for this worker when a snapshot merges parallel runs. */
   runId?: string;
+  /** Decomposition subtask id when this worker runs a plan subtask. */
+  subtaskId?: string;
+  /** Explicit dependency or budget waiting reason, issue #17. */
+  waitingReason?: string;
+  scheduling?: WorkerSchedulingState;
+  routing?: WorkerRoutingTrace;
+  repairAttempts?: number;
+  decisionReason?: string;
   title: string;
   status: WorkerStatus;
   modelTitle: string;
@@ -444,9 +511,15 @@ export interface WorkerSnapshot {
   error?: string;
   result?: WorkerResult;
   mode?: "read" | "write";
+  isolation?: WorkerIsolationState;
   diff?: WorkerDiffSummary;
   applyState?:
     "pending" | "applied" | "rejected" | "conflict" | "abandoned" | "none";
+  /** Verification checks bound to this worker diff, issue #26. */
+  checks?: CheckRecord[];
+  verificationOutcome?: CheckOutcome;
+  /** Why Apply is unavailable, when verification does not pass. */
+  applyBlockedReason?: string;
 }
 
 export interface WorkerRunSnapshot {
@@ -465,12 +538,59 @@ export interface WorkerRunSnapshot {
     degraded: boolean;
     error?: string;
   };
+  /** Deterministic verification checks for this run (issue #19). */
+  checks?: CheckRecord[];
+  verificationOutcome?: CheckOutcome;
+  /** Repair, replan, approval, and blocker state, issue #20. */
+  repairReplan?: RepairReplanState;
+  /** Bounded capacity snapshot behind scheduling, issue #21. */
+  capacity?: CapacitySnapshot;
 }
 
 export const workerSnapshotSchema = z.object({
   workerId: z.string(),
   attempt: z.number().int().min(1).optional(),
   runId: z.string().optional(),
+  subtaskId: z.string().optional(),
+  waitingReason: z.string().max(512).optional(),
+  scheduling: z
+    .object({
+      parallelEnabled: z.boolean(),
+      origin: z.enum(["local", "ssh", "remote", "cloud", "unknown"]),
+      resourceLimit: z.number().int().min(1).max(64),
+      poolKey: z.string().max(256),
+      capacityStatus: z.string().max(64),
+      usage: z.object({
+        contextTokens: z.number().min(0).max(10_000_000),
+        toolCalls: z.number().int().min(0).max(100_000),
+        tokens: z.number().min(0).max(10_000_000),
+        costUsd: z.number().min(0).max(1_000_000).optional(),
+      }),
+    })
+    .optional(),
+  routing: z
+    .object({
+      traceVersion: z.literal(1),
+      policyVersion: z.literal(1),
+      modelSetVersion: z.string().max(32),
+      modelId: z.string().max(128),
+      source: z.enum(["explicit", "pinned", "automatic", "default", "none"]),
+      origin: z.enum(["local", "ssh", "remote", "cloud", "unknown"]),
+      tier: z.enum(["fast", "balanced", "strong"]).optional(),
+      estimatedCost: z.number().nonnegative().optional(),
+      reason: z.string().max(240),
+      excluded: z
+        .array(
+          z.object({
+            modelId: z.string().max(128),
+            reasons: z.array(z.string().max(80)).max(2),
+          }),
+        )
+        .max(2),
+    })
+    .optional(),
+  repairAttempts: z.number().int().min(0).max(32).optional(),
+  decisionReason: z.string().max(512).optional(),
   title: z.string(),
   status: workerStatusSchema,
   modelTitle: z.string(),
@@ -486,6 +606,14 @@ export const workerSnapshotSchema = z.object({
   error: z.string().optional(),
   result: workerResultSchema.optional(),
   mode: z.enum(["read", "write"]).optional(),
+  isolation: z
+    .object({
+      workspace: z.literal("git-worktree"),
+      process: z.literal("host"),
+      testExecution: z.enum(["blocked", "host-approved"]),
+      description: z.string().max(512),
+    })
+    .optional(),
   diff: z
     .object({
       baseCommit: z.string(),
@@ -501,11 +629,17 @@ export const workerSnapshotSchema = z.object({
       ),
       patchPreview: z.string(),
       truncated: z.boolean().optional(),
+      contentHash: z.string().max(128).optional(),
     })
     .optional(),
   applyState: z
     .enum(["pending", "applied", "rejected", "conflict", "abandoned", "none"])
     .optional(),
+  checks: z.array(z.record(z.string(), z.unknown())).max(64).optional(),
+  verificationOutcome: z
+    .enum(["PASS", "FAIL", "SKIPPED", "NOT RUN"])
+    .optional(),
+  applyBlockedReason: z.string().max(1024).optional(),
 });
 
 export const workerRunSnapshotSchema = z.object({
@@ -521,6 +655,12 @@ export const workerRunSnapshotSchema = z.object({
       error: z.string().optional(),
     })
     .optional(),
+  checks: z.array(z.record(z.string(), z.unknown())).max(64).optional(),
+  verificationOutcome: z
+    .enum(["PASS", "FAIL", "SKIPPED", "NOT RUN"])
+    .optional(),
+  repairReplan: z.record(z.string(), z.unknown()).optional(),
+  capacity: z.record(z.string(), z.unknown()).optional(),
 });
 
 /** Parse a run snapshot from tool output text, for the chat UI. */
@@ -529,7 +669,27 @@ export function parseWorkerRunSnapshot(
 ): WorkerRunSnapshot | undefined {
   const candidate = extractJsonObject(text);
   const parsed = workerRunSnapshotSchema.safeParse(candidate);
-  return parsed.success ? parsed.data : undefined;
+  if (!parsed.success) {
+    return undefined;
+  }
+  // Normalize check records on the way in: inconsistent PASS
+  // downgrades to NOT RUN before the UI can render it (issue #19).
+  return {
+    ...parsed.data,
+    workers: parsed.data.workers.map((worker) => ({
+      ...worker,
+      checks: worker.checks ? parseCheckRecords(worker.checks) : undefined,
+    })),
+    checks: parsed.data.checks
+      ? parseCheckRecords(parsed.data.checks)
+      : undefined,
+    repairReplan: parsed.data.repairReplan
+      ? parseRepairReplanState(parsed.data.repairReplan)
+      : undefined,
+    capacity: parsed.data.capacity
+      ? parseCapacitySnapshot(parsed.data.capacity)
+      : undefined,
+  };
 }
 
 export const SUBAGENT_PHASE_A_LIMITS = {

@@ -3,13 +3,11 @@ import { InputModifiers } from "@continuedev/shared";
 import { rifWithContentsToContextItem } from "../../../util/contextItemRange";
 import { MutableRefObject } from "react";
 import { useWebviewListener } from "../../../hooks/useWebviewListener";
-import { useAppSelector } from "../../../redux/hooks";
 import { clearCodeToEdit } from "../../../redux/slices/editState";
 import { setNewestToolbarPreviewForInput } from "../../../redux/slices/sessionSlice";
 import { AppDispatch } from "../../../redux/store";
 import { loadSession, saveCurrentSession } from "../../../redux/thunks/session";
 import { CodeBlock, PromptBlock } from "./extensions";
-import { insertCurrentFileContextMention } from "./utils/insertCurrentFileContextMention";
 
 /**
  * Hook for setting up main editor specific webview listeners
@@ -29,20 +27,12 @@ export function useMainEditorWebviewListeners({
   inputId: string;
   editorFocusedRef: MutableRefObject<boolean | undefined>;
 }) {
-  const activeContextProviders = useAppSelector(
-    (state) => state.config.config.contextProviders,
-  );
-  const useCurrentFileAsContext = useAppSelector(
-    (state) => state.config.config.experimental?.useCurrentFileAsContext,
-  );
-  const isInEdit = useAppSelector((state) => state.session.isInEdit);
-
   useWebviewListener(
     "userInput",
     async (data) => {
       if (!editor) return;
       editor.commands.insertContent(data.input);
-      onEnterRef.current({ useCodebase: false, noContext: true });
+      onEnterRef.current({});
     },
     [editor, onEnterRef.current],
   );
@@ -126,7 +116,7 @@ export function useMainEditorWebviewListeners({
       }
 
       if (data.shouldRun) {
-        onEnterRef.current({ useCodebase: false, noContext: true });
+        onEnterRef.current({});
       }
 
       setTimeout(() => {
@@ -146,15 +136,5 @@ export function useMainEditorWebviewListeners({
       await dispatch(loadSession({ sessionId, saveCurrentSession: true }));
     },
     [],
-  );
-
-  useWebviewListener(
-    "newSession",
-    async () => {
-      // do not insert current file context mention if we are in edit mode or if addFileContext is disabled
-      if (!editor || isInEdit || !useCurrentFileAsContext) return;
-      insertCurrentFileContextMention(editor, activeContextProviders);
-    },
-    [editor, activeContextProviders, isInEdit, useCurrentFileAsContext],
   );
 }

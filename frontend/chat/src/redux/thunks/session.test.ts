@@ -9,7 +9,9 @@ import {
 } from "../slices/sessionSlice";
 import {
   forkSession,
+  getSession,
   loadSession,
+  persistSession,
   resolveSessionForWorkspace,
   saveCurrentSession,
 } from "./session";
@@ -297,4 +299,66 @@ describe("forking a chat", () => {
       expect(opened.payload.sessionId).toBe(fork.sessionId);
     },
   );
+});
+
+describe("large session IPC chunking", () => {
+  it("saves a >8MB session in chunks and reloads it whole", async () => {
+    const big = makeSession("/home/belal/workspace/continue");
+    big.history = [
+      {
+        message: { role: "user", content: "x".repeat(9_000_000) },
+        contextItems: [],
+      },
+    ] as Session["history"];
+    const chunks: any[] = [];
+    const loadRequests: any[] = [];
+    const serialized = JSON.stringify(big);
+    const messenger: any = {
+      request: async (type: string, data: any) => {
+        if (type === "history/saveChunk") {
+          chunks.push(data);
+          return { status: "success", content: undefined };
+        }
+        if (type === "history/load") {
+          return {
+            status: "error",
+            error:
+              "Result exceeds the 8388608-byte IPC limit. Use smaller batches",
+          };
+        }
+        if (type === "history/loadChunk") {
+          loadRequests.push(data);
+          const size = 1_000_000;
+          const count = Math.ceil(serialized.length / size);
+          return {
+            status: "success",
+            content: {
+              index: data.index,
+              count,
+              total: serialized.length,
+              data: serialized.slice(
+                data.index * size,
+                (data.index + 1) * size,
+              ),
+            },
+          };
+        }
+        throw new Error(`unexpected ${type}`);
+      },
+    };
+    await persistSession(messenger, big);
+    expect(chunks.length).toBeGreaterThan(8);
+    for (const chunk of chunks) {
+      expect(JSON.stringify(chunk).length).toBeLessThan(2_000_000);
+      expect(chunk.sessionId).toBe(big.sessionId);
+    }
+    expect(chunks.map((c) => c.data).join("")).toBe(serialized);
+    expect(new Set(chunks.map((c) => c.transferId)).size).toBe(1);
+    expect(chunks[0].transferId).toBeTruthy();
+    const loaded = await getSession(messenger, big.sessionId);
+    expect(loadRequests.length).toBe(chunks.length);
+    expect(new Set(loadRequests.map((r) => r.transferId)).size).toBe(1);
+    expect(loadRequests[0].transferId).not.toBe(chunks[0].transferId);
+    expect(loaded.history[0].message.content).toHaveLength(9_000_000);
+  });
 });

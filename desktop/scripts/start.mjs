@@ -13,11 +13,67 @@ import {
   sandboxFixMessage,
   sandboxHelperState,
   sandboxMissingMessage,
+  devBundles,
+  ensureFreshBundles,
+  ensureDependencies,
 } from "./startPreflight.mjs";
 import { isKnownChromiumNoise } from "./stderrFilters.mjs";
 
 const linux = process.platform === "linux";
 const scriptDir = dirname(fileURLToPath(import.meta.url));
+
+const desktopDir = join(scriptDir, "..");
+const walk = (path, root = true) => {
+  let stat;
+  try {
+    stat = statSync(path);
+  } catch {
+    return [];
+  }
+  if (!stat.isDirectory()) return [path];
+  return readdirSync(path, { withFileTypes: true }).flatMap((entry) => {
+    if (entry.name === "node_modules" || entry.name === ".git") return [];
+    if (!root && (entry.name === "dist" || entry.name === "out")) return [];
+    if (/\.(test|vitest)\./.test(entry.name)) return [];
+    return walk(join(path, entry.name), false);
+  });
+};
+try {
+  ensureDependencies(
+    desktopDir,
+    {
+      exists: existsSync,
+      readFile: (path) => readFileSync(path, "utf8"),
+    },
+    () =>
+      spawnSync("npm", ["install", "--no-audit", "--no-fund"], {
+        cwd: desktopDir,
+        stdio: "inherit",
+      }).status ?? 1,
+    (message) => console.error(message),
+  );
+  ensureFreshBundles(
+    devBundles(join(desktopDir, ".."), desktopDir),
+    {
+      mtime: (path) => {
+        try {
+          return statSync(path).mtimeMs;
+        } catch {
+          return null;
+        }
+      },
+      walk,
+    },
+    (bundle) =>
+      spawnSync("npm", bundle.args, { cwd: bundle.cwd, stdio: "inherit" })
+        .status ?? 1,
+    process.env,
+    (message) => console.error(message),
+  );
+} catch (error) {
+  console.error(error instanceof Error ? error.message : String(error));
+  process.exit(1);
+}
 
 if (linux && !process.env.ELECTRON_DISABLE_SANDBOX) {
   // Fail fast with an actionable fix instead of a raw Chromium FATAL
@@ -65,6 +121,8 @@ ensureDesktopEntry({
   env: process.env,
   home: homedir(),
   exists: existsSync,
+  readFile: (path) => readFileSync(path, "utf8"),
+  desktopDir,
   runInstaller: () => {
     const installer = join(scriptDir, "install-desktop-entry.mjs");
     if (!existsSync(installer)) return 1;

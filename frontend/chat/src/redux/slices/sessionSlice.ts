@@ -19,6 +19,7 @@ import {
   ContextItem,
   ContextItemWithId,
   ContextTokenBreakdown,
+  InternalToolCallOptions,
   FileSymbolMap,
   McpUiState,
   MessageModes,
@@ -223,6 +224,14 @@ type SessionState = {
   symbols: FileSymbolMap;
   mode: MessageModes;
   plan?: PlanDocument;
+  planAssessment?: {
+    turnId: string;
+    status: "assessing" | "offered" | "routed";
+    rationale?: string;
+    estimatedSteps?: number;
+    subtaskOutline?: string[];
+    decision?: "plan" | "agent";
+  };
   isInEdit: boolean;
   codeBlockApplyStates: {
     states: ApplyState[];
@@ -1117,6 +1126,21 @@ export const sessionSlice = createSlice({
         );
       }
     },
+    setInternalToolCallOptions: (
+      state,
+      action: PayloadAction<{
+        toolCallId: string;
+        options: InternalToolCallOptions;
+      }>,
+    ) => {
+      const toolCallState = findToolCallById(
+        state.history,
+        action.payload.toolCallId,
+      );
+      if (toolCallState) {
+        toolCallState.internalOptions = action.payload.options;
+      }
+    },
     setProcessedToolCallArgs: (
       state,
       action: PayloadAction<{
@@ -1235,6 +1259,42 @@ export const sessionSlice = createSlice({
     },
     setMode: (state, action: PayloadAction<MessageModes>) => {
       state.mode = action.payload;
+    },
+    beginPlanAssessment: (state, action: PayloadAction<{ turnId: string }>) => {
+      state.planAssessment = {
+        turnId: action.payload.turnId,
+        status: "assessing",
+      };
+    },
+    offerPlanAssessment: (
+      state,
+      action: PayloadAction<{
+        turnId: string;
+        rationale: string;
+        estimatedSteps: number;
+        subtaskOutline: string[];
+      }>,
+    ) => {
+      if (state.planAssessment?.turnId !== action.payload.turnId) return;
+      if (state.planAssessment.status !== "assessing") return;
+      state.planAssessment = { ...action.payload, status: "offered" };
+    },
+    routePlanAssessment: (
+      state,
+      action: PayloadAction<{ turnId: string; decision: "plan" | "agent" }>,
+    ) => {
+      if (state.planAssessment?.turnId !== action.payload.turnId) return;
+      if (state.planAssessment.status === "routed") return;
+      state.planAssessment = {
+        ...state.planAssessment,
+        status: "routed",
+        decision: action.payload.decision,
+      };
+    },
+    clearPlanAssessment: (state, action: PayloadAction<{ turnId: string }>) => {
+      if (state.planAssessment?.turnId === action.payload.turnId) {
+        state.planAssessment = undefined;
+      }
     },
     setPlan: (state, action: PayloadAction<PlanDocument | undefined>) => {
       state.plan = action.payload;
@@ -1442,7 +1502,12 @@ export const {
   repairToolCall,
   updateToolCallOutput,
   setProcessedToolCallArgs,
+  setInternalToolCallOptions,
   setMode,
+  beginPlanAssessment,
+  offerPlanAssessment,
+  routePlanAssessment,
+  clearPlanAssessment,
   setPlan,
   clearPlan,
   setIsSessionMetadataLoading,

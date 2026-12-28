@@ -1,9 +1,8 @@
-import { ContextItem, ContextProviderExtras } from "../../";
+import { ContextItem, ContinueConfig, FetchFunction, IDE, ILLM } from "../../";
 import { getUriDescription } from "@continuedev/shared/util/uri";
 import { pruneStringFromBottom } from "../../llm/countTokens";
 import { formatGrepSearchResults } from "../../util/grepSearch";
 import { RETRIEVAL_PARAMS } from "../../util/parameters";
-import { INSTRUCTIONS_BASE_ITEM } from "../providers/utils";
 
 import { resolveBranchTags } from "./branchTags";
 import {
@@ -15,8 +14,19 @@ import RerankerRetrievalPipeline from "./pipelines/RerankerRetrievalPipeline";
 
 const DEFAULT_N_FINAL = 25;
 
+/** Inputs the codebase Agent tool supplies for embedding retrieval. */
+export interface CodebaseRetrievalExtras {
+  config: ContinueConfig;
+  fullInput: string;
+  embeddingsProvider: ILLM | null;
+  reranker: ILLM | null;
+  llm: ILLM;
+  ide: IDE;
+  fetch: FetchFunction;
+}
+
 export async function retrieveContextItemsFromEmbeddings(
-  extras: ContextProviderExtras,
+  extras: CodebaseRetrievalExtras,
   options: any | undefined,
   filterDirectory: string | undefined,
 ): Promise<ContextItem[]> {
@@ -124,7 +134,9 @@ export async function retrieveContextItemsFromEmbeddings(
 
   return [
     {
-      ...INSTRUCTIONS_BASE_ITEM,
+      name: "Instructions",
+      description: "Instructions",
+      hidden: true,
       content:
         "Use the above code to answer the following question. You should not reference any files outside of what is shown, unless they are commonly known files, like a .gitignore or package.json. Reference the filenames whenever possible. If there isn't enough information to answer the question, suggest where the user might look to learn more.",
     },

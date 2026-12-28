@@ -389,6 +389,44 @@ describe("shared MCP argument validator (issue 438)", () => {
   });
 });
 
+describe("enum preservation in schema guidance", () => {
+  const shadingValues = ["solid", "material", "rendered", "wireframe", "xray"];
+
+  it("keeps all enum values in the corrected argument shape", () => {
+    const summary = summarizeMcpInputSchema({
+      type: "object",
+      properties: {
+        shading: { type: "string", enum: shadingValues },
+        mode: {
+          anyOf: [
+            { enum: ["viewport", "camera", "angles", "frames", "orbit"] },
+            { type: "null" },
+          ],
+        },
+      },
+    });
+    for (const value of shadingValues) {
+      expect(summary.properties.shading).toContain(value);
+    }
+    expect(summary.properties.mode).toContain("orbit");
+    expect(summary.properties.mode).toContain("null");
+  });
+
+  it("keeps variant enum values in failure schema context", () => {
+    const context = mcpFailureSchemaContext({
+      type: "object",
+      properties: {
+        shading: {
+          anyOf: [{ enum: shadingValues }, { type: "null" }],
+        },
+      },
+    });
+    const field = context.fields?.find((f) => f.name === "shading");
+    expect(field?.enumValues?.join(" ")).toContain("xray");
+    expect(field?.enumValues).toHaveLength(5);
+  });
+});
+
 describe("critical review follow-up (PR 480)", () => {
   it("rejects nested and repeated alternation patterns as indeterminate", () => {
     expect(

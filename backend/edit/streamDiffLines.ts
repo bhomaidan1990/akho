@@ -70,8 +70,12 @@ export async function* addIndentation(
   }
 }
 
-function modelIsInept(model: string): boolean {
-  return !(model.includes("gpt") || model.includes("claude"));
+/**
+ * Extra English-line filtering applies unless capability metadata
+ * declares multi-edit grade output. No model-name preference.
+ */
+function needsEnglishLineFiltering(llm: ILLM): boolean {
+  return !(llm.capabilities?.multiEdit ?? false);
 }
 
 export async function* streamDiffLines(
@@ -156,7 +160,7 @@ export async function* streamDiffLines(
     }
   }
 
-  const inept = modelIsInept(llm.model);
+  const inept = needsEnglishLineFiltering(llm);
 
   const prediction: Prediction = {
     type: "content",

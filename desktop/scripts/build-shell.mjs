@@ -34,7 +34,7 @@ await esbuild.build({
   outdir: outDir,
   outExtension: { ".js": ".cjs" },
   bundle: true,
-  external: ["electron", "@vscode/sqlite3"],
+  external: ["electron", "@vscode/sqlite3", "@vscode/ripgrep"],
   format: "cjs",
   platform: "node",
   target: "node24",
@@ -49,6 +49,18 @@ await esbuild.build({
     workbench: join(editorDir, "workbench.ts"),
     "editor.worker": createRequire(join(editorDir, "package.json")).resolve(
       "monaco-editor/editor/editor.worker.js",
+    ),
+    "json.worker": createRequire(join(editorDir, "package.json")).resolve(
+      "monaco-editor/languages/features/json/json.worker.js",
+    ),
+    "css.worker": createRequire(join(editorDir, "package.json")).resolve(
+      "monaco-editor/languages/features/css/css.worker.js",
+    ),
+    "html.worker": createRequire(join(editorDir, "package.json")).resolve(
+      "monaco-editor/languages/features/html/html.worker.js",
+    ),
+    "ts.worker": createRequire(join(editorDir, "package.json")).resolve(
+      "monaco-editor/languages/features/typescript/ts.worker.js",
     ),
     "pdf.worker": createRequire(join(editorDir, "package.json")).resolve(
       "pdfjs-dist/build/pdf.worker.mjs",

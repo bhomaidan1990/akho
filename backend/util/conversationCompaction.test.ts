@@ -58,16 +58,50 @@ describe("compactConversation", () => {
     expect(hm.saved).toBeUndefined();
   });
 
-  it("rejects out-of-range index", async () => {
+  it("clamps a stale index past the persisted history instead of throwing", async () => {
     const hm = fakeHistoryManager(structuredClone(history));
+    const model = {
+      chat: async () => ({ content: "Summary: BANANA-7741" }),
+    } as any;
+    const summary = await compactConversation({
+      sessionId: "s1",
+      index: 450,
+      historyManager: hm,
+      currentModel: model,
+    });
+    expect(summary).toContain("BANANA-7741");
+    expect(hm.saved.history[1].conversationSummary).toContain("BANANA-7741");
+    expect(hm.saved.history[1].compaction.coveredMessageCount).toBe(2);
+  });
+
+  it.each([-1, 0.5, Number.NaN, Number.POSITIVE_INFINITY])(
+    "rejects invalid compaction index %s without saving",
+    async (index) => {
+      const hm = fakeHistoryManager(structuredClone(history));
+      const chat = jest.fn(async () => ({ content: "summary" }));
+      await expect(
+        compactConversation({
+          sessionId: "s1",
+          index,
+          historyManager: hm,
+          currentModel: { chat } as any,
+        }),
+      ).rejects.toThrow(/Invalid compaction index/);
+      expect(chat).not.toHaveBeenCalled();
+      expect(hm.saved).toBeUndefined();
+    },
+  );
+
+  it("rejects compaction of an empty history", async () => {
+    const hm = fakeHistoryManager([]);
     const model = { chat: async () => ({ content: "x" }) } as any;
     await expect(
       compactConversation({
         sessionId: "s1",
-        index: 5,
+        index: 0,
         historyManager: hm,
         currentModel: model,
       }),
-    ).rejects.toThrow("Cannot compact");
+    ).rejects.toThrow("empty");
   });
 });

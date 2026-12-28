@@ -37,11 +37,26 @@ export const modelCapabilitySchema = z.union([
   z.literal("tool_use"),
   z.literal("image_input"),
   z.literal("next_edit"),
+  z.literal("reasoning"),
+  z.literal("autocomplete"),
+  z.literal("fim"),
+  z.literal("lazy_apply"),
+  z.literal("apply_token"),
+  z.literal("multi_edit"),
   z.string(), // Needed for forwards compatibility, see https://github.com/continuedev/continue/pull/7676
 ]);
 
 // not ideal but lose type suggestions if use z.infer because of the string fallback
-export type ModelCapability = "tool_use" | "image_input" | "next_edit";
+export type ModelCapability =
+  | "tool_use"
+  | "image_input"
+  | "next_edit"
+  | "reasoning"
+  | "autocomplete"
+  | "fim"
+  | "lazy_apply"
+  | "apply_token"
+  | "multi_edit";
 
 export const completionOptionsSchema = z.object({
   contextLength: z.number().optional(),
@@ -185,6 +200,9 @@ const baseModelFields = {
   // loopback tunnel endpoint is not misclassified as a local model.
   origin: z.enum(["ssh"]).optional(),
   originName: z.string().max(120).optional(),
+  // Listed but not usable (for example a disconnected SSH server).
+  // Never probed or autodetected while unavailable.
+  unavailable: z.boolean().optional(),
   contextLength: z.number().optional(),
   // Per-discovered-model limits carried on an AUTODETECT entry, keyed
   // by the discovered model name. Applied during autodetect expansion
@@ -193,7 +211,12 @@ const baseModelFields = {
     .record(
       z.string(),
       z.object({
-        contextLength: z.number().int().positive().max(1048576).optional(),
+        contextLength: z
+          .number()
+          .int()
+          .positive()
+          .max(Number.MAX_SAFE_INTEGER)
+          .optional(),
         maxTokens: z.number().int().positive().max(262144).optional(),
       }),
     )
@@ -208,6 +231,19 @@ const baseModelFields = {
     )
     .optional(),
   capabilities: modelCapabilitySchema.array().optional(),
+  routing: z
+    .object({
+      tier: z.enum(["fast", "balanced", "strong"]).optional(),
+      pricing: z
+        .object({
+          inputPerMillion: z.number().nonnegative().optional(),
+          outputPerMillion: z.number().nonnegative().optional(),
+          source: z.string().max(200).optional(),
+          asOf: z.string().max(64).optional(),
+        })
+        .optional(),
+    })
+    .optional(),
   defaultCompletionOptions: completionOptionsSchema.optional(),
   cacheBehavior: cacheBehaviorSchema.optional(),
   requestOptions: requestOptionsSchema.optional(),

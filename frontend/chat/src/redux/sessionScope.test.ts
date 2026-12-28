@@ -88,7 +88,7 @@ function setup() {
             type: "doc",
             content: [{ type: "paragraph", content: [{ type: "text", text }] }],
           },
-          modifiers: { useCodebase: false, noContext: true },
+          modifiers: {},
         }),
       );
       await vi.waitFor(() => expect(streams).toHaveLength(count + 1));

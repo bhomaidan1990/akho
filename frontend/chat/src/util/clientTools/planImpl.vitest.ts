@@ -45,6 +45,140 @@ describe("buildPlanDocument", () => {
     expect(plan.tasks[0].id).toBeTruthy();
   });
 
+  it("defaults plan tasks to Agent execution and preserves explicit research execution", () => {
+    const plan = buildPlanDocument({
+      title: "Investigate then implement",
+      objective: "Investigate a defect and then fix it.",
+      summary: "Separate read-only investigation from implementation.",
+      tasks: [
+        {
+          title: "Trace the defect",
+          description: "Find the cause.",
+          execution: "research",
+        },
+        { title: "Fix the defect", description: "Implement the repair." },
+      ],
+    });
+    expect(plan.tasks.map((task) => task.execution)).toEqual([
+      "research",
+      "agent",
+    ]);
+  });
+
+  it("validates isolated write capabilities, budget and risk", () => {
+    const plan = buildPlanDocument({
+      title: "Add worker dispatch",
+      objective: "Implement an approved isolated write task.",
+      summary:
+        "Plan intent remains separate from execution and Apply approvals.",
+      tasks: [
+        {
+          title: "Implement feature",
+          description: "Make the scoped change.",
+          execution: "write",
+          write_capabilities: ["edit_file", "write_file"],
+          risk: "high",
+          write_budget: {
+            context_tokens: 12000,
+            tool_calls: 20,
+            time_seconds: 300,
+            cost_usd: 0.5,
+          },
+        },
+      ],
+    });
+
+    expect(plan.tasks[0]).toMatchObject({
+      execution: "write",
+      writeCapabilities: ["edit_file", "write_file"],
+      risk: "high",
+      writeBudget: {
+        contextTokens: 12000,
+        toolCalls: 20,
+        timeSeconds: 300,
+        costUsd: 0.5,
+      },
+    });
+  });
+
+  it.each([
+    [{ write_capabilities: ["edit_file", "edit_file"] }, /duplicate-free/],
+    [{ write_capabilities: ["run_terminal_command"] }, /write_capabilities/],
+    [{ write_capabilities: ["edit_file"] }, /write_budget/],
+    [
+      {
+        write_capabilities: ["edit_file"],
+        write_budget: {
+          context_tokens: 0,
+          tool_calls: 1,
+          time_seconds: 10,
+        },
+      },
+      /context_tokens/,
+    ],
+    [
+      {
+        write_capabilities: ["edit_file"],
+        write_budget: {
+          context_tokens: 1000,
+          tool_calls: 1,
+          time_seconds: 10,
+        },
+        risk: "critical",
+      },
+      /risk/,
+    ],
+  ])("rejects malformed write metadata %#", (extra, message) => {
+    expect(() =>
+      buildPlanDocument({
+        title: "Plan",
+        objective: "Objective",
+        summary: "Summary",
+        tasks: [
+          {
+            title: "Write task",
+            description: "Implement safely.",
+            execution: "write",
+            ...extra,
+          },
+        ],
+      }),
+    ).toThrow(message);
+  });
+
+  it("rejects write-only metadata on Agent and research tasks", () => {
+    for (const execution of ["agent", "research"]) {
+      expect(() =>
+        buildPlanDocument({
+          title: "Plan",
+          objective: "Objective",
+          summary: "Summary",
+          tasks: [
+            {
+              title: "Task",
+              description: "Do the task.",
+              execution,
+              write_capabilities: ["edit_file"],
+            },
+          ],
+        }),
+      ).toThrow(/only valid when .*execution is "write"/);
+    }
+  });
+
+  it("rejects unknown task execution policies", () => {
+    expect(() =>
+      buildPlanDocument({
+        title: "Plan",
+        objective: "Objective",
+        summary: "Summary",
+        tasks: [
+          { title: "Task", description: "Description", execution: "custom" },
+        ],
+      }),
+    ).toThrow(/tasks\[0\]\.execution/);
+  });
+
   it("trims and removes blank values from optional string arrays", () => {
     const plan = buildPlanDocument({
       title: "Plan",
@@ -85,15 +219,77 @@ describe("buildPlanDocument", () => {
         tasks: [{ title: "T", description: "D", check }],
       }).tasks[0].check;
     expect(build(undefined)).toBeUndefined();
+    expect(build(null)).toBeUndefined();
+    expect(build({})).toBeUndefined();
+    expect(build({ command: "" })).toBeUndefined();
+    expect(build({ command: "   " })).toBeUndefined();
+    expect(build({ exit_code: 1 })).toBeUndefined();
     expect(build({ command: " npm test " })).toEqual({
       command: "npm test",
       exitCode: 0,
     });
     expect(build({ command: "grep old src", exit_code: 1 })?.exitCode).toBe(1);
-    expect(() => build("npm test")).toThrow("tasks[0].check.command");
+    expect(() => build("npm test")).toThrow("tasks[0].check");
+    expect(() => build({ command: 42 })).toThrow("tasks[0].check.command");
     expect(() => build({ command: "npm test", exit_code: "0" })).toThrow(
       "tasks[0].check.exit_code",
     );
+  });
+
+  it.each([undefined, "", "   ", null])(
+    "derives the plan title when title is %s",
+    (title) => {
+      const plan = buildPlanDocument({
+        title,
+        objective: "Fix the login redirect loop for expired sessions.",
+        summary: "Trace the redirect and guard it.",
+        tasks: [{ title: "Trace redirect", description: "Find the loop" }],
+      });
+      expect(plan.title).toBe(
+        "Fix the login redirect loop for expired sessions",
+      );
+    },
+  );
+
+  it("derives a bounded title from a markdown heading in the summary", () => {
+    const plan = buildPlanDocument({
+      objective: "Make Plan mode produce a checklist.",
+      summary: "# Add structured plan support\nMore detail follows.",
+      tasks: [{ title: "Add types", description: "Define data" }],
+    });
+    expect(plan.title).toBe("Add structured plan support");
+  });
+
+  it("preserves an explicit title unchanged", () => {
+    const plan = buildPlanDocument({
+      title: "My Exact Title",
+      objective: "Something else entirely.",
+      summary: "Summary.",
+      tasks: [{ title: "Task", description: "Do it" }],
+    });
+    expect(plan.title).toBe("My Exact Title");
+  });
+
+  it.each([42, { text: "Title" }, ["Title"], true])(
+    "rejects a wrong-type title %s without coercing it",
+    (title) => {
+      expect(() =>
+        buildPlanDocument({
+          title,
+          objective: "Objective.",
+          summary: "Summary.",
+          tasks: [{ title: "Task", description: "Do it" }],
+        } as any),
+      ).toThrow(/"title" must be a non-empty string/);
+    },
+  );
+
+  it("shows the corrected argument shape when no title can be derived", () => {
+    expect(() =>
+      buildPlanDocument({
+        tasks: [{ description: "No titles anywhere" }],
+      } as any),
+    ).toThrow(/"title": "Fix login redirect"/);
   });
 
   it("rejects plans without actionable tasks", () => {

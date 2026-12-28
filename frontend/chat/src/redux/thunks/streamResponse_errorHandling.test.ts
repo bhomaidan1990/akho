@@ -50,10 +50,7 @@ const mockEditorState: JSONContent = {
 };
 
 // Mock input modifiers (codebase context, etc.)
-const mockModifiers: InputModifiers = {
-  useCodebase: true,
-  noContext: false,
-};
+const mockModifiers: InputModifiers = {};
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -345,7 +342,7 @@ describe("streamResponseThunk", () => {
         payload: {
           details: "Not enough context available for this request",
           message:
-            "This model context is too small for the tools and system prompt. Increase contextLength for this model in your config, choose a model with a larger context, or reduce attached context, then resubmit.",
+            "This model context is too small for the tools and system prompt. Approve context growth if prompted, increase contextLength for this model in your config, choose a model with a larger loaded context, or reduce attached context, then resubmit.",
         },
       },
       {
@@ -353,7 +350,7 @@ describe("streamResponseThunk", () => {
         payload: [
           {
             content:
-              "This model context is too small for the tools and system prompt. Increase contextLength for this model in your config, choose a model with a larger context, or reduce attached context, then resubmit.",
+              "This model context is too small for the tools and system prompt. Approve context growth if prompted, increase contextLength for this model in your config, choose a model with a larger loaded context, or reduce attached context, then resubmit.",
             role: "assistant",
           },
         ],
@@ -564,7 +561,7 @@ describe("streamResponseThunk", () => {
             isGatheringContext: false,
             message: {
               content:
-                "This model context is too small for the tools and system prompt. Increase contextLength for this model in your config, choose a model with a larger context, or reduce attached context, then resubmit.",
+                "This model context is too small for the tools and system prompt. Approve context growth if prompted, increase contextLength for this model in your config, choose a model with a larger loaded context, or reduce attached context, then resubmit.",
               id: "mock-uuid-123",
               role: "assistant",
             },
@@ -574,17 +571,17 @@ describe("streamResponseThunk", () => {
         userNotice: {
           details: "Not enough context available for this request",
           message:
-            "This model context is too small for the tools and system prompt. Increase contextLength for this model in your config, choose a model with a larger context, or reduce attached context, then resubmit.",
+            "This model context is too small for the tools and system prompt. Approve context growth if prompted, increase contextLength for this model in your config, choose a model with a larger loaded context, or reduce attached context, then resubmit.",
         },
         userNotices: [
           {
             dedupeKey:
-              "user-notice:This model context is too small for the tools and system prompt. Increase contextLength for this model in your config, choose a model with a larger context, or reduce attached context, then resubmit.",
+              "user-notice:This model context is too small for the tools and system prompt. Approve context growth if prompted, increase contextLength for this model in your config, choose a model with a larger loaded context, or reduce attached context, then resubmit.",
             details: "Not enough context available for this request",
             id: "mock-uuid-123",
             level: "info",
             message:
-              "This model context is too small for the tools and system prompt. Increase contextLength for this model in your config, choose a model with a larger context, or reduce attached context, then resubmit.",
+              "This model context is too small for the tools and system prompt. Approve context growth if prompted, increase contextLength for this model in your config, choose a model with a larger loaded context, or reduce attached context, then resubmit.",
           },
         ],
       },

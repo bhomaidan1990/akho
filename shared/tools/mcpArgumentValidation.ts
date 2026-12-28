@@ -133,13 +133,14 @@ function compactType(schema: any, depth = 0): string {
     return truncate(JSON.stringify(schema.const) ?? "any", 60);
   }
   if (Array.isArray(schema.enum)) {
-    return truncate(
-      schema.enum
-        .slice(0, 4)
-        .map((v: any) => truncate(JSON.stringify(v) ?? "?", 40))
-        .join("|"),
-      160,
-    );
+    // Keep enough values that the model can pick a valid one; dropping
+    // the tail of a short enum (for example 5 shading values) leaves
+    // the corrected shape unable to teach the allowed set.
+    const values = schema.enum
+      .slice(0, 12)
+      .map((v: any) => truncate(JSON.stringify(v) ?? "?", 40));
+    const suffix = schema.enum.length > values.length ? "|..." : "";
+    return truncate(`${values.join("|")}${suffix}`, 320);
   }
   const variants = schema.anyOf ?? schema.oneOf ?? schema.allOf;
   if (Array.isArray(variants)) {
@@ -2094,6 +2095,30 @@ const MAX_CONTEXT_FIELDS = 48;
  * required flags, types, patterns and short descriptions from the tool
  * input schema. Never argument values.
  */
+
+/** Enum values from a property schema or its anyOf/oneOf/allOf
+ * branches (the common optional-enum shape is anyOf: [enum, null]).
+ * Bounded, schema values only. */
+function enumValuesOf(schemaProp: JsonSchema): string[] | undefined {
+  const values: string[] = [];
+  let seen = 0;
+  const walk = (node: any, depth: number): void => {
+    if (!isRecord(node) || depth > MAX_VARIANT_DEPTH || seen >= 64) return;
+    seen++;
+    if (Array.isArray(node.enum)) {
+      for (const value of node.enum.slice(0, 12)) {
+        const text = truncate(JSON.stringify(value) ?? "?", 40);
+        if (!values.includes(text) && values.length < 12) values.push(text);
+      }
+    }
+    for (const { branch } of variantBranchEntries(node)) {
+      walk(branch, depth + 1);
+    }
+  };
+  walk(schemaProp, 0);
+  return values.length ? values : undefined;
+}
+
 export function mcpFailureSchemaContext(
   schema: unknown,
   failingFields?: readonly McpFailingFieldContext[],
@@ -2146,11 +2171,7 @@ export function mcpFailureSchemaContext(
             ? schemaProp.pattern.slice(0, MAX_PATTERN_CHARS)
             : undefined,
         description: shortDescription(schemaProp),
-        enumValues: Array.isArray(schemaProp.enum)
-          ? schemaProp.enum
-              .slice(0, 8)
-              .map((v: any) => truncate(JSON.stringify(v) ?? "?", 40))
-          : undefined,
+        enumValues: enumValuesOf(schemaProp),
       };
       const existing = byName.get(path);
       if (existing) {

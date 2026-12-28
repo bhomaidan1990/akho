@@ -386,13 +386,21 @@ export const callToolById = pinnedThunk(
       toolCallId,
       isAutoApproved,
       depth = 0,
-      deferStreamResponse = false,
+      deferStreamResponse: requestedDeferStreamResponse,
       waitForApplySettle: holdFollowersUntilApplySettles = false,
     } = inputs;
 
     const state = getState();
     const calls = selectCurrentToolCalls(state);
     const toolCallState = calls.find((call) => call.toolCallId === toolCallId);
+    const currentPlanTask = state.session.plan?.tasks.find(
+      (task) => task.id === state.session.plan?.currentTaskId,
+    );
+    const deferStreamResponse =
+      requestedDeferStreamResponse ??
+      (toolCallState?.toolCall.function.name ===
+        BuiltInToolNames.DelegateResearch &&
+        currentPlanTask?.execution === "research");
     if (
       toolCallState?.status !== "generated" ||
       (!isAutoApproved && state.session.isStreaming)
@@ -494,7 +502,13 @@ export const callToolById = pinnedThunk(
       }
       const result = await extra.ideMessenger.request("tools/call", {
         toolCall: toolCallState.toolCall,
+        ...(toolCallState.internalOptions
+          ? { internalOptions: toolCallState.internalOptions }
+          : {}),
         sessionId: state.session.id,
+        autonomousOptedIn:
+          state.ui.permissionMode === "autonomous" &&
+          state.ui.autonomousOptInSessionId === state.session.id,
         mcpSessionRecoveryApproved:
           toolCallState.mcpSessionRecoveryApproved === true,
         mcpSessionRecoveryApprovalBinding:

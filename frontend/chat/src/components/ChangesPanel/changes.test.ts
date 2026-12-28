@@ -2,13 +2,12 @@ import { ApplyState, ToolCallState } from "@continuedev/shared";
 import { BuiltInToolNames } from "@continuedev/shared/tools/builtIn";
 import { describe, expect, it } from "vitest";
 import {
+  getApplyStateDiffCount,
   getReviewableApplyStates,
   groupConversationFileChanges,
   groupPendingFileChanges,
-  diffApplyState,
-  rejectSegment,
-  segmentDiff,
 } from "./changes";
+import { computeDiffSummary, DIFF_INPUT_BUDGET } from "./diffStats";
 
 describe("Changes panel grouping", () => {
   it("groups pending operations by filepath and preserves their stream IDs", () => {
@@ -84,23 +83,68 @@ describe("Changes panel grouping", () => {
     ]);
   });
 
+  it("retains accepted transaction counts in the Changes history", () => {
+    const accepted: ApplyState = {
+      streamId: "accepted",
+      filepath: "/w/a.ts",
+      status: "closed",
+      numDiffs: 0,
+      txOutcome: "applied",
+      originalFileContent: "before\n",
+      fileContent: "after\n",
+    };
+
+    const [file] = groupPendingFileChanges([accepted], true);
+    expect(file).toMatchObject({
+      filepath: "/w/a.ts",
+      diffCount: 1,
+    });
+    expect(getReviewableApplyStates([accepted])).toEqual([]);
+  });
+
   it("can include settled edits for the Edited card history", () => {
     const states: ApplyState[] = [
       {
         streamId: "a",
         filepath: "/w/a.ts",
         status: "closed",
-        numDiffs: 1,
+        numDiffs: 0,
         txOutcome: "applied",
+        originalFileContent: "before\n",
+        fileContent: "after\n",
       },
       { streamId: "b", filepath: "/w/b.ts", status: "done", numDiffs: 1 },
     ];
     expect(
-      groupConversationFileChanges(states, []).map((f) => f.filepath),
+      groupConversationFileChanges(states, []).map((file) => file.filepath),
     ).toEqual(["/w/b.ts"]);
     expect(
-      groupConversationFileChanges(states, [], true).map((f) => f.filepath),
+      groupConversationFileChanges(states, [], true).map(
+        (file) => file.filepath,
+      ),
     ).toEqual(["/w/a.ts", "/w/b.ts"]);
+    expect(groupConversationFileChanges(states, [], true)[0].diffCount).toBe(1);
+  });
+
+  it("does not count failed or unchanged settled transactions as edits", () => {
+    expect(
+      getApplyStateDiffCount({
+        streamId: "failed",
+        filepath: "/w/failed.ts",
+        status: "closed",
+        txOutcome: "failed",
+      }),
+    ).toBe(0);
+    expect(
+      getApplyStateDiffCount({
+        streamId: "unchanged",
+        filepath: "/w/unchanged.ts",
+        status: "closed",
+        txOutcome: "applied",
+        originalFileContent: "same\n",
+        fileContent: "same\n",
+      }),
+    ).toBe(0);
   });
 
   it("exposes only completed diffs to accept/reject controls", () => {
@@ -116,69 +160,74 @@ describe("Changes panel grouping", () => {
   });
 });
 
-describe("diffApplyState", () => {
-  it("does not count a phantom blank line for creations or deletions", async () => {
-    const { diffApplyState, diffStats } = await import("./changes");
-    const state = {
-      streamId: "edit",
-      originalFileContent: "",
-      fileContent: "line",
-    };
-    expect(diffStats(diffApplyState(state))).toEqual({ added: 1, removed: 0 });
-    expect(
-      diffStats(
-        diffApplyState({
-          ...state,
-          originalFileContent: "line",
-          fileContent: "",
-        }),
-      ),
-    ).toEqual({ added: 0, removed: 1 });
-  });
-
-  it("computes added/removed lines with line numbers", async () => {
-    const { diffApplyState, diffStats } = await import("./changes");
-    const lines = diffApplyState({
-      streamId: "x",
-      status: "done",
-      originalFileContent: "a\nb\nc",
-      fileContent: "a\nB\nc\nd",
+describe("bounded diff summaries", () => {
+  it("counts added and removed lines without creating a full renderer diff", () => {
+    expect(computeDiffSummary("a\nb\nc", "a\nB\nc\nd")).toEqual({
+      added: 2,
+      removed: 1,
     });
-    expect(lines).not.toBeNull();
-    expect(diffStats(lines)).toEqual({ added: 2, removed: 1 });
-    expect(lines?.find((l) => l.kind === "added")?.newLine).toBe(2);
   });
 
-  it("returns null without both contents", async () => {
-    const { diffApplyState } = await import("./changes");
-    expect(
-      diffApplyState({ streamId: "x", status: "done", fileContent: "a" }),
-    ).toBeNull();
+  it("does not count a phantom blank line for file creation or deletion", () => {
+    expect(computeDiffSummary("", "line")).toEqual({
+      added: 1,
+      removed: 0,
+    });
+    expect(computeDiffSummary("line", "")).toEqual({
+      added: 0,
+      removed: 1,
+    });
   });
-});
 
-describe("rejectSegment", () => {
-  it.each([
-    ["a replaced line", "a\nb\nc\n", "a\nB\nc\n"],
-    ["an added first line", "a\nb", "new\na\nb"],
-    ["a removed last line", "a\nb\n", "a\n"],
-    ["a removed final newline", "a\n", "a"],
-    ["a new file", "", "a\nb\n"],
-    ["an emptied file", "a\nb\n", ""],
-    ["Windows line endings", "a\r\nb\r\n", "a\r\nB\r\n"],
-    ["mixed removals and additions", "a\nb\nc\nd", "x\na\ny\nd\nz"],
-  ])("restores the original after rejecting %s", (_, before, after) => {
-    let content = after;
-    for (;;) {
-      const lines = diffApplyState({
-        streamId: "x",
-        originalFileContent: before,
-        fileContent: content,
-      })!;
-      const change = segmentDiff(lines).find((segment) => segment.changed);
-      if (!change) break;
-      content = rejectSegment(lines, change);
-    }
-    expect(content).toBe(before);
+  it("preserves existing newline and CRLF counting semantics", () => {
+    expect(computeDiffSummary("a\n", "a")).toEqual({
+      added: 0,
+      removed: 1,
+    });
+    expect(computeDiffSummary("a\r\nb\r\n", "a\r\nB\r\n")).toEqual({
+      added: 1,
+      removed: 1,
+    });
+  });
+
+  it("returns a lightweight fallback when the explicit input budget is exceeded", () => {
+    const large = "x".repeat(DIFF_INPUT_BUDGET.maxCharacters + 1);
+    expect(computeDiffSummary("", large)).toBeNull();
+  });
+
+  it("falls back when the combined line budget is exceeded", () => {
+    const large = Array.from(
+      { length: DIFF_INPUT_BUDGET.maxLines + 1 },
+      (_, index) => `line ${index}`,
+    ).join("\n");
+    expect(computeDiffSummary("", large)).toBeNull();
+  });
+
+  it("records the Myers diff baseline for the M0 synthetic workloads", () => {
+    const measure = (lineCount: number) => {
+      const before = Array.from(
+        { length: lineCount },
+        (_, index) => `const value${index} = ${index};`,
+      ).join("\n");
+      const after = before.replace("value0 = 0", "value0 = -1");
+      const started = performance.now();
+      const summary = computeDiffSummary(before, after);
+      const elapsedMs = performance.now() - started;
+      expect(summary).toEqual({ added: 1, removed: 1 });
+      return { lineCount, elapsedMs: Number(elapsedMs.toFixed(2)) };
+    };
+
+    const singleTransaction = [128, 512, 1024].map(measure);
+    const batchStarted = performance.now();
+    const batch = [1, 2, 3].map(() => measure(512));
+    const batchElapsedMs = Number(
+      (performance.now() - batchStarted).toFixed(2),
+    );
+
+    // Informational only: no machine-specific timing threshold in CI.
+    console.info(
+      "[diff-performance-m3]",
+      JSON.stringify({ singleTransaction, batch, batchElapsedMs }),
+    );
   });
 });

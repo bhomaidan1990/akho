@@ -4,6 +4,8 @@ import {
   withExponentialBackoff,
   APIError,
   RETRY_AFTER_HEADER,
+  isOllamaLlamaServerStartTimeout,
+  waitForOllamaLlamaServer,
 } from "./withExponentialBackoff";
 
 describe("withExponentialBackoff", () => {
@@ -115,6 +117,79 @@ describe("withExponentialBackoff", () => {
     ).rejects.toThrow("Failed to make API call after 3 retries");
 
     expect(apiCall).toHaveBeenCalledTimes(maxTries);
+  });
+
+  it("waits through Ollama llama-server startup then succeeds", async () => {
+    const apiCall = jest.fn();
+    const startError = new Error(
+      'HTTP 500\n\n{"error":"timed out waiting for llama-server to start - "}',
+    );
+    (
+      startError as Error & { ollamaLlamaServerStart?: boolean }
+    ).ollamaLlamaServerStart = true;
+    apiCall
+      .mockRejectedValueOnce(startError)
+      .mockRejectedValueOnce(startError)
+      .mockResolvedValueOnce("ok");
+    jest.useFakeTimers();
+    const waits: number[] = [];
+    const promise = waitForOllamaLlamaServer(apiCall, {
+      sleep: async (ms) => {
+        waits.push(ms);
+      },
+    });
+    await jest.runAllTimersAsync();
+    await expect(promise).resolves.toBe("ok");
+    expect(apiCall).toHaveBeenCalledTimes(3);
+    expect(waits).toEqual([5000, 6000]);
+    jest.useRealTimers();
+  });
+
+  it("does not sleep past the llama-server wait deadline", async () => {
+    const startError = new Error("timed out waiting for llama-server to start");
+    const apiCall = jest.fn().mockRejectedValue(startError);
+    const waits: number[] = [];
+    await expect(
+      waitForOllamaLlamaServer(apiCall, {
+        deadlineMs: 3000,
+        sleep: async (ms) => {
+          waits.push(ms);
+        },
+      }),
+    ).rejects.toBe(startError);
+    expect(apiCall).toHaveBeenCalledTimes(1);
+    expect(waits).toHaveLength(1);
+    expect(waits[0]).toBeGreaterThan(0);
+    expect(waits[0]).toBeLessThanOrEqual(3000);
+  });
+
+  it("passes non-timeout errors through without waiting or retrying", async () => {
+    const error = new Error("connection refused");
+    const apiCall = jest.fn().mockRejectedValue(error);
+    const sleep = jest.fn(async () => {});
+    await expect(waitForOllamaLlamaServer(apiCall, { sleep })).rejects.toBe(
+      error,
+    );
+    expect(apiCall).toHaveBeenCalledTimes(1);
+    expect(sleep).not.toHaveBeenCalled();
+  });
+
+  it("calls once when the runtime is already up", async () => {
+    const apiCall = jest.fn().mockResolvedValue("ok");
+    const sleep = jest.fn(async () => {});
+    await expect(waitForOllamaLlamaServer(apiCall, { sleep })).resolves.toBe(
+      "ok",
+    );
+    expect(apiCall).toHaveBeenCalledTimes(1);
+    expect(sleep).not.toHaveBeenCalled();
+  });
+
+  it("detects llama-server timeout by message", () => {
+    expect(
+      isOllamaLlamaServerStartTimeout(
+        new Error('{"error":"timed out waiting for llama-server to start - "}'),
+      ),
+    ).toBe(true);
   });
 
   it("should not call if maxTries is 0", async () => {

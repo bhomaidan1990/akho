@@ -9,6 +9,7 @@ export interface Tab {
   path: string;
   model: editor.ITextModel;
   savedVersion: number | null;
+  viewState?: editor.ICodeEditorViewState;
   /** Set for image tabs: preview data URL, model stays empty. */
   imageDataUrl?: string;
   pdfData?: Uint8Array;
@@ -39,9 +40,7 @@ export function visibleReview(
   if (!scope || previous?.sessionId !== scope.sessionId) return;
   const pending = sessionReviews(queue, scope);
   if (visible?.txId) return selectReview(pending, visible.txId);
-  if (!previous.txIds.length && pending.length === 1 && !pending[0].restored) {
-    return pending[0];
-  }
+  // New proposals must not become navigation commands.
 }
 
 export const reviewKey = (state: ApplyState) => state.txId ?? state.streamId;
@@ -149,4 +148,100 @@ export async function saveTab(
   const version = tab.model.getAlternativeVersionId();
   await desktop.write(tab.path, tab.model.getValue());
   tab.savedVersion = version;
+}
+
+export interface ReviewTabState {
+  txIds: string[];
+  activeTxId?: string;
+}
+
+export function openReviewTab(
+  state: ReviewTabState,
+  txId: string,
+): ReviewTabState {
+  return {
+    txIds: state.txIds.includes(txId) ? state.txIds : [...state.txIds, txId],
+    activeTxId: txId,
+  };
+}
+
+export function hideReview(state: ReviewTabState): ReviewTabState {
+  return { ...state, activeTxId: undefined };
+}
+
+export function closeReviewTab(
+  state: ReviewTabState,
+  txId: string,
+): ReviewTabState {
+  return {
+    txIds: state.txIds.filter((id) => id !== txId),
+    activeTxId: state.activeTxId === txId ? undefined : state.activeTxId,
+  };
+}
+
+export function closeAllReviewTabs(): ReviewTabState {
+  return { txIds: [], activeTxId: undefined };
+}
+
+export interface ReviewModelPair<
+  TModel extends { dispose(): void },
+  TViewState = unknown,
+> {
+  original: TModel;
+  modified: TModel;
+  viewState?: TViewState;
+}
+
+export class ReviewModelStore<
+  TModel extends { dispose(): void },
+  TViewState = unknown,
+> {
+  private readonly models = new Map<
+    string,
+    ReviewModelPair<TModel, TViewState>
+  >();
+
+  get(key: string) {
+    return this.models.get(key);
+  }
+
+  set(key: string, value: ReviewModelPair<TModel, TViewState>) {
+    const current = this.models.get(key);
+    if (current && current !== value) {
+      this.dispose(key);
+    }
+    this.models.set(key, value);
+  }
+
+  dispose(key: string) {
+    const value = this.models.get(key);
+    if (!value) return false;
+    this.models.delete(key);
+    value.original.dispose();
+    if (value.modified !== value.original) {
+      value.modified.dispose();
+    }
+    return true;
+  }
+
+  keys() {
+    return this.models.keys();
+  }
+
+  clear() {
+    for (const key of [...this.models.keys()]) {
+      this.dispose(key);
+    }
+  }
+}
+
+export function storeTabViewState(
+  tab: Tab,
+  viewState: editor.ICodeEditorViewState | null,
+) {
+  tab.viewState = viewState ?? undefined;
+}
+
+export function tabViewState(tab: Tab) {
+  return tab.viewState ?? null;
 }

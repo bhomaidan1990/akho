@@ -8,7 +8,6 @@ const stubConfig = {
   rules: [],
   tools: [],
   slashCommands: [],
-  contextProviders: [],
   modelsByRole: { chat: [], edit: [], apply: [], summarize: [], rerank: [] },
   selectedModelByRole: {},
   mcpServerStatuses: [],
@@ -119,7 +118,9 @@ it("keeps MCP process failures in server status without duplicating them as conf
     packageIdentifier: { uriType: "file", fileUri: "file:///test/config.yaml" },
   });
   expect(result.configLoadInterrupted).toBe(false);
-  expect(result.config?.mcpServerStatuses).toEqual([failure]);
+  expect(result.config?.mcpServerStatuses).toEqual([
+    { ...failure, trust: "not-required", enabled: true },
+  ]);
   expect(result.errors).toEqual([]);
 });
 

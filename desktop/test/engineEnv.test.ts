@@ -18,7 +18,11 @@ function folders(t: TestContext, files: Record<string, string>) {
     mkdirSync(dirname(join(dir, name)), { recursive: true });
     writeFileSync(join(dir, name), text);
   }
-  return referencedNames(join(dir, "global"), join(dir, "ws"));
+  return referencedNames(
+    join(dir, "global"),
+    join(dir, "ws"),
+    join(dir, "app-config.yaml"),
+  );
 }
 
 test("the engine gets allowlisted variables and referenced secrets only", (t) => {
@@ -27,7 +31,7 @@ test("the engine gets allowlisted variables and referenced secrets only", (t) =>
     DESKTOP_B_API_KEY: "fake-b",
   };
   const referenced = folders(t, {
-    "global/config.yaml":
+    "app-config.yaml":
       "models:\n  - apiKey: ${{ secrets.DESKTOP_A_API_KEY }}\n  - apiKey: ${{ secrets.EXPORTED_KEY }}\n",
   });
   const { env, withheld } = buildEngineEnv(
@@ -76,7 +80,8 @@ test("a stored key wins over an exported variable of the same name", () => {
 test("references are found in every config file the engine reads", (t) => {
   const reference = (name: string) => `key: \${{ secrets.${name} }}\n`;
   const names = folders(t, {
-    "global/config.json": '{"apiKey": "${{ secrets.JSON_KEY }}"}',
+    "app-config.yaml": "key: ${{ secrets.JSON_KEY }}\n",
+    "global/config.yaml": "key: ${{ secrets.LEGACY_KEY }}\n",
     "global/agents/a.yaml": reference("owner/pkg/AGENT_KEY"),
     "global/mcpServers/s.json": '{"env": {"T": "${MCP_JSON_KEY}"}}',
     "global/sessions/x.yaml": reference("SESSION_KEY"),

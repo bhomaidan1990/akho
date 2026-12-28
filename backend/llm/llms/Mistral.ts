@@ -9,7 +9,6 @@ class Mistral extends OpenAI {
   static providerName = "mistral";
   static defaultOptions: Partial<LLMOptions> = {
     apiBase: "https://api.mistral.ai/v1/",
-    model: "codestral-latest",
     promptTemplates: {
       edit: codestralEditPrompt,
     },

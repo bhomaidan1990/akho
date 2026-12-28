@@ -4,6 +4,7 @@ import { streamLazyApply } from "./streamLazyApply";
 class MockLLM {
   model = "claude-3-5-sonnet-20241022";
   providerName = "anthropic";
+  capabilities = { lazyApply: true };
 
   async *streamChat(messages: any[], signal?: AbortSignal) {
     // Simulate LLM response for markdown file with nested blocks
@@ -32,6 +33,7 @@ class MockLLM {
 class MockJavaScriptLLM {
   model = "claude-3-5-sonnet-20241022";
   providerName = "anthropic";
+  capabilities = { lazyApply: true };
 
   async *streamChat(messages: any[], signal?: AbortSignal) {
     // Simulate LLM response for JavaScript file
@@ -54,6 +56,7 @@ class MockJavaScriptLLM {
 class MockPythonLLM {
   model = "claude-3-5-sonnet-20241022";
   providerName = "anthropic";
+  capabilities = { lazyApply: true };
 
   async *streamChat(messages: any[], signal?: AbortSignal) {
     // Simulate LLM response for Python file
@@ -74,6 +77,7 @@ class MockPythonLLM {
 class MockWithUnchangedCodeLLM {
   model = "claude-3-5-sonnet-20241022";
   providerName = "anthropic";
+  capabilities = { lazyApply: true };
 
   async *streamChat(messages: any[], signal?: AbortSignal) {
     // Simulate LLM response with UNCHANGED_CODE markers
@@ -98,6 +102,7 @@ class MockWithUnchangedCodeLLM {
 class MockTypeScriptLLM {
   model = "claude-3-5-sonnet-20241022";
   providerName = "anthropic";
+  capabilities = { lazyApply: true };
 
   async *streamChat(messages: any[], signal?: AbortSignal) {
     const lines = [
@@ -120,6 +125,7 @@ class MockTypeScriptLLM {
 class MockEmptyLLM {
   model = "claude-3-5-sonnet-20241022";
   providerName = "anthropic";
+  capabilities = { lazyApply: true };
 
   async *streamChat(messages: any[], signal?: AbortSignal) {
     // Empty response
@@ -130,6 +136,7 @@ class MockEmptyLLM {
 class MockSimpleLLM {
   model = "claude-3-5-sonnet-20241022";
   providerName = "anthropic";
+  capabilities = { lazyApply: true };
 
   async *streamChat(messages: any[], signal?: AbortSignal) {
     const lines = ["function test() {", "  return true;", "}"];
@@ -142,6 +149,7 @@ class MockSimpleLLM {
 class MockRegularMarkdownLLM {
   model = "claude-3-5-sonnet-20241022";
   providerName = "anthropic";
+  capabilities = { lazyApply: true };
 
   async *streamChat(messages: any[], signal?: AbortSignal) {
     // Simulate regular markdown with simple code block

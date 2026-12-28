@@ -269,6 +269,7 @@ function classify(input: McpToolFailureInput): Spec {
   if (isMcpSessionStateFailure(message)) {
     return sessionStateSpec(input);
   }
+  if (parseEnumValidation(message)) return validationSpec(input);
   if (VALIDATION_TEXT.test(message)) return validationSpec(input);
   if (NOT_FOUND_TEXT.test(message)) return notFoundSpec();
   if (CONFLICT_TEXT.test(message)) return conflictSpec();
@@ -601,10 +602,49 @@ function fieldStep(
   return `Correct required field "${name}": it${shape}${detail}.${enumText} Generate a value that matches exactly, then retry once.`;
 }
 
+interface EnumValidationFailure {
+  field: string;
+  allowedValues: string[];
+}
+
+/**
+ * Narrow server-side enum validation shapes, for example:
+ * "Unknown mode 'vi'. Use one of: viewport, camera, angles, frames" or
+ * "Invalid format 'yaml': must be one of json, xml, csv."
+ * The server rejected the argument before executing, so nothing ran
+ * and a corrected retry with a listed value is the recovery. Requires
+ * a quoted rejected value and at least two listed values, so loose
+ * prose about unknown things never classifies as validation.
+ */
+function parseEnumValidation(
+  message: string,
+): EnumValidationFailure | undefined {
+  const match =
+    /\b(?:unknown|invalid|unsupported)\s+["'`]?([A-Za-z_][\w.-]{0,63})["'`]?\s*(?:value\s*)?[:=]?\s*['"][^'"]{0,80}['"]\s*[.:;]?\s*(?:use one of|must be one of|allowed values(?: are)?|valid values(?: are)?|expected one of)\s*:?\s*([^\n]+)/i.exec(
+      message.slice(0, 2000),
+    );
+  if (!match) return undefined;
+  const allowedValues = match[2]
+    .replace(/\.+\s*$/, "")
+    .split(/\s*,\s*|\s+or\s+|\s*\|\s*/)
+    .map((value) => value.trim().replace(/^["'`]|["'`]$/g, ""))
+    .filter(
+      (value) =>
+        value.length > 0 &&
+        value.length <= 40 &&
+        /^[A-Za-z0-9][\w .:/-]*$/.test(value) &&
+        redactSecrets(value) === value,
+    )
+    .slice(0, 12);
+  if (allowedValues.length < 2) return undefined;
+  return { field: match[1], allowedValues };
+}
+
 function validationSpec(input: McpToolFailureInput): Spec {
   const context = input.schemaContext;
   const fields = context?.fields ?? [];
   const failing = (context?.failingFields ?? []).slice(0, MAX_GUIDANCE_FIELDS);
+  const enumFailure = parseEnumValidation(input.message ?? "");
   let nextSteps: string[];
   if (failing.length > 0) {
     const byName = new Map(fields.map((field) => [field.name, field]));
@@ -641,6 +681,21 @@ function validationSpec(input: McpToolFailureInput): Spec {
   } else {
     nextSteps = ["Correct the arguments, then retry with the fixed input."];
   }
+  if (enumFailure) {
+    const schemaField = fields.find(
+      (field) => field.name === enumFailure.field,
+    );
+    const omit =
+      schemaField && !schemaField.required
+        ? `, or omit "${enumFailure.field}"`
+        : "";
+    nextSteps = [
+      `Nothing was executed. Correct field "${enumFailure.field}": pick exactly one listed value: ${enumFailure.allowedValues.join(", ")}${omit}, then make a corrected retry with that value. No read-only state verification is needed for this validation failure.`,
+      ...nextSteps.filter(
+        (step) => !step.startsWith("Correct the arguments, then retry"),
+      ),
+    ];
+  }
   return {
     code: "VALIDATION_FAILED",
     retrySafe: false,
@@ -654,7 +709,9 @@ function validationSpec(input: McpToolFailureInput): Spec {
         ? ["Do not invent values for optional fields; omit them instead."]
         : []),
     ],
-    stopCondition: "Stop retrying unchanged input; fix the arguments first.",
+    stopCondition: enumFailure
+      ? "Stop only if the corrected retry repeats the same failure or the loop budget stops it."
+      : "Stop retrying unchanged input; fix the arguments first.",
   };
 }
 

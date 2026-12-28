@@ -7,19 +7,44 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 
-import { parse as parseYaml } from "yaml";
+import { parse as parseYaml, stringify as stringifyYaml } from "yaml";
 
-import { sshEndpoint, watchOllamaSsh } from "../src/main/ollamaSsh.ts";
 import {
-  managedConfigYaml,
-  preservedManagedModels,
+  sshEndpoint,
+  tailscaleApprovalUrl,
+  validateSsh,
+  watchOllamaSsh,
+} from "../src/main/ollamaSsh.ts";
+import {
+  appConfigYaml,
+  harvestCustomModels,
+  providerModelIdentities,
   providerSecretName,
-  sshModelsOverlayYaml,
   deriveSshLabel,
   removeProviderSettings,
   saveProviderSettings,
   toUiProviders,
 } from "../src/main/providerSettings.ts";
+
+// App config generated from settings; the name argument of the old
+// managed generator is gone, experimental/imported ride in appConfig.
+const managedConfigYaml = (
+  providers,
+  store,
+  _name,
+  ollamaUrl,
+  experimental,
+  importedModels,
+) =>
+  appConfigYaml(providers, store, ollamaUrl, { experimental, importedModels });
+// SSH routes as published in the app config (origin ssh entries only).
+const sshModelsOverlayYaml = (providers) => {
+  const { store } = tempStore();
+  const models = parseYaml(appConfigYaml(providers, store)).models.filter(
+    (m) => m.origin === "ssh" && !m.unavailable,
+  );
+  return stringifyYaml({ models });
+};
 import { SecretStore } from "../src/main/secretStore.ts";
 
 const DUMMY = "sk-dummy-secret-value-12345";
@@ -62,6 +87,74 @@ const gpu = {
   autoConnect: true,
 };
 
+test("SSH stays down by default: legacy autoConnect is ignored", () => {
+  // Fresh settings and legacy autoConnect:true both stay disconnected
+  // until the user activates that machine.
+  assert.equal(validateSsh({ ...gpu, autoConnect: true }).autoConnect, false);
+  assert.equal(
+    validateSsh({ ...gpu, autoConnect: undefined }).autoConnect,
+    false,
+  );
+});
+
+test("two SSH machines: connected discovers live, down publishes zero models", () => {
+  const { store } = tempStore(true);
+  const machine = (id, title, host, apiBase) => ({
+    id,
+    provider: "ollama",
+    title,
+    models: ["shared-model:latest"],
+    discoveredModels: ["shared-model:latest"],
+    ssh: { mode: "managed", host, remotePort: 11434, autoConnect: false },
+    ...(apiBase ? { apiBase } : {}),
+  });
+  const up = machine("a", "Machine A", "host-a", sshEndpoint(11441));
+  const down = machine("b", "Machine B", "host-b");
+  const models = parseYaml(
+    appConfigYaml([up, down], store, "http://localhost:11434"),
+  ).models.filter((m) => m.origin === "ssh");
+  assert.equal(models.length, 1);
+  const a = models[0];
+  assert.equal(a.originName, "Machine A");
+  assert.equal(a.model, "AUTODETECT");
+  assert.equal(a.apiBase, sshEndpoint(11441));
+  assert.equal(a.unavailable, undefined);
+  assert.ok(!JSON.stringify(models).includes("shared-model:latest"));
+});
+
+test(
+  "two SSH tunnels concurrently: one failing does not hide the other",
+  { timeout: 5000 },
+  async (t) => {
+    const server = createServer((socket) => socket.end());
+    await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+    t.after(() => server.close());
+    const upPort = server.address().port;
+    const models = async (url) => (url === sshEndpoint(upPort) ? ["m1"] : null);
+    const states = { up: [], down: [] };
+    const up = watchOllamaSsh(
+      { mode: "existing", localPort: upPort },
+      new Set(),
+      models,
+      (status) => states.up.push(status.state),
+    );
+    const down = watchOllamaSsh(
+      { mode: "existing", localPort: 9 },
+      new Set(),
+      models,
+      (status) => states.down.push(status.state),
+    );
+    t.after(async () => {
+      await up.stop();
+      await down.stop();
+    });
+    await up.test();
+    await down.test();
+    assert.equal(up.status.state, "connected");
+    assert.equal(down.status.state, "offline");
+  },
+);
+
 test("existing SSH tunnels do not require managed host details", () => {
   const provider = {
     id: "existing",
@@ -72,7 +165,7 @@ test("existing SSH tunnels do not require managed host details", () => {
   };
   assert.equal(deriveSshLabel(provider), "Existing tunnel");
 });
-test("Ollama keeps the default server and only publishes connected SSH routes", async (t) => {
+test("Ollama keeps the default server, SSH publishes no models until connected", async (t) => {
   const { dir, store } = tempStore(true);
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const input = { provider: "ollama", title: "GPU", models: [], ssh: gpu };
@@ -124,10 +217,10 @@ test("Ollama keeps the default server and only publishes connected SSH routes", 
   );
   const yaml = (p) =>
     managedConfigYaml([p], store, "Continue Desktop", "http://localhost:11434");
-  assert.doesNotMatch(yaml(provider), /GPU/);
+  assert.doesNotMatch(yaml(provider), /origin: ssh|unavailable: true/);
   const active = yaml({ ...provider, apiBase: sshEndpoint(11435) });
   assert.equal(active.match(/AUTODETECT/g).length, 2);
-  assert.match(active, /name: "GPU"/);
+  assert.match(active, /name: GPU/);
   assert.match(active, /127\.0\.0\.1:11435/);
   assert.doesNotMatch(active, /alice|gpu-box|2222/);
 });
@@ -218,10 +311,10 @@ test(
     assert.equal(status.state, "connected", status.detail);
     child.stdout.emit("data", "Ollama stopped");
     child.emit("close", 1);
-    // SSH failures retry (Tailscale check approval, host waking)
-    // instead of dying permanently.
-    assert.equal(tunnel.status.state, "connecting");
-    assert.match(tunnel.status.detail, /Retrying/);
+    // A remote-start process exit is terminal and visible, with
+    // Connect available again, instead of retrying forever.
+    assert.equal(tunnel.status.state, "failed");
+    assert.match(tunnel.status.detail, /Connect again/);
   },
 );
 
@@ -565,10 +658,8 @@ test("duplicate default Ollama is not emitted twice; key is trimmed", async () =
       "http://localhost:11434",
     );
     assert.equal(yaml.match(/AUTODETECT/g).length, 1);
-    assert.match(
-      yaml,
-      /context:\n  - provider: folder\n  - provider: tree\n  - provider: web\n  - provider: docs\n/,
-    );
+    assert.doesNotMatch(yaml, /^context:/m);
+    assert.doesNotMatch(yaml, /provider: (folder|tree|web|docs|codebase)\b/);
     assert.match(yaml, /apiKey: \$\{\{ secrets\./);
     assert.ok(!yaml.includes(DUMMY));
     const name = providerSecretName(added.provider);
@@ -618,41 +709,27 @@ test("remote http endpoints and credential URLs are denied", async () => {
   }
 });
 
-test("managed config keeps docs added from the app", async () => {
+test("app config generates no context or docs entries", async () => {
   const { dir, store } = tempStore();
   try {
-    const docs = [
-      {
-        name: "Python tutorial",
-        startUrl: "https://docs.python.org/3/tutorial/",
-        faviconUrl: "",
-      },
-    ];
     const yaml = managedConfigYaml(
       [],
       store,
       "Continue Desktop",
       "http://localhost:11434",
-      docs,
     );
-    assert.deepEqual(parseYaml(yaml).docs, docs);
-    assert.equal(
-      parseYaml(
-        managedConfigYaml(
-          [],
-          store,
-          "Continue Desktop",
-          "http://localhost:11434",
-        ),
-      ).docs,
-      undefined,
-    );
+    const parsed = parseYaml(yaml);
+    assert.equal(parsed.context, undefined);
+    assert.equal(parsed.docs, undefined);
+    assert.doesNotMatch(yaml, /^context:/m);
+    assert.doesNotMatch(yaml, /^docs:/m);
+    assert.doesNotMatch(yaml, /provider: (folder|tree|web|docs|codebase)\b/);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
 });
 
-test("managed config keeps experimental settings", async () => {
+test("app config keeps experimental settings", async () => {
   const { dir, store } = tempStore();
   try {
     const experimental = {
@@ -663,7 +740,6 @@ test("managed config keeps experimental settings", async () => {
       store,
       "Continue Desktop",
       "http://localhost:11434",
-      undefined,
       experimental,
     );
     assert.deepEqual(parseYaml(yaml).experimental, experimental);
@@ -683,7 +759,7 @@ test("managed config keeps experimental settings", async () => {
   }
 });
 
-test("SSH overlay publishes connected routes for hand-maintained config", async () => {
+test("app config publishes connected SSH discovery only, disconnected zero models", async () => {
   const { dir, store } = tempStore();
   try {
     // Saving an SSH provider never depends on config ownership: it
@@ -696,7 +772,12 @@ test("SSH overlay publishes connected routes for hand-maintained config", async 
       () => {},
     );
     assert.equal(saved.providers.length, 1);
-    // Disconnected: nothing is published to the engine.
+    // Disconnected: machine status only in Settings, zero model
+    // entries in engine config, never autodetected locally.
+    const disconnected = parseYaml(
+      appConfigYaml(saved.providers, store),
+    ).models.filter((m) => m.origin === "ssh");
+    assert.equal(disconnected.length, 0);
     assert.deepEqual(parseYaml(sshModelsOverlayYaml(saved.providers)), {
       models: [],
     });
@@ -722,10 +803,18 @@ test("SSH overlay publishes connected routes for hand-maintained config", async 
     });
     assert.doesNotMatch(sshModelsOverlayYaml([connected]), /alice|gpu-box/);
 
-    const named = { ...connected, models: ["llama", "qwen"] };
+    const named = {
+      ...connected,
+      models: ["llama", "qwen"],
+      discoveredModels: ["stored:latest"],
+    };
     assert.deepEqual(
-      parseYaml(sshModelsOverlayYaml([named])).models.map((m) => m.name),
-      ["llama", "qwen"],
+      parseYaml(sshModelsOverlayYaml([named])).models.map((m) => m.model),
+      ["AUTODETECT"],
+    );
+    assert.doesNotMatch(
+      sshModelsOverlayYaml([named]),
+      /model: (llama|qwen|stored:latest)/,
     );
     const cloud = {
       id: "c1",
@@ -742,7 +831,7 @@ test("SSH overlay publishes connected routes for hand-maintained config", async 
   }
 });
 
-test("per-model overrides reach SSH overlay and managed config", async () => {
+test("per-model overrides reach app config SSH routes", async () => {
   const { dir, store } = tempStore();
   try {
     const saved = await saveProviderSettings(
@@ -766,29 +855,31 @@ test("per-model overrides reach SSH overlay and managed config", async () => {
     });
     const connected = { ...saved.provider, apiBase: sshEndpoint(11435) };
     assert.deepEqual(parseYaml(sshModelsOverlayYaml([connected])).models[0], {
-      name: "mistral-5-nano:latest",
+      name: "Jetson",
       provider: "ollama",
-      model: "mistral-5-nano:latest",
+      model: "AUTODETECT",
       apiBase: "http://127.0.0.1:11435",
       origin: "ssh",
       originName: "Jetson",
-      contextLength: 131072,
-      defaultCompletionOptions: { maxTokens: 32768 },
+      modelOverrides: {
+        "mistral-5-nano:latest": { contextLength: 131072, maxTokens: 32768 },
+      },
     });
+    assert.deepEqual(saved.provider.models, []);
     const managed = parseYaml(
       managedConfigYaml([connected], store, "Continue Desktop"),
     );
-    const entry = managed.models.find(
-      (m) => m.model === "mistral-5-nano:latest",
-    );
-    assert.equal(entry.contextLength, 131072);
-    assert.deepEqual(entry.defaultCompletionOptions, { maxTokens: 32768 });
+    const entry = managed.models.find((m) => m.origin === "ssh");
+    assert.equal(entry.model, "AUTODETECT");
+    assert.deepEqual(entry.modelOverrides, {
+      "mistral-5-nano:latest": { contextLength: 131072, maxTokens: 32768 },
+    });
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
 });
 
-test("discovered-model overrides reach both generators, empty and non-empty", async () => {
+test("discovered-model overrides reach app config, empty and non-empty", async () => {
   const { dir, store } = tempStore();
   try {
     const base = {
@@ -815,8 +906,9 @@ test("discovered-model overrides reach both generators, empty and non-empty", as
     assert.equal(emptyManaged.length, 1);
     assert.equal(emptyManaged[0].model, "AUTODETECT");
     assert.deepEqual(emptyManaged[0].modelOverrides, base.modelOverrides);
-    // Non-empty Models without the discovered model listed: explicit
-    // entry is emitted so the override is not silently dropped.
+    // Stored names never become routes. Connected SSH always uses
+    // live AUTODETECT discovery, with user overrides applied only
+    // after a name is discovered.
     for (const models of [
       parseYaml(sshModelsOverlayYaml([{ ...base, models: ["llama"] }])).models,
       parseYaml(
@@ -827,19 +919,12 @@ test("discovered-model overrides reach both generators, empty and non-empty", as
         ),
       ).models.filter((m) => m.apiBase === sshEndpoint(11435)),
     ]) {
-      assert.deepEqual(models.map((m) => m.model).sort(), [
-        "llama",
-        "mistral-5-nano:latest",
-      ]);
-      const entry = models.find((m) => m.model === "mistral-5-nano:latest");
-      assert.equal(entry.contextLength, 131072);
-      assert.deepEqual(entry.defaultCompletionOptions, { maxTokens: 32768 });
+      assert.deepEqual(
+        models.map((m) => m.model),
+        ["AUTODETECT"],
+      );
+      assert.deepEqual(models[0].modelOverrides, base.modelOverrides);
     }
-    // Listed model: exactly one route, no duplicate.
-    const listed = parseYaml(
-      sshModelsOverlayYaml([{ ...base, models: ["mistral-5-nano:latest"] }]),
-    ).models;
-    assert.equal(listed.length, 1);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -943,174 +1028,108 @@ test("a failed settings save leaves the stored keys as they were", async (t) => 
   assert.equal(reopened.get(name), DUMMY);
 });
 
-test("managed regeneration preserves existing cloud models with legacy secret refs", async () => {
+test("imported cloud models with secret refs survive app config generation", async () => {
   const { dir, store } = tempStore();
   try {
-    const existing = [
-      "name: Continue Desktop",
-      "version: 1.0.0",
-      "schema: v1",
-      "models:",
-      "  - name: Ollama",
-      "    provider: ollama",
-      "    model: AUTODETECT",
-      "  - name: Gemini Flash Lite",
-      "    provider: gemini",
-      "    model: gemini-flash-lite",
-      "    apiKey: ${{ secrets.GEMINI_API_KEY }}",
-      "    contextLength: 1048576",
-      "  - name: mistral-5-nano:latest",
-      "    provider: ollama",
-      "    model: mistral-5-nano:latest",
-      "    apiBase: http://127.0.0.1:11435",
-      "    origin: ssh",
-      "    originName: Jetson Mistral",
-      "context:",
-      "  - provider: folder",
-      "",
-    ].join("\n");
     const sshProvider = {
       id: "jetson1",
       provider: "ollama",
-      title: "Jetson Mistral",
-      models: ["mistral-5-nano:latest"],
+      title: "Jetson",
+      models: [],
+      discoveredModels: ["remote-model:latest"],
       ssh: gpu,
     };
-    const preserved = preservedManagedModels(existing, [sshProvider]);
-    const yaml = managedConfigYaml(
-      [sshProvider],
-      store,
-      "Continue Desktop",
-      "http://localhost:11434",
-      undefined,
-      undefined,
-      preserved,
-    );
+    const yaml = appConfigYaml([sshProvider], store, "http://localhost:11434", {
+      importedModels: [
+        {
+          name: "Cloud Model",
+          provider: "gemini",
+          model: "cloud-model",
+          apiKey: "${{ secrets.GEMINI_API_KEY }}",
+          contextLength: 1048576,
+        },
+      ],
+    });
     const models = parseYaml(yaml).models;
-    const gemini = models.find((m) => m.provider === "gemini");
-    assert.ok(gemini, "cloud model must survive managed regeneration");
-    assert.equal(gemini.apiKey, "${{ secrets.GEMINI_API_KEY }}");
-    assert.equal(gemini.contextLength, 1048576);
-    assert.ok(
-      models.some(
-        (m) => m.origin === "ssh" && m.originName === "Jetson Mistral",
-      ),
-      "disconnected SSH model must not vanish",
+    const cloud = models.find((m) => m.provider === "gemini");
+    assert.ok(cloud, "imported cloud model must survive generation");
+    assert.equal(cloud.apiKey, "${{ secrets.GEMINI_API_KEY }}");
+    assert.equal(cloud.contextLength, 1048576);
+    assert.equal(
+      models.find((m) => m.origin === "ssh"),
+      undefined,
+      "disconnected SSH publishes zero models",
     );
+    assert.ok(!yaml.includes("remote-model:latest"));
     assert.ok(!yaml.includes(DUMMY));
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
 });
 
-test("preservation does not resurrect removed GUI or SSH providers", async () => {
+test("custom harvest keeps engine edits, removal does not resurrect", async () => {
   const { dir, store } = tempStore();
   try {
-    const added = await saveProviderSettings(
-      [],
-      { provider: "groq", title: "Groq", models: ["m1"], apiKey: DUMMY },
-      store,
-      () => "groq0001",
-      () => {},
-    );
-    const generated = managedConfigYaml(
-      added.providers,
-      store,
-      "Continue Desktop",
-      "http://localhost:11434",
-    );
-    assert.match(generated, /continue-desktop:managed/);
-    // Provider removed: its marked model and DESKTOP_ ref are dropped,
-    // while a hand-added legacy cloud model in the same file survives.
-    const withLegacy =
-      generated.replace(
-        "context:",
-        [
-          "  - name: Gemini Flash Lite",
-          "    provider: gemini",
-          "    model: gemini-flash-lite",
-          "    apiKey: ${{ secrets.GEMINI_API_KEY }}",
-          "context:",
-        ].join("\n"),
-      ) + "";
-    const preserved = preservedManagedModels(withLegacy, []);
-    assert.deepEqual(
-      preserved.map((m) => m.name),
-      ["Gemini Flash Lite"],
-    );
-    const afterRemoval = managedConfigYaml(
-      [],
-      store,
-      "Continue Desktop",
-      "http://localhost:11434",
-      undefined,
-      undefined,
-      preserved,
-    );
-    assert.ok(!afterRemoval.includes("m1 (Groq)"));
-    assert.ok(afterRemoval.includes("Gemini Flash Lite"));
-    // Idempotent: regenerating from the regenerated file keeps the
-    // preserved model exactly once.
-    const again = managedConfigYaml(
-      [],
-      store,
-      "Continue Desktop",
-      "http://localhost:11434",
-      undefined,
-      undefined,
-      preservedManagedModels(afterRemoval, []),
-    );
-    assert.equal(again.match(/Gemini Flash Lite/g).length, 1);
-    // Removed SSH provider: its origin model is dropped, not kept.
-    const sshExisting = [
-      "name: Continue Desktop",
-      "models:",
-      "  - name: mistral-5-nano:latest",
-      "    provider: ollama",
-      "    model: mistral-5-nano:latest",
-      "    apiBase: http://127.0.0.1:11435",
-      "    origin: ssh",
-      "    originName: Jetson Mistral",
-      "",
-    ].join("\n");
-    assert.deepEqual(preservedManagedModels(sshExisting, []), []);
-    // Connected SSH provider: generated entry replaces the preserved
-    // one, so no duplicate with a stale port.
-    const connected = {
-      id: "jetson1",
-      provider: "ollama",
-      title: "Jetson Mistral",
-      models: ["mistral-5-nano:latest"],
-      ssh: gpu,
-      apiBase: sshEndpoint(11436),
+    const custom = {
+      name: "Custom",
+      provider: "openai",
+      model: "custom-model",
+      apiBase: "https://custom.example/v1",
+      apiKey: "${{ secrets.CUSTOM_API_KEY }}",
+      roles: ["chat", "edit", "apply"],
     };
-    assert.deepEqual(preservedManagedModels(sshExisting, [connected]), []);
-    const connectedYaml = managedConfigYaml(
-      [connected],
+    const fileText = stringifyYaml({
+      name: "Continue Desktop",
+      version: "1.0.0",
+      schema: "v1",
+      models: [
+        { name: "Ollama", provider: "ollama", model: "AUTODETECT" },
+        custom,
+        { ...custom, name: "Plain", model: "plain", apiKey: DUMMY },
+      ],
+    });
+    const harvested = harvestCustomModels(fileText, [], undefined, store);
+    assert.deepEqual(
+      harvested.importedModels.map((m) => m.name),
+      ["Custom", "Plain"],
+    );
+    assert.equal(harvested.importedModels[1].apiKey, undefined);
+    // Regeneration keeps each harvested model exactly once.
+    const yaml = appConfigYaml([], store, undefined, harvested);
+    assert.equal(yaml.match(/custom-model/g).length, 1);
+    // A just-removed provider is excluded from harvest.
+    const provider = {
+      id: "c1",
+      provider: "openai",
+      title: "Custom",
+      models: ["custom-model"],
+      apiBase: "https://custom.example/v1",
+    };
+    const excluded = harvestCustomModels(
+      appConfigYaml([provider], store),
+      [],
+      undefined,
       store,
-      "Continue Desktop",
-      "http://localhost:11434",
       undefined,
-      undefined,
-      preservedManagedModels(sshExisting, [connected]),
+      providerModelIdentities(provider, store),
     );
-    assert.equal(connectedYaml.match(/mistral-5-nano/g).length, 2);
-    assert.ok(!connectedYaml.includes("11435"));
-    // Plaintext keys in an existing entry are never carried over.
-    const plaintext = sshExisting.replace(
-      "    origin: ssh",
-      `    apiKey: ${DUMMY}\n    origin: ssh`,
+    assert.deepEqual(excluded.importedModels, []);
+    // Deleting a harvested entry in the file deletes it from settings.
+    const afterDelete = harvestCustomModels(
+      stringifyYaml({
+        models: [{ name: "Ollama", provider: "ollama", model: "AUTODETECT" }],
+      }),
+      [],
+      harvested,
+      store,
     );
-    const disconnected = { ...connected, apiBase: undefined };
-    const kept = preservedManagedModels(plaintext, [disconnected]);
-    assert.equal(kept.length, 1);
-    assert.equal(kept[0].apiKey, undefined);
+    assert.deepEqual(afterDelete.importedModels, []);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
 });
 
-test("managed config honors an existing legacy secretRef on a provider", async () => {
+test("app config honors a migrated secretRef on a provider", async () => {
   const { dir, store } = tempStore();
   try {
     await store.set("GEMINI_API_KEY", DUMMY);
@@ -1195,4 +1214,205 @@ test("deriveSshLabel precedence: alias, host alias, user@host, SSH", async () =>
     "u@10.0.0.1",
   );
   assert.equal(deriveSshLabel({ ...base, title: "", ssh: {} }), "SSH");
+});
+
+function fakeSshChild(onKill) {
+  const child = new EventEmitter();
+  child.stdout = new EventEmitter();
+  child.stderr = new EventEmitter();
+  child.kill = () => {
+    onKill?.();
+    queueMicrotask(() => child.emit("close", null));
+    return true;
+  };
+  return child;
+}
+
+async function waitForStatus(tunnel, predicate, timeoutMs = 2000) {
+  const started = Date.now();
+  while (!predicate(tunnel.status)) {
+    if (Date.now() - started > timeoutMs) {
+      throw new Error(`status stayed ${JSON.stringify(tunnel.status)}`);
+    }
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  return tunnel.status;
+}
+
+test("SSH Tailscale auth check fails visibly instead of retrying forever", async (t) => {
+  let launches = 0;
+  const tunnel = watchOllamaSsh(
+    gpu,
+    new Set(),
+    async () => null,
+    () => {},
+    () => {
+      launches += 1;
+      const child = fakeSshChild();
+      queueMicrotask(() => {
+        child.stderr.emit(
+          "data",
+          Buffer.from(
+            "Tailscale SSH check required. To authenticate, visit https://example.invalid/auth?secret=1\n",
+          ),
+        );
+        child.emit("close", 255);
+      });
+      return child;
+    },
+    { label: "GPU box", connectTimeoutMs: 1000 },
+  );
+  t.after(() => tunnel.stop());
+  const status = await waitForStatus(tunnel, (s) => s.state === "failed");
+  assert.match(status.detail, /GPU box/);
+  assert.match(status.detail, /authentication|approval/i);
+  assert.match(status.detail, /Connect again/);
+  assert.doesNotMatch(status.detail, /example\.invalid|secret/);
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  assert.equal(launches, 1);
+});
+
+test("SSH Tailscale approval URL is exposed validated, raw stderr hidden", async (t) => {
+  assert.equal(
+    tailscaleApprovalUrl(
+      "To authenticate, visit https://login.tailscale.com/a/abc123.\n",
+    ),
+    "https://login.tailscale.com/a/abc123",
+  );
+  assert.equal(
+    tailscaleApprovalUrl("visit https://example.invalid/a/abc123"),
+    undefined,
+  );
+  assert.equal(
+    tailscaleApprovalUrl("visit http://login.tailscale.com/a/abc123"),
+    undefined,
+  );
+  assert.equal(
+    tailscaleApprovalUrl("visit https://login.tailscale.com.evil.example/a/x"),
+    undefined,
+  );
+  let child;
+  const tunnel = watchOllamaSsh(
+    gpu,
+    new Set(),
+    async () => null,
+    () => {},
+    () => {
+      child = fakeSshChild();
+      queueMicrotask(() => {
+        child.stderr.emit(
+          "data",
+          Buffer.from(
+            "# Tailscale SSH check required.\n# To authenticate, visit https://login.tailscale.com/a/abc123\n",
+          ),
+        );
+      });
+      return child;
+    },
+    { label: "GPU box", connectTimeoutMs: 1000 },
+  );
+  t.after(() => tunnel.stop());
+  const waiting = await waitForStatus(tunnel, (s) => s.approvalUrl);
+  assert.equal(waiting.state, "connecting");
+  assert.equal(waiting.authRequired, true);
+  assert.equal(waiting.approvalUrl, "https://login.tailscale.com/a/abc123");
+  assert.doesNotMatch(waiting.detail, /login\.tailscale\.com/);
+  child.emit("close", 255);
+  const failed = await waitForStatus(tunnel, (s) => s.state === "failed");
+  assert.equal(failed.authRequired, true);
+  assert.equal(failed.approvalUrl, "https://login.tailscale.com/a/abc123");
+  assert.match(failed.detail, /Connect again/);
+});
+
+test("SSH permission denied and silent timeout are classified", async (t) => {
+  const denied = watchOllamaSsh(
+    gpu,
+    new Set(),
+    async () => null,
+    () => {},
+    () => {
+      const child = fakeSshChild();
+      queueMicrotask(() => {
+        child.stderr.emit(
+          "data",
+          Buffer.from("Permission denied (publickey).\n"),
+        );
+        child.emit("close", 255);
+      });
+      return child;
+    },
+    { label: "GPU box", connectTimeoutMs: 1000 },
+  );
+  t.after(() => denied.stop());
+  assert.match(
+    (await waitForStatus(denied, (s) => s.state === "failed")).detail,
+    /authentication|permission/i,
+  );
+
+  let killed = false;
+  const silent = watchOllamaSsh(
+    gpu,
+    new Set(),
+    async () => null,
+    () => {},
+    () => fakeSshChild(() => (killed = true)),
+    { label: "GPU box", connectTimeoutMs: 60 },
+  );
+  t.after(() => silent.stop());
+  const status = await waitForStatus(silent, (s) => s.state === "failed");
+  assert.match(status.detail, /timed out/i);
+  assert.match(status.detail, /GPU box/);
+  assert.equal(killed, true);
+});
+
+test("disconnect during SSH connecting cleans up and retry can succeed", async (t) => {
+  let killed = false;
+  const first = watchOllamaSsh(
+    gpu,
+    new Set(),
+    async () => null,
+    () => {},
+    () => fakeSshChild(() => (killed = true)),
+    { label: "GPU box", connectTimeoutMs: 5000 },
+  );
+  await new Promise((resolve) => setTimeout(resolve, 30));
+  await first.stop();
+  assert.equal(killed, true);
+
+  const server = createServer((socket) => socket.end());
+  t.after(() => server.close());
+  const retry = watchOllamaSsh(
+    gpu,
+    new Set(),
+    async () => ["qwen"],
+    () => {},
+    (_command, args) => {
+      const local = Number(args[args.indexOf("-L") + 1].split(":")[1]);
+      server.listen(local, "127.0.0.1");
+      return fakeSshChild(() => server.close());
+    },
+    { label: "GPU box", connectTimeoutMs: 1000 },
+  );
+  t.after(() => retry.stop());
+  assert.equal(
+    (await waitForStatus(retry, (s) => s.state === "connected")).state,
+    "connected",
+  );
+});
+
+test("Ollama probe timeout is offline, distinct from SSH auth failure", async (t) => {
+  const server = createServer((socket) => socket.end());
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => server.close());
+  const tunnel = watchOllamaSsh(
+    { mode: "existing", localPort: server.address().port },
+    new Set(),
+    () => new Promise(() => {}),
+    () => {},
+    spawn,
+    { label: "GPU box", probeTimeoutMs: 50 },
+  );
+  t.after(() => tunnel.stop());
+  const status = await waitForStatus(tunnel, (s) => s.state === "offline");
+  assert.match(status.detail, /No Ollama response/);
 });

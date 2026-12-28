@@ -15,19 +15,14 @@ describe("getFileContent", () => {
     expect(result).toContain("version: 0.0.1");
     expect(result).toContain("schema: v1");
     expect(result).toContain("models:");
-    expect(result).toContain("provider: anthropic");
+    expect(result).toContain("provider: openai-compatible");
   });
 
   test("generates correct content for different block types", () => {
-    const contextResult = getFileContent("context");
-    expect(contextResult).toContain("name: New context");
-    expect(contextResult).toContain("context:");
-    expect(contextResult).toContain("provider: file");
-
-    const docsResult = getFileContent("docs");
-    expect(docsResult).toContain("name: New doc");
-    expect(docsResult).toContain("docs:");
-    expect(docsResult).toContain("startUrl: https://docs.continue.dev");
+    expect(() => getFileContent("context")).toThrow(
+      /Context providers were removed/,
+    );
+    expect(() => getFileContent("docs")).toThrow(/Indexed docs were removed/);
 
     const promptsResult = getFileContent("prompts");
     expect(promptsResult).toContain("name: New prompt");

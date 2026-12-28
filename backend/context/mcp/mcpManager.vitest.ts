@@ -1,11 +1,13 @@
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as YAML from "yaml";
-import { IDE, InternalMcpOptions } from "../..";
+import { FileType, IDE, InternalMcpOptions } from "../..";
 import { MCPManagerSingleton } from "./MCPManagerSingleton";
+import { loadAgentPluginMcpServers } from "./agentPlugins";
+import { loadMarkdownSkills } from "../../config/markdown/loadMarkdownSkills";
 import {
   addMcpServers,
   listManagedMcpServers,
@@ -38,8 +40,24 @@ import {
 function makeIde(workspaceDir: string): IDE {
   return {
     getWorkspaceDirs: async () => [pathToFileURL(workspaceDir).toString()],
-    fileExists: async (uri: string) => fs.existsSync(new URL(uri)),
+    fileExists: async (uri: string) => {
+      const target = fileURLToPath(uri);
+      const relativePath = path.relative(workspaceDir, target);
+      const insideWorkspace =
+        relativePath === "" ||
+        (!relativePath.startsWith("..") && !path.isAbsolute(relativePath));
+      return insideWorkspace && fs.existsSync(target);
+    },
     readFile: async (uri: string) => fs.readFileSync(new URL(uri), "utf8"),
+    listDir: async (uri: string) =>
+      fs.readdirSync(new URL(uri)).map((name) => {
+        const childUri = `${uri.replace(/\/$/, "")}/${name}`;
+        const stat = fs.lstatSync(new URL(childUri));
+        return [
+          name,
+          (stat.isSymbolicLink() ? 64 : stat.isDirectory() ? 2 : 1) as FileType,
+        ];
+      }),
     writeFile: async (uri: string, contents: string) =>
       fs.writeFileSync(new URL(uri), contents),
     removeFile: async (uri: string) => fs.unlinkSync(new URL(uri)),
@@ -153,7 +171,7 @@ describe("mcpManager", () => {
     ]);
   });
 
-  it("adds a workspace server as a JSON file without starting it", async () => {
+  it("adds a workspace Agent Plugin package without starting its MCP server", async () => {
     const written = await addMcpServers(
       ide,
       [
@@ -167,27 +185,235 @@ describe("mcpManager", () => {
       "workspace",
     );
     expect(written).toHaveLength(1);
-    const content = JSON.parse(
-      fs.readFileSync(
-        path.join(workspaceDir, ".continue", "mcpServers", "echo.json"),
-        "utf8",
-      ),
+    const pluginDir = path.join(workspaceDir, ".continue", "plugins", "echo");
+    const manifest = JSON.parse(
+      fs.readFileSync(path.join(pluginDir, "plugin.json"), "utf8"),
     );
-    expect(content).toEqual({
+    const config = JSON.parse(
+      fs.readFileSync(path.join(pluginDir, "mcp.json"), "utf8"),
+    );
+    expect(manifest).toMatchObject({
+      $schema: "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
+      name: "echo",
+      extensions: {
+        "com.akho.desktop": { managedBy: "mcp-manager" },
+      },
+    });
+    expect(config.$schema).toBe(
+      "https://agent-plugins.org/schemas/1.1.0/mcp.schema.json",
+    );
+    expect(config.mcpServers.echo).toMatchObject({
       type: "stdio",
       command: "node",
       args: ["echo.mjs"],
-      env: { TOKEN: "${MY_TOKEN}" },
+      extensions: {
+        "com.akho.desktop": {
+          secretEnv: { TOKEN: "${{ secrets.MY_TOKEN }}" },
+          workingDirectory: pathToFileURL(workspaceDir).toString(),
+        },
+      },
     });
-    // Adding must not connect anything: trust filtering happens on load.
+    expect(config.mcpServers.echo.env).toBeUndefined();
     expect(MCPManagerSingleton.getInstance().connections.size).toBe(0);
+  });
+
+  it("preserves single-server HTTP identity, edits credentials, and refuses package rename", async () => {
+    await addMcpServers(
+      ide,
+      [
+        {
+          name: "remote-api",
+          url: "https://example.com/mcp",
+          apiKey: "${{ secrets.REMOTE_API_KEY }}",
+        },
+      ],
+      "workspace",
+    );
+    const loaded = await loadAgentPluginMcpServers(ide, undefined, false);
+    expect(loaded.errors).toEqual([]);
+    const [server] = loaded.mcpServers;
+    expect(server).toMatchObject({
+      id: "remote-api",
+      name: "remote-api",
+      type: "streamable-http",
+    });
+    MCPManagerSingleton.getInstance().createConnection(server.id, server);
+
+    await updateMcpServer(ide, server.id, {
+      name: server.name,
+      url: "https://example.com/mcp",
+      apiKey: "${{ secrets.REMOTE_API_KEY }}",
+    });
+    const packageDir = path.join(
+      workspaceDir,
+      ".continue",
+      "plugins",
+      "remote-api",
+    );
+    const configPath = path.join(packageDir, "mcp.json");
+    const updated = JSON.parse(fs.readFileSync(configPath, "utf8"));
+    expect(
+      updated.mcpServers["remote-api"].extensions["com.akho.desktop"].apiKey,
+    ).toBe("${{ secrets.REMOTE_API_KEY }}");
+
+    await expect(
+      updateMcpServer(ide, server.id, {
+        name: "renamed-api",
+        url: "https://example.com/mcp",
+        apiKey: "${{ secrets.REMOTE_API_KEY }}",
+      }),
+    ).rejects.toThrow(/Renaming an Agent Plugin MCP server is not supported/);
+    const manifest = JSON.parse(
+      fs.readFileSync(path.join(packageDir, "plugin.json"), "utf8"),
+    );
+    expect(manifest.name).toBe("remote-api");
+    expect(fs.existsSync(path.join(packageDir, "mcp.json"))).toBe(true);
+  });
+
+  it("clears an Agent Plugin workingDirectory when cwd is explicitly emptied", async () => {
+    await addMcpServers(
+      ide,
+      [{ name: "working-dir", command: "node" }],
+      "workspace",
+    );
+    const loaded = await loadAgentPluginMcpServers(ide, undefined, false);
+    const [server] = loaded.mcpServers;
+    expect(server.agentPlugin?.workingDirectory).toBe(
+      pathToFileURL(workspaceDir).toString(),
+    );
+    MCPManagerSingleton.getInstance().createConnection(server.id, server);
+
+    const result = await updateMcpServer(ide, server.id, {
+      name: server.name,
+      command: "node",
+      cwd: "",
+    });
+    expect(result.fingerprintChanged).toBe(true);
+    const configPath = path.join(
+      workspaceDir,
+      ".continue",
+      "plugins",
+      "working-dir",
+      "mcp.json",
+    );
+    const updated = JSON.parse(fs.readFileSync(configPath, "utf8"));
+    expect(
+      updated.mcpServers["working-dir"].extensions?.["com.akho.desktop"]
+        ?.workingDirectory,
+    ).toBeUndefined();
+    const reloaded = await loadAgentPluginMcpServers(ide, undefined, false);
+    expect(
+      reloaded.mcpServers[0].agentPlugin?.workingDirectory,
+    ).toBeUndefined();
+  });
+
+  it("removing the last MCP server deletes a manager-owned package and its bundled Skills", async () => {
+    await addMcpServers(
+      ide,
+      [{ name: "managed-tools", command: "node" }],
+      "workspace",
+    );
+    const packageDir = path.join(
+      workspaceDir,
+      ".continue",
+      "plugins",
+      "managed-tools",
+    );
+    const skillDir = path.join(packageDir, "skills", "managed-review");
+    fs.mkdirSync(skillDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(skillDir, "SKILL.md"),
+      "---\nname: managed-review\ndescription: Review code.\n---\n\nReview.\n",
+    );
+    const before = await loadMarkdownSkills(ide);
+    expect(before.skills.map((skill) => skill.name)).toContain(
+      "managed-review",
+    );
+
+    const loaded = await loadAgentPluginMcpServers(ide, undefined, false);
+    const [server] = loaded.mcpServers;
+    MCPManagerSingleton.getInstance().createConnection(server.id, server);
+    await removeMcpServer(ide, server.id);
+
+    expect(fs.existsSync(path.join(packageDir, "plugin.json"))).toBe(false);
+    expect(fs.existsSync(path.join(packageDir, "mcp.json"))).toBe(false);
+    expect(fs.existsSync(path.join(skillDir, "SKILL.md"))).toBe(false);
+    const after = await loadMarkdownSkills(ide);
+    expect(after.skills.map((skill) => skill.name)).not.toContain(
+      "managed-review",
+    );
+  });
+
+  it("preserves third-party plugin files and Skills when removing its last MCP server", async () => {
+    await addMcpServers(
+      ide,
+      [{ name: "third-party", command: "node" }],
+      "workspace",
+    );
+    const packageDir = path.join(
+      workspaceDir,
+      ".continue",
+      "plugins",
+      "third-party",
+    );
+    const manifestPath = path.join(packageDir, "plugin.json");
+    const manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
+    delete manifest.extensions;
+    fs.writeFileSync(manifestPath, JSON.stringify(manifest, null, 2));
+    const skillDir = path.join(packageDir, "skills", "third-party-help");
+    fs.mkdirSync(skillDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(skillDir, "SKILL.md"),
+      "---\nname: third-party-help\ndescription: Help.\n---\n\nHelp.\n",
+    );
+
+    const loaded = await loadAgentPluginMcpServers(ide, undefined, false);
+    const [server] = loaded.mcpServers;
+    MCPManagerSingleton.getInstance().createConnection(server.id, server);
+    await removeMcpServer(ide, server.id);
+
+    expect(fs.existsSync(manifestPath)).toBe(true);
+    expect(fs.existsSync(path.join(skillDir, "SKILL.md"))).toBe(true);
+    expect(
+      JSON.parse(fs.readFileSync(path.join(packageDir, "mcp.json"), "utf8"))
+        .mcpServers,
+    ).toEqual({});
+    const after = await loadMarkdownSkills(ide);
+    expect(after.skills.map((skill) => skill.name)).toContain(
+      "third-party-help",
+    );
+  });
+
+  it("rejects normalized legacy MCP name collisions before creating a plugin", async () => {
+    fs.writeFileSync(
+      path.join(workspaceDir, ".mcp.json"),
+      JSON.stringify({
+        mcpServers: {
+          "My-Echo": { command: "node", args: ["legacy.mjs"] },
+        },
+      }),
+    );
+    await expect(
+      addMcpServers(ide, [{ name: "My Echo", command: "node" }], "workspace"),
+    ).rejects.toThrow(/conflicts with existing "My-Echo"/);
+    expect(
+      fs.existsSync(
+        path.join(
+          workspaceDir,
+          ".continue",
+          "plugins",
+          "my-echo",
+          "plugin.json",
+        ),
+      ),
+    ).toBe(false);
   });
 
   it("refuses to overwrite an existing server file or duplicate names", async () => {
     await addMcpServers(ide, [{ name: "echo", command: "node" }], "workspace");
     await expect(
       addMcpServers(ide, [{ name: "echo", command: "node" }], "workspace"),
-    ).rejects.toThrow(/already exists/);
+    ).rejects.toThrow(/conflicts with existing/);
     await expect(
       addMcpServers(
         ide,

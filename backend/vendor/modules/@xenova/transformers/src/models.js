@@ -127,7 +127,11 @@ async function constructSession(
       executionProviders,
     });
   } catch (err) {
-    // If the execution provided was only wasm, throw the error
+    // Wasm fallback only exists in the browser. In node (cpu only)
+    // surface the real session error instead of retrying wasm.
+    if (!executionProviders.includes("wasm")) {
+      throw err;
+    }
     if (executionProviders.length === 1 && executionProviders[0] === "wasm") {
       throw err;
     }
@@ -170,7 +174,15 @@ function validateInputs(session, inputs) {
     // NOTE: When `env.wasm.proxy is true` the tensor is moved across the Worker
     // boundary, transferring ownership to the worker and invalidating the tensor.
     // So, in this case, we simply sacrifice a clone for it.
-    checkedInputs[inputName] = env.wasm.proxy ? tensor.clone() : tensor;
+    // Hand the runtime a real ONNX tensor. Newer onnxruntime
+    // versions validate their own Tensor contract (dataLocation)
+    // and reject duck-typed copies of it.
+    const source = env.wasm.proxy ? tensor.clone() : tensor;
+    checkedInputs[inputName] = new ONNXTensor(
+      source.type,
+      source.data,
+      source.dims,
+    );
   }
   if (missingInputs.length > 0) {
     throw new Error(

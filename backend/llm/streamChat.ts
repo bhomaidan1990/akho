@@ -1,6 +1,11 @@
 import { ChatMessage, IDE, PromptLog } from "..";
 import { ConfigHandler } from "../config/ConfigHandler";
-import { withChatModel } from "../config/selectedModels";
+import {
+  cloudApprovalPrompt,
+  reportRoutingSelection,
+  routingRequirementsForChat,
+  selectRoutedChatConfigWithApproval,
+} from "../config/chatModelRouting";
 import { ToCoreProtocol } from "../protocol";
 import { Message } from "../protocol/messenger";
 import {
@@ -30,7 +35,24 @@ export async function* llmStreamChat(
 
   const { completionOptions, messageOptions } = msg.data;
 
-  const routedConfig = withChatModel(config, msg.data.modelKey);
+  const routedSelection = await selectRoutedChatConfigWithApproval(
+    config,
+    msg.data.modelKey,
+    routingRequirementsForChat({
+      messages: msg.data.messages,
+      tools: completionOptions.tools,
+      maxTokens: completionOptions.maxTokens,
+    }),
+    async (request) =>
+      (await ide.showToast(
+        "warning",
+        cloudApprovalPrompt(request),
+        "Allow",
+        "Deny",
+      )) === "Allow",
+  );
+  reportRoutingSelection(routedSelection, ide);
+  const routedConfig = routedSelection.config;
   const model = routedConfig.selectedModelByRole.chat;
 
   if (!model) {

@@ -7,5 +7,10 @@
     "noUncheckedSideEffectImports": false,
     "jsx": "react-jsx"
   },
-  "include": ["workbench.ts", "workspaceSplit.tsx"]
+  "include": [
+    "workbench.ts",
+    "workspaceSplit.tsx",
+    "editorGroups.ts",
+    "editorGroupViewState.ts"
+  ]
 }

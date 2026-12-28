@@ -10,39 +10,22 @@ import {
 } from "@continuedev/shared";
 import { ctxItemToRifWithContents } from "../../../../util/contextItemRange";
 import { getUriDescription } from "@continuedev/shared/util/uri";
-import { CodeBlock, Mention, PromptBlock } from "../extensions";
-import { GetContextRequest } from "./types";
-
-interface MentionAttrs {
-  label: string;
-  id: string;
-  itemType?: string;
-  query?: string;
-}
+import { CodeBlock, PromptBlock } from "../extensions";
 
 function resolvePromptBlock(p: JSONContent): string | undefined {
   return p.attrs?.item.name;
 }
 
-function resolveParagraph(p: JSONContent): [string, GetContextRequest[]] {
-  const contextRequests: GetContextRequest[] = [];
-
-  const text = (p.content || [])
+function resolveParagraph(p: JSONContent): string {
+  return (p.content || [])
     .map((child) => {
       switch (child.type) {
         case Text.name:
           return child.text;
-        case Mention.name:
-          const attrs = child.attrs as MentionAttrs;
-          contextRequests.push({
-            provider:
-              attrs.itemType === "contextProvider" ? attrs.id : attrs.itemType!,
-            query: attrs.query,
-          });
-          return attrs.itemType === "folder"
-            ? ""
-            : (child.attrs?.renderInlineAs ?? child.attrs?.label);
-
+        case "mention":
+          // Old drafts may contain mention nodes. They are plain text
+          // now: no provider resolution happens on send.
+          return child.attrs?.renderInlineAs ?? child.attrs?.label ?? "";
         default:
           console.warn("Unexpected child type", child.type);
           return "";
@@ -50,12 +33,9 @@ function resolveParagraph(p: JSONContent): [string, GetContextRequest[]] {
     })
     .join("")
     .trimStart();
-
-  return [text, contextRequests];
 }
 
 export function processEditorContent(editorState: JSONContent) {
-  const contextRequests: GetContextRequest[] = [];
   const selectedCode: RangeInFile[] = [];
   let slashCommandName: string | undefined;
 
@@ -65,10 +45,8 @@ export function processEditorContent(editorState: JSONContent) {
       case PromptBlock.name:
         slashCommandName = resolvePromptBlock(p);
         break;
-      case Paragraph.name:
-        const [text, ctxItems] = resolveParagraph(p);
-
-        contextRequests.push(...ctxItems);
+      case Paragraph.name: {
+        const text = resolveParagraph(p);
 
         if (text) {
           // Merge with previous text part if possible
@@ -79,6 +57,7 @@ export function processEditorContent(editorState: JSONContent) {
           }
         }
         break;
+      }
       case CodeBlock.name:
         if (!p.attrs?.item) {
           console.warn("codeBlock has no item attribute");
@@ -118,5 +97,5 @@ export function processEditorContent(editorState: JSONContent) {
     }
   }
 
-  return { parts, contextRequests, selectedCode, slashCommandName };
+  return { parts, selectedCode, slashCommandName };
 }

@@ -6,6 +6,8 @@ description: >-
   recreate a GUI precisely from screenshots and measured layout dumps,
   export shapes for verification, and translate designs to code.
 license: MIT
+metadata:
+  preload: "true"
 ---
 
 # Penpot design through MCP

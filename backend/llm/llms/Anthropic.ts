@@ -38,9 +38,7 @@ import { BaseLLM } from "../index.js";
 class Anthropic extends BaseLLM {
   static providerName = "anthropic";
   static defaultOptions: Partial<LLMOptions> = {
-    model: "claude-sonnet-4-6",
     completionOptions: {
-      model: "claude-sonnet-4-6",
       maxTokens: 8192,
     },
     apiBase: "https://api.anthropic.com/v1/",
@@ -62,9 +60,6 @@ class Anthropic extends BaseLLM {
     options: CompletionOptions,
   ): Omit<MessageCreateParams, "messages"> {
     const finalOptions = {
-      top_k: options.topK,
-      top_p: options.topP,
-      temperature: options.temperature,
       max_tokens: options.maxTokens ?? 2048,
       model: options.model === "claude-2" ? "claude-2.1" : options.model,
       stop_sequences: options.stop?.filter((x) => x.trim() !== ""),
@@ -445,7 +440,7 @@ class Anthropic extends BaseLLM {
   ): AsyncGenerator<ChatMessage> {
     if (!this.apiKey || this.apiKey === "") {
       throw new Error(
-        "Request not sent. You have an Anthropic model configured in your config.yaml, but the API key is not set.",
+        "Request not sent. You have an Anthropic model configured in app settings, but the API key is not set.",
       );
     }
 

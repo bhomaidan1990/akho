@@ -7,6 +7,8 @@ const on = (channel: string) => (handler: (value: any) => void) =>
 contextBridge.exposeInMainWorld("desktop", {
   info: () => ipcRenderer.invoke("workspace:info"),
   list: (dir: string) => ipcRenderer.invoke("fs:list", dir),
+  searchWorkspace: (query: string, maxResults?: number) =>
+    ipcRenderer.invoke("fs:search", query, maxResults),
   watchDirs: (dirs: string[]) => ipcRenderer.send("fs:watch", dirs),
   onFilesChanged: on("fs:changed"),
   read: (path: string) => ipcRenderer.invoke("fs:read", path),
@@ -14,6 +16,11 @@ contextBridge.exposeInMainWorld("desktop", {
   readPdf: (path: string) => ipcRenderer.invoke("fs:readPdf", path),
   write: (path: string, content: string) =>
     ipcRenderer.invoke("fs:write", path, content),
+  createFile: (path: string, content: string) =>
+    ipcRenderer.invoke("fs:create", path, content),
+  renameFile: (oldPath: string, newPath: string) =>
+    ipcRenderer.invoke("fs:rename", oldPath, newPath),
+  deleteFile: (path: string) => ipcRenderer.invoke("fs:delete", path),
   complete: (projectId, input) =>
     ipcRenderer.invoke("editor:complete", projectId, input),
   fileEdited: (projectId, edit) =>
@@ -47,7 +54,6 @@ contextBridge.exposeInMainWorld("desktop", {
     ipcRenderer.invoke("settings:ssh", id, connected),
   onSshStatus: on("ssh:status"),
   toggleTheme: () => ipcRenderer.invoke("theme:toggle"),
-  openConfig: () => ipcRenderer.invoke("settings:openConfig"),
   readLogs: () => ipcRenderer.invoke("logs:read"),
   copyLogs: () => ipcRenderer.invoke("logs:copy"),
   saveLogs: () => ipcRenderer.invoke("logs:save"),
@@ -56,6 +62,7 @@ contextBridge.exposeInMainWorld("desktop", {
     ipcRenderer.invoke("secrets:migratePlaintext", id),
   // Shell panel (3E): requests only; grants, env and
   // spawning are decided in main (ShellRunManager/processExecution).
+  git: (request: unknown) => ipcRenderer.invoke("git:run", request),
   shellRunArgv: (request: unknown) =>
     ipcRenderer.invoke("shell:runArgv", request),
   shellRunRawShell: (request: unknown) =>
@@ -79,8 +86,11 @@ contextBridge.exposeInMainWorld("desktop", {
   onApplyState: on("apply-state"),
   onModelState: on("model-state"),
   onPlanState: on("plan-state"),
-  readConfig: () => ipcRenderer.invoke("config:read"),
-  writeConfig: (text: string) => ipcRenderer.invoke("config:write", text),
+  lspRequest: (method: string, params: unknown) =>
+    ipcRenderer.invoke("lsp:request", method, params),
+  lspNotify: (method: string, params: unknown) =>
+    ipcRenderer.invoke("lsp:notify", method, params),
+  onLspDiagnostics: on("lsp:diagnostics"),
   platform: process.platform,
   popupMenu: (label: string, x: number, y: number) =>
     ipcRenderer.send("menu:popup", label, x, y),

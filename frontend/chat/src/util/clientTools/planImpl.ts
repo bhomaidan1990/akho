@@ -6,6 +6,7 @@ import {
   PlanTaskStatus,
 } from "@continuedev/shared";
 import { BuiltInToolNames } from "@continuedev/shared/tools/builtIn";
+import { WRITE_CAPABILITIES } from "@continuedev/shared/subagents/decompositionPlan";
 import { v4 as uuidv4 } from "uuid";
 import { selectActiveTools } from "../../redux/selectors/selectActiveTools";
 import { setPlan } from "../../redux/slices/sessionSlice";
@@ -66,11 +67,141 @@ function taskList(value: unknown): any[] {
 
 function taskCheck(value: any, field: string): PlanTaskCheck | undefined {
   if (value === undefined || value === null) return undefined;
+  if (typeof value !== "object" || Array.isArray(value)) {
+    throw new Error(
+      `The plan field "${field}" must be an object with a command, or omitted entirely when no command can prove the task.`,
+    );
+  }
+  // Models often send an empty check placeholder. An absent, empty,
+  // or whitespace command means no check, not a broken plan.
+  if (
+    value.command === undefined ||
+    value.command === null ||
+    (typeof value.command === "string" && value.command.trim().length === 0)
+  ) {
+    return undefined;
+  }
+  if (typeof value.command !== "string") {
+    throw new Error(
+      `The plan field "${field}.command" must be a non-empty string, or omit "${field}" entirely when no command can prove the task.`,
+    );
+  }
   const exitCode = value.exit_code ?? 0;
   if (!Number.isInteger(exitCode)) {
     throw new Error(`The plan field "${field}.exit_code" must be an integer.`);
   }
-  return { command: stringValue(value.command, `${field}.command`), exitCode };
+  return { command: value.command.trim(), exitCode };
+}
+
+const MAX_DERIVED_TITLE_CHARS = 80;
+const TITLE_SHAPE_EXAMPLE =
+  'Send create_plan arguments like {"title": "Fix login redirect", ' +
+  '"objective": "...", "summary": "...", "tasks": [{"title": "...", ' +
+  '"description": "..."}]}.';
+
+function boundedTitle(text: string): string {
+  const collapsed = text.replace(/\s+/g, " ").trim();
+  if (collapsed.length <= MAX_DERIVED_TITLE_CHARS) return collapsed;
+  const cut = collapsed.slice(0, MAX_DERIVED_TITLE_CHARS);
+  const lastSpace = cut.lastIndexOf(" ");
+  return (lastSpace > 20 ? cut.slice(0, lastSpace) : cut).trim();
+}
+
+function titleCandidate(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined;
+  for (const line of value.split("\n")) {
+    const trimmed = line.trim();
+    if (!trimmed) continue;
+    // First meaningful line: strip markdown heading/list markers and
+    // keep the first sentence, so an objective sentence becomes a title.
+    const cleaned = trimmed
+      .replace(/^#{1,6}\s+/, "")
+      .replace(/^[-*]\s+/, "")
+      .trim();
+    if (!cleaned) continue;
+    const sentence = cleaned.split(/(?<=[.!?])\s+/)[0].replace(/[.!?]+$/, "");
+    return boundedTitle(sentence) || undefined;
+  }
+  return undefined;
+}
+
+function headingCandidate(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined;
+  for (const line of value.split("\n")) {
+    const match = line.trim().match(/^#{1,6}\s+(.+)$/);
+    if (match) return boundedTitle(match[1]) || undefined;
+  }
+  return undefined;
+}
+
+/**
+ * Plan title recovery, following the empty check.command precedent:
+ * a missing, empty, whitespace, or null title is derived
+ * deterministically from the plan content instead of dead-ending a
+ * usable plan. A wrong type is never coerced; it fails with the exact
+ * argument shape so a small model can retry once correctly.
+ */
+function planTitle(args: any, tasksInput: any[]): string {
+  const value = args?.title;
+  if (typeof value === "string" && value.trim().length > 0) {
+    return value.trim();
+  }
+  if (value !== undefined && value !== null && typeof value !== "string") {
+    throw new Error(
+      `The plan field "title" must be a non-empty string. ${TITLE_SHAPE_EXAMPLE}`,
+    );
+  }
+  const derived =
+    headingCandidate(args?.objective) ??
+    headingCandidate(args?.summary) ??
+    titleCandidate(args?.objective) ??
+    titleCandidate(args?.summary) ??
+    titleCandidate(tasksInput[0]?.title);
+  if (!derived) {
+    throw new Error(
+      `The plan field "title" must be a non-empty string, and no title ` +
+        `could be derived from the objective, summary, or first task. ` +
+        TITLE_SHAPE_EXAMPLE,
+    );
+  }
+  return derived;
+}
+
+function taskWriteBudget(value: any, field: string) {
+  if (value === undefined || value === null) return undefined;
+  if (typeof value !== "object" || Array.isArray(value)) {
+    throw new Error(`The plan field "${field}" must be a write_budget object.`);
+  }
+  const contextTokens = value.context_tokens;
+  const toolCalls = value.tool_calls;
+  const timeSeconds = value.time_seconds;
+  const costUsd = value.cost_usd;
+  if (
+    !Number.isInteger(contextTokens) ||
+    contextTokens < 1 ||
+    contextTokens > 200000 ||
+    !Number.isInteger(toolCalls) ||
+    toolCalls < 1 ||
+    toolCalls > 100 ||
+    !Number.isInteger(timeSeconds) ||
+    timeSeconds < 1 ||
+    timeSeconds > 3600 ||
+    (costUsd !== undefined &&
+      (typeof costUsd !== "number" ||
+        !Number.isFinite(costUsd) ||
+        costUsd < 0 ||
+        costUsd > 1000))
+  ) {
+    throw new Error(
+      `The plan field "${field}" must include context_tokens (1..200000), tool_calls (1..100), time_seconds (1..3600), and optional cost_usd (0..1000).`,
+    );
+  }
+  return {
+    contextTokens,
+    toolCalls,
+    timeSeconds,
+    ...(costUsd !== undefined ? { costUsd } : {}),
+  };
 }
 
 export function buildPlanDocument(args: any, now = Date.now()): PlanDocument {
@@ -78,9 +209,64 @@ export function buildPlanDocument(args: any, now = Date.now()): PlanDocument {
   if (tasksInput.length === 0) {
     throw new Error("A plan must contain at least one task.");
   }
+  const title = planTitle(args, tasksInput);
 
   const taskIds = tasksInput.map(() => uuidv4());
   const tasks: PlanTask[] = tasksInput.map((task: any, index: number) => {
+    const execution = task?.execution ?? "agent";
+    if (
+      execution !== "agent" &&
+      execution !== "research" &&
+      execution !== "write"
+    ) {
+      throw new Error(
+        `The plan field "tasks[${index}].execution" must be "agent", "research", or "write".`,
+      );
+    }
+    let writeCapabilities: PlanTask["writeCapabilities"];
+    let writeBudget: PlanTask["writeBudget"];
+    let risk: PlanTask["risk"];
+    if (execution === "write") {
+      const provided = task?.write_capabilities;
+      if (
+        !Array.isArray(provided) ||
+        provided.length === 0 ||
+        provided.some(
+          (capability: unknown) =>
+            typeof capability !== "string" ||
+            !WRITE_CAPABILITIES.includes(capability as never),
+        ) ||
+        new Set(provided).size !== provided.length
+      ) {
+        throw new Error(
+          `The plan field "tasks[${index}].write_capabilities" must be a non-empty, duplicate-free list of write_file, edit_file, and/or delete_file.`,
+        );
+      }
+      writeCapabilities = [...provided];
+      writeBudget = taskWriteBudget(
+        task?.write_budget,
+        `tasks[${index}].write_budget`,
+      );
+      if (!writeBudget) {
+        throw new Error(
+          `The plan field "tasks[${index}].write_budget" is required for execution "write".`,
+        );
+      }
+      risk = task?.risk ?? "normal";
+      if (risk !== "low" && risk !== "normal" && risk !== "high") {
+        throw new Error(
+          `The plan field "tasks[${index}].risk" must be low, normal, or high.`,
+        );
+      }
+    } else if (
+      task?.write_capabilities !== undefined ||
+      task?.write_budget !== undefined ||
+      task?.risk !== undefined
+    ) {
+      throw new Error(
+        `Write capabilities, risk and write_budget are only valid when tasks[${index}].execution is "write".`,
+      );
+    }
     const dependencyNumbers = Array.isArray(task?.dependencies)
       ? task.dependencies
       : [];
@@ -105,6 +291,10 @@ export function buildPlanDocument(args: any, now = Date.now()): PlanDocument {
       ),
       files: stringArray(task?.files),
       status: "pending" as const,
+      execution,
+      ...(execution === "write"
+        ? { writeCapabilities, writeBudget, risk }
+        : {}),
       ...(dependencies.length
         ? { dependencies: [...new Set(dependencies)] }
         : {}),
@@ -117,7 +307,7 @@ export function buildPlanDocument(args: any, now = Date.now()): PlanDocument {
 
   return {
     id: uuidv4(),
-    title: stringValue(args.title, "title"),
+    title,
     objective: stringValue(args.objective, "objective"),
     summary: stringValue(args.summary, "summary"),
     tasks,

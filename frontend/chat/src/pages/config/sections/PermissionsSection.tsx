@@ -29,7 +29,7 @@ const MODE_DESCRIPTIONS: Record<PermissionMode, string> = {
   smart:
     "Allow reads. Ask before writes, shell commands and network access. Respect individual tool settings.",
   autonomous:
-    "Allow built-in tools, including writes and shell commands, after you opt in for this session.",
+    "Allow tools, MCP, writes, shell and network for this session without approval dialogs. Selecting it opts in this session.",
 };
 
 const field =
@@ -130,7 +130,13 @@ export function PermissionsSection() {
                   type="radio"
                   name="permission-mode"
                   checked={mode === m}
-                  onChange={() => dispatch(setPermissionMode(m))}
+                  onChange={() =>
+                    dispatch(
+                      m === "autonomous"
+                        ? optInAutonomous(sessionId)
+                        : setPermissionMode(m),
+                    )
+                  }
                   aria-labelledby={`mode-name-${m}`}
                   aria-describedby={`mode-${m}`}
                 />
@@ -145,7 +151,9 @@ export function PermissionsSection() {
           ))}
         </div>
         <p className="mb-0 mt-2 text-description">
-          All modes respect disabled tools, MCP trust and pinned tool approvals.
+          All modes respect disabled tools and remembered deny rules.
+          Computer-control lease and desktop form-submit/JavaScript confirmation
+          stay explicit.
         </p>
         {mode === "autonomous" && (
           <Alert type="warning" className="mt-3">
@@ -157,11 +165,31 @@ export function PermissionsSection() {
             <div>
               Autonomous mode runs writes and shell commands without asking.
             </div>
+            {optedIn && (
+              <ul className="mb-0 mt-2 list-disc pl-5">
+                <li>
+                  Auto-approved: tools, MCP, terminal, file edits, web, plan
+                  execution, subagents.
+                </li>
+                <li>
+                  Hard-denied, no prompt: disabled tools, remembered deny,
+                  protected paths, audit unavailable.
+                </li>
+                <li>
+                  Explicit gate stays: computer-control lease, desktop
+                  form-submit/JavaScript confirmation, cross-origin or
+                  JavaScript-link navigation, and Enter-key navigation.
+                </li>
+              </ul>
+            )}
             <div className="mt-2">
               {optedIn ? (
                 <Button
                   variant="outline"
-                  onClick={() => dispatch(clearAutonomousOptIn())}
+                  onClick={() => {
+                    dispatch(clearAutonomousOptIn());
+                    dispatch(setPermissionMode("smart"));
+                  }}
                 >
                   Revoke session access
                 </Button>

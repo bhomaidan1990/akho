@@ -443,7 +443,99 @@ describe("MCP invocation tool policies", () => {
     );
   });
 
-  it("denies write-capable MCP tools in Plan mode: Plan is read-only", async () => {
+  it("terminal_session Plan policy is action-aware with named reasons", async () => {
+    const request = vi.fn(async (method: string, params: any) => ({
+      status: "success",
+      content:
+        method === "audit/append" ? params : { policy: params.basePolicy },
+    }));
+    const terminalTool = {
+      type: "function" as const,
+      function: { name: BuiltInToolNames.TerminalSession },
+      readonly: false,
+      group: "Built-in",
+      defaultToolPolicy: "allowedWithPermission",
+    };
+    const evaluate = (action: string, mode: string) =>
+      evaluateToolPolicy(
+        { request } as any,
+        [terminalTool as any],
+        {
+          toolCallId: `ts-${action}-${mode}`,
+          toolCall: {
+            function: {
+              name: BuiltInToolNames.TerminalSession,
+              arguments: JSON.stringify({ action, command: "pwd" }),
+            },
+          },
+          parsedArgs: { action, command: "pwd", session_id: "s1" },
+        } as any,
+        {},
+        [terminalTool as any],
+        {},
+        mode,
+      );
+    for (const action of ["list", "poll"]) {
+      const result = await evaluate(action, "plan");
+      expect(result.policy).not.toBe("disabled");
+    }
+    for (const action of ["run", "interrupt", "close"]) {
+      const result = await evaluate(action, "plan");
+      expect(result.policy).toBe("disabled");
+      expect(result.auditEntry?.reason).toBe("plan-mode-deny");
+      expect(result.displayValue).toContain(`action "${action}"`);
+      expect(result.displayValue).toContain("Plan mode");
+      expect(result.displayValue).not.toContain("security risk");
+    }
+    const agent = await evaluate("run", "agent");
+    expect(agent.policy).not.toBe("disabled");
+  });
+
+  it("Plan denial output names the reason, never bare generic risk text", async () => {
+    const request = vi.fn(async (method: string, params: any) => ({
+      status: "success",
+      content:
+        method === "audit/append" ? params : { policy: params.basePolicy },
+    }));
+    const terminalTool = {
+      type: "function" as const,
+      function: { name: BuiltInToolNames.TerminalSession },
+      readonly: false,
+      group: "Built-in",
+      defaultToolPolicy: "allowedWithPermission",
+    };
+    const actions: any[] = [];
+    const results = await evaluateToolPolicies(
+      ((action: any) => actions.push(action)) as any,
+      { request } as any,
+      [terminalTool as any],
+      [
+        {
+          toolCallId: "ts-plan-run",
+          tool: terminalTool,
+          toolCall: {
+            function: {
+              name: BuiltInToolNames.TerminalSession,
+              arguments: JSON.stringify({ action: "run", command: "pwd" }),
+            },
+          },
+          parsedArgs: { action: "run", command: "pwd" },
+        } as any,
+      ],
+      {},
+      [terminalTool as any],
+      {},
+      "plan",
+    );
+    expect(results[0].policy).toBe("disabled");
+    const output = actions.find((action) => action.payload?.contextItems)
+      ?.payload.contextItems[0];
+    expect(output.content).toContain('action "run"');
+    expect(output.content).toContain("Plan mode");
+    expect(output.content).not.toContain("may pose a security risk");
+  });
+
+  it("allows write-capable MCP tools in Plan mode with per-call approval", async () => {
     const request = vi.fn(async (method: string, params: any) => ({
       status: "success",
       content:
@@ -459,11 +551,10 @@ describe("MCP invocation tool policies", () => {
       "plan",
     );
 
-    expect(result.policy).toBe("disabled");
-    expect(result.auditEntry?.reason).toBe("plan-mode-deny");
-    expect(request).not.toHaveBeenCalledWith(
+    expect(result.policy).toBe("allowedWithPermission");
+    expect(request).toHaveBeenCalledWith(
       "tools/evaluatePolicy",
-      expect.anything(),
+      expect.objectContaining({ basePolicy: "allowedWithPermission" }),
     );
   });
 
@@ -803,7 +894,7 @@ describe("pre-approval MCP argument validation (issue 438)", () => {
       {},
       "agent",
       { draw_create_new_diagram: toolDefinition(tools[1] as any) },
-      { mode: "autonomous", rules: [], autonomousOptedIn: true },
+      { mode: "smart", rules: [], autonomousOptedIn: false },
     );
     expect(always.policy).toBe("allowedWithoutPermission");
     const otherTool = await evaluateToolPolicy(
@@ -818,7 +909,7 @@ describe("pre-approval MCP argument validation (issue 438)", () => {
       {},
       "agent",
       { draw_create_new_diagram: toolDefinition(tools[1] as any) },
-      { mode: "autonomous", rules: [], autonomousOptedIn: true },
+      { mode: "smart", rules: [], autonomousOptedIn: false },
     );
     expect(otherTool.policy).toBe("allowedWithPermission");
     const invalidAlways = await evaluateToolPolicy(
@@ -833,7 +924,7 @@ describe("pre-approval MCP argument validation (issue 438)", () => {
       {},
       "agent",
       { draw_create_new_diagram: toolDefinition(tools[1] as any) },
-      { mode: "autonomous", rules: [], autonomousOptedIn: true },
+      { mode: "smart", rules: [], autonomousOptedIn: false },
     );
     expect(invalidAlways.policy).toBe("disabled");
   });
@@ -969,7 +1060,7 @@ describe("pre-approval MCP argument validation (issue 438)", () => {
       {},
       "agent",
       { draw_start_session: toolDefinition(tools[0] as any) },
-      { mode: "autonomous", rules: [], autonomousOptedIn: true },
+      { mode: "smart", rules: [], autonomousOptedIn: false },
     );
     expect(result.policy).toBe("allowedWithPermission");
     expect(result.toolCallState.awaitingApproval).toBe(true);
@@ -2035,7 +2126,7 @@ describe("session recovery approval (issue 440)", () => {
       {},
       "agent",
       { draw_create_new_diagram: toolDefinition(all[1] as any) },
-      { mode: "autonomous", rules: [], autonomousOptedIn: true },
+      { mode: "smart", rules: [], autonomousOptedIn: false },
     );
     // Init tool still asks, so the combined call asks and the
     // approval card disclosure covers the re-init.
@@ -2580,7 +2671,7 @@ describe("tool-call repair gaps (issue 427)", () => {
       {},
       "agent",
       { "workspace-tools_read_file": toolDefinition(targetTool()) },
-      { mode: "autonomous", rules: [], autonomousOptedIn: true },
+      { mode: "smart", rules: [], autonomousOptedIn: false },
     );
     expect(wrapperOnly.policy).toBe("allowedWithPermission");
   });

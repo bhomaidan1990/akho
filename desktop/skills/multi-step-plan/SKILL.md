@@ -5,6 +5,8 @@ description: >-
   numbered plan, do one step at a time, check each result with a tool,
   and report what was done and what was not.
 license: MIT
+metadata:
+  preload: "true"
 ---
 
 # Plan, execute, verify

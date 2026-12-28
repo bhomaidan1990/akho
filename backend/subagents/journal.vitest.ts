@@ -8,6 +8,7 @@ import {
   classifyOperation,
   classifyRecovery,
   makeCheckpoint,
+  reconcileJournal,
   WorkerJournal,
 } from "./journal";
 
@@ -47,7 +48,8 @@ describe("WorkerJournal (issue 443)", () => {
       type: "worker_state",
       payload: { note: "x".repeat(5000), key: "sk-1234567890abcdef" },
     });
-    expect(JSON.stringify(event.payload).length).toBeLessThan(2600);
+    // worker_state cap is 8192 since issue #23 scheduling state.
+    expect(JSON.stringify(event.payload).length).toBeLessThan(9000);
     expect(JSON.stringify(journal.readAll())).not.toContain(
       "sk-1234567890abcdef",
     );
@@ -499,5 +501,451 @@ describe("WorkerJournal review round 2", () => {
     });
     const runs = reconcileJournal(new WorkerJournal(dir));
     expect(runs[0].classification).toBe("unrecoverable");
+  });
+});
+
+describe("WorkerJournal issue 18 durable replay", () => {
+  test("duplicate event lines are deduped by event id and seq on replay", () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "worker-journal-"));
+    const journal = new WorkerJournal(dir);
+    const a = journal.append({ runId: "r1", type: "run_created" });
+    const b = journal.append({ runId: "r1", type: "worker_state" });
+    const file = path.join(dir, "events.jsonl");
+    const lines = fs.readFileSync(file, "utf8");
+    fs.appendFileSync(file, lines);
+    const fresh = new WorkerJournal(dir);
+    expect(fresh.readAll().map((e) => e.seq)).toEqual([a.seq, b.seq]);
+    expect(fresh.replay(0).events.map((e) => e.eventId)).toEqual([
+      a.eventId,
+      b.eventId,
+    ]);
+  });
+
+  test("replay and live handoff has no gap and notify happens after persist", () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "worker-journal-"));
+    const journal = new WorkerJournal(dir);
+    const a = journal.append({ runId: "r1", type: "run_created" });
+    const seen: number[] = [];
+    const persistedAtNotify: boolean[] = [];
+    const { replay, unsubscribe } = journal.replayAndSubscribe(0, (event) => {
+      seen.push(event.seq);
+      persistedAtNotify.push(
+        fs
+          .readFileSync(path.join(dir, "events.jsonl"), "utf8")
+          .includes(event.eventId),
+      );
+    });
+    expect(replay.events.map((e) => e.seq)).toEqual([a.seq]);
+    const other = new WorkerJournal(dir);
+    const b = other.append({ runId: "r1", type: "worker_state" });
+    expect(seen).toEqual([b.seq]);
+    expect(persistedAtNotify).toEqual([true]);
+    unsubscribe();
+    other.append({ runId: "r1", type: "worker_state" });
+    expect(seen).toEqual([b.seq]);
+  });
+
+  test("ahead cursor returns snapshot that reconstructs state without process memory", () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "worker-journal-"));
+    const journal = new WorkerJournal(dir);
+    journal.append({
+      runId: "r1",
+      type: "run_created",
+      payload: { titles: ["Inspect"], workerIds: ["w1"] },
+    });
+    journal.append({
+      runId: "r1",
+      type: "worker_state",
+      payload: {
+        workers: [{ workerId: "w1", title: "Inspect", status: "running" }],
+      },
+    });
+    const fresh = new WorkerJournal(dir);
+    const replay = fresh.replay(999);
+    expect(replay.snapshotNeeded).toBe(true);
+    expect(replay.snapshot?.headSeq).toBe(replay.headSeq);
+    expect(replay.snapshot?.runs[0].workers[0].status).toBe("running");
+    expect(replay.snapshot?.runs[0].settled).toBe(false);
+  });
+
+  test("pending approvals and unresolved diffs are never pruned", () => {
+    const journal = tempJournal();
+    journal.append({
+      runId: "r1",
+      type: "diff_registered",
+      payload: { diffId: "d1" },
+    });
+    expect(journal.canPrune()).toBe(false);
+    journal.append({
+      runId: "r1",
+      type: "apply_outcome",
+      payload: { diffId: "d1", applied: true },
+    });
+    expect(journal.canPrune()).toBe(true);
+    journal.recordWorkspaceState({
+      runId: "r1",
+      pendingApproval: true,
+      unresolvedDiffIds: [],
+    });
+    expect(journal.canPrune()).toBe(false);
+    journal.recordWorkspaceState({
+      runId: "r1",
+      pendingApproval: false,
+      unresolvedDiffIds: [],
+    });
+    expect(journal.canPrune()).toBe(true);
+  });
+
+  test("full check records replay with outcomes preserved (issue #19)", () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "worker-journal-"));
+    const journal = new WorkerJournal(dir);
+    journal.append({
+      runId: "plan-2",
+      type: "run_created",
+      payload: { titles: ["A"], workerIds: ["a"] },
+    });
+    const outcomes = ["PASS", "FAIL", "SKIPPED", "NOT RUN"] as const;
+    outcomes.forEach((outcome, index) => {
+      journal.recordCheckProvenance({
+        runId: "plan-2",
+        attempt: 1,
+        checkId: `check-${index}`,
+        provenanceRef: `check:check-${index}:rev1`,
+        status: outcome,
+        record: {
+          schemaVersion: 1,
+          id: `check-${index}`,
+          type: "command",
+          runId: "plan-2",
+          attempt: 1,
+          revision: "rev1",
+          cwd: "/workspace",
+          procedureKind: "command",
+          procedure: "npm test",
+          startedAt: 10,
+          endedAt: 20,
+          exitStatus: outcome === "PASS" ? 0 : outcome === "FAIL" ? 1 : null,
+          outcome,
+          evidenceKind:
+            outcome === "PASS" || outcome === "FAIL"
+              ? "executed"
+              : "not-executed",
+          output: "bounded output",
+          outputTruncated: false,
+          artifactRefs: [],
+          required: true,
+        },
+      });
+    });
+    const runs = reconcileJournal(new WorkerJournal(dir));
+    expect(runs[0].checkRecords.map((record) => record.outcome)).toEqual([
+      ...outcomes,
+    ]);
+    expect(runs[0].checkRecords[0].revision).toBe("rev1");
+    expect(runs[0].checkRecords[0].exitStatus).toBe(0);
+    expect(runs[0].checkProvenanceRefs).toHaveLength(4);
+  });
+
+  test("plan versions, check provenance and workspace state persist and reconcile", () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "worker-journal-"));
+    const journal = new WorkerJournal(dir);
+    journal.append({
+      runId: "plan-1",
+      type: "run_created",
+      payload: { titles: ["A"], workerIds: ["a"] },
+    });
+    journal.recordPlanVersion({
+      runId: "plan-1",
+      planVersion: 2,
+      planHash: "abc123",
+      subtaskIds: ["a"],
+    });
+    journal.recordCheckProvenance({
+      runId: "plan-1",
+      checkId: "evidence-a",
+      provenanceRef: "check:evidence-a:1",
+      status: "PASS",
+    });
+    journal.recordWorkspaceState({
+      runId: "plan-1",
+      pendingApproval: true,
+      unresolvedDiffIds: ["d9"],
+      baseCommit: "deadbeef",
+    });
+    const runs = reconcileJournal(new WorkerJournal(dir));
+    expect(runs[0].planVersions).toEqual([
+      { planVersion: 2, planHash: "abc123", subtaskIds: ["a"] },
+    ]);
+    expect(runs[0].checkProvenanceRefs).toEqual([
+      {
+        checkId: "evidence-a",
+        provenanceRef: "check:evidence-a:1",
+        status: "PASS",
+      },
+    ]);
+    expect(runs[0].pendingApproval).toBe(true);
+    expect(runs[0].unresolvedDiffIds).toEqual(["d9"]);
+    expect(runs[0].workspaceState?.baseCommit).toBe("deadbeef");
+    expect(runs[0].classification).toBe("pending-approval");
+    expect(runs[0].settled).toBe(false);
+  });
+
+  test("repair history, evidence replan, and pending approval replay after restart", () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "worker-journal-"));
+    const journal = new WorkerJournal(dir);
+    const plan = {
+      schemaVersion: 1 as const,
+      objective: "Trace revised",
+      subtasks: [
+        {
+          id: "a",
+          objective: "Trace a",
+          acceptanceCriteria: ["evidence"],
+          dependencies: [],
+          requiredReadCapabilities: ["read_file" as const],
+          risk: "low" as const,
+          budget: { contextTokens: 8000, toolCalls: 8, timeSeconds: 300 },
+          status: "pending" as const,
+          mode: "read-only" as const,
+          kind: "read" as const,
+          writeCapabilities: [],
+          requiresVision: false,
+        },
+        {
+          id: "b",
+          objective: "Trace b revised",
+          acceptanceCriteria: ["evidence"],
+          dependencies: ["a"],
+          requiredReadCapabilities: ["read_file" as const],
+          risk: "low" as const,
+          budget: { contextTokens: 8000, toolCalls: 8, timeSeconds: 300 },
+          status: "pending" as const,
+          mode: "read-only" as const,
+          kind: "read" as const,
+          writeCapabilities: [],
+          requiresVision: false,
+        },
+      ],
+    };
+    journal.append({
+      runId: "plan-2",
+      type: "run_created",
+      payload: { titles: ["A", "B"], workerIds: ["a", "b"] },
+    });
+    journal.recordRepairHistory({
+      runId: "plan-2",
+      entry: {
+        schemaVersion: 1,
+        id: "repair:a:1:1",
+        subtaskId: "a",
+        attempt: 1,
+        repairAttempt: 1,
+        failureCategory: "missing-evidence",
+        modelId: "fake",
+        outcome: "still-failing",
+        tokens: 12,
+        latencyMs: 7,
+        checkIds: ["evidence"],
+        provenanceRef: "repair:a:attempt-1:repair-1",
+        startedAt: 1,
+        endedAt: 2,
+      },
+    });
+    journal.recordPlanVersion({
+      runId: "plan-2",
+      planVersion: 2,
+      planHash: "hash-b",
+      subtaskIds: ["a", "b"],
+      parentPlanVersion: 1,
+      originatingCheckIds: ["evidence"],
+      decisionReason: "Evidence proved the scope assumption wrong.",
+      approvalReasons: ["scope-change"],
+      plan,
+    });
+    journal.recordApprovalState({
+      runId: "plan-2",
+      approval: {
+        schemaVersion: 1,
+        id: "approval-plan-2",
+        kind: "replan",
+        status: "pending",
+        reasons: ["scope-change"],
+        decisionReason: "Scope changed.",
+        originatingCheckIds: ["evidence"],
+        planVersion: 2,
+        proposedPlanHash: "hash-b",
+        requestedAt: 10,
+      },
+    });
+    // Restart during pending approval: new journal instance, same dir.
+    const restarted = new WorkerJournal(dir);
+    const runs = reconcileJournal(restarted);
+    expect(runs[0].repairHistory).toHaveLength(1);
+    expect(runs[0].repairHistory[0].failureCategory).toBe("missing-evidence");
+    expect(runs[0].replanCount).toBe(1);
+    expect(runs[0].planVersions[0].originatingCheckIds).toEqual(["evidence"]);
+    expect(runs[0].planVersions[0].plan?.objective).toBe("Trace revised");
+    expect(runs[0].approvalState?.status).toBe("pending");
+    expect(runs[0].classification).toBe("pending-approval");
+    expect(restarted.canPrune()).toBe(false);
+  });
+
+  test("operation classification: terminal and MCP unknown, declared idempotent cannot downgrade side-effecting", () => {
+    expect(classifyOperation("run_terminal_command")).toBe("unknown");
+    expect(classifyOperation("mcp__server__tool")).toBe("unknown");
+    expect(classifyOperation("fetch_url", "idempotent")).toBe("idempotent");
+    expect(classifyOperation("write_file", "idempotent")).toBe(
+      "side-effecting",
+    );
+    expect(classifyOperation("read_file", "unknown")).toBe("unknown");
+    const journal = tempJournal();
+    const op = journal.recordOperation({
+      runId: "r1",
+      tool: "fetch_url",
+      args: {},
+      declaredClassification: "idempotent",
+    });
+    expect(op.classification).toBe("idempotent");
+    expect(journal.unresolvedOperations()[0].recovery).toBe("manual-review");
+  });
+
+  test("reconnect replay reconstructs scheduling state, running never completed (issue #23)", () => {
+    const journal = tempJournal();
+    const scheduling = {
+      parallelEnabled: true,
+      origin: "cloud",
+      resourceLimit: 3,
+      poolKey: "model-host:cloud:provider-a",
+      capacityStatus: "trusted",
+      usage: { contextTokens: 900, toolCalls: 2, tokens: 120 },
+    };
+    journal.append({
+      runId: "r1",
+      type: "run_created",
+      payload: { titles: ["Trace a", "Trace b"], workerIds: ["a", "b"] },
+    });
+    journal.append({
+      runId: "r1",
+      type: "worker_state",
+      payload: {
+        workers: [
+          {
+            workerId: "a",
+            title: "Trace a",
+            status: "running",
+            modelTitle: "Fake",
+            modelLocation: "Cloud",
+            elapsedMs: 5000,
+            tokensUsed: 120,
+            contextTokens: 900,
+            scheduling,
+            routing: {
+              traceVersion: 1,
+              policyVersion: 1,
+              modelSetVersion: "v1-12345678",
+              modelId: "ssh:gpu-host:model-a",
+              source: "automatic",
+              origin: "ssh",
+              tier: "strong",
+              estimatedCost: 0,
+              reason:
+                "Selected the eligible SSH model for this high-risk task.",
+              excluded: [
+                {
+                  modelId: "local-text",
+                  reasons: ["tool-use capability missing or unknown"],
+                },
+              ],
+            },
+          },
+          {
+            workerId: "b",
+            title: "Trace b",
+            status: "queued",
+            waitingReason:
+              "Waiting for capacity: pool model-host:cloud:provider-a is full (3/3).",
+            scheduling,
+          },
+        ],
+      },
+    });
+    journal.append({
+      runId: "r1",
+      type: "worker_state",
+      payload: {
+        workers: [
+          {
+            workerId: "a",
+            title: "Trace a",
+            status: "running",
+            routing: {
+              traceVersion: 1,
+              policyVersion: 1,
+              modelSetVersion: "v1-12345678",
+              modelId: "ssh:gpu-host:model-a-v2",
+              source: "pinned",
+              origin: "ssh",
+              reason: "User-pinned model was retained for this task.",
+              excluded: [],
+            },
+          },
+        ],
+      },
+    });
+    const runs = reconcileJournal(journal);
+    expect(runs[0].settled).toBe(false);
+    expect(runs[0].workers[0].status).toBe("running");
+    expect(runs[0].workers[0].status).not.toBe("completed");
+    expect(runs[0].workers[0].scheduling?.resourceLimit).toBe(3);
+    expect(runs[0].workers[0].scheduling?.origin).toBe("cloud");
+    expect(runs[0].workers[0].routing?.modelId).toBe("ssh:gpu-host:model-a-v2");
+    expect(runs[0].workers[0].routing?.source).toBe("pinned");
+    expect(runs[0].workers[0].routing?.origin).toBe("ssh");
+    expect(runs[0].workers[0].routing?.excluded[0].modelId).toBe("local-text");
+    expect(runs[0].workers[0].elapsedMs).toBe(5000);
+    expect(runs[0].workers[1].status).toBe("queued");
+    expect(runs[0].workers[1].waitingReason).toContain("full (3/3)");
+    const replay = journal.replay(999);
+    expect(replay.snapshotNeeded).toBe(true);
+    expect(replay.snapshot?.runs[0].workers[1].scheduling?.poolKey).toBe(
+      "model-host:cloud:provider-a",
+    );
+  });
+});
+
+describe("conflict outcome retention (issue #26)", () => {
+  test("conflict keeps journal unprunable until terminal human action", () => {
+    const journal = tempJournal();
+    journal.recordDiffRegistered({
+      runId: "r1",
+      diffId: "d1",
+      baseCommit: "abc",
+      filePaths: ["a.txt"],
+    });
+    journal.recordApplyOutcome({
+      runId: "r1",
+      diffId: "d1",
+      outcome: "conflict",
+      error: "verification did not pass",
+    });
+    journal.recordWorkspaceState({
+      runId: "r1",
+      pendingApproval: true,
+      unresolvedDiffIds: ["d1"],
+      baseCommit: "abc",
+    });
+    expect(journal.canPrune()).toBe(false);
+    journal.recordApplyOutcome({
+      runId: "r1",
+      diffId: "d1",
+      outcome: "rejected",
+    });
+    journal.recordWorkspaceState({
+      runId: "r1",
+      pendingApproval: false,
+      unresolvedDiffIds: [],
+      baseCommit: "abc",
+    });
+    expect(journal.canPrune()).toBe(true);
   });
 });

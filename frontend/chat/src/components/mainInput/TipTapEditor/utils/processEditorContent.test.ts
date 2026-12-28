@@ -29,7 +29,6 @@ describe("processEditorContent", () => {
     const result = processEditorContent(emptyEditorState);
 
     expect(result.parts).toEqual([]);
-    expect(result.contextRequests).toEqual([]);
     expect(result.selectedCode).toEqual([]);
     expect(result.slashCommandName).toBeUndefined();
   });
@@ -67,7 +66,6 @@ describe("processEditorContent", () => {
         text: "Hello world\nThis is another paragraph",
       },
     ]);
-    expect(result.contextRequests).toEqual([]);
     expect(result.selectedCode).toEqual([]);
   });
 
@@ -106,7 +104,7 @@ describe("processEditorContent", () => {
     ]);
   });
 
-  test("processEditorContent should handle mentions and collect context requests", () => {
+  test("old mention nodes from saved drafts stay plain text", () => {
     const editorState: JSONContent = {
       type: "doc",
       content: [
@@ -122,7 +120,7 @@ describe("processEditorContent", () => {
               attrs: {
                 id: "fileSearch",
                 label: "@fileSearch",
-                itemType: "contextProvider",
+                itemType: "legacy",
               },
             },
             {
@@ -134,7 +132,7 @@ describe("processEditorContent", () => {
               attrs: {
                 id: "github",
                 label: "@github",
-                itemType: "contextProvider",
+                itemType: "legacy",
               },
             },
           ],
@@ -150,13 +148,10 @@ describe("processEditorContent", () => {
         text: "Hello @fileSearch and also @github",
       },
     ]);
-    expect(result.contextRequests).toEqual([
-      { provider: "fileSearch" },
-      { provider: "github" },
-    ]);
+    expect(result).not.toHaveProperty("contextRequests");
   });
 
-  test("a folder mention scopes retrieval without adding a search term", () => {
+  test("an old folder mention node stays plain text", () => {
     const query = "file:///workspace/src";
     const result = processEditorContent({
       type: "doc",
@@ -173,9 +168,9 @@ describe("processEditorContent", () => {
         },
       ],
     });
-    expect(result.contextRequests).toEqual([{ provider: "folder", query }]);
+    expect(result).not.toHaveProperty("contextRequests");
     expect(result.parts).toEqual([
-      { type: "text", text: "Where is liveMarker?" },
+      { type: "text", text: "src Where is liveMarker?" },
     ]);
   });
 
@@ -361,7 +356,7 @@ describe("processEditorContent", () => {
     const result = processEditorContent(editorState);
 
     expect(result.slashCommandName).toBe("explain");
-    expect(result.contextRequests).toEqual([{ provider: "similarFiles" }]);
+    expect(result).not.toHaveProperty("contextRequests");
     expect(result.selectedCode).toHaveLength(1);
     expect(result.selectedCode[0].filepath).toBe("file:///script.ts");
 

@@ -114,11 +114,14 @@ test("Chat gets context guidance for available read-only tools", () => {
   expect(message).toContain("call search_web");
 });
 
-test("Plan mode is read-only and hands off through PLAN.md", () => {
+test("Plan mode keeps built-in writes out, trusted MCP tools active, hands off through PLAN.md", () => {
   const message = getBaseSystemMessage("plan", {} as ModelDescription, [
     lsTool,
   ]);
-  expect(message).toContain("Only read-only tools are available");
+  expect(message).toContain("Built-in write tools are unavailable");
+  expect(message).toContain(
+    "trusted, enabled, connected MCP server is active by default",
+  );
   expect(message).toContain("PLAN.md");
   expect(message).toContain("fresh Agent session");
   expect(message).not.toContain("Do not invoke MCP tools in Plan mode");

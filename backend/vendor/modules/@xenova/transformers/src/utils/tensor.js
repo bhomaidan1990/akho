@@ -51,22 +51,25 @@ export class Tensor {
    * @param {[DataType, DataArray, number[]]|[import('onnxruntime-common').Tensor]} args
    */
   constructor(...args) {
-    if (args[0] instanceof ONNXTensor) {
-      // Create shallow copy
-      Object.assign(this, args[0]);
-    } else {
-      // Create new tensor
-      Object.assign(
-        this,
-        new ONNXTensor(
-          /** @type {DataType} */ (args[0]),
-          /** @type {Exclude<import('./maths.js').AnyTypedArray, Uint8ClampedArray>} */ (
-            args[1]
-          ),
-          args[2],
-        ),
-      );
-    }
+    // onnxruntime >= 1.17 exposes tensor fields through getters
+    // (dataLocation and cpuData) instead of plain own properties
+    // (location and data), so Object.assign no longer copies data.
+    // Copy the public contract explicitly so this adapter works
+    // across runtime versions.
+    const source =
+      args[0] instanceof ONNXTensor
+        ? args[0]
+        : new ONNXTensor(
+            /** @type {DataType} */ (args[0]),
+            /** @type {Exclude<import('./maths.js').AnyTypedArray, Uint8ClampedArray>} */ (
+              args[1]
+            ),
+            args[2],
+          );
+    this.type = source.type;
+    this.dims = Array.from(source.dims);
+    this.data = source.data ?? source.cpuData;
+    this.size = this.data.length;
 
     return new Proxy(this, {
       get: (obj, key) => {

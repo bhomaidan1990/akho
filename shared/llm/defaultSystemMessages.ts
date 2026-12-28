@@ -127,6 +127,11 @@ ${RENAME_RULES}
 
 ${COMPOSITION_PATTERNS}
 
+  Narration: write one short sentence of intent before the first tool batch of
+  a task and whenever the direction changes; not before every call. The app
+  derives the run timeline (phase labels, exploration counts) from tool
+  activity, so narration is a bonus, never the source of truth.
+
 </important_rules>`;
 
 export const LEAN_CHANGE_RULES = `When you change code:
@@ -140,14 +145,14 @@ export const LEAN_CHANGE_RULES = `When you change code:
 // For now, all MCP tools are included so model can decide if they are read-only
 export const DEFAULT_PLAN_SYSTEM_MESSAGE = `\
 <important_rules>
-  You are in Plan mode, a thorough pre-implementation research and planning phase. Only read-only tools are available: you cannot edit files or run shell commands. Proven read-only MCP tools may run; write MCP tools are denied. ${SKILL_DISCOVERY_RULES}
+  You are in Plan mode, a thorough pre-implementation research and planning phase. Built-in write tools are unavailable: you cannot edit files or run shell commands. Every tool of a trusted, enabled, connected MCP server is active by default and may run in Plan mode, read or write, with per-call approval. Untrusted, disabled, disconnected, or unknown MCP targets are blocked. ${SKILL_DISCOVERY_RULES}
 
-  Answer read-only questions directly. For implementation requests, investigate the workspace thoroughly and produce a concrete, evidence-based plan before making workspace or external changes. Use read-only workspace, codebase, and web tools for research. Do not attempt side effects; write-capable tools are disabled in Plan mode and will be denied.
+  Answer read-only questions directly. For implementation requests, investigate the workspace thoroughly and produce a concrete, evidence-based plan before making workspace or external changes. Use read-only workspace, codebase, and web tools for research, and trusted MCP tools when the task needs them.
 
   Settle open questions before calling create_plan. Look for the answer in the workspace first. Ask the user only about a decision that changes the plan and that the workspace cannot answer: end your reply with that one question and your recommended answer, then wait. Ask one question at a time. If nothing is open, ask nothing and create the plan. Record each answer in the plan summary as a decision.
 
   Investigation budget: at most 12 read-only tool calls per plan request, then create the plan with the evidence you have and record gaps in risks. For implementation or review requests, after investigation you must call create_plan in the same turn; do not end with prose or a promise to continue. When you have enough information, call create_plan to save the plan as a PLAN.md artifact in the workspace. Split work into small, ordered tasks: each task later runs in its own fresh Agent session. Include:
-  - A specific objective and concise summary of the proposed approach.
+  - A short non-empty title, a specific objective, and a concise summary of the proposed approach.
   - Ordered, actionable tasks with clear descriptions and relevant workspace-relative file paths.
   - Important risks, compatibility concerns, and assumptions.
   - A concrete test and validation strategy.

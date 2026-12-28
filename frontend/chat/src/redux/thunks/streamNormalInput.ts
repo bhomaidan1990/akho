@@ -6,6 +6,7 @@ import {
   ModelDescription,
   Tool,
   ToolCallState,
+  InternalToolCallOptions,
 } from "@continuedev/shared";
 import {
   classifyToolRisk,
@@ -43,6 +44,7 @@ import {
   setContextPercentage,
   setInactive,
   setInlineErrorMessage,
+  setInternalToolCallOptions,
   setIsPruned,
   repairToolCall,
   setProcessedToolCallArgs,
@@ -85,11 +87,6 @@ import {
 } from "../selectors/selectToolCalls";
 import { getBaseSystemMessage } from "../util/getBaseSystemMessage";
 import {
-  callToolById,
-  canonicalToolCallKey,
-  isParallelSafeReadonlyCall,
-} from "./callToolById";
-import {
   evaluateToolPolicies,
   repairDirectMcpToolCall,
 } from "./evaluateToolPolicies";
@@ -103,7 +100,7 @@ import {
   verifiedReadmeEdit,
 } from "./readmeUpdate";
 import { streamResponseAfterToolCall } from "./streamResponseAfterToolCall";
-import { runToolCallsInOrder } from "./toolCallScheduling";
+import { executeAutoApprovedToolCalls } from "./executeAutoApprovedToolCalls";
 import { planCorrection } from "../../util/planRetry";
 
 /**
@@ -138,6 +135,30 @@ function buildReasoningCompletionOptions(
   return reasoningOptions;
 }
 
+export function resolveWebSearchQuery(
+  question: string,
+  now = new Date(),
+): string {
+  const fmt = (d: Date) => d.toISOString().slice(0, 10);
+  const day = 24 * 60 * 60 * 1000;
+  let range = "";
+  if (/\blast week\b/i.test(question)) {
+    range = `date range ${fmt(new Date(now.getTime() - 7 * day))} to ${fmt(new Date(now.getTime() - day))}`;
+  } else if (/\byesterday\b/i.test(question)) {
+    range = `date ${fmt(new Date(now.getTime() - day))}`;
+  } else if (/\blast month\b/i.test(question)) {
+    range = `date range ${fmt(new Date(now.getTime() - 30 * day))} to ${fmt(new Date(now.getTime() - day))}`;
+  }
+  return `${question} (${range ? `${range}; ` : ""}today ${fmt(now)}; results with exact names, dates and source URLs)`;
+}
+
+export const WEB_SEARCH_GROUNDING_INSTRUCTION =
+  "Answer the original question using only facts explicitly stated in the web search results above. " +
+  "Cite exact URLs copied from those results for every factual claim. Never invent or infer names, scores, dates, or outcomes. " +
+  "Never use placeholders, sample results, or bracketed stand-ins. If the results do not contain enough specific evidence to answer, " +
+  "say the search results are insufficient, name what they do show, and cite the relevant source URLs instead of guessing. " +
+  "Preserve names and numbers exactly as written in the results.";
+
 export const streamNormalInput = createAsyncThunk<
   void,
   {
@@ -146,6 +167,14 @@ export const streamNormalInput = createAsyncThunk<
     readmeCorrection?: ReturnType<typeof correctionFocus>;
     parseCorrection?: string;
     planCorrections?: number;
+    /** Application-selected tool call, routed through the normal policy/approval pipeline. */
+    directToolCall?: {
+      name: BuiltInToolNames;
+      arguments: string;
+      internalOptions?: InternalToolCallOptions;
+    };
+    /** Do not ask the parent model to continue after this internal dispatch. */
+    suppressToolContinuation?: boolean;
   },
   ThunkApiType
 >(
@@ -157,6 +186,8 @@ export const streamNormalInput = createAsyncThunk<
       readmeCorrection,
       parseCorrection,
       planCorrections = 0,
+      directToolCall,
+      suppressToolContinuation = false,
     },
     { dispatch, extra, getState },
   ): Promise<void> => {
@@ -204,7 +235,13 @@ export const streamNormalInput = createAsyncThunk<
       dispatch(streamUpdate([{ role: "assistant", content }]));
       dispatch(setInactive());
     };
-    let directCall: { name: BuiltInToolNames; arguments: string } | undefined;
+    let directCall:
+      | {
+          name: BuiltInToolNames;
+          arguments: string;
+          internalOptions?: InternalToolCallOptions;
+        }
+      | undefined = directToolCall;
     let readme: ReadmeTarget | undefined;
     const updateReadme =
       state.session.mode === "agent" &&
@@ -267,10 +304,11 @@ export const streamNormalInput = createAsyncThunk<
           /\.md[.!]?$/i.test(question.trim()),
           selectSelectedChatModelContextLength(state),
         );
-        if ("call" in step) directCall = step.call;
-        else if (step.stop !== undefined) return finish(step.stop);
+        if ("call" in step && !directCall) directCall = step.call;
+        else if ("stop" in step && step.stop !== undefined)
+          return finish(step.stop);
         else {
-          readme = step.target;
+          readme = "target" in step ? step.target : undefined;
           if (!readmeEdit || readmeEdit.uri)
             return finish(
               "Enable Single Find and Replace or Multi Edit to propose a verified README edit.",
@@ -429,9 +467,9 @@ export const streamNormalInput = createAsyncThunk<
       /^(?:please )?(?:show|list)(?: me)? (?:the )?(?:files and folders|files and directories|(?:file|folder|directory) tree)(?: here| in (?:this|the) (?:repo(?:sitory)?|workspace|project))?[?.!]?$/i.test(
         question.trim(),
       );
-    if (depth === 0 && reviewChanges) {
+    if (!directCall && depth === 0 && reviewChanges) {
       directCall = { name: BuiltInToolNames.ViewDiff, arguments: "{}" };
-    } else if (depth === 0 && listWorkspace) {
+    } else if (!directCall && depth === 0 && listWorkspace) {
       directCall = {
         name: BuiltInToolNames.LSTool,
         arguments: JSON.stringify({
@@ -461,7 +499,7 @@ export const streamNormalInput = createAsyncThunk<
       }
     }
     if (
-      /\b(today|yesterday|tonight|tomorrow|last night|latest|currently|recent|right now|search the web)\b/i.test(
+      /\b(today|yesterday|tonight|tomorrow|last night|last week|last month|last year|this week|this month|this year|past week|past month|past year|latest|currently|recent|right now|search the web)\b/i.test(
         question,
       ) &&
       !/\b(offline|without|do not|don't|no web|local|workspace|repo|codebase|files?|folders?|commits?)\b/i.test(
@@ -472,7 +510,16 @@ export const streamNormalInput = createAsyncThunk<
       )
     ) {
       const latest = messages.at(-1);
-      if (depth === 0 && latest?.role === "user") {
+      if (depth === 0 && latest?.role === "user" && !directCall) {
+        // Do not rely on a small model choosing the tool for clearly
+        // time-sensitive public facts. Search first, then let the
+        // model answer from the results on the next turn.
+        directCall = {
+          name: BuiltInToolNames.SearchWeb,
+          arguments: JSON.stringify({
+            query: resolveWebSearchQuery(question),
+          }),
+        };
         latest.content = [
           ...normalizeToMessageParts(latest),
           {
@@ -490,8 +537,7 @@ export const streamNormalInput = createAsyncThunk<
       ) {
         messages.push({
           role: "user",
-          content:
-            "Answer the original question using the web results. For a broad request, give a short sample of distinct examples from a single relevant source. Cite its URL. Preserve names exactly and omit unrequested details and categories.",
+          content: WEB_SEARCH_GROUNDING_INSTRUCTION,
         });
       }
     }
@@ -717,6 +763,8 @@ export const streamNormalInput = createAsyncThunk<
         }
       }
       if (directCall) {
+        const { internalOptions, ...toolCallFunction } = directCall;
+        const toolCallId = uuidv4();
         dispatch(
           streamUpdate([
             {
@@ -724,14 +772,22 @@ export const streamNormalInput = createAsyncThunk<
               content: "",
               toolCalls: [
                 {
-                  id: uuidv4(),
+                  id: toolCallId,
                   type: "function",
-                  function: directCall,
+                  function: toolCallFunction,
                 },
               ],
             },
           ]),
         );
+        if (internalOptions) {
+          dispatch(
+            setInternalToolCallOptions({
+              toolCallId,
+              options: internalOptions,
+            }),
+          );
+        }
       }
       // Attach prompt log and end thinking for reasoning models
       if (next?.done && next.value) {
@@ -1091,46 +1147,12 @@ export const streamNormalInput = createAsyncThunk<
     const executeAutoApproved = async (
       toRun: typeof autoApprovedPolicies,
     ): Promise<void> => {
-      const tools = getState().config.config.tools;
-      await runToolCallsInOrder(
-        toRun,
-        {
-          isParallelSafe: ({ toolCallState }) =>
-            isParallelSafeReadonlyCall(toolCallState, tools),
-          canonicalKey: ({ toolCallState }) =>
-            canonicalToolCallKey(toolCallState),
-        },
-        async ({ toolCallState }) =>
-          unwrapResult(
-            await dispatch(
-              callToolById({
-                toolCallId: toolCallState.toolCallId,
-                isAutoApproved: true,
-                depth: depth + 1,
-                deferStreamResponse: true,
-                waitForApplySettle:
-                  toRun.findIndex(
-                    (policy) =>
-                      policy.toolCallState.toolCallId ===
-                      toolCallState.toolCallId,
-                  ) <
-                  toRun.length - 1,
-              }),
-            ),
-          ),
-        async ({ toolCallState }, result) => {
-          if (result.streamResponse) {
-            unwrapResult(
-              await dispatch(
-                streamResponseAfterToolCall({
-                  toolCallId: toolCallState.toolCallId,
-                  depth: depth + 2,
-                }),
-              ),
-            );
-          }
-        },
-      );
+      await executeAutoApprovedToolCalls(toRun, {
+        dispatch,
+        getState,
+        depth,
+        suppressToolContinuation,
+      });
     };
     const previousCalls = selectCurrentToolCalls(state);
     if (originalToolCalls.length === 0) {
@@ -1175,6 +1197,26 @@ export const streamNormalInput = createAsyncThunk<
       previousCalls.every(unavailable) &&
       originalToolCalls.every(unavailable)
     ) {
+      for (const call of originalToolCalls) {
+        if (!["generating", "generated", "calling"].includes(call.status)) {
+          continue;
+        }
+        const name = call.toolCall.function.name;
+        dispatch(
+          errorToolCall({
+            toolCallId: call.toolCallId,
+            output: [
+              {
+                icon: "problems",
+                name: "Tool unavailable",
+                description: "Tool not active",
+                content: `Tool "${name}" is not active in this session. Enable it in the current tool settings or choose an available tool.`,
+                hidden: false,
+              },
+            ],
+          }),
+        );
+      }
       dispatch(setInactive());
     } else if (needsApprovalPolicies.length > 0) {
       // Only pre-run auto-approved read-only calls that precede the
@@ -1210,7 +1252,7 @@ export const streamNormalInput = createAsyncThunk<
       }
       if (autoApprovedPolicies.length > 0) {
         await executeAutoApproved(autoApprovedPolicies);
-      } else {
+      } else if (!suppressToolContinuation) {
         for (const { toolCallId } of originalToolCalls) {
           unwrapResult(
             await dispatch(

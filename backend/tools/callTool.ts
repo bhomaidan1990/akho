@@ -118,6 +118,11 @@ import { installSkillImpl } from "./implementations/installSkill";
 import { requestRuleImpl } from "./implementations/requestRule";
 import { runTerminalCommandImpl } from "./implementations/runTerminalCommand";
 import { terminalSessionImpl } from "./implementations/terminalSession";
+import {
+  builtInLoopBlockedMessage,
+  recordBuiltInLoopFailure,
+  recordBuiltInLoopSuccess,
+} from "./builtInLoopGuard";
 import { interactiveTerminalImpl } from "./implementations/interactiveTerminal";
 import { searchWebImpl } from "./implementations/searchWeb";
 import { takeScreenshotImpl } from "./implementations/takeScreenshot";
@@ -1727,6 +1732,7 @@ export async function callTool(
   }
   let mcpCallSucceeded = false;
   let argsParseFailed = false;
+  let builtInArgs: Record<string, any> | undefined;
   try {
     let args: Record<string, any>;
     try {
@@ -1746,6 +1752,7 @@ export async function callTool(
       }
       throw e;
     }
+    builtInArgs = args;
     let contextItems: ContextItem[];
     let mcpUiState: McpUiState | undefined;
 
@@ -2088,7 +2095,23 @@ export async function callTool(
       contextItems = result.contextItems;
       mcpUiState = result.mcpUiState;
     } else {
+      // Built-in loop breaker: identical failures escalate, then block
+      // before execution, mirroring the MCP breaker. Corrected calls
+      // (different argument fingerprint) stay allowed.
+      const blocked = builtInLoopBlockedMessage(
+        extras.sessionId,
+        tool.function.name,
+        args,
+      );
+      if (blocked) {
+        const error = new Error(blocked) as Error & {
+          builtInLoopBlocked?: boolean;
+        };
+        error.builtInLoopBlocked = true;
+        throw error;
+      }
       contextItems = await callBuiltInTool(tool.function.name, args, extras);
+      recordBuiltInLoopSuccess(extras.sessionId, tool.function.name);
     }
     if (isMcpCall) mcpCallSucceeded = true;
     contextItems = await describeImagesForTextModel(contextItems, extras);
@@ -2199,9 +2222,12 @@ export async function callTool(
     // a structured reason. Unknown read-only failures stay plain to
     // avoid guidance noise.
     const mcpError = (e as { mcpError?: McpErrorRecord } | null)?.mcpError;
+    const loopBlocked =
+      (e as { builtInLoopBlocked?: boolean } | null)?.builtInLoopBlocked ===
+      true;
     if (
       !mcpError &&
-      !(e instanceof ContinueError) &&
+      !loopBlocked &&
       !tool.uri &&
       tool.function.name !== BuiltInToolNames.CallMcpTool
     ) {
@@ -2215,11 +2241,22 @@ export async function callTool(
         }),
         message: errorMessage,
       });
+      const escalation = recordBuiltInLoopFailure(
+        extras.sessionId,
+        tool.function.name,
+        builtInArgs ?? {},
+        classification.code,
+        toolCall.id,
+      );
       if (
-        classification.code !== "UNKNOWN_FAILURE" ||
-        classification.sideEffectUnknown
+        !(e instanceof ContinueError) &&
+        (classification.code !== "UNKNOWN_FAILURE" ||
+          classification.sideEffectUnknown)
       ) {
         errorMessage = `${capMcpErrorText(errorMessage)}\n\n${classification.guidance}`;
+      }
+      if (escalation && !errorMessage.includes(escalation)) {
+        errorMessage = `${errorMessage}\n\n${escalation}`;
       }
     }
 

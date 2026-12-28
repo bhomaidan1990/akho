@@ -2,7 +2,26 @@ import { createHash, randomUUID } from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
 
+import {
+  DecompositionPlan,
+  validateDecompositionPlan,
+} from "@continuedev/shared/subagents/decompositionPlan";
+import {
+  ApprovalReason,
+  ApprovalState,
+  normalizeApprovalState,
+  normalizeRepairHistoryEntry,
+  RepairHistoryEntry,
+} from "@continuedev/shared/subagents/repairReplan";
+import {
+  CheckRecord,
+  normalizeCheckRecord,
+} from "@continuedev/shared/subagents/verification";
 import { redactSecrets } from "@continuedev/shared/util/errorReport";
+import type {
+  WorkerRoutingTrace,
+  WorkerSchedulingState,
+} from "@continuedev/shared/subagents/workerResult";
 
 import { getContinueGlobalPath } from "../util/paths";
 
@@ -30,6 +49,12 @@ import { getContinueGlobalPath } from "../util/paths";
 
 export const WORKER_JOURNAL_SCHEMA_VERSION = 1;
 const MAX_PAYLOAD_CHARS = 2000;
+/** Full bounded check records (issue #19) need a larger cap. */
+const MAX_CHECK_PAYLOAD_CHARS = 8192;
+/** A validated plan (issue #20) is bounded by the plan schema caps. */
+const MAX_PLAN_PAYLOAD_CHARS = 32768;
+const MAX_REPAIR_PAYLOAD_CHARS = 4096;
+const MAX_WORKER_STATE_PAYLOAD_CHARS = 16_384;
 
 export type WorkerEventType =
   | "run_created"
@@ -40,6 +65,11 @@ export type WorkerEventType =
   | "apply_outcome"
   | "operation_started"
   | "operation_finished"
+  | "plan_version"
+  | "repair_history"
+  | "approval_state"
+  | "check_provenance"
+  | "workspace_state"
   | "checkpoint";
 
 export interface WorkerEvent {
@@ -72,13 +102,29 @@ const SIDE_EFFECTING_TOOLS = new Set([
   "run_tests",
 ]);
 
-/** Unknown tools fail closed for automatic retry. */
-export function classifyOperation(toolName: string): OperationClass {
+/**
+ * Unknown tools fail closed for automatic retry. A caller may
+ * declare a tool idempotent (for example a safe network read), but
+ * a declaration can never downgrade a known side-effecting tool,
+ * and a more restrictive declaration always wins. Terminal, MCP
+ * and other undeclared tools stay unknown: manual review, never
+ * auto-retried, never claimed exactly-once.
+ */
+export function classifyOperation(
+  toolName: string,
+  declared?: OperationClass,
+): OperationClass {
+  if (SIDE_EFFECTING_TOOLS.has(toolName)) {
+    return declared === "unknown" ? "unknown" : "side-effecting";
+  }
+  if (declared === "unknown" || declared === "side-effecting") {
+    return declared;
+  }
   if (READ_ONLY_TOOLS.has(toolName)) {
     return "read-only";
   }
-  if (SIDE_EFFECTING_TOOLS.has(toolName)) {
-    return "side-effecting";
+  if (declared === "idempotent" || declared === "read-only") {
+    return declared;
   }
   return "unknown";
 }
@@ -95,18 +141,21 @@ export interface OperationRecord {
   recovery: "none" | "manual-review";
 }
 
-function capPayload(payload: Record<string, unknown>): Record<string, unknown> {
+function capPayload(
+  payload: Record<string, unknown>,
+  maxChars: number = MAX_PAYLOAD_CHARS,
+): Record<string, unknown> {
   const text = redactSecrets(JSON.stringify(payload ?? {}));
-  if (text.length <= MAX_PAYLOAD_CHARS) {
+  if (text.length <= maxChars) {
     try {
       return JSON.parse(text) as Record<string, unknown>;
     } catch {
-      return { note: text.slice(0, MAX_PAYLOAD_CHARS) };
+      return { note: text.slice(0, maxChars) };
     }
   }
   return {
     truncated: true,
-    note: text.slice(0, MAX_PAYLOAD_CHARS),
+    note: text.slice(0, maxChars),
   };
 }
 
@@ -139,6 +188,7 @@ interface SharedJournalState {
   corrupt: boolean;
   lastError?: string;
   lastSuccessAt?: number;
+  listeners: Set<(event: WorkerEvent) => void>;
 }
 
 /**
@@ -174,7 +224,13 @@ export class WorkerJournal {
     this.hooks = hooks;
     let shared = sharedJournalStates.get(this.file);
     if (!shared) {
-      shared = { seq: undefined, size: undefined, failures: 0, corrupt: false };
+      shared = {
+        seq: undefined,
+        size: undefined,
+        failures: 0,
+        corrupt: false,
+        listeners: new Set(),
+      };
       sharedJournalStates.set(this.file, shared);
     }
     this.shared = shared;
@@ -318,15 +374,36 @@ export class WorkerJournal {
 
   private parseEvents(content: string): WorkerEvent[] {
     const events: WorkerEvent[] = [];
+    const seenEventIds = new Set<string>();
+    const seenSeqs = new Set<number>();
     for (const line of content.split("\n")) {
       if (!line.trim()) {
         continue;
       }
       try {
         const parsed = JSON.parse(line) as WorkerEvent;
-        if (parsed.v === WORKER_JOURNAL_SCHEMA_VERSION && parsed.seq > 0) {
-          events.push(parsed);
+        if (
+          parsed.v !== WORKER_JOURNAL_SCHEMA_VERSION ||
+          !Number.isInteger(parsed.seq) ||
+          parsed.seq <= 0 ||
+          typeof parsed.eventId !== "string" ||
+          !parsed.eventId ||
+          typeof parsed.runId !== "string" ||
+          !parsed.runId ||
+          typeof parsed.type !== "string" ||
+          !parsed.payload ||
+          typeof parsed.payload !== "object"
+        ) {
+          continue;
         }
+        // Duplicate delivery is idempotent: first record wins by
+        // event id and by sequence, later copies are dropped.
+        if (seenEventIds.has(parsed.eventId) || seenSeqs.has(parsed.seq)) {
+          continue;
+        }
+        seenEventIds.add(parsed.eventId);
+        seenSeqs.add(parsed.seq);
+        events.push(parsed);
       } catch {
         // Torn or malformed lines are skipped, never invented.
       }
@@ -400,7 +477,19 @@ export class WorkerJournal {
         workerId: input.workerId,
         attempt: input.attempt ?? 1,
         type: input.type,
-        payload: capPayload(input.payload ?? {}),
+        payload: capPayload(
+          input.payload ?? {},
+          input.type === "check_provenance"
+            ? MAX_CHECK_PAYLOAD_CHARS
+            : input.type === "plan_version"
+              ? MAX_PLAN_PAYLOAD_CHARS
+              : input.type === "worker_state"
+                ? MAX_WORKER_STATE_PAYLOAD_CHARS
+                : input.type === "repair_history" ||
+                    input.type === "approval_state"
+                  ? MAX_REPAIR_PAYLOAD_CHARS
+                  : MAX_PAYLOAD_CHARS,
+        ),
       };
       const line = Buffer.from(
         `${this.pendingNewline ? "\n" : ""}${JSON.stringify(event)}\n`,
@@ -432,6 +521,15 @@ export class WorkerJournal {
       this.shared.corrupt = false;
       this.shared.lastError = undefined;
       this.shared.lastSuccessAt = Date.now();
+      // Notify only after append and fsync: persist before notify.
+      // A broken listener must not fail the durable append.
+      for (const listener of [...this.shared.listeners]) {
+        try {
+          listener(event);
+        } catch {
+          // Listener isolation.
+        }
+      }
       return event;
     } catch (error) {
       this.shared.failures++;
@@ -460,10 +558,19 @@ export class WorkerJournal {
     events: WorkerEvent[];
     headSeq: number;
     snapshotNeeded: boolean;
+    snapshot?: { headSeq: number; runs: ReconciledRun[] };
   } {
     const head = this.headSeq();
     if (!Number.isFinite(afterSeq) || afterSeq < 0 || afterSeq > head) {
-      return { events: [], headSeq: head, snapshotNeeded: true };
+      // Stale or ahead cursor: explicit snapshot recovery, never a
+      // silent gap. The snapshot reconstructs run state from the
+      // journal alone, without process-local memory.
+      return {
+        events: [],
+        headSeq: head,
+        snapshotNeeded: true,
+        snapshot: this.snapshot(),
+      };
     }
     return {
       events: this.readAll().filter((event) => event.seq > afterSeq),
@@ -472,14 +579,73 @@ export class WorkerJournal {
     };
   }
 
+  /** Reconciled state snapshot for UI reconnect and stale cursors. */
+  snapshot(): { headSeq: number; runs: ReconciledRun[] } {
+    return { headSeq: this.headSeq(), runs: reconcileJournal(this) };
+  }
+
+  /**
+   * Live subscription within this process. Listeners run after the
+   * event is appended and fsynced. Cross-process appends are seen
+   * through replay, not pushed, so reconnect always replays first.
+   */
+  subscribe(listener: (event: WorkerEvent) => void): () => void {
+    this.shared.listeners.add(listener);
+    return () => {
+      this.shared.listeners.delete(listener);
+    };
+  }
+
+  /**
+   * Replay then live with no gap and no duplicate: the live
+   * listener is registered first and buffers, replay reads up to
+   * its head, then buffered events past that head are delivered in
+   * sequence order before direct live delivery continues.
+   */
+  replayAndSubscribe(
+    afterSeq: number,
+    listener: (event: WorkerEvent) => void,
+  ): {
+    replay: ReturnType<WorkerJournal["replay"]>;
+    unsubscribe: () => void;
+  } {
+    const buffered: WorkerEvent[] = [];
+    let live = false;
+    let deliveredUpTo = afterSeq;
+    const unsubscribe = this.subscribe((event) => {
+      if (!live) {
+        buffered.push(event);
+        return;
+      }
+      if (event.seq > deliveredUpTo) {
+        deliveredUpTo = event.seq;
+        listener(event);
+      }
+    });
+    const replay = this.replay(afterSeq);
+    deliveredUpTo = Math.max(deliveredUpTo, replay.headSeq);
+    live = true;
+    for (const event of buffered.sort((a, b) => a.seq - b.seq)) {
+      if (event.seq > deliveredUpTo) {
+        deliveredUpTo = event.seq;
+        listener(event);
+      }
+    }
+    return { replay, unsubscribe };
+  }
+
   recordOperation(input: {
     runId: string;
     workerId?: string;
     attempt?: number;
     tool: string;
     args: Record<string, unknown>;
+    declaredClassification?: OperationClass;
   }): OperationRecord {
-    const classification = classifyOperation(input.tool);
+    const classification = classifyOperation(
+      input.tool,
+      input.declaredClassification,
+    );
     const record: OperationRecord = {
       operationId: randomUUID(),
       runId: input.runId,
@@ -544,11 +710,266 @@ export class WorkerJournal {
   }
 
   /**
-   * Retention guard: never prune while unresolved operations exist,
-   * because the journal is the only evidence of their outcome.
+   * Persist a plan version before workers run under it. Replans
+   * (issue #20) also persist the validated plan itself, the parent
+   * version, originating check ids, decision reason, and approval
+   * reasons, so the replan is replayable after restart.
+   */
+  recordPlanVersion(input: {
+    runId: string;
+    attempt?: number;
+    planVersion: number;
+    planHash: string;
+    subtaskIds: string[];
+    parentPlanVersion?: number;
+    originatingCheckIds?: string[];
+    decisionReason?: string;
+    approvalReasons?: ApprovalReason[];
+    plan?: DecompositionPlan;
+  }): WorkerEvent {
+    // Write plans journal only when they validate with write tasks
+    // explicitly allowed by the approval path (issue #25). A plan
+    // that fails either validation is dropped, never stored raw.
+    const plan =
+      input.plan &&
+      (validateDecompositionPlan(input.plan).ok ||
+        validateDecompositionPlan(input.plan, undefined, {
+          allowWriteTasks: true,
+        }).ok)
+        ? input.plan
+        : undefined;
+    return this.append({
+      runId: input.runId,
+      attempt: input.attempt,
+      type: "plan_version",
+      payload: {
+        planVersion: input.planVersion,
+        planHash: input.planHash,
+        subtaskIds: input.subtaskIds.slice(0, 64),
+        ...(input.parentPlanVersion !== undefined
+          ? { parentPlanVersion: input.parentPlanVersion }
+          : {}),
+        ...(input.originatingCheckIds?.length
+          ? { originatingCheckIds: input.originatingCheckIds.slice(0, 16) }
+          : {}),
+        ...(input.decisionReason
+          ? { decisionReason: input.decisionReason.slice(0, 512) }
+          : {}),
+        ...(input.approvalReasons?.length
+          ? { approvalReasons: input.approvalReasons }
+          : {}),
+        ...(plan ? { plan } : {}),
+      },
+    });
+  }
+
+  /** Persist one bounded repair history entry (issue #20). */
+  recordRepairHistory(input: {
+    runId: string;
+    attempt?: number;
+    entry: RepairHistoryEntry;
+  }): WorkerEvent {
+    const entry = normalizeRepairHistoryEntry(input.entry);
+    if (!entry) {
+      throw new Error("Invalid repair history entry, refusing to journal it.");
+    }
+    return this.append({
+      runId: input.runId,
+      workerId: entry.subtaskId,
+      attempt: input.attempt ?? entry.attempt,
+      type: "repair_history",
+      payload: { entry },
+    });
+  }
+
+  /**
+   * Persist approval state before prompting and after deciding
+   * (issue #20). A restart during a pending approval reconciles
+   * as pending-approval, never auto-approved.
+   */
+  recordApprovalState(input: {
+    runId: string;
+    attempt?: number;
+    approval: ApprovalState;
+  }): WorkerEvent {
+    const approval = normalizeApprovalState(input.approval);
+    if (!approval) {
+      throw new Error("Invalid approval state, refusing to journal it.");
+    }
+    return this.append({
+      runId: input.runId,
+      attempt: input.attempt,
+      type: "approval_state",
+      payload: { approval },
+    });
+  }
+
+  /**
+   * Persist a check provenance reference and, when supplied, the
+   * full bounded check record (issue #19) so replay and restart
+   * reconciliation preserve the exact outcome and provenance.
+   * The record is normalized first: inconsistent PASS downgrades.
+   */
+  recordCheckProvenance(input: {
+    runId: string;
+    attempt?: number;
+    workerId?: string;
+    checkId: string;
+    provenanceRef: string;
+    status: string;
+    record?: CheckRecord;
+  }): WorkerEvent {
+    const record = input.record
+      ? normalizeCheckRecord(input.record)
+      : undefined;
+    return this.append({
+      runId: input.runId,
+      workerId: input.workerId,
+      attempt: input.attempt,
+      type: "check_provenance",
+      payload: {
+        checkId: input.checkId,
+        provenanceRef: input.provenanceRef,
+        status: record?.outcome ?? input.status,
+        ...(record ? { record } : {}),
+      },
+    });
+  }
+
+  /** Persist pending approval and workspace state required for safe recovery. */
+  recordWorkspaceState(input: {
+    runId: string;
+    attempt?: number;
+    pendingApproval: boolean;
+    unresolvedDiffIds: string[];
+    baseCommit?: string;
+  }): WorkerEvent {
+    return this.append({
+      runId: input.runId,
+      attempt: input.attempt,
+      type: "workspace_state",
+      payload: {
+        pendingApproval: input.pendingApproval,
+        unresolvedDiffIds: input.unresolvedDiffIds.slice(0, 64),
+        baseCommit: input.baseCommit,
+      },
+    });
+  }
+
+  /** Persist a pending write diff registration, issue #24. */
+  recordDiffRegistered(input: {
+    runId: string;
+    attempt?: number;
+    diffId: string;
+    baseCommit: string;
+    filePaths: string[];
+  }): WorkerEvent {
+    return this.append({
+      runId: input.runId,
+      attempt: input.attempt,
+      type: "diff_registered",
+      payload: {
+        diffId: input.diffId,
+        baseCommit: input.baseCommit,
+        filePaths: input.filePaths.slice(0, 64),
+      },
+    });
+  }
+
+  /** Persist a human Apply, Reject, Abandon, or conflict outcome. */
+  recordApplyOutcome(input: {
+    runId: string;
+    attempt?: number;
+    diffId: string;
+    outcome: "applied" | "rejected" | "abandoned" | "conflict";
+    appliedFiles?: string[];
+    error?: string;
+  }): WorkerEvent {
+    return this.append({
+      runId: input.runId,
+      attempt: input.attempt,
+      type: "apply_outcome",
+      payload: {
+        diffId: input.diffId,
+        outcome: input.outcome,
+        ...(input.appliedFiles
+          ? { appliedFiles: input.appliedFiles.slice(0, 64) }
+          : {}),
+        ...(input.error ? { error: input.error.slice(0, 512) } : {}),
+      },
+    });
+  }
+
+  /**
+   * Retention guard: never prune while unresolved operations,
+   * pending approvals, or unresolved diffs exist, because the
+   * journal is the only evidence needed for safe recovery.
    */
   canPrune(): boolean {
-    return this.unresolvedOperations().length === 0;
+    if (this.unresolvedOperations().length > 0) {
+      return false;
+    }
+    const unresolvedDiffs = new Set<string>();
+    let workspaceDiffs = new Set<string>();
+    let pendingApproval = false;
+    const approvalById = new Map<string, string>();
+    for (const event of this.readAll()) {
+      if (event.type === "approval_state") {
+        const approval = normalizeApprovalState(event.payload.approval);
+        if (approval) {
+          approvalById.set(approval.id, approval.status);
+        }
+      } else if (event.type === "diff_registered") {
+        const diffId = event.payload.diffId;
+        unresolvedDiffs.add(
+          typeof diffId === "string" && diffId ? diffId : event.runId,
+        );
+      } else if (event.type === "apply_outcome") {
+        // A conflict outcome retains the pending diff for retry or
+        // Reject, issue #26: only a terminal human action resolves
+        // it, so conflict must never make the journal prunable.
+        if (event.payload.outcome !== "conflict") {
+          const diffId = event.payload.diffId;
+          unresolvedDiffs.delete(
+            typeof diffId === "string" && diffId ? diffId : event.runId,
+          );
+        }
+      } else if (event.type === "workspace_state") {
+        pendingApproval = event.payload.pendingApproval === true;
+        const diffIds = event.payload.unresolvedDiffIds;
+        workspaceDiffs = new Set(
+          Array.isArray(diffIds)
+            ? diffIds.filter(
+                (diffId): diffId is string =>
+                  typeof diffId === "string" && diffId.length > 0,
+              )
+            : [],
+        );
+      } else if (event.type === "checkpoint") {
+        const checkpoint = event.payload.checkpoint as
+          { pendingApproval?: unknown } | undefined;
+        if (checkpoint?.pendingApproval === true) {
+          pendingApproval = true;
+        }
+      } else if (event.type === "worker_state") {
+        const workers = event.payload.workers;
+        if (
+          Array.isArray(workers) &&
+          workers.some(
+            (worker) =>
+              (worker as Record<string, unknown>)?.applyState === "pending",
+          )
+        ) {
+          pendingApproval = true;
+        }
+      }
+    }
+    return (
+      !pendingApproval &&
+      ![...approvalById.values()].includes("pending") &&
+      unresolvedDiffs.size === 0 &&
+      workspaceDiffs.size === 0
+    );
   }
 }
 
@@ -751,9 +1172,154 @@ export function validateCheckpoint(
 
 export interface ReconciledWorker {
   workerId: string;
+  runId?: string;
   title: string;
   status: string;
   applyState?: string;
+  /** Scheduling state replayed from worker_state (issue #23). */
+  waitingReason?: string;
+  modelTitle?: string;
+  modelLocation?: string;
+  elapsedMs?: number;
+  tokensUsed?: number;
+  contextTokens?: number;
+  scheduling?: WorkerSchedulingState;
+  routing?: WorkerRoutingTrace;
+}
+
+function boundedNumber(value: unknown, max: number): number | undefined {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0
+    ? Math.min(value, max)
+    : undefined;
+}
+
+function parseRouting(value: unknown): WorkerRoutingTrace | undefined {
+  if (!value || typeof value !== "object") {
+    return undefined;
+  }
+  const raw = value as Record<string, unknown>;
+  const source = raw.source;
+  const origin = raw.origin;
+  const tier = raw.tier;
+  if (
+    raw.traceVersion !== 1 ||
+    raw.policyVersion !== 1 ||
+    typeof raw.modelSetVersion !== "string" ||
+    typeof raw.modelId !== "string" ||
+    !["explicit", "pinned", "automatic", "default", "none"].includes(
+      source as string,
+    ) ||
+    !["local", "ssh", "remote", "cloud", "unknown"].includes(
+      origin as string,
+    ) ||
+    typeof raw.reason !== "string" ||
+    (tier !== undefined &&
+      !["fast", "balanced", "strong"].includes(tier as string))
+  ) {
+    return undefined;
+  }
+  const excluded = Array.isArray(raw.excluded)
+    ? raw.excluded.slice(0, 2).flatMap((entry) => {
+        if (!entry || typeof entry !== "object") {
+          return [];
+        }
+        const candidate = entry as Record<string, unknown>;
+        if (
+          typeof candidate.modelId !== "string" ||
+          !Array.isArray(candidate.reasons)
+        ) {
+          return [];
+        }
+        return [
+          {
+            modelId: candidate.modelId.slice(0, 128),
+            reasons: candidate.reasons
+              .filter((reason): reason is string => typeof reason === "string")
+              .slice(0, 2)
+              .map((reason) => reason.slice(0, 80)),
+          },
+        ];
+      })
+    : [];
+  return {
+    traceVersion: 1,
+    policyVersion: 1,
+    modelSetVersion: raw.modelSetVersion.slice(0, 32),
+    modelId: raw.modelId.slice(0, 128),
+    source: source as WorkerRoutingTrace["source"],
+    origin: origin as WorkerRoutingTrace["origin"],
+    ...(tier !== undefined ? { tier: tier as WorkerRoutingTrace["tier"] } : {}),
+    ...(boundedNumber(raw.estimatedCost, 1_000_000) !== undefined
+      ? { estimatedCost: boundedNumber(raw.estimatedCost, 1_000_000) }
+      : {}),
+    reason: raw.reason.slice(0, 240),
+    excluded,
+  };
+}
+
+function parseScheduling(value: unknown): WorkerSchedulingState | undefined {
+  if (!value || typeof value !== "object") {
+    return undefined;
+  }
+  const raw = value as Record<string, unknown>;
+  const usage =
+    raw.usage && typeof raw.usage === "object"
+      ? (raw.usage as Record<string, unknown>)
+      : {};
+  const origin = raw.origin;
+  if (
+    typeof raw.parallelEnabled !== "boolean" ||
+    (origin !== "local" &&
+      origin !== "ssh" &&
+      origin !== "remote" &&
+      origin !== "cloud" &&
+      origin !== "unknown") ||
+    typeof raw.poolKey !== "string" ||
+    typeof raw.capacityStatus !== "string"
+  ) {
+    return undefined;
+  }
+  const limit = boundedNumber(raw.resourceLimit, 64);
+  if (limit === undefined || limit < 1) {
+    return undefined;
+  }
+  return {
+    parallelEnabled: raw.parallelEnabled,
+    origin,
+    resourceLimit: Math.floor(limit),
+    poolKey: raw.poolKey.slice(0, 256),
+    capacityStatus: raw.capacityStatus.slice(0, 64),
+    usage: {
+      contextTokens: boundedNumber(usage.contextTokens, 10_000_000) ?? 0,
+      toolCalls: Math.floor(boundedNumber(usage.toolCalls, 100_000) ?? 0),
+      tokens: boundedNumber(usage.tokens, 10_000_000) ?? 0,
+      costUsd: boundedNumber(usage.costUsd, 1_000_000),
+    },
+  };
+}
+
+export interface ReconciledPlanVersion {
+  planVersion: number;
+  planHash: string;
+  subtaskIds: string[];
+  parentPlanVersion?: number;
+  originatingCheckIds?: string[];
+  decisionReason?: string;
+  approvalReasons?: ApprovalReason[];
+  /** Validated plan payload, replayable after restart (issue #20). */
+  plan?: DecompositionPlan;
+}
+
+export interface ReconciledCheckProvenance {
+  checkId: string;
+  provenanceRef: string;
+  status: string;
+}
+
+export interface ReconciledWorkspaceState {
+  pendingApproval: boolean;
+  unresolvedDiffIds: string[];
+  baseCommit?: string;
 }
 
 export interface ReconciledRun {
@@ -767,6 +1333,18 @@ export interface ReconciledRun {
   classification: RecoveryClass;
   reason: string;
   unresolvedOperations: OperationRecord[];
+  planVersions: ReconciledPlanVersion[];
+  checkProvenanceRefs: ReconciledCheckProvenance[];
+  /** Full check records replayed from the journal (issue #19). */
+  checkRecords: CheckRecord[];
+  /** Repair history replayed from the journal (issue #20). */
+  repairHistory: RepairHistoryEntry[];
+  /** Latest approval state, pending survives restart (issue #20). */
+  approvalState?: ApprovalState;
+  replanCount: number;
+  pendingApproval: boolean;
+  unresolvedDiffIds: string[];
+  workspaceState?: ReconciledWorkspaceState;
 }
 
 const TERMINAL_STATUSES = new Set([
@@ -808,6 +1386,13 @@ export function reconcileJournal(journal: WorkerJournal): ReconciledRun[] {
         classification: "unrecoverable",
         reason: "",
         unresolvedOperations: [],
+        planVersions: [],
+        checkProvenanceRefs: [],
+        checkRecords: [],
+        repairHistory: [],
+        replanCount: 0,
+        pendingApproval: false,
+        unresolvedDiffIds: [],
       };
       runs.set(key, run);
     }
@@ -849,12 +1434,49 @@ export function reconcileJournal(journal: WorkerJournal): ReconciledRun[] {
             if (typeof entry.title === "string" && entry.title) {
               existing.title = entry.title;
             }
+            if (typeof entry.runId === "string" && entry.runId) {
+              existing.runId = entry.runId.slice(0, 128);
+            }
             if (typeof entry.applyState === "string") {
               existing.applyState = entry.applyState;
             }
+            if (typeof entry.waitingReason === "string") {
+              existing.waitingReason = entry.waitingReason.slice(0, 512);
+            } else if (!TERMINAL_STATUSES.has(existing.status)) {
+              existing.waitingReason = undefined;
+            }
+            if (typeof entry.modelTitle === "string") {
+              existing.modelTitle = entry.modelTitle.slice(0, 128);
+            }
+            if (typeof entry.modelLocation === "string") {
+              existing.modelLocation = entry.modelLocation.slice(0, 64);
+            }
+            existing.elapsedMs =
+              boundedNumber(entry.elapsedMs, 86_400_000) ?? existing.elapsedMs;
+            existing.tokensUsed =
+              boundedNumber(entry.tokensUsed, 10_000_000) ??
+              existing.tokensUsed;
+            existing.contextTokens =
+              boundedNumber(entry.contextTokens, 10_000_000) ??
+              existing.contextTokens;
+            existing.scheduling =
+              parseScheduling(entry.scheduling) ?? existing.scheduling;
+            const routing = parseRouting(entry.routing);
+            existing.routing = routing
+              ? {
+                  ...routing,
+                  excluded: routing.excluded.length
+                    ? routing.excluded
+                    : (existing.routing?.excluded ?? []),
+                }
+              : existing.routing;
           } else {
             run.workers.push({
               workerId: entry.workerId,
+              runId:
+                typeof entry.runId === "string" && entry.runId
+                  ? entry.runId.slice(0, 128)
+                  : undefined,
               title:
                 typeof entry.title === "string" && entry.title
                   ? entry.title
@@ -864,6 +1486,23 @@ export function reconcileJournal(journal: WorkerJournal): ReconciledRun[] {
                 typeof entry.applyState === "string"
                   ? entry.applyState
                   : undefined,
+              waitingReason:
+                typeof entry.waitingReason === "string"
+                  ? entry.waitingReason.slice(0, 512)
+                  : undefined,
+              modelTitle:
+                typeof entry.modelTitle === "string"
+                  ? entry.modelTitle.slice(0, 128)
+                  : undefined,
+              modelLocation:
+                typeof entry.modelLocation === "string"
+                  ? entry.modelLocation.slice(0, 64)
+                  : undefined,
+              elapsedMs: boundedNumber(entry.elapsedMs, 86_400_000),
+              tokensUsed: boundedNumber(entry.tokensUsed, 10_000_000),
+              contextTokens: boundedNumber(entry.contextTokens, 10_000_000),
+              scheduling: parseScheduling(entry.scheduling),
+              routing: parseRouting(entry.routing),
             });
           }
         }
@@ -871,6 +1510,125 @@ export function reconcileJournal(journal: WorkerJournal): ReconciledRun[] {
     } else if (event.type === "checkpoint") {
       run.checkpoint = event.payload.checkpoint;
       run.checkpointEventSeq = event.seq;
+      const checkpoint = event.payload.checkpoint as
+        { pendingApproval?: unknown } | undefined;
+      if (checkpoint?.pendingApproval === true) {
+        run.pendingApproval = true;
+      }
+    } else if (event.type === "plan_version") {
+      const {
+        planVersion,
+        planHash,
+        subtaskIds,
+        parentPlanVersion,
+        originatingCheckIds,
+        decisionReason,
+        approvalReasons,
+      } = event.payload;
+      if (
+        typeof planVersion === "number" &&
+        typeof planHash === "string" &&
+        planHash
+      ) {
+        const planValidation = validateDecompositionPlan(event.payload.plan);
+        const version: ReconciledPlanVersion = {
+          planVersion,
+          planHash,
+          subtaskIds: Array.isArray(subtaskIds)
+            ? subtaskIds.filter((id): id is string => typeof id === "string")
+            : [],
+          ...(typeof parentPlanVersion === "number"
+            ? { parentPlanVersion }
+            : {}),
+          ...(Array.isArray(originatingCheckIds)
+            ? {
+                originatingCheckIds: originatingCheckIds.filter(
+                  (id): id is string => typeof id === "string",
+                ),
+              }
+            : {}),
+          ...(typeof decisionReason === "string" && decisionReason
+            ? { decisionReason }
+            : {}),
+          ...(Array.isArray(approvalReasons)
+            ? {
+                approvalReasons: approvalReasons.filter(
+                  (reason): reason is ApprovalReason =>
+                    typeof reason === "string",
+                ),
+              }
+            : {}),
+          ...(planValidation.ok ? { plan: planValidation.plan } : {}),
+        };
+        run.planVersions.push(version);
+        if (version.originatingCheckIds?.length) {
+          run.replanCount += 1;
+        }
+      }
+    } else if (event.type === "repair_history") {
+      const entry = normalizeRepairHistoryEntry(event.payload.entry);
+      if (
+        entry &&
+        !run.repairHistory.some((existing) => existing.id === entry.id)
+      ) {
+        run.repairHistory.push(entry);
+      }
+    } else if (event.type === "approval_state") {
+      const approval = normalizeApprovalState(event.payload.approval);
+      if (approval) {
+        run.approvalState = approval;
+        if (approval.status === "pending") {
+          run.pendingApproval = true;
+        }
+      }
+    } else if (event.type === "check_provenance") {
+      const { checkId, provenanceRef, status } = event.payload;
+      if (
+        typeof checkId === "string" &&
+        checkId &&
+        typeof provenanceRef === "string" &&
+        provenanceRef
+      ) {
+        run.checkProvenanceRefs.push({
+          checkId,
+          provenanceRef,
+          status: typeof status === "string" ? status : "NOT RUN",
+        });
+        const record = normalizeCheckRecord(event.payload.record);
+        if (record && record.id === checkId) {
+          run.checkRecords.push(record);
+        }
+      }
+    } else if (event.type === "workspace_state") {
+      const diffIds = event.payload.unresolvedDiffIds;
+      run.workspaceState = {
+        pendingApproval: event.payload.pendingApproval === true,
+        unresolvedDiffIds: Array.isArray(diffIds)
+          ? diffIds.filter((id): id is string => typeof id === "string")
+          : [],
+        baseCommit:
+          typeof event.payload.baseCommit === "string"
+            ? event.payload.baseCommit
+            : undefined,
+      };
+      run.pendingApproval = run.workspaceState.pendingApproval;
+      run.unresolvedDiffIds = [...run.workspaceState.unresolvedDiffIds];
+    } else if (event.type === "diff_registered") {
+      const diffId = event.payload.diffId;
+      const id = typeof diffId === "string" && diffId ? diffId : event.runId;
+      if (!run.unresolvedDiffIds.includes(id)) {
+        run.unresolvedDiffIds.push(id);
+      }
+      run.pendingApproval = true;
+    } else if (event.type === "apply_outcome") {
+      const diffId = event.payload.diffId;
+      const id = typeof diffId === "string" && diffId ? diffId : event.runId;
+      run.unresolvedDiffIds = run.unresolvedDiffIds.filter(
+        (existing) => existing !== id,
+      );
+      if (run.unresolvedDiffIds.length === 0 && !run.workspaceState) {
+        run.pendingApproval = false;
+      }
     }
   }
   return [...runs.values()].map((run) => {
@@ -898,9 +1656,11 @@ export function reconcileJournal(journal: WorkerJournal): ReconciledRun[] {
     const { classification, reason } = classifyRecovery({
       status: worst,
       hasJournalEvidence: true,
-      pendingApproval: run.workers.some(
-        (worker) => worker.applyState === "pending",
-      ),
+      pendingApproval:
+        run.pendingApproval ||
+        run.approvalState?.status === "pending" ||
+        run.unresolvedDiffIds.length > 0 ||
+        run.workers.some((worker) => worker.applyState === "pending"),
       unresolvedOperations: runUnresolved,
       checkpoint: validateCheckpoint(checkpoint, headSeq, {
         runId: run.runId,

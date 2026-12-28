@@ -1,5 +1,4 @@
 import * as z from "zod";
-import { commonModelSlugs } from "./commonSlugs.js";
 import { dataSchema } from "./data/index.js";
 import { mcpServerSchema, partialMcpServerSchema } from "./mcp/index.js";
 import {
@@ -8,6 +7,7 @@ import {
   requestOptionsSchema,
 } from "./models.js";
 
+/** Legacy context entries: parsed only so old configs warn and load. */
 export const contextSchema = z.object({
   name: z.string().optional(),
   provider: z.string(),
@@ -25,6 +25,7 @@ const promptSchema = z.object({
 
 export type Prompt = z.infer<typeof promptSchema>;
 
+/** Legacy docs entries: parsed only so old configs warn and load. */
 const docSchema = z.object({
   name: z.string(),
   startUrl: z.string(),
@@ -109,9 +110,9 @@ export const baseConfigYamlSchema = z.object({
   requestOptions: requestOptionsSchema.optional(),
 });
 
-const modelsUsesSchema = z
-  .string()
-  .or(z.enum(commonModelSlugs as [string, ...string[]]));
+// Legacy uses entries are preserved as data strings. No bundled
+// slug catalog drives validation, defaults, or selection.
+const modelsUsesSchema = z.string();
 
 export const experimentalConfigYamlSchema = z.object({
   /** Auto-compact conversation at a share of usable context (default on). */
@@ -119,8 +120,28 @@ export const experimentalConfigYamlSchema = z.object({
   /** Auto-compaction threshold percent of usable context, 50-95 (default 80). */
   autoCompactThresholdPercent: z.number().min(50).max(95).optional(),
   directMcpToolsMaxTokens: z.number().int().min(0).optional(),
+  /** Capability-based model routing for chat selection, off by default. */
+  enableModelRouting: z.boolean().optional(),
+  /** Routing trace and explanation, independent of routing. False suppresses both. */
+  enableModelRoutingTrace: z.boolean().optional(),
+  modelRouting: z
+    .object({
+      preferredTier: z.enum(["fast", "balanced", "strong"]).optional(),
+      taskType: z.enum(["simple", "standard", "complex"]).optional(),
+      risk: z.enum(["low", "normal", "high"]).optional(),
+      allowedOrigins: z
+        .array(z.enum(["local", "ssh", "remote", "cloud", "unknown"]))
+        .optional(),
+      maxCost: z.number().nonnegative().optional(),
+      maxPricingAgeDays: z.number().nonnegative().optional(),
+    })
+    .optional(),
   /** Phase A read-only subagent workers (issue #418), off by default. */
   enableSubagentsPhaseA: z.boolean().optional(),
+  /** Bounded decomposition planning, off by default. */
+  enableDecompositionPlanning: z.boolean().optional(),
+  /** Parallel read-only plan workers, safe-default off (issue #23). */
+  enableParallelReadOnlyWorkers: z.boolean().optional(),
   /** Phase B single write worker, off by default. */
   enableSubagentsPhaseB: z.boolean().optional(),
   enableSubagentsPhaseBTestExecution: z.boolean().optional(),
@@ -129,6 +150,16 @@ export const experimentalConfigYamlSchema = z.object({
   subagentsMaxWriters: z.number().int().min(1).max(3).optional(),
   /** Worker cap for Phase A, clamped to 1..3 at runtime. */
   subagentsMaxWorkers: z.number().int().min(1).max(3).optional(),
+  workerCapacity: z
+    .object({
+      localConcurrencyOverride: z.number().int().min(1).max(64).optional(),
+      localOverrideMeasurementRef: z.string().max(256).optional(),
+      providerConcurrencyLimit: z.number().int().min(1).max(64).optional(),
+      mcpConcurrencyLimit: z.number().int().min(1).max(64).optional(),
+      globalConcurrencyLimit: z.number().int().min(1).max(64).optional(),
+      maxTelemetryAgeMs: z.number().int().min(0).optional(),
+    })
+    .optional(),
   toolOutputCompression: z
     .object({
       enabled: z.boolean().optional(),

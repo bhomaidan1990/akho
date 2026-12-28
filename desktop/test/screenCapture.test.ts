@@ -45,6 +45,7 @@ test("capture returns usable screens", async () => {
   });
   assert.equal(shots.length, 1);
   assert.equal(shots[0].label, "Screen 1 (primary)");
+  assert.equal(shots[0].isPrimary, true);
   assert.match(shots[0].dataUrl, /^data:image\/jpeg;base64,/);
   assert.equal(shots[0].displayId, "1");
   assert.equal(shots[0].scaleFactor, 1.25);

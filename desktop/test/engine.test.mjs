@@ -383,6 +383,7 @@ before(async () => {
     "  - name: next-edit",
     "    provider: mock",
     "    model: instinct",
+    '    capabilities: [next_edit, "next_edit_template:instinct"]',
     "    roles: [autocomplete]",
     "    requestOptions:",
     "      extraBodyProperties:",
@@ -398,7 +399,7 @@ before(async () => {
       ]
     : [];
   writeFileSync(
-    join(globalDir, "config.yaml"),
+    join(globalDir, "app-config.yaml"),
     [
       "name: engine-test",
       "version: 0.0.1",
@@ -429,7 +430,7 @@ test(
   "engine reports the free page reader without a key",
   { skip },
   async () => {
-    const free = { hasKey: false, mode: "free" };
+    const free = { hasKey: false, mode: "free", preference: "automatic" };
     assert.deepEqual(await client.request("webReader/setKey", { apiKey: "" }), [
       free,
     ]);
@@ -459,7 +460,7 @@ test("unavailable tools do not interrupt the engine", { skip }, async () => {
 });
 
 test(
-  "web preset survives restart and serves both search entry points",
+  "web preset survives restart and serves the search tool",
   { skip: skip || !process.env.TEST_WEB_SEARCH, timeout: 60_000 },
   async () => {
     const preset = process.env.TEST_WEB_SEARCH;
@@ -472,13 +473,6 @@ test(
     });
     await client.close();
     client = new EngineClient(workspace, globalDir);
-    const [web] = await client.request("context/getContextItems", {
-      name: "web",
-      fullInput: query,
-      query,
-      selectedCode: [],
-      isInAgentMode: false,
-    });
     const [tool] = await client.request(
       "tools/call",
       toolCall("search_web", { query }),
@@ -499,7 +493,7 @@ test(
       "Search audit",
       audit.map((row) => row.argSummary),
     );
-    assert.equal(requests.length, 2);
+    assert.equal(requests.length, 1);
     if (provider === "ddgs") {
       const engines =
         preset === "ddgs-duckduckgo"
@@ -510,7 +504,7 @@ test(
       }
     }
     let fallbacks = 0;
-    for (const items of [web, tool.contextItems]) {
+    for (const items of [tool.contextItems]) {
       const fallback = items?.some((item) =>
         item.content.includes("Used the configured Exa fallback."),
       );
@@ -537,7 +531,7 @@ test(
         );
       }
     }
-    assert.equal(audit.length, 2 + fallbacks);
+    assert.equal(audit.length, 1 + fallbacks);
   },
 );
 
@@ -596,35 +590,31 @@ test(
 );
 
 test(
-  "engine refreshes capabilities after an instruction change",
+  "engine refreshes rules after an instruction change",
   { skip },
   async () => {
-    const menu = async () => {
-      const [items] = await client.request("context/loadSubmenuItems", {
-        title: "capabilities",
-      });
-      return items.map((item) => item.title);
-    };
-    const titles = await menu();
-    assert.ok(titles.includes("skill: agents"));
-    assert.ok(!titles.includes("skill: claude"));
     const instruction = join(workspace, "src", "AGENTS.md");
     for (const name of ["Initial", "Updated"]) {
-      writeFileSync(instruction, `---\nname: ${name}\n---\nRun the tests.`);
+      writeFileSync(
+        instruction,
+        `---
+name: ${name}
+---
+Run the tests.`,
+      );
       await client.waitForEvent(
         (event) =>
           event.messageType === "configUpdate" &&
           event.data.result.config?.rules.some((rule) => rule.name === name),
         { label: `nested instruction ${name}`, timeoutMs: 15000 },
       );
-      assert.ok((await menu()).includes(`rule: ${name}`));
     }
     rmSync(instruction);
   },
 );
 
 test(
-  "engine loads config.yaml with both models",
+  "engine loads app-config.yaml with both models",
   { skip, timeout: 120_000 },
   async () => {
     const update = await client.waitForEvent(
@@ -682,21 +672,21 @@ test(
 );
 
 test(
-  "live codebase and folder search respect the indexing toggle",
+  "live codebase search and directory scope respect the indexing toggle",
   { skip, timeout: 30000 },
   async () => {
     await client.waitForEvent((event) => event.messageType === "configUpdate");
     const inside = join(workspace, "src", "live.py");
     const outside = join(workspace, "other.py");
     const folderSearch = async () => {
-      const [items] = await client.request("context/getContextItems", {
-        name: "folder",
-        query: pathToFileURL(join(workspace, "src")).href,
-        fullInput: "Where is liveMarker?",
-        selectedCode: [],
-        isInAgentMode: false,
-      });
-      return items.map((item) => item.content).join("\n");
+      const [result] = await client.request(
+        "tools/call",
+        toolCall("codebase", {
+          query: "Where is liveMarker?",
+          directory: "src",
+        }),
+      );
+      return result.contextItems.map((item) => item.content).join("\n");
     };
     try {
       await client.request("index/forceReIndex", undefined);
@@ -721,7 +711,7 @@ test(
       assert.match(scoped, /inside/);
       assert.doesNotMatch(scoped, /outside/);
       rmSync(inside);
-      assert.equal(await folderSearch(), "");
+      assert.doesNotMatch(await folderSearch(), /inside/);
     } finally {
       rmSync(inside, { force: true });
       rmSync(outside, { force: true });
@@ -873,8 +863,8 @@ test(
     mkdirSync(workspace, { recursive: true });
     mkdirSync(crashGlobal);
     copyFileSync(
-      join(globalDir, "config.yaml"),
-      join(crashGlobal, "config.yaml"),
+      join(globalDir, "app-config.yaml"),
+      join(crashGlobal, "app-config.yaml"),
     );
     let client = new EngineClient(workspace, crashGlobal);
     t.after(() => client.close());
@@ -1078,7 +1068,7 @@ test(
     const session = join(globalDir, "sessions", "private.json");
     writeFileSync(session, secret);
     for (const [name, args] of [
-      ["read_file", { filepath: join(globalDir, "config.yaml") }],
+      ["read_file", { filepath: join(globalDir, "app-config.yaml") }],
       ["read_file", { filepath: session }],
       ["read_file_range", { filepath: session, startLine: 1, endLine: 1 }],
       ["ls", { dirPath: join(globalDir, "sessions") }],

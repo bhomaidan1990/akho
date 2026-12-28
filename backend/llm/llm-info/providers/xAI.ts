@@ -103,4 +103,7 @@ export const xAI: ModelProvider = {
   ],
   id: "xAI",
   displayName: "xAI",
+  provenance:
+    "Bundled catalog maintained in this repository from xAI model documentation; verify against xAI docs before updating.",
+  defaultCapabilities: { tools: true },
 };

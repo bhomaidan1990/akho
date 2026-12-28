@@ -22,8 +22,17 @@ export const delegateResearchTool: Tool = {
       "Launch 1 to 3 read-only research workers in parallel or queued, each investigating one independent question about this workspace with ls, grep, glob, and file reads only. Use it when a question splits into independent parts, for example tracing separate callers, settings, or tests. Each worker returns typed findings with file and line evidence, files read, and blockers. Workers cannot edit files, run commands, browse, or delegate further. Give each worker a self-contained prompt naming the exact files, symbols, or questions to check. Synthesize your answer from the returned findings and cite their evidence.",
     parameters: {
       type: "object",
-      required: ["tasks"],
       properties: {
+        plan: {
+          type: "object",
+          description:
+            "Optional validated decomposition plan (schemaVersion 1, objective, subtasks with dependencies and budgets). Runs sequentially read-only when decomposition planning is enabled. Use instead of tasks.",
+        },
+        replan: {
+          type: "object",
+          description:
+            "Optional evidence-linked replan: previousPlan, plan, originatingChecks from deterministic verification, previousPlanVersion, optional currentOrigin, proposedOrigin, requestedMode. Scope, cost, cloud origin, capability, or write changes prompt approval. Read-to-write never executes in this read-only path. Use instead of plan and tasks.",
+        },
         tasks: {
           type: "array",
           minItems: 1,

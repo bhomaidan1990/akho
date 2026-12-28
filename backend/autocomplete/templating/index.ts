@@ -17,7 +17,7 @@ import { SnippetPayload } from "../snippets";
 import { AutocompleteSnippet } from "../snippets/types";
 import {
   AutocompleteTemplate,
-  getTemplateForModel,
+  getAutocompleteTemplate,
 } from "./AutocompleteTemplate";
 import { getSnippets } from "./filtering";
 import { formatSnippets } from "./formatting";
@@ -31,7 +31,7 @@ function getTemplate(helper: HelperVars): AutocompleteTemplate {
       compilePrefixSuffix: undefined,
     };
   }
-  return getTemplateForModel(helper.modelName);
+  return getAutocompleteTemplate(helper.options.templateId);
 }
 
 function renderStringTemplate(

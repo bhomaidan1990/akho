@@ -146,8 +146,6 @@ export class AnthropicApi implements BaseLlmApi {
               },
             ]
           : systemMessage,
-      top_p: oaiBody.top_p ?? undefined,
-      temperature: oaiBody.temperature ?? undefined,
       max_tokens: oaiBody.max_tokens ?? this.maxTokensForModel(oaiBody.model), // max_tokens is required
       model: oaiBody.model,
       stop_sequences: stop,

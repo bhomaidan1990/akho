@@ -66,6 +66,7 @@ before(() => {
   writeFileSync(path.join(ws, ".aws", "credentials"), "key\n");
   writeFileSync(path.join(outside, "secret.txt"), "outside\n");
   writeFileSync(path.join(continueHome, "config.yaml"), "name: x\n");
+  writeFileSync(path.join(continueHome, "app-config.yaml"), "name: x\n");
   writeFileSync(path.join(continueHome, ".env"), "KEY=1\n");
   writeFileSync(path.join(continueHome, "trustedMcpServers.json"), "{}\n");
   writeFileSync(path.join(continueHome, "rules", "r.md"), "rule\n");
@@ -268,6 +269,7 @@ const POSIX_CORPUS: CorpusCase[] = [
     expect: "allow",
   },
   ...[
+    "app-config.yaml",
     "config.yaml",
     "config.json",
     "config.ts",

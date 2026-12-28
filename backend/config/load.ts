@@ -27,6 +27,7 @@ import {
   SlashCommandWithSource,
 } from "..";
 import { dedupeSshDuplicates } from "./sshModelDedupe";
+import { warnModelListingFailure } from "./yaml/models";
 import { convertCustomCommandToSlashCommand } from "../commands/slash/customSlashCommand";
 import { slashCommandFromPromptFile } from "../commands/slash/promptFileSlashCommand";
 import { MCPManagerSingleton } from "../context/mcp/MCPManagerSingleton";
@@ -51,7 +52,6 @@ import { filterUntrustedWorkspaceServers } from "../context/mcp/workspaceTrust";
 import { getBaseToolDefinitions, serializeTool } from "../tools";
 import { resolveRelativePathInDir } from "@continuedev/shared/util/ideUtils";
 import { getWorkspaceRcConfigs } from "./json/loadRcConfigs";
-import { loadConfigContextProviders } from "./loadContextProviders";
 import { modifyAnyConfigWithSharedConfig } from "@continuedev/shared/config/sharedConfig";
 import {
   getModelByRole,
@@ -86,14 +86,6 @@ export function resolveSerializedConfig(
 
 const configMergeKeys = {
   models: (a: any, b: any) => a.title === b.title,
-  contextProviders: (a: any, b: any) => {
-    // If not HTTP providers, use the name only
-    if (a.name !== "http" || b.name !== "http") {
-      return a.name === b.name;
-    }
-    // For HTTP providers, consider them different if they have different URLs
-    return a.name === b.name && a.params?.url === b.params?.url;
-  },
   slashCommands: (a: any, b: any) => a.name === b.name,
   customCommands: (a: any, b: any) => a.name === b.name,
 };
@@ -182,7 +174,6 @@ async function serializedToIntermediateConfig(
   const config: Config = {
     ...initial,
     slashCommands,
-    contextProviders: initial.contextProviders || [],
   };
 
   return config;
@@ -240,7 +231,7 @@ async function intermediateToFinalConfig({
         llmLogger,
         config.completionOptions,
       );
-      if (!llm) {
+      if (!llm || llm.unavailable) {
         return;
       }
 
@@ -271,7 +262,7 @@ async function intermediateToFinalConfig({
             ) as BaseLLM[]),
           );
         } catch (e) {
-          console.warn("Error listing models: ", e);
+          warnModelListingFailure(llm.originName ?? desc.title, e);
         }
       } else {
         models.push(llm);
@@ -285,7 +276,7 @@ async function intermediateToFinalConfig({
     "edit",
     "summarize",
   ]); // Default to chat role if not specified
-  // Same endpoint + model via config.yaml and a managed SSH tunnel is
+  // Same endpoint + model via app settings and a managed SSH tunnel is
   // one remote model; never list the config copy as Local.
   models = dedupeSshDuplicates(models);
 
@@ -315,18 +306,6 @@ async function intermediateToFinalConfig({
   }
 
   applyRequestOptionsToModels(tabAutocompleteModels, config);
-
-  // Load context providers
-  const { providers: contextProviders, errors: contextErrors } =
-    loadConfigContextProviders(
-      config.contextProviders?.map((cp) => ({
-        provider: cp.name,
-        params: cp.params,
-      })),
-      !!config.docs?.length,
-    );
-
-  errors.push(...contextErrors);
 
   // Embeddings Provider
   function getEmbeddingsILLM(
@@ -394,9 +373,13 @@ async function intermediateToFinalConfig({
   }
   const newReranker = getRerankingILLM(config.reranker);
 
+  const {
+    contextProviders: _legacyContextProviders,
+    docs: _legacyDocs,
+    ...configWithoutLegacy
+  } = config;
   const continueConfig: ContinueConfig = {
-    ...config,
-    contextProviders,
+    ...configWithoutLegacy,
     tools: getBaseToolDefinitions(),
     mcpServerStatuses: [],
     slashCommands: config.slashCommands ?? [],
@@ -537,7 +520,12 @@ function llmToSerializedModelDescription(llm: ILLM): ModelDescription {
     apiBase: llm.apiBase,
     origin: llm.origin,
     originName: llm.originName,
-    contextLength: llm.contextLength,
+    unavailable: llm.unavailable,
+    contextLength: llm.effectiveContextLength,
+    trainedContextLength: llm.trainedContextLength,
+    loadedContextLength: llm.loadedContextLength,
+    configuredContextLength: llm.configuredContextLength,
+    effectiveContextLength: llm.effectiveContextLength,
     template: llm.template,
     completionOptions: llm.completionOptions,
     baseAgentSystemMessage: llm.baseAgentSystemMessage,
@@ -564,14 +552,12 @@ async function finalToBrowserConfig(
     allowAnonymousTelemetry: final.allowAnonymousTelemetry,
     completionOptions: final.completionOptions,
     slashCommands: final.slashCommands,
-    contextProviders: final.contextProviders?.map((c) => c.description),
     disableIndexing: final.disableIndexing,
     disableSessionTitles: final.disableSessionTitles,
     // userToken intentionally omitted: UI payloads carry no secrets.
     ui: final.ui,
     experimental: final.experimental,
     rules: final.rules,
-    docs: final.docs,
     tools: final.tools.map(serializeTool),
     mcpServerStatuses: final.mcpServerStatuses,
     tabAutocompleteOptions: final.tabAutocompleteOptions,
@@ -603,7 +589,7 @@ function getUnusedConfigTsErrors(): ConfigValidationError[] {
   return [
     {
       fatal: false,
-      message: `${configTsPath} is no longer used. Move its settings to config.yaml, then delete the file.`,
+      message: `${configTsPath} is no longer used. Move its settings to app settings, then delete the file.`,
     },
   ];
 }

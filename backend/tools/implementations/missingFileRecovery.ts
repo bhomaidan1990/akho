@@ -4,8 +4,12 @@ import {
 } from "@continuedev/shared/util/errors";
 import { joinPathsToUri } from "@continuedev/shared/util/uri";
 
-import type { IDE } from "../..";
-import { isSecurityConcern } from "../../indexing/ignore";
+import type { ContextItem, IDE } from "../..";
+import {
+  buildProtectedPathError,
+  isProtectedPath,
+  isSecurityConcern,
+} from "../../indexing/ignore";
 
 /**
  * Recovery for hallucinated / mistyped read paths (issue #91),
@@ -26,6 +30,7 @@ import { isSecurityConcern } from "../../indexing/ignore";
 
 export const MAX_PATH_SUGGESTIONS = 5;
 export const MAX_DIRECTORY_ROOT_ENTRIES = 30;
+export const MAX_PARENT_LISTING_ENTRIES = 50;
 const MAX_GLOB_CANDIDATES = 100;
 const MAX_PARENT_DIR_ENTRIES = 200;
 const SUGGESTION_SEARCH_TIMEOUT_MS = 5_000;
@@ -36,6 +41,12 @@ interface MissingPathRecord {
   suggestions: string[];
   rootEntries?: string[];
   rootEntriesTruncated?: boolean;
+  parentListing?: string;
+  directory?: string;
+  requestedPath?: string;
+  sessionId?: string;
+  kind?: MissingPathKind;
+  attempts?: number;
   expiresAt: number;
 }
 
@@ -107,7 +118,15 @@ function recordMissingPath(
   filepath: string,
   suggestions: string[],
   kind: MissingPathKind = "file",
-  extra?: Pick<MissingPathRecord, "rootEntries" | "rootEntriesTruncated">,
+  extra?: Pick<
+    MissingPathRecord,
+    | "rootEntries"
+    | "rootEntriesTruncated"
+    | "parentListing"
+    | "directory"
+    | "requestedPath"
+    | "sessionId"
+  >,
 ): void {
   if (missingPathRecords.size >= MAX_TRACKED_MISSING_PATHS) {
     // Evict oldest entries first (Map preserves insertion order).
@@ -121,6 +140,8 @@ function recordMissingPath(
   missingPathRecords.set(recordKey(sessionId, filepath, kind), {
     suggestions,
     ...extra,
+    sessionId: extra?.sessionId ?? sessionId,
+    kind,
     expiresAt: Date.now() + MISSING_PATH_TTL_MS,
   });
 }
@@ -219,11 +240,8 @@ function scoreCandidate(requested: string, candidate: string): number {
     sharedDirs++;
   }
   if (sharedDirs > 0) {
+    // Ranking bonus only: same directory alone is not a suggestion.
     score += sharedDirs * 10;
-    // Same directory alone is only meaningful with some name similarity.
-    if (tokenOverlap > 0 || candidateStem.length > 0) {
-      meaningful = meaningful || sharedDirs >= 2;
-    }
   }
 
   const distance = levenshtein(
@@ -302,6 +320,44 @@ async function withTimeout<T>(promise: Promise<T>, fallback: T): Promise<T> {
   }
 }
 
+interface WorkspaceMatch {
+  /** Workspace root URI the absolute path fell inside, when matched. */
+  root?: string;
+  /** Path relative to that root (or as requested, when relative). */
+  relative: string;
+}
+
+/**
+ * Workspace-relative form of a requested path plus the identity of
+ * the workspace root it matched, or undefined when the path is
+ * absolute and outside every workspace root (never listed).
+ * Relative paths pass through (no matched root) unless they escape
+ * with "..". Recovery for an absolute path must stay inside the
+ * matched root: searching other roots would suggest files from a
+ * workspace the requested path never pointed into.
+ */
+function workspaceRelativePath(
+  requested: string,
+  workspaceDirs: string[],
+): WorkspaceMatch | undefined {
+  const isAbsolute =
+    requested.startsWith("/") || /^[a-zA-Z]:\//.test(requested);
+  if (!isAbsolute) {
+    return requested.split("/").includes("..")
+      ? undefined
+      : { relative: requested };
+  }
+  for (const dir of workspaceDirs.slice(0, 3)) {
+    let root = normalizeRequestedPath(dir).replace(/\/+$/, "");
+    if (!root.startsWith("/") && !/^[a-zA-Z]:\//.test(root)) continue;
+    if (requested === root) return { root: dir, relative: "" };
+    if (requested.startsWith(`${root}/`)) {
+      return { root: dir, relative: requested.slice(root.length + 1) };
+    }
+  }
+  return undefined;
+}
+
 /**
  * Collect a bounded set of real candidate paths near the requested one:
  * one glob search on the longest filename token, plus the entries of
@@ -314,6 +370,16 @@ export async function findPathSuggestions(
   const requested = normalizeRequestedPath(filepath);
   const candidates: string[] = [];
 
+  // Resolve the matched workspace root first: an absolute path inside
+  // one root must only ever suggest files from that root.
+  let workspaceDirs: string[] = [];
+  try {
+    workspaceDirs = await ide.getWorkspaceDirs();
+  } catch {
+    workspaceDirs = [];
+  }
+  const match = workspaceRelativePath(requested, workspaceDirs);
+
   const { stem } = stemAndExtension(basenameOf(requested));
   const tokens = splitTokens(stem)
     .filter((token) => token.length >= 3)
@@ -323,25 +389,45 @@ export async function findPathSuggestions(
       ide.getFileResults(`**/*${tokens[0]}*`, MAX_GLOB_CANDIDATES),
       [] as string[],
     );
-    candidates.push(...globResults);
+    if (match?.root) {
+      // Glob results are root-relative and span every root, so a
+      // candidate only counts when it actually exists under the
+      // matched root.
+      for (const candidate of globResults) {
+        const normalized = normalizeRequestedPath(candidate);
+        if (!normalized || normalized.split("/").includes("..")) continue;
+        try {
+          if (await ide.fileExists(joinPathsToUri(match.root, normalized))) {
+            candidates.push(candidate);
+          }
+        } catch {
+          // Existence check is best-effort; drop unverifiable names.
+        }
+      }
+    } else {
+      candidates.push(...globResults);
+    }
   }
 
-  // Entries of the nearest existing ancestor directory (relative paths
-  // only; absolute paths outside the workspace keep their own errors).
-  const isAbsolute =
-    requested.startsWith("/") || /^[a-zA-Z]:\//.test(requested);
-  const dirParts = requested.split("/").filter(Boolean).slice(0, -1);
-  if (!isAbsolute && dirParts.length > 0) {
-    try {
-      const workspaceDirs = await ide.getWorkspaceDirs();
-      outer: for (const workspaceDir of workspaceDirs.slice(0, 3)) {
-        for (let depth = dirParts.length; depth >= 1; depth--) {
+  // Entries of the nearest existing ancestor directory, workspace
+  // confined: relative paths, and absolute paths that fall inside a
+  // workspace root (converted to workspace-relative first, and
+  // listed only under that matched root).
+  try {
+    const relative = match?.relative;
+    if (relative !== undefined) {
+      const dirParts = relative.split("/").filter(Boolean).slice(0, -1);
+      const rootsToSearch = match?.root
+        ? [match.root]
+        : workspaceDirs.slice(0, 3);
+      outer: for (const workspaceDir of rootsToSearch) {
+        for (let depth = dirParts.length; depth >= 0; depth--) {
           const ancestorParts = dirParts.slice(0, depth);
-          const ancestorUri = joinPathsToUri(
-            workspaceDir,
-            ancestorParts.join("/"),
-          );
-          if (!(await ide.fileExists(ancestorUri))) {
+          const ancestorUri =
+            depth === 0
+              ? workspaceDir
+              : joinPathsToUri(workspaceDir, ancestorParts.join("/"));
+          if (depth > 0 && !(await ide.fileExists(ancestorUri))) {
             continue;
           }
           const entries = await withTimeout(
@@ -353,16 +439,20 @@ export async function findPathSuggestions(
             MAX_PARENT_DIR_ENTRIES,
           )) {
             // FileType.Directory === 2; suggest files, not folders.
-            if (fileType !== 2) {
-              candidates.push(`${ancestorParts.join("/")}/${name}`);
+            if (fileType !== 2 && !isSecurityConcern(name)) {
+              candidates.push(
+                ancestorParts.length
+                  ? `${ancestorParts.join("/")}/${name}`
+                  : name,
+              );
             }
           }
           break outer;
         }
       }
-    } catch {
-      // Suggestions are best-effort; never mask the original error.
     }
+  } catch {
+    // Suggestions are best-effort; never mask the original error.
   }
 
   return rankPathSuggestions(requested, candidates);
@@ -377,11 +467,153 @@ function formatSuggestions(suggestions: string[]): string {
     .join("\n")}`;
 }
 
-const SEARCH_NEXT_STEP =
-  "Do not guess another path. Next, search for the real file with " +
-  "file_glob_search (e.g. a pattern with part of the filename), ls on " +
-  "the containing directory, or grep_search, then copy the exact path " +
-  "from the search results into read_file.";
+function searchNextStep(filepath: string): string {
+  const basename = basenameOf(normalizeRequestedPath(filepath));
+  return (
+    `Do not guess another path or a variant filename. Next, search ` +
+    `once for the exact basename with file_glob_search pattern ` +
+    `"**/${basename}", or ls the containing directory, then copy the ` +
+    `exact path from the results. If that search finds nothing, the ` +
+    `file does not exist in this workspace: report it missing, or ` +
+    `create it if the task is to implement it.`
+  );
+}
+
+const MAX_MISSING_RECOVERY_RESULTS = 2;
+
+export function toolRecoveryResult(
+  filepath: string,
+  message: string,
+): ContextItem[] {
+  return [
+    {
+      name: `File not found: ${basenameOf(normalizeRequestedPath(filepath))}`,
+      description: filepath,
+      content:
+        `${message}\nThis is a recovery result, not file content. ` +
+        `No file was read and no state changed.`,
+    },
+  ];
+}
+
+// Guessed path: return discovery evidence so the model self-corrects; protected paths still throw.
+export async function missingFileRecoveryResult(
+  ide: IDE,
+  filepath: string,
+  sessionId?: string,
+): Promise<ContextItem[]> {
+  const error = await buildMissingFileError(ide, filepath, sessionId);
+  const attempts =
+    (error as ContinueError & { recoveryAttempts?: number }).recoveryAttempts ??
+    1;
+  if (
+    error.reason !== ContinueErrorReason.FileNotFound ||
+    attempts > MAX_MISSING_RECOVERY_RESULTS
+  ) {
+    throw error;
+  }
+  return toolRecoveryResult(filepath, error.message);
+}
+
+// Desktop policy reports a directory read as "not a regular file", not EISDIR.
+export function isDirectoryReadError(error: unknown): boolean {
+  if (!error || typeof error !== "object") return false;
+  const code = (error as { code?: unknown }).code;
+  if (code === "EISDIR") return true;
+  const message = error instanceof Error ? error.message : "";
+  return /is a directory|not a regular file/i.test(message);
+}
+
+interface ParentListing {
+  directory: string;
+  listing: string;
+}
+
+// Bounded real listing of the containing directory, workspace-confined; undefined when the parent is missing or outside every root.
+async function findParentListing(
+  ide: IDE,
+  filepath: string,
+): Promise<ParentListing | undefined> {
+  try {
+    const requested = normalizeRequestedPath(filepath);
+    if (!requested || requested.startsWith("~")) return undefined;
+    let workspaceDirs: string[] = [];
+    try {
+      workspaceDirs = await ide.getWorkspaceDirs();
+    } catch {
+      return undefined;
+    }
+    const match = workspaceRelativePath(requested, workspaceDirs);
+    if (!match) return undefined;
+    const parts = match.relative.split("/").filter(Boolean);
+    if (parts.length < 2) return undefined;
+    const directory = parts.slice(0, -1).join("/");
+    if (isSecurityConcern(directory)) return undefined;
+    const rootsToSearch = match.root ? [match.root] : workspaceDirs.slice(0, 3);
+    for (const workspaceDir of rootsToSearch) {
+      const parentUri = joinPathsToUri(workspaceDir, directory);
+      let exists = false;
+      try {
+        exists = await ide.fileExists(parentUri);
+      } catch {
+        exists = false;
+      }
+      if (!exists) continue;
+      const entries = await withTimeout(
+        ide.listDir(parentUri),
+        [] as [string, unknown][],
+      );
+      const visible = entries
+        .filter(([name]) => !isSecurityConcern(name))
+        .map(([name, fileType]) => (fileType === 2 ? `${name}/` : name))
+        .sort((a, b) => a.localeCompare(b));
+      if (visible.length === 0) continue;
+      const shown = visible.slice(0, MAX_PARENT_LISTING_ENTRIES);
+      const truncated =
+        visible.length > shown.length
+          ? `, ... (${visible.length - shown.length} more; call ls on that directory for the full listing)`
+          : "";
+      return {
+        directory,
+        listing:
+          `\nDirectory "${directory}/" contains: ${shown.join(", ")}${truncated}. ` +
+          `The requested file is not in that listing, so do not invent ` +
+          `another filename in that directory. Read only a path copied ` +
+          `from that listing or from search results, or say the file ` +
+          `is missing.`,
+      };
+    }
+    return undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+// Earlier distinct missing file paths in the same session directory.
+function previousMissingInDirectory(
+  sessionId: string | undefined,
+  directory: string,
+  filepath: string,
+): string[] {
+  const previous: string[] = [];
+  for (const [key, record] of missingPathRecords) {
+    if (record.expiresAt <= Date.now()) {
+      missingPathRecords.delete(key);
+      continue;
+    }
+    if (
+      record.kind === "file" &&
+      record.sessionId === sessionId &&
+      record.directory === directory &&
+      record.requestedPath &&
+      normalizeRequestedPath(record.requestedPath).toLowerCase() !==
+        normalizeRequestedPath(filepath).toLowerCase()
+    ) {
+      previous.push(record.requestedPath);
+    }
+  }
+  return previous.slice(-3);
+}
 
 /**
  * Build the FileNotFound error for a missing read path, recording the
@@ -393,14 +625,25 @@ export async function buildMissingFileError(
   filepath: string,
   sessionId?: string,
 ): Promise<ContinueError> {
+  // A policy-denied path (for example .git/config, which the desktop
+  // filesystem policy rejects as a sensitive segment) reaches here
+  // because fileExists cannot distinguish denied from missing. Report
+  // the denial itself: no guessed/mistyped claim, no did-you-mean
+  // suggestions, no workspace listing, and no missing-path record.
+  if (isProtectedPath(filepath)) {
+    return buildProtectedPathError(filepath);
+  }
   const previous = getMissingPathRecord(sessionId, filepath);
   if (previous) {
-    return new ContinueError(
+    previous.attempts = (previous.attempts ?? 1) + 1;
+    previous.expiresAt = Date.now() + MISSING_PATH_TTL_MS;
+    const error = new ContinueError(
       ContinueErrorReason.FileNotFound,
       `File "${filepath}" still does not exist. This exact path already ` +
         `failed in this session, so repeating it is blocked; it will not ` +
-        `start existing by retrying.${formatSuggestions(previous.suggestions)}\n${SEARCH_NEXT_STEP}`,
+        `start existing by retrying.${formatSuggestions(previous.suggestions)}${previous.parentListing ?? ""}\n${searchNextStep(filepath)}`,
     );
+    return Object.assign(error, { recoveryAttempts: previous.attempts });
   }
 
   let suggestions: string[] = [];
@@ -409,32 +652,52 @@ export async function buildMissingFileError(
   } catch {
     suggestions = [];
   }
-  // Immediate discovery: name the real workspace root entries so the
-  // agent can copy a real path or report the file is absent, instead
-  // of guessing another path. Bounded and workspace-confined.
+  // Parent listing first; workspace root listing only when the parent chain is missing too.
+  const parent = await findParentListing(ide, filepath);
   let rootEntries: string[] = [];
   let rootEntriesTruncated = false;
-  try {
-    const info = await findMissingDirectoryInfo(ide, filepath);
-    rootEntries = info.rootEntries;
-    rootEntriesTruncated = info.rootEntriesTruncated;
-  } catch {
-    rootEntries = [];
+  if (!parent) {
+    try {
+      const info = await findMissingDirectoryInfo(ide, filepath);
+      rootEntries = info.rootEntries;
+      rootEntriesTruncated = info.rootEntriesTruncated;
+    } catch {
+      rootEntries = [];
+    }
   }
+  const directory =
+    parent?.directory ??
+    normalizeRequestedPath(filepath).split("/").slice(0, -1).join("/");
+  const earlierInDirectory = previousMissingInDirectory(
+    sessionId,
+    directory,
+    filepath,
+  );
   recordMissingPath(sessionId, filepath, suggestions, "file", {
     rootEntries,
     rootEntriesTruncated,
+    parentListing: parent?.listing,
+    directory,
+    requestedPath: filepath,
+    sessionId,
   });
-  const rootListing = rootEntries.length
-    ? `\nWorkspace root contains: ${rootEntries.join(", ")}${rootEntriesTruncated ? ", ..." : ""}. If the file is not listed or found by search, say it is missing instead of inventing it.`
+  const rootListing =
+    !parent && rootEntries.length
+      ? `\nWorkspace root contains: ${rootEntries.join(", ")}${rootEntriesTruncated ? ", ..." : ""}. If the file is not listed or found by search, say it is missing instead of inventing it.`
+      : "";
+  const escalation = earlierInDirectory.length
+    ? `\nAnother missing path in "${directory}/" already failed in this session (${earlierInDirectory.map((path) => `"${path}"`).join(", ")}), so stop guessing filenames in that directory: the listing below is the complete evidence for what exists there.`
     : "";
 
-  return new ContinueError(
+  const error = new ContinueError(
     ContinueErrorReason.FileNotFound,
     `File "${filepath}" does not exist or is not accessible. ` +
       `The path may have been guessed or mistyped; never invent file paths.` +
-      `${formatSuggestions(suggestions)}${rootListing}\n${SEARCH_NEXT_STEP}`,
+      `${formatSuggestions(suggestions)}${escalation}${parent?.listing ?? ""}${rootListing}\n${searchNextStep(filepath)}`,
   );
+  return Object.assign(error, {
+    recoveryAttempts: earlierInDirectory.length + 1,
+  });
 }
 
 export interface MissingDirectoryInfo {
@@ -457,8 +720,9 @@ function isOutsideWorkspaceRequest(normalized: string): boolean {
  * root listing for a missing relative directory. Only directories
  * inside ide.getWorkspaceDirs() are ever listed or named, so a
  * confined workspace cannot learn sibling names outside its
- * worktree. Absolute, tilde, and parent-escaping requests get no
- * suggestions and no root entries. Never throws.
+ * worktree. An absolute request inside one root is served from that
+ * root only; absolute outside every root, tilde, and parent-escaping
+ * requests get no suggestions and no root entries. Never throws.
  */
 export async function findMissingDirectoryInfo(
   ide: IDE,
@@ -470,22 +734,9 @@ export async function findMissingDirectoryInfo(
     rootEntriesTruncated: false,
   };
   const normalized = normalizeRequestedPath(dirPath).replace(/\/+$/, "");
-  if (
-    !normalized ||
-    normalized === "." ||
-    isOutsideWorkspaceRequest(normalized)
-  ) {
+  if (!normalized || normalized === "." || normalized.startsWith("~")) {
     return empty;
   }
-
-  const parts = normalized.split("/").filter((part) => part && part !== ".");
-  if (parts.length === 0) {
-    return empty;
-  }
-
-  const candidates: string[] = [];
-  let rootEntries: string[] = [];
-  let rootEntriesTruncated = false;
 
   let workspaceDirs: string[] = [];
   try {
@@ -494,10 +745,29 @@ export async function findMissingDirectoryInfo(
     return empty;
   }
 
-  // Bounded root listing from the first workspace root only.
-  if (workspaceDirs.length > 0) {
+  // An absolute path inside one workspace root resolves against that
+  // root only; an absolute path outside every root, or a relative
+  // path escaping with "..", gets no suggestions and no listing.
+  const match = workspaceRelativePath(normalized, workspaceDirs);
+  if (match === undefined) {
+    return empty;
+  }
+  const relative = match.relative.replace(/\/+$/, "");
+  const parts = relative.split("/").filter((part) => part && part !== ".");
+  if (parts.length === 0) {
+    return empty;
+  }
+  const rootsToSearch = match.root ? [match.root] : workspaceDirs.slice(0, 3);
+
+  const candidates: string[] = [];
+  let rootEntries: string[] = [];
+  let rootEntriesTruncated = false;
+
+  // Bounded root listing from the matched root (first root for a
+  // relative request) only.
+  if (rootsToSearch.length > 0) {
     const rootList = await withTimeout(
-      ide.listDir(workspaceDirs[0]),
+      ide.listDir(rootsToSearch[0]),
       [] as [string, unknown][],
     );
     const visible = rootList.filter(([name]) => !isSecurityConcern(name));
@@ -512,7 +782,7 @@ export async function findMissingDirectoryInfo(
     }
   }
 
-  for (const workspaceDir of workspaceDirs.slice(0, 3)) {
+  for (const workspaceDir of rootsToSearch) {
     // Nearest existing ancestor, from the requested parent up to the
     // workspace root itself. The root is the shallowest we ever list.
     for (let depth = parts.length - 1; depth >= 0; depth--) {
@@ -552,7 +822,7 @@ export async function findMissingDirectoryInfo(
   }
 
   return {
-    suggestions: rankPathSuggestions(normalized, candidates),
+    suggestions: rankPathSuggestions(relative, candidates),
     rootEntries,
     rootEntriesTruncated,
   };
@@ -724,6 +994,9 @@ export async function buildMissingDirectoryError(
   dirPath: string,
   sessionId?: string,
 ): Promise<ContinueError> {
+  if (isProtectedPath(dirPath)) {
+    return buildProtectedPathError(dirPath);
+  }
   const previous = getMissingPathRecord(sessionId, dirPath, "directory");
   if (previous) {
     const rootEntries = previous.rootEntries ?? [];
@@ -991,6 +1264,9 @@ export async function buildMissingImageError(
   suggestionPath: string = filepath,
   exactMatches?: string[],
 ): Promise<ContinueError> {
+  if (isProtectedPath(filepath)) {
+    return buildProtectedPathError(filepath);
+  }
   const previous = getMissingPathRecord(sessionId, filepath, "image");
   if (previous) {
     return new ContinueError(

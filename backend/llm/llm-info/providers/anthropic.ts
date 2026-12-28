@@ -3,6 +3,15 @@ import { ModelProvider } from "../types.js";
 export const Anthropic: ModelProvider = {
   id: "anthropic",
   displayName: "Anthropic",
+  provenance:
+    "Bundled catalog maintained in this repository from Anthropic model documentation; verify limits and capabilities against Anthropic docs before updating.",
+  defaultCapabilities: {
+    tools: true,
+    uploadImage: true,
+    reasoning: true,
+    lazyApply: true,
+    multiEdit: true,
+  },
   models: [
     {
       model: "claude-sonnet-4-6",

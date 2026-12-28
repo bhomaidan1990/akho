@@ -8,8 +8,11 @@ const dark = {
   text: "#e6e9ef",
   menuText: "#b6bccb",
   muted: "#8b93a7",
-  accent: "#7c8cff",
-  accentHover: "#95a2ff",
+  accent: "#2fbf8f",
+  accentHover: "#5ff0b5",
+  primary: "#159a72",
+  primaryHover: "#0f7a5a",
+  link: "#95a2ff",
   onAccent: "#0b0d12",
   selected: "#232a3a",
   success: "#3ecf8e",
@@ -31,8 +34,11 @@ export const palettes: Record<"dark" | "light", Palette> = {
     text: "#1b1f2a",
     menuText: "#4a5163",
     muted: "#5d6578",
-    accent: "#5b6cf0",
-    accentHover: "#4a5ae0",
+    accent: "#159a72",
+    accentHover: "#0f7a5a",
+    primary: "#159a72",
+    primaryHover: "#0f7a5a",
+    link: "#4a5ae0",
     onAccent: "#ffffff",
     selected: "#e3e7f7",
     success: "#1f9d63",
@@ -65,9 +71,9 @@ function themeCss(p: Palette) {
     "input-foreground": p.text,
     "input-border": p.border,
     "input-placeholderForeground": p.muted,
-    "button-background": p.accent,
+    "button-background": p.primary,
     "button-foreground": p.onAccent,
-    "button-hoverBackground": p.accentHover,
+    "button-hoverBackground": p.primaryHover,
     "button-secondaryBackground": p.raised,
     "button-secondaryForeground": p.text,
     "button-secondaryHoverBackground": p.border,
@@ -79,12 +85,12 @@ function themeCss(p: Palette) {
     "list-deemphasizedForeground": p.muted,
     "list-errorForeground": p.error,
     "list-warningForeground": p.warning,
-    "textLink-foreground": p.accentHover,
+    "textLink-foreground": p.link,
     "textCodeBlock-background": p.surface,
     "editorError-foreground": p.error,
     "editorWarning-foreground": p.warning,
-    "editor-findMatchBackground": "#7c8cff55",
-    "editor-findMatchHighlightBackground": "#7c8cff33",
+    "editor-findMatchBackground": "#2fbf8f55",
+    "editor-findMatchHighlightBackground": "#2fbf8f33",
     "charts-blue": p.accent,
     "charts-green": p.success,
     "testing-iconPassed": p.success,
@@ -123,11 +129,11 @@ button svg[stroke] { stroke-width: 1.8; }
   gap: 8px;
 }
 [role="option"]:hover, [role="option"][data-headlessui-state~="active"], [role="option"][data-focus], [role="menuitem"]:hover {
-  background: #7c8cff1f !important;
+  background: #2fbf8f1f !important;
   color: ${p.text} !important;
 }
 [role="option"][aria-selected="true"], [role="option"][data-selected] {
-  background: #7c8cff14 !important;
+  background: #2fbf8f14 !important;
 }
 [role="option"] svg, [role="menuitem"] svg { width: 15px !important; height: 15px !important; flex-shrink: 0; }
 
@@ -137,8 +143,8 @@ div.cursor-text:has(.ProseMirror) {
   border-radius: 12px !important;
 }
 div.cursor-text:has(.ProseMirror):focus-within {
-  border-color: #7c8cff99 !important;
-  box-shadow: 0 0 0 2px #7c8cff1f;
+  border-color: #2fbf8f99 !important;
+  box-shadow: 0 0 0 2px #2fbf8f1f;
 }
 .ProseMirror { font-size: 14px; line-height: 1.55; min-height: 48px; }
 div.cursor-text:has(.ProseMirror) svg { width: 16px !important; height: 16px !important; }
@@ -160,13 +166,20 @@ div.cursor-text:has(.ProseMirror) button:not([data-testid="submit-input-button"]
 [data-testid="mode-select-button"] svg, [data-testid="model-select-button"] svg { width: 13px !important; height: 13px !important; }
 
 [data-testid="submit-input-button"] {
-  background: ${p.accent} !important;
-  color: ${p.onAccent} !important;
+  background: ${p.primary} !important;
+  color: #ffffff !important;
+  border-radius: 999px !important;
   font-weight: 600;
 }
-[data-testid="submit-input-button"]:not([aria-label="Send"]) {
-  border-radius: 6px !important;
-  padding: 4px 10px !important;
+[data-testid="submit-input-button"]:disabled {
+  background: ${p.raised} !important;
+  color: ${p.muted} !important;
+  opacity: 0.7;
+  cursor: not-allowed;
+}
+[data-testid="submit-input-button"]:focus-visible {
+  outline: 2px solid ${p.accent};
+  outline-offset: 1px;
 }
 [data-testid="chat-main"] { background: ${p.card}; }
 [data-testid="chat-main"] .thread-message, [data-testid="chat-main"] .thread-message > div, [data-testid="chat-main"] .thread-message .bg-background { background: transparent !important; }
@@ -175,7 +188,7 @@ div.cursor-text:has(.ProseMirror) button:not([data-testid="submit-input-button"]
   background: transparent !important;
   border-color: transparent !important;
 }
-[data-testid="submit-input-button"]:hover { filter: brightness(1.1); }
+[data-testid="submit-input-button"]:hover:not(:disabled) { background: ${p.primaryHover} !important; }
 
 [role="tablist"] {
   background: ${p.background} !important;
@@ -200,7 +213,7 @@ input[type="text"], input:not([type]), textarea {
   border: 1px solid ${p.border} !important;
   background: ${p.surface} !important;
 }
-input:focus, textarea:focus { border-color: #7c8cff99 !important; box-shadow: 0 0 0 2px #7c8cff1f; outline: none; }
+input:focus, textarea:focus { border-color: #2fbf8f99 !important; box-shadow: 0 0 0 2px #2fbf8f1f; outline: none; }
 
 [role="tooltip"], .react-tooltip {
   background: ${p.raised} !important;
@@ -213,7 +226,7 @@ input:focus, textarea:focus { border-color: #7c8cff99 !important; box-shadow: 0 
 }
 
 pre, code { border-radius: 6px; }
-a { text-decoration-color: #7c8cff66; text-underline-offset: 2px; }
+a { text-decoration-color: #95a2ff66; text-underline-offset: 2px; }
 aside[class*="4xl:flex"] { display: none !important; }
 `;
 

@@ -20,7 +20,12 @@ export enum LLMConfigurationStatuses {
   MISSING_ENV_SECRET = "missing-env-secret",
 }
 
-export enum NEXT_EDIT_MODELS {
+/**
+ * Next-edit template identifiers. These are template metadata values
+ * carried in capabilities (user override, server metadata, or catalog
+ * metadata), never inferred from a model name.
+ */
+export enum NEXT_EDIT_TEMPLATES {
   MERCURY_CODER = "mercury-coder",
   INSTINCT = "instinct",
 }

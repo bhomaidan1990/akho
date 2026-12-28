@@ -102,7 +102,7 @@ export function continuePlanRun() {
           type: "doc",
           content: [textParagraph(text)],
         },
-        modifiers: { useCodebase: false, noContext: true },
+        modifiers: {},
       }),
     );
   };

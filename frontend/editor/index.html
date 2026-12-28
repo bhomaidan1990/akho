@@ -23,6 +23,17 @@
           <button type="button">Help</button>
         </nav>
         <nav id="project-tabs" role="tablist"></nav>
+        <nav id="mode-segmented" aria-label="Mode">
+          <button type="button" data-mode="chat" aria-pressed="false">
+            Chat
+          </button>
+          <button type="button" data-mode="plan" aria-pressed="false">
+            Plan
+          </button>
+          <button type="button" data-mode="agent" aria-pressed="true">
+            Agent
+          </button>
+        </nav>
         <div class="spacer"></div>
         <button class="search" data-command="palette" title="Search commands">
           <svg viewBox="0 0 24 24" aria-hidden="true">
@@ -139,6 +150,21 @@
           </svg>
           Files
         </button>
+        <button
+          data-command="toggle-git"
+          aria-controls="git-panel"
+          aria-expanded="false"
+          aria-pressed="false"
+          title="Source control"
+        >
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <circle cx="6" cy="6" r="2.5" />
+            <circle cx="6" cy="18" r="2.5" />
+            <circle cx="18" cy="8" r="2.5" />
+            <path d="M6 8.5v7M18 10.5c0 4-6 3-9 5" />
+          </svg>
+          Git <span id="git-badge" class="git-badge" hidden></span>
+        </button>
         <button data-command="history" title="Session history (Ctrl H)">
           <svg viewBox="0 0 24 24" aria-hidden="true">
             <path d="M4 17a9 9 0 1 0 0-10l-1 3" />
@@ -180,13 +206,31 @@
           <div class="section-title">
             <span id="workspace-name"></span>
             <span id="branch" class="branch" hidden></span>
+            <button
+              id="explorer-new-file"
+              class="button secondary small"
+              type="button"
+              title="Create a file in the selected directory or workspace root"
+            >
+              New File
+            </button>
           </div>
           <div id="tree" role="tree"></div>
+          <div id="git-panel" hidden></div>
         </aside>
         <main id="editor-pane">
           <div id="tabs" role="tablist" aria-label="Open files"></div>
           <div id="review-bar" hidden>
             <span class="review-label">Review changes</span>
+            <button
+              id="hide-review"
+              type="button"
+              class="button"
+              aria-label="Hide review"
+              title="Hide this review without closing its tab"
+            >
+              Hide
+            </button>
             <span id="review-file"></span>
             <span id="review-stats"></span>
             <span id="review-change" role="status"></span>
@@ -246,7 +290,25 @@
               Accept
             </button>
           </div>
-          <div id="editor"></div>
+          <div id="editor-groups">
+            <div id="editor"></div>
+            <div id="split-editor-wrap" hidden>
+              <div id="split-editor-head">
+                <span id="split-editor-title"></span>
+                <button
+                  id="split-editor-close"
+                  type="button"
+                  class="button secondary small"
+                  aria-label="Close split editor"
+                  title="Close split editor (Ctrl \)"
+                >
+                  Close split
+                </button>
+              </div>
+              <div id="split-editor"></div>
+            </div>
+          </div>
+          <div id="diff-editor" hidden></div>
           <div id="image-preview" hidden>
             <img id="image-preview-img" alt="" />
             <p id="image-preview-meta" class="muted"></p>
@@ -277,6 +339,7 @@
               Open terminal <kbd>Ctrl `</kbd>
             </button>
           </div>
+          <div id="mcp-notices" aria-live="polite"></div>
         </main>
         <aside id="chat-slot" aria-label="Agent workspace"></aside>
       </div>
@@ -296,6 +359,19 @@
                 <path d="m4 6 2.5 2L4 10m4 0h4" />
               </svg>
               Terminal
+            </button>
+            <button
+              type="button"
+              role="tab"
+              data-panel="problems"
+              aria-controls="panel-problems"
+              aria-selected="false"
+              title="Show diagnostics for open files (Ctrl Shift M)"
+            >
+              <svg viewBox="0 0 16 16" aria-hidden="true">
+                <path d="M8 1.5 14 13H2zM8 5.5v3.5m0 2v.1" />
+              </svg>
+              Problems
             </button>
             <button
               type="button"
@@ -377,6 +453,23 @@
           <p id="shell-hint" class="shell-hint muted"></p>
           <pre id="shell-output" data-testid="shell-output"></pre>
         </div>
+        <div
+          id="panel-problems"
+          class="panel-body problems-panel"
+          role="tabpanel"
+          hidden
+        >
+          <div class="problem-head">
+            <span id="problems-summary" class="muted"
+              >No problems in open files</span
+            >
+          </div>
+          <div
+            id="problems-list"
+            class="problems-list"
+            aria-label="Problems"
+          ></div>
+        </div>
         <div id="panel-logs" class="panel-body" role="tabpanel" hidden>
           <div class="shell-head">
             <span class="muted"
@@ -427,14 +520,6 @@
             placeholder="Search settings"
             spellcheck="false"
           />
-          <button
-            type="button"
-            id="settings-yaml-toggle"
-            class="button secondary"
-            aria-pressed="false"
-          >
-            Edit as YAML
-          </button>
         </header>
         <div class="settings-body">
           <nav id="settings-nav" aria-label="Settings sections">
@@ -707,14 +792,11 @@
                       </label>
                       <output id="ssh-route" aria-live="polite"></output>
                       <div id="ssh-auth">
-                        <label
-                          ><input type="checkbox" id="ssh-startup" checked />
-                          Connect on startup</label
-                        >
                         <span class="muted"
-                          >Uses your SSH config and keys. Verify the host in a
-                          terminal first. Leave Models empty to discover all
-                          models.</span
+                          >SSH stays disconnected until you press Connect for
+                          this machine. Uses your SSH config and keys. Verify
+                          the host in a terminal first. Leave Models empty to
+                          discover all models.</span
                         >
                       </div>
                     </fieldset>
@@ -911,34 +993,8 @@
                     ><span>Config file</span
                     ><span class="muted" id="settings-config-path"></span
                   ></span>
-                  <button
-                    type="button"
-                    id="settings-open-config"
-                    class="button secondary small"
-                  >
-                    Open in editor
-                  </button>
                 </div>
               </section>
-            </div>
-            <div id="settings-yaml" hidden>
-              <div class="yaml-head">
-                <span id="yaml-path"></span>
-                <div class="spacer"></div>
-                <span id="yaml-status" class="pill"></span>
-                <button
-                  type="button"
-                  id="yaml-save"
-                  class="button primary small"
-                >
-                  Save
-                </button>
-              </div>
-              <textarea
-                id="yaml-text"
-                spellcheck="false"
-                aria-label="config.yaml"
-              ></textarea>
             </div>
             <p id="settings-saved" class="settings-saved">
               <span class="dot ok"></span

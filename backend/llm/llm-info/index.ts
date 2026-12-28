@@ -35,8 +35,30 @@ export const allModelProviders: ModelProvider[] = [
 
 export const allLlms: LlmInfoWithProvider[] = allModelProviders.flatMap(
   (provider) =>
-    provider.models.map((model) => ({ ...model, provider: provider.id })),
+    provider.models.map((model) => ({
+      ...model,
+      provider: provider.id,
+      provenance: provider.provenance,
+      defaultCapabilities: provider.defaultCapabilities,
+    })),
 );
+
+function matchInProvider(
+  provider: ModelProvider,
+  model: string,
+): LlmInfoWithProvider | undefined {
+  const exact = provider.models.find((llm) => llm.model === model);
+  const info = exact ?? provider.models.find((llm) => llm.regex?.test(model));
+  if (!info) {
+    return undefined;
+  }
+  return {
+    ...info,
+    provider: provider.id,
+    provenance: provider.provenance,
+    defaultCapabilities: provider.defaultCapabilities,
+  };
+}
 
 export function findLlmInfo(
   model: string,
@@ -44,19 +66,23 @@ export function findLlmInfo(
 ): LlmInfoWithProvider | undefined {
   if (preferProviderId) {
     const provider = allModelProviders.find((p) => p.id === preferProviderId);
-    const info = provider?.models.find((llm) =>
-      llm.regex ? llm.regex.test(model) : llm.model === model,
-    );
+    const info = provider && matchInProvider(provider, model);
     if (info) {
-      return {
-        ...info,
-        provider: preferProviderId,
-      };
+      return info;
     }
   }
-  return allLlms.find((llm) =>
-    llm.regex ? llm.regex.test(model) : llm.model === model,
-  );
+  for (const provider of allModelProviders) {
+    if (provider.models.some((llm) => llm.model === model)) {
+      return matchInProvider(provider, model);
+    }
+  }
+  for (const provider of allModelProviders) {
+    const info = matchInProvider(provider, model);
+    if (info) {
+      return info;
+    }
+  }
+  return undefined;
 }
 
 export function getAllRecommendedFor(useCase: UseCase): LlmInfoWithProvider[] {

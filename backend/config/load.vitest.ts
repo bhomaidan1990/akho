@@ -52,3 +52,27 @@ test("the config.ts that older versions generated is ignored quietly", async () 
   expect(config?.modelsByRole.chat).toHaveLength(1);
   expect(errors).toEqual([]);
 });
+
+test("legacy contextProviders and docs entries are ignored without warnings", async () => {
+  fs.rmSync(getConfigTsPath(), { force: true });
+  const { config, errors } = await loadContinueConfigFromJson(
+    testIde,
+    { remoteConfigServerUrl: undefined, userToken: undefined } as any,
+    "test",
+    new LLMLogger(),
+    {
+      models: [{ title: "Local", provider: "ollama", model: "lfm" }],
+      slashCommands: [],
+      contextProviders: [{ name: "codebase" }, { name: "web" }],
+      docs: [{ name: "Docs", startUrl: "https://example.com" }],
+    } as unknown as SerializedContinueConfig,
+  );
+  expect(config?.modelsByRole.chat.map((m) => m.title)).toEqual(["Local"]);
+  expect(config).not.toHaveProperty("contextProviders");
+  expect(config).not.toHaveProperty("docs");
+  expect(
+    (errors ?? []).filter((e) =>
+      e.message.includes("was removed and is ignored"),
+    ),
+  ).toEqual([]);
+});

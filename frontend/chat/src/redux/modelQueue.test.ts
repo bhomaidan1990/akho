@@ -101,7 +101,7 @@ function setup(ui: RootState["config"]["config"]["ui"] = {}) {
               },
             ],
           },
-          modifiers: { useCodebase: false, noContext: true },
+          modifiers: {},
         }),
       );
     },

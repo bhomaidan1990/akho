@@ -1,4 +1,4 @@
-import { ChatMessage } from "../..";
+import { ChatMessage, ModelCapability } from "../..";
 import { dedent } from "@continuedev/shared/util";
 
 export const UNCHANGED_CODE = "UNCHANGED CODE";
@@ -22,7 +22,7 @@ const RULES = [
   "The code should always be syntactically valid, even with the comments.",
 ];
 
-function claudeSonnetLazyApplyPrompt(
+function lazyApplyPrompt(
   ...args: Parameters<LazyApplyPrompt>
 ): ReturnType<LazyApplyPrompt> {
   const userContent = dedent`
@@ -51,13 +51,12 @@ function claudeSonnetLazyApplyPrompt(
   ];
 }
 
-export function lazyApplyPromptForModel(
-  model: string,
-  provider: string,
+/**
+ * Lazy apply is capability metadata only (user override, server
+ * metadata, or catalog metadata). Unknown fails closed.
+ */
+export function lazyApplyPromptForCapabilities(
+  capabilities: ModelCapability | undefined,
 ): LazyApplyPrompt | undefined {
-  if (model.includes("sonnet")) {
-    return claudeSonnetLazyApplyPrompt;
-  }
-
-  return undefined;
+  return capabilities?.lazyApply ? lazyApplyPrompt : undefined;
 }

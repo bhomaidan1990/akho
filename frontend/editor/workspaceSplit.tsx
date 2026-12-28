@@ -2,6 +2,11 @@ import { Allotment, LayoutPriority, type AllotmentHandle } from "allotment";
 import { createRef, useLayoutEffect, useRef } from "react";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
+import {
+  isEditorSplit,
+  type EditorGroupsState,
+  type EditorLayoutNode,
+} from "./editorGroups";
 
 export interface WorkspacePanes {
   explorer: HTMLElement;
@@ -92,6 +97,71 @@ export function mountWorkspaceSplit(
         paneWidth(panes.editor) - delta,
         paneWidth(panes.chat) + delta,
       ]);
+    },
+  };
+}
+
+export interface EditorGroupLayout {
+  update(
+    state: EditorGroupsState,
+    panes: ReadonlyMap<string, HTMLElement>,
+    projectKey: string,
+    onResize: (splitId: string, sizes: number[]) => void,
+  ): void;
+  dispose(): void;
+}
+
+function EditorGroupNode({
+  node,
+  panes,
+  onResize,
+}: {
+  node: EditorLayoutNode;
+  panes: ReadonlyMap<string, HTMLElement>;
+  onResize: (splitId: string, sizes: number[]) => void;
+}) {
+  if (!isEditorSplit(node)) {
+    const pane = panes.get(node.id);
+    return pane ? <Adopt node={pane} /> : null;
+  }
+
+  return (
+    <Allotment
+      key={node.id}
+      vertical={node.orientation === "vertical"}
+      defaultSizes={node.sizes.map((size) => size * 1000)}
+      onChange={(sizes) => onResize(node.id, sizes)}
+      proportionalLayout={false}
+    >
+      {node.children.map((child) => (
+        <Allotment.Pane
+          key={child.id}
+          minSize={node.orientation === "vertical" ? 140 : 220}
+        >
+          <EditorGroupNode node={child} panes={panes} onResize={onResize} />
+        </Allotment.Pane>
+      ))}
+    </Allotment>
+  );
+}
+
+export function mountEditorGroupLayout(host: HTMLElement): EditorGroupLayout {
+  const root = createRoot(host);
+  return {
+    update(state, panes, projectKey, onResize) {
+      flushSync(() =>
+        root.render(
+          <EditorGroupNode
+            key={projectKey}
+            node={state.root}
+            panes={panes}
+            onResize={onResize}
+          />,
+        ),
+      );
+    },
+    dispose() {
+      root.unmount();
     },
   };
 }

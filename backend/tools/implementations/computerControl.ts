@@ -21,9 +21,11 @@ function screenshotItem(
         `logical ${screenshot.logicalWidth ?? "?"}x${screenshot.logicalHeight ?? "?"} ` +
         `at ${screenshot.logicalX ?? 0},${screenshot.logicalY ?? 0}, ` +
         `layoutFingerprint ${screenshot.layoutFingerprint}. ` +
-        `Coordinates are screenshot pixels on this display. Pass ` +
-        `geometryFingerprint exactly as shown for every coordinate ` +
-        `action, and targetSensitivity for every click.`
+        `Native coordinates are screenshot pixels on this display: pass ` +
+        `displayId and geometryFingerprint exactly as shown. Text ` +
+        `computer_use normalized coordinates are 0 to 1000 on the ` +
+        `primary display only, with no displayId or fingerprint. ` +
+        `Pass targetSensitivity for every click, unknown when unsure.`
       : "";
   const kind =
     action.action === "screenshot"
@@ -73,7 +75,19 @@ function resultItems(
   if (result.adapter) {
     lines.push(`Adapter: ${result.adapter}.`);
   }
-  if (!result.ok) {
+  if (!result.ok && result.error === "stale-geometry") {
+    lines.push(
+      "Recover yourself: take a screenshot action now, recompute " +
+        "coordinates from that fresh screenshot, and retry the corrected " +
+        "action. Do not tell the user and wait for stale geometry, and do " +
+        "not reuse coordinates from an older screenshot.",
+    );
+  } else if (!result.ok && result.error === "invalid-action") {
+    lines.push(
+      "Fix the action arguments as described and retry with a corrected " +
+        "valid action. No desktop input was executed for this invalid action.",
+    );
+  } else if (!result.ok) {
     lines.push(
       "Do not retry the same action blindly and do not work around this " +
         "refusal with the terminal or another tool. Tell the user what is " +

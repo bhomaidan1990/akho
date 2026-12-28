@@ -22,6 +22,8 @@ import {
   WorkerSnapshot,
   WorkerStatus,
 } from "@continuedev/shared/subagents/workerResult";
+import type { CapacitySnapshot } from "@continuedev/shared/subagents/capacityTelemetry";
+import { resolveModelOrigin } from "@continuedev/shared/llm/modelOrigin";
 import { redactSecrets } from "@continuedev/shared/util/errorReport";
 
 import { getContinueGlobalPath } from "../util/paths";
@@ -66,6 +68,12 @@ export const submitResultTool: Tool = {
       type: "object",
       required: ["summary", "findings", "filesRead", "blockers"],
       properties: {
+        status: {
+          type: "string",
+          enum: ["completed", "blocked", "failed"],
+          description:
+            "Use blocked when a needed tool or evidence is unavailable, with the blocker named. Never guess past a blocker.",
+        },
         summary: { type: "string", description: "Short answer summary." },
         findings: {
           type: "array",
@@ -120,6 +128,11 @@ export interface OrchestratorDeps {
   recordDir?: string;
   now?: () => number;
   maxWorkers?: number;
+  /**
+   * Bounded capacity snapshot (issue #21). Missing telemetry keeps
+   * concurrency at one, local hosts included.
+   */
+  capacitySnapshot?: CapacitySnapshot;
   runTimeoutMs?: number;
   maxStepsPerWorker?: number;
   /**
@@ -147,6 +160,8 @@ export interface OrchestratorDeps {
    */
   journal?: WorkerJournal;
   attempt?: number;
+  /** Caller-owned run id, so sequential plan rows can cancel workers. */
+  runId?: string;
 }
 
 interface WorkerState {
@@ -193,48 +208,60 @@ export function raceAbort<T>(
   });
 }
 
-export const LOCAL_PROVIDERS = new Set([
-  "ollama",
-  "lmstudio",
-  "llama.cpp",
-  "llamacpp",
-  "local",
-]);
-
-export function isLocalModel(llm: {
+type WorkerModelOriginInput = {
+  /** Accepted for compatibility, but never used to infer execution origin. */
   providerName?: string;
   apiBase?: string;
-}): boolean {
-  if (llm.providerName && LOCAL_PROVIDERS.has(llm.providerName.toLowerCase())) {
-    return true;
-  }
-  if (llm.apiBase) {
-    try {
-      const host = new URL(llm.apiBase).hostname;
-      return host === "localhost" || host === "127.0.0.1" || host === "::1";
-    } catch {
-      return false;
-    }
-  }
-  return false;
+  origin?: string;
+};
+
+export function isLocalModel(llm: WorkerModelOriginInput): boolean {
+  return resolveModelOrigin(llm) === "local";
 }
 
-export function modelLocation(llm: {
-  providerName?: string;
-  apiBase?: string;
-}): string {
-  if (isLocalModel(llm)) {
-    return "Local";
+/** Display only the canonical execution origin, never a provider-name guess. */
+export function modelLocation(llm: WorkerModelOriginInput): string {
+  switch (resolveModelOrigin(llm)) {
+    case "local":
+      return "Local";
+    case "ssh":
+      return "SSH";
+    case "remote":
+      return "Remote self-hosted";
+    case "cloud":
+      return "Cloud";
+    default:
+      return "Unknown";
   }
-  return llm.providerName ?? "Cloud";
 }
 
-/** Local endpoints default to serial workers with a visible queue. */
+/**
+ * Worker concurrency is admitted only when the trusted capacity snapshot
+ * describes the same model-host origin as the selected model. A stale,
+ * malformed, unknown, inconsistent, or cross-resource snapshot is serial.
+ * Local execution remains serial unless a trusted measured override exists.
+ */
 export function providerConcurrency(
-  llm: { providerName?: string; apiBase?: string },
+  llm: WorkerModelOriginInput,
   maxWorkers: number,
+  capacitySnapshot?: CapacitySnapshot,
 ): number {
-  return isLocalModel(llm) ? 1 : clampMaxWorkers(maxWorkers);
+  const origin = resolveModelOrigin(llm);
+  if (
+    !capacitySnapshot ||
+    capacitySnapshot.kind !== "model-host" ||
+    capacitySnapshot.status !== "trusted" ||
+    origin === "unknown" ||
+    capacitySnapshot.origin !== origin ||
+    !Number.isSafeInteger(capacitySnapshot.capacity) ||
+    capacitySnapshot.capacity < 1
+  ) {
+    return 1;
+  }
+  if (origin === "local" && !capacitySnapshot.overrideMeasurementRef) {
+    return 1;
+  }
+  return Math.min(clampMaxWorkers(maxWorkers), capacitySnapshot.capacity);
 }
 
 const WORKER_SYSTEM_PROMPT = [
@@ -256,6 +283,8 @@ function renderContent(content: ChatMessage["content"]): string {
     .map((part) => (part.type === "text" ? part.text : ""))
     .join("");
 }
+
+export const WORKER_MAX_OUTPUT_TOKENS = 4096;
 
 interface CollectedTurn {
   text: string;
@@ -279,7 +308,7 @@ async function collectTurn(
 
   const gen = llm.streamChat(messages, signal, {
     tools,
-    maxTokens: 4096,
+    maxTokens: WORKER_MAX_OUTPUT_TOKENS,
   });
   const iterator = gen[Symbol.asyncIterator]();
   for (;;) {
@@ -453,6 +482,18 @@ export class SubagentOrchestrator {
         worker.sessionId === sessionId &&
         !TERMINAL_WORKER_STATUSES.has(worker.snapshot.status)
       ) {
+        this.abortWorker(worker, "cancelled");
+        count++;
+      }
+    }
+    return count;
+  }
+
+  /** Cancel every queued or running worker in this orchestrator. */
+  cancelAllWorkers(): number {
+    let count = 0;
+    for (const worker of this.workers.values()) {
+      if (!TERMINAL_WORKER_STATUSES.has(worker.snapshot.status)) {
         this.abortWorker(worker, "cancelled");
         count++;
       }
@@ -666,7 +707,7 @@ export class SubagentOrchestrator {
     this.markStaleRecordsInterrupted();
     const maxWorkers = clampMaxWorkers(this.deps.maxWorkers);
     const accepted = tasks.slice(0, maxWorkers);
-    const runId = randomUUID();
+    const runId = this.deps.runId ?? randomUUID();
     const maxTools =
       this.deps.maxToolsPerWorker ?? SUBAGENT_PHASE_A_LIMITS.maxToolsPerWorker;
     const toolsAllowed = [
@@ -732,7 +773,12 @@ export class SubagentOrchestrator {
     }
 
     this.emit(snapshot);
-    const concurrency = providerConcurrency(this.deps.llm, maxWorkers);
+    snapshot.capacity = this.deps.capacitySnapshot;
+    const concurrency = providerConcurrency(
+      this.deps.llm,
+      maxWorkers,
+      this.deps.capacitySnapshot,
+    );
     try {
       let next = 0;
       const lanes = Array.from(
@@ -952,11 +998,13 @@ export class SubagentOrchestrator {
             if (state.controller.signal.aborted) {
               throw new WorkerAborted();
             }
-            await this.deps.onWorkerCompleted?.(worker);
+            if (validated.status === "completed") {
+              await this.deps.onWorkerCompleted?.(worker);
+            }
             if (state.controller.signal.aborted) {
               throw new WorkerAborted();
             }
-            this.finish(state, snapshot, "completed", validated);
+            this.finish(state, snapshot, validated.status, validated);
             return;
           }
           worker.validationFailures++;
@@ -1002,11 +1050,13 @@ export class SubagentOrchestrator {
             if (state.controller.signal.aborted) {
               throw new WorkerAborted();
             }
-            await this.deps.onWorkerCompleted?.(worker);
+            if (validated.status === "completed") {
+              await this.deps.onWorkerCompleted?.(worker);
+            }
             if (state.controller.signal.aborted) {
               throw new WorkerAborted();
             }
-            this.finish(state, snapshot, "completed", validated);
+            this.finish(state, snapshot, validated.status, validated);
             return;
           }
           worker.validationFailures++;
@@ -1298,6 +1348,15 @@ export function cancelSubagentsForSession(sessionId: string): number {
   let count = 0;
   for (const orchestrator of sharedOrchestrators) {
     count += orchestrator.cancelSession(sessionId);
+  }
+  return count;
+}
+
+/** Cancel every live worker; future runs are still accepted. */
+export function cancelAllSubagents(): number {
+  let count = 0;
+  for (const orchestrator of sharedOrchestrators) {
+    count += orchestrator.cancelAllWorkers();
   }
   return count;
 }

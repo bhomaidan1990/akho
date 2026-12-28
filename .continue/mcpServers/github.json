@@ -1,0 +1,8 @@
+{
+  "type": "http",
+  "url": "https://api.githubcopilot.com/mcp/",
+  "headers": {
+    "Authorization": "Bearer ${{ secrets.GITHUB_MCP_TOKEN }}",
+    "X-MCP-Toolsets": "all"
+  }
+}

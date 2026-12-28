@@ -20,6 +20,8 @@ import {
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
+import { rgPath } from "@vscode/ripgrep";
+import { defaultIgnoresGlob } from "core/indexing/ignore";
 import type { PlanPanelState, ReviewState } from "@continuedev/shared/editor";
 import type { ToIdeFromWebviewOrCoreProtocol } from "@continuedev/shared/protocol/ide";
 import type { ToIdeFromWebviewProtocol } from "@continuedev/shared/protocol/ideWebview";
@@ -29,8 +31,10 @@ import {
   errorNotice,
   redactSecrets,
 } from "@continuedev/shared/util/errorReport";
-import { parse as parseYaml } from "yaml";
+import { colorsEnabled } from "@continuedev/shared/util/colorEnv";
 import { safeSend } from "./safeSend";
+import { LspClient } from "./lspClient";
+import { handleGitRequest, type GitRequest } from "./gitService";
 
 import {
   BrowserWindow,
@@ -75,21 +79,23 @@ import {
 import { recordDesktopFailure } from "./diagnostics/diagnosticsStore";
 import type { BrowserResult } from "@continuedev/shared/contracts/browser";
 import {
+  createAuthorizedText,
+  deleteAuthorized,
   listAuthorized,
   readAuthorizedBytes,
   readAuthorizedText,
+  renameAuthorized,
   writeAuthorizedText,
 } from "../security/safeFs.ts";
+import {
+  executeArgv,
+  PROCESS_EXECUTION_LIMITS,
+} from "../security/processExecution";
 import { createWorkspaceFsPolicy } from "../security/workspaceFsPolicy";
 import {
   createContextApprovals,
   forgetContextApprovals,
 } from "./contextApprovals";
-import {
-  hideConfigSecrets,
-  saveConfigText,
-  type HiddenConfig,
-} from "./configSecrets";
 import { contextMenuTemplate } from "./contextMenu";
 import {
   buildEngineEnv,
@@ -111,6 +117,7 @@ import { loopbackPort, sshEndpoint, watchOllamaSsh } from "./ollamaSsh";
 import { readSettingsFile, writeSettingsFile } from "./settingsFile";
 import {
   CRAWL4AI_SECRET_NAME,
+  EXA_SECRET_NAME,
   SecretStore,
   migratePlaintextSecret,
   applyProviderSecretCleanup,
@@ -120,20 +127,25 @@ import {
   toUiPlaintextItems,
   type InterceptedSecret,
   type PlaintextContents,
-  type PlaintextSource,
 } from "./secretStore";
 import {
-  managedConfigYaml,
-  preservedManagedModels,
+  appConfigYaml,
+  harvestCustomModels,
+  providerModelIdentities,
   providerSecretName,
-  sshModelsOverlayYaml,
   deriveSshLabel,
   removeProviderSettings,
   saveProviderSettings,
+  stripStoredDiscoveredModels,
   toUiProviders,
+  type AppConfigSettings,
   type ProviderSettingsEntry,
   type SaveProviderInput,
 } from "./providerSettings";
+import {
+  migrateLegacyConfig,
+  type LegacyMigrationMarker,
+} from "./legacyConfigMigration";
 import { stampEnvelope, validateEnvelope } from "../ipc/envelope";
 import { workspaceIdForPath } from "../ipc/workspaceId";
 import {
@@ -191,9 +203,10 @@ interface Settings {
   providers: Provider[];
   contextApprovals?: Record<string, number>;
   theme?: "dark" | "light";
-  /** Set when config.yaml was hand-edited in Settings > Edit as YAML:
-   *  managed regeneration must never overwrite those edits. */
-  configHandEdited?: boolean;
+  /** Migrated non-provider config blocks; app settings are truth. */
+  appConfig?: AppConfigSettings;
+  /** Set after the one-time legacy config import; never re-read. */
+  legacyConfigMigration?: LegacyMigrationMarker;
 }
 
 interface Project {
@@ -201,6 +214,7 @@ interface Project {
   consent: ReturnType<typeof createContextApprovals>;
   reviewState?: ReviewState;
   planState?: PlanPanelState;
+  mode?: string;
   /** Canonical (realpath) workspace path; dedupe key for engines. */
   path: string;
   view: WebContentsView;
@@ -212,7 +226,6 @@ interface Project {
 const outDir = __dirname;
 const workbenchPage = join(outDir, "workbench", "index.html");
 const chatPage = join(outDir, "gui", "index.html");
-const managedConfigName = "Continue Desktop";
 
 const projects: Project[] = [];
 /** One engine per canonical workspace path (PR-2.2). */
@@ -290,7 +303,11 @@ function checkSshPort(base: string, exceptId?: string) {
 }
 
 function saveSettings() {
-  // Defense in depth: never persist a legacy key field, only secretRefs.
+  // Defense in depth: never persist a legacy key field, only
+  // secretRefs, and never persist discovered model names.
+  const stripped = stripStoredDiscoveredModels(settings);
+  settings.providers = stripped.providers;
+  settings.appConfig = stripped.appConfig;
   const safe: Settings = {
     ...settings,
     providers: settings.providers.map(({ key: _key, ...rest }) => rest),
@@ -309,39 +326,29 @@ function saveProviders(providers: Provider[]) {
   }
 }
 
-function readConfigText() {
-  return existsSync(configPath()) ? readFileSync(configPath(), "utf8") : "";
-}
-
 function globalDir() {
   return process.env.CONTINUE_GLOBAL_DIR ?? join(homedir(), ".continue");
 }
 
-function configPath() {
+/** Legacy global config path: read once by the importer, then ignored. */
+function legacyConfigPath() {
   return join(globalDir(), "config.yaml");
 }
 
+/** App-owned runtime config generated from app settings (userData). */
+function appConfigPath() {
+  return join(app.getPath("userData"), "app-config.yaml");
+}
+
 function plaintextContents(): PlaintextContents {
-  const read = (name: string) => {
-    const path = join(globalDir(), name);
-    return existsSync(path) ? readFileSync(path, "utf8") : undefined;
-  };
+  const path = join(globalDir(), ".env");
   return {
-    dotEnv: read(".env"),
-    configYaml: read("config.yaml"),
-    configJson: read("config.json"),
+    dotEnv: existsSync(path) ? readFileSync(path, "utf8") : undefined,
   };
 }
 
-function plaintextFile(source: PlaintextSource) {
-  return join(
-    globalDir(),
-    source === "dotEnv"
-      ? ".env"
-      : source === "configYaml"
-        ? "config.yaml"
-        : "config.json",
-  );
+function secretName(provider: Provider) {
+  return providerSecretName(provider);
 }
 
 function listPlaintextSecrets() {
@@ -350,109 +357,81 @@ function listPlaintextSecrets() {
   );
 }
 
-function isUntouchedDefaultConfig(text: string) {
-  try {
-    const config = parseYaml(text);
-    return (
-      config?.name === "Main Config" &&
-      Object.entries(config).every(
-        ([key, value]) =>
-          ["name", "version", "schema"].includes(key) ||
-          (["models", "context"].includes(key) &&
-            Array.isArray(value) &&
-            !value.length),
-      )
+/**
+ * One-time legacy import. Runs only until the marker is stored in
+ * settings; afterwards the legacy file is never read or written, so
+ * malformed or later changed legacy content is ignored and the file
+ * stays untouched. The real file is only read when present.
+ */
+async function migrateLegacyConfigOnce() {
+  if (settings.legacyConfigMigration) return;
+  const path = legacyConfigPath();
+  const text = existsSync(path) ? readFileSync(path, "utf8") : undefined;
+  const result = await migrateLegacyConfig({
+    text,
+    providers: settings.providers,
+    appConfig: settings.appConfig,
+    store: secretStore,
+    makeId: () => randomUUID(),
+  });
+  settings.providers = result.providers;
+  settings.appConfig = result.appConfig;
+  settings.legacyConfigMigration = result.marker;
+  saveSettings();
+  for (const warning of result.marker.warnings) {
+    console.warn(`Legacy config migration: ${warning}`);
+  }
+  if (result.marker.status === "done") {
+    console.info(
+      "Legacy global config migrated into app settings; the legacy file is now ignored and left untouched.",
     );
-  } catch {
-    return false;
   }
 }
 
-function managesConfig() {
-  if (settings?.configHandEdited) {
-    return false;
-  }
-  const path = configPath();
-  if (!existsSync(path)) {
-    return true;
-  }
-  const text = readFileSync(path, "utf8");
-  return (
-    text.startsWith(`name: ${managedConfigName}\n`) ||
-    isUntouchedDefaultConfig(text)
-  );
-}
+const harvestExclusions = new Set<string>();
 
-function secretName(provider: Provider) {
-  return providerSecretName(provider);
-}
-
-function managedConfigKept(): {
-  docs?: unknown[];
-  experimental?: Record<string, unknown>;
-  preservedModels?: Record<string, unknown>[];
-} {
-  try {
-    const text = readFileSync(configPath(), "utf8");
-    const { docs, experimental } = parseYaml(text) ?? {};
-    return {
-      // Existing models no GUI provider generates (for example cloud
-      // models with legacy secret references) survive regeneration.
-      preservedModels: preservedManagedModels(text, currentProviders()),
-      docs: Array.isArray(docs) ? docs : undefined,
-      experimental:
-        experimental &&
-        typeof experimental === "object" &&
-        !Array.isArray(experimental)
-          ? experimental
-          : undefined,
-    };
-  } catch {
-    return {};
+/**
+ * Publish app settings to the app-owned runtime config the engine
+ * loads (CONTINUE_APP_CONFIG_PATH). Custom-provider edits made
+ * through the engine are harvested back into settings first.
+ */
+function writeAppConfig() {
+  const path = appConfigPath();
+  if (existsSync(path)) {
+    const harvested = harvestCustomModels(
+      readFileSync(path, "utf8"),
+      currentProviders(),
+      settings.appConfig,
+      secretStore,
+      settings.ollamaUrl,
+      harvestExclusions,
+    );
+    if (harvested !== settings.appConfig) {
+      settings.appConfig = harvested;
+      saveSettings();
+    }
   }
-}
-
-function writeManagedConfig() {
-  if (!managesConfig()) {
-    return;
-  }
-  mkdirSync(dirname(configPath()), { recursive: true });
-  const { docs, experimental, preservedModels } = managedConfigKept();
+  harvestExclusions.clear();
+  mkdirSync(dirname(path), { recursive: true });
+  const tmp = `${path}.tmp-${process.pid}`;
   writeFileSync(
-    configPath(),
-    managedConfigYaml(
+    tmp,
+    appConfigYaml(
       currentProviders(),
       secretStore,
-      managedConfigName,
       settings.ollamaUrl,
-      docs,
-      experimental,
-      preservedModels,
+      settings.appConfig,
     ),
     { mode: 0o600 },
   );
-}
-
-function sshModelsOverlayPath() {
-  return join(app.getPath("userData"), "ssh-models-overlay.yaml");
-}
-
-/**
- * Publish connected SSH servers to the engine without touching a
- * hand-maintained config.yaml. With a managed config the generated
- * config.yaml already carries these models, so the overlay is emptied
- * to avoid duplicates. The engine merges the overlay in memory on
- * every config load (CONTINUE_DESKTOP_MODELS_OVERLAY).
- */
-function writeSshModelsOverlay() {
-  const body = managesConfig()
-    ? "models: []\n"
-    : sshModelsOverlayYaml(currentProviders());
-  mkdirSync(dirname(sshModelsOverlayPath()), { recursive: true });
-  writeFileSync(sshModelsOverlayPath(), body, { mode: 0o600 });
+  renameSync(tmp, path);
 }
 
 const withheldEnvLog = new WithheldEnvLog();
+
+function engineChildForceColor(parentEnv: NodeJS.ProcessEnv): boolean {
+  return colorsEnabled(parentEnv, Boolean(process.stderr?.isTTY));
+}
 
 function engineEnv(workspacePath: string) {
   // SecretStore values (keychain-decrypted or session-only) are injected
@@ -460,17 +439,23 @@ function engineEnv(workspacePath: string) {
   const { env, withheld } = buildEngineEnv(
     process.env,
     (name) => secretStore.get(name),
-    referencedNames(globalDir(), workspacePath).add(CRAWL4AI_SECRET_NAME),
+    new Set([
+      ...referencedNames(globalDir(), workspacePath, appConfigPath()),
+      CRAWL4AI_SECRET_NAME,
+      EXA_SECRET_NAME,
+    ]),
   );
   const withheldNotice = withheldEnvLog.message(
     withheld,
     process.env.CONTINUE_DEBUG_ENGINE_ENV === "1",
   );
   if (withheldNotice) console.info(withheldNotice);
+  const { FORCE_COLOR: _inheritedForceColor, ...envWithoutForceColor } = env;
   return {
-    ...env,
+    ...envWithoutForceColor,
     ELECTRON_RUN_AS_NODE: "1",
     OLLAMA_HOST: settings.ollamaUrl,
+    ...(engineChildForceColor(process.env) ? { FORCE_COLOR: "1" } : {}),
   };
 }
 
@@ -1218,7 +1203,7 @@ function createEngineManager(
       env: {
         ...engineEnv(workspacePath),
         CONTINUE_USER_DATA_DIR: app.getPath("userData"),
-        CONTINUE_DESKTOP_MODELS_OVERLAY: sshModelsOverlayPath(),
+        CONTINUE_APP_CONFIG_PATH: appConfigPath(),
         CONTINUE_EDIT_TX_DB: editTxDbPath(),
       },
     }),
@@ -1254,6 +1239,7 @@ function projectState() {
     activeId: active?.id ?? null,
     reviewState: active?.reviewState,
     planState: active?.planState,
+    mode: active?.mode,
     projects: projects.map((p) => ({
       id: p.id,
       path: p.path,
@@ -1352,6 +1338,17 @@ function hostHandlers(
         !window.webContents.isDestroyed()
       ) {
         safeSend(window.webContents, "plan-state", state);
+      }
+    },
+    "desktop/modeState": (data: { mode?: unknown }) => {
+      if (typeof data?.mode !== "string") return;
+      project.mode = data.mode;
+      if (
+        project === active &&
+        !window.isDestroyed() &&
+        !window.webContents.isDestroyed()
+      ) {
+        safeSend(window.webContents, "projects", projectState());
       }
     },
     "desktop/modelState": (data: unknown) => {
@@ -1497,35 +1494,8 @@ function createWindow() {
     computerControlAdapter,
     stopShortcutLabel,
     {
-      confirmEnable: async (request) => {
-        const fakeNote = fakeComputerControl
-          ? "\n\nTest mode: fake adapter, no real mouse or keyboard input will happen."
-          : "";
-        const x11Note =
-          request.capability.displayServer === "x11"
-            ? "\n\nX11 has no OS consent prompt and no per-app isolation. This dialog, the indicator, and the stop shortcut are the gates."
-            : "";
-        const { response } = await showInAppMessageBox({
-          type: "warning",
-          buttons: ["Cancel", "Allow computer control"],
-          defaultId: 0,
-          cancelId: 0,
-          noLink: true,
-          message: "Allow the agent to control mouse and keyboard?",
-          detail:
-            `Session: ${request.sessionTitle ?? request.sessionId}\n` +
-            `Workspace: ${request.workspaceName ?? request.workspaceId}\n` +
-            `Action classes: ${request.grantedClasses.join(", ")}\n` +
-            `Expires in ${Math.round(request.expiresInMs / 60000)} minutes, ` +
-            `or after 2 minutes without an action.\n` +
-            `Stop anytime with ${request.stopShortcut} or the Stop button. ` +
-            `Screenshots go to the selected model.` +
-            fakeNote +
-            x11Note,
-          scope: request.workspaceId,
-        });
-        return response === 1;
-      },
+      // Consent card in chat is the confirmation, no second modal.
+      confirmEnable: async () => true,
       registerStopShortcut: () =>
         globalShortcut.register(stopAccelerator, () => {
           void computerControl.stop("stopped-by-user");
@@ -1793,8 +1763,7 @@ function createWindow() {
    */
   const restartEngines = async () => {
     revokeComputerControl("engine-restart");
-    writeManagedConfig();
-    writeSshModelsOverlay();
+    writeAppConfig();
     for (const project of projects) {
       noticeManager.settleScopeSafe(project.id);
     }
@@ -1816,10 +1785,10 @@ function createWindow() {
   };
 
   function refreshSshModels() {
-    // Hand-maintained config.yaml is never rewritten; connected SSH
-    // models reach the engine through the overlay file instead.
-    writeManagedConfig();
-    writeSshModelsOverlay();
+    // Names are discovered by the engine from the connected endpoint
+    // during config refresh. Desktop main never stores them.
+    // App settings publish to the app-owned runtime config.
+    writeAppConfig();
     for (const project of projects) {
       sendEngine(project, {
         messageType: "config/refreshProfiles",
@@ -1832,9 +1801,10 @@ function createWindow() {
   function stopSsh(id: string) {
     const tunnel = tunnels.get(id);
     if (!tunnel) return;
+    const wasConnected = tunnel.status.state === "connected";
     const closed = tunnel.stop();
     tunnels.delete(id);
-    if (tunnel.status.state === "connected") refreshSshModels();
+    if (wasConnected) refreshSshModels();
     return closed;
   }
 
@@ -1856,6 +1826,8 @@ function createWindow() {
         online = status.state === "connected";
         if (!window.isDestroyed()) safeSend(window.webContents, "ssh:status");
       },
+      spawn,
+      { label: deriveSshLabel(provider) },
     );
     tunnels.set(provider.id, tunnel);
   }
@@ -1866,15 +1838,54 @@ function createWindow() {
       if (typeof connected !== "boolean")
         throw new Error("Invalid SSH request");
       const provider = settings.providers.find((p) => p.id === id);
-      if (provider?.ssh?.mode !== "managed")
-        throw new Error("Managed SSH connection not found");
+      if (!provider?.ssh) throw new Error("SSH connection not found");
       await stopSsh(id);
+      saveSettings();
       if (connected) connectSsh(provider);
+      else refreshSshModels();
     },
   );
 
   const projectFor = (event: IpcMainEvent | IpcMainInvokeEvent) =>
     projects.find((p) => isTrustedSender(event, p.view.webContents, chatPage));
+
+  const sshMachineRows = () =>
+    settings.providers
+      .filter((provider) => provider.ssh)
+      .map((provider) => {
+        const status = tunnels.get(provider.id)?.status;
+        return {
+          id: provider.id,
+          label: deriveSshLabel(provider),
+          state: status?.state ?? "disconnected",
+          detail: status?.detail,
+        };
+      });
+  const handleChat = (
+    channel: string,
+    listener: (event: IpcMainInvokeEvent, ...args: any[]) => unknown,
+  ) =>
+    ipcMain.handle(channel, (event, ...args) => {
+      if (!projectFor(event)) throw new Error("Not allowed from this window");
+      return listener(event, ...args);
+    });
+  handleChat("sshMachines:list", () => sshMachineRows());
+  handleChat(
+    "sshMachines:setConnected",
+    async (_event, id: string, connected: boolean) => {
+      if (typeof connected !== "boolean")
+        throw new Error("Invalid SSH request");
+      const provider = settings.providers.find((p) => p.id === id);
+      if (!provider?.ssh) throw new Error("SSH connection not found");
+      await stopSsh(id);
+      // Disconnect clears persisted discovered names and republishes
+      // zero models for this machine before any reconnect discovery.
+      saveSettings();
+      if (connected) connectSsh(provider);
+      else refreshSshModels();
+      return sshMachineRows();
+    },
+  );
 
   const requireActive = () => {
     if (!active) {
@@ -2410,12 +2421,7 @@ function createWindow() {
       }
       return;
     }
-    if (
-      msg.messageType === "desktop/requestContextGrowth" ||
-      msg.messageType === "desktop/cancelContextGrowth" ||
-      msg.messageType === "desktop/notice"
-    )
-      return;
+    if (msg.messageType === "desktop/notice") return;
     // PR-1.3: strip plaintext provider secrets in main, before anything
     // reaches the engine or a config file. Config gets a secretRef only.
     let intercepted;
@@ -2588,10 +2594,13 @@ function createWindow() {
     const path = requireActive();
     return { path, name: basename(path), branch: await gitBranch(path) };
   });
-  handleWorkbench("ollama:status", async (_event, url?: string) => ({
-    url: url ? normalizeUrl(url) : settings.ollamaUrl,
-    models: await ollamaModels(url ?? settings.ollamaUrl),
-  }));
+  handleWorkbench("ollama:status", async (_event, url?: string) => {
+    const models = await ollamaModels(url ?? settings.ollamaUrl);
+    return {
+      url: url ? normalizeUrl(url) : settings.ollamaUrl,
+      models,
+    };
+  });
 
   handleWorkbench("theme:toggle", () => {
     settings.theme = nativeTheme.shouldUseDarkColors ? "light" : "dark";
@@ -2611,8 +2620,7 @@ function createWindow() {
   });
   handleWorkbench("settings:get", () => ({
     ollamaUrl: settings.ollamaUrl,
-    managesConfig: managesConfig(),
-    configPath: configPath(),
+    configPath: settingsPath(),
     canStoreKeys: secretStore.canPersist,
     // hasKey only in UI payloads: no value, no secretRef.
     providers: toUiProviders(currentProviders(), secretStore),
@@ -2627,15 +2635,6 @@ function createWindow() {
   handleWorkbench(
     "settings:saveProvider",
     async (event, input: SaveProviderInput) => {
-      if (!managesConfig() && !input.ssh) {
-        // Non-SSH providers only take effect through a managed
-        // config.yaml. SSH servers persist in app settings and reach
-        // the engine via the models overlay, so they stay allowed.
-        throw new Error(
-          "config.yaml is hand-maintained; edit it to add or change " +
-            "non-SSH providers. SSH servers can be added here.",
-        );
-      }
       if (input.apiBase) checkSshPort(normalizeUrl(input.apiBase), input.id);
       const local = input.ssh?.localPort;
       if (local && reservedPorts(input.id).has(local)) {
@@ -2656,9 +2655,10 @@ function createWindow() {
       const closed = stopSsh(result.provider.id);
       if (result.provider.ssh) {
         await closed;
-        writeSshModelsOverlay();
-        if (result.provider.ssh.mode === "existing" || input.connect !== false)
-          connectSsh(result.provider);
+        writeAppConfig();
+        // Down by default: only an explicit Save & connect activates
+        // this machine. Saving or editing alone never connects.
+        if (input.connect === true) connectSsh(result.provider);
       } else {
         void restartEngines();
       }
@@ -2670,7 +2670,16 @@ function createWindow() {
     },
   );
   handleWorkbench("settings:removeProvider", async (event, id: string) => {
-    const ssh = settings.providers.find((p) => p.id === id)?.ssh;
+    const existing = settings.providers.find((p) => p.id === id);
+    const ssh = existing?.ssh;
+    if (existing) {
+      for (const identity of providerModelIdentities(
+        currentProviders().find((p) => p.id === id) ?? existing,
+        secretStore,
+      )) {
+        harvestExclusions.add(identity);
+      }
+    }
     const result = removeProviderSettings(
       settings.providers,
       id,
@@ -2684,8 +2693,7 @@ function createWindow() {
     } else await restartEngines();
     return { removed: result.removed, hasKey: result.hasKey };
   });
-  // Explicit per-item migration of legacy plaintext (.env / preset
-  // config apiKey). Listing never returns values; migrating one item
+  // Explicit per-item migration of legacy plaintext (.env). Listing never returns values; migrating one item
   // requires a keychain and leaves plaintext untouched on failure.
   handleWorkbench("secrets:listPlaintext", () => listPlaintextSecrets());
   handleWorkbench("secrets:migratePlaintext", async (_event, id: string) => {
@@ -2694,12 +2702,7 @@ function createWindow() {
       const item = scanPlaintextSecrets(contents, secretStore).find(
         (candidate) => candidate.id === id,
       );
-      const before =
-        item?.source === "dotEnv"
-          ? contents.dotEnv
-          : item?.source === "configYaml"
-            ? contents.configYaml
-            : contents.configJson;
+      const before = contents.dotEnv;
       // Structured result, never a handler throw: when OS encryption is
       // unavailable the UI shows one clear message and the plaintext
       // file is left untouched. The rewrite is atomic (tmp + rename)
@@ -2709,7 +2712,7 @@ function createWindow() {
         item,
         before ?? "",
         (next) => {
-          const path = plaintextFile(item!.source);
+          const path = join(globalDir(), ".env");
           const tmp = `${path}.tmp`;
           writeFileSync(tmp, next, { mode: 0o600 });
           renameSync(tmp, path);
@@ -2755,62 +2758,6 @@ function createWindow() {
     if (result.canceled || !result.filePath) return { ok: false };
     writeFileSync(result.filePath, readLogTail(5_000_000), { mode: 0o600 });
     return { ok: true, path: result.filePath };
-  });
-  handleWorkbench("settings:openConfig", () => shell.openPath(configPath()));
-  let hiddenConfigKeys = new Map<string, string>();
-  handleWorkbench("config:read", () => {
-    const { text, hidden } = hideConfigSecrets(readConfigText());
-    hiddenConfigKeys = hidden;
-    return { path: configPath(), text };
-  });
-  handleWorkbench("config:write", async (event, text: unknown) => {
-    if (typeof text !== "string" || text.length > 1_000_000) {
-      return { ok: false, error: "Config is too large" };
-    }
-    let parsed: unknown;
-    try {
-      parsed = parseYaml(text);
-    } catch (error) {
-      return { ok: false, error: (error as Error).message };
-    }
-    if (
-      !parsed ||
-      typeof parsed !== "object" ||
-      Array.isArray(parsed) ||
-      typeof (parsed as { name?: unknown }).name !== "string"
-    ) {
-      return {
-        ok: false,
-        error: "Config must be a YAML mapping with a name",
-      };
-    }
-    let moved: number;
-    let shown: HiddenConfig;
-    try {
-      const saved = await saveConfigText({
-        text,
-        hidden: hiddenConfigKeys,
-        current: readConfigText(),
-        store: secretStore,
-        write: (next) => {
-          mkdirSync(dirname(configPath()), { recursive: true });
-          const tmp = `${configPath()}.tmp-${process.pid}`;
-          writeFileSync(tmp, next, { mode: 0o600 });
-          renameSync(tmp, configPath());
-        },
-      });
-      moved = saved.moved;
-      shown = hideConfigSecrets(saved.text);
-      hiddenConfigKeys = shown.hidden;
-    } catch (error) {
-      return { ok: false, error: (error as Error).message };
-    }
-    // Hand edits win: managed regeneration must not clobber them on the
-    // next provider save or app start.
-    settings.configHandEdited = true;
-    saveSettings();
-    await restartEngines();
-    return { ok: true, text: shown.text, moved };
   });
   handleWorkbench("settings:testProvider", async (event, id: unknown) => {
     if (typeof id !== "string") {
@@ -2893,6 +2840,26 @@ function createWindow() {
     shellRuns.cancel(runId),
   );
 
+  let lsp: LspClient | undefined;
+  let lspRoot = "";
+  const lspClient = () => {
+    const root = requireActive();
+    if (!lsp || lspRoot !== root) {
+      lsp?.dispose();
+      lspRoot = root;
+      lsp = new LspClient(root, (value) =>
+        safeSend(window.webContents, "lsp:diagnostics", value),
+      );
+    }
+    return lsp;
+  };
+  handleWorkbench("lsp:request", (_event, method: string, params: unknown) =>
+    lspClient().request(method, params),
+  );
+  handleWorkbench("lsp:notify", (_event, method: string, params: unknown) =>
+    lspClient().notify(method, params),
+  );
+
   handleWorkbench("fs:list", async (_event, dir: string) => {
     const policy = workspaceFsPolicy(requireActive());
     const entries = await listAuthorized(policy, dir || ".");
@@ -2903,8 +2870,102 @@ function createWindow() {
         a.isDir === b.isDir ? a.name.localeCompare(b.name) : a.isDir ? -1 : 1,
       );
   });
+  handleWorkbench(
+    "fs:search",
+    async (_event, query: string, maxResults?: number) => {
+      if (
+        typeof query !== "string" ||
+        query.length > 256 ||
+        /[\0\r\n]/.test(query)
+      ) {
+        throw new Error(
+          "Search query must be a single line of at most 256 characters",
+        );
+      }
+      const text = query.trim();
+      if (!text) return [];
+
+      const workspace = requireActive();
+      const cwd = workspaceFsPolicy(workspace).authorize(workspace, "list");
+      const result = await executeArgv({
+        executable: rgPath,
+        args: [
+          "--color",
+          "never",
+          "--json",
+          "--path-separator",
+          "/",
+          "--ignore-file",
+          ".continueignore",
+          "--ignore-file",
+          ".gitignore",
+          "--glob",
+          defaultIgnoresGlob,
+          "--fixed-strings",
+          "--ignore-case",
+          "--max-count",
+          "50",
+          "-e",
+          text,
+          ".",
+        ],
+        cwd,
+        workspaceRoots: [workspace],
+        timeoutMs: 15_000,
+        maxOutputBytesPerStream: Math.min(
+          PROCESS_EXECUTION_LIMITS.defaultMaxOutputBytesPerStream,
+          512 * 1024,
+        ),
+        allowWorkspaceExecutable: true,
+        context: { permissionMode: "argv", approver: "internal" },
+      });
+
+      if (result.exitCode === 1) return [];
+      if (result.exitCode !== 0) {
+        throw new Error(
+          result.stderr ||
+            `Workspace search exited with code ${result.exitCode}`,
+        );
+      }
+
+      const requestedLimit =
+        typeof maxResults === "number" && Number.isFinite(maxResults)
+          ? Math.trunc(maxResults)
+          : 200;
+      const limit = Math.max(1, Math.min(200, requestedLimit));
+      return result.stdout
+        .split(/\r?\n/)
+        .flatMap((line) => {
+          try {
+            const event = JSON.parse(line);
+            const data = event.data;
+            if (
+              event.type !== "match" ||
+              typeof data?.path?.text !== "string" ||
+              typeof data?.line_number !== "number" ||
+              typeof data?.lines?.text !== "string"
+            ) {
+              return [];
+            }
+            return [
+              {
+                filepath: data.path.text.replace(/^\.\//, ""),
+                lineNumber: data.line_number,
+                text: data.lines.text.trimEnd(),
+              },
+            ];
+          } catch {
+            return [];
+          }
+        })
+        .slice(0, limit);
+    },
+  );
   // safeFs: O_NOFOLLOW/fd-pinned reads and atomic verified writes;
   // narrows the authorize-then-open TOCTOU window, does not close it.
+  handleWorkbench("git:run", (_event, request: GitRequest) =>
+    handleGitRequest(requireActive(), request),
+  );
   handleWorkbench("fs:read", (_event, path: string) =>
     readAuthorizedText(workspaceFsPolicy(requireActive()), path),
   );
@@ -2931,6 +2992,15 @@ function createWindow() {
       100 * 1024 * 1024,
     );
   });
+  handleWorkbench("fs:create", (_event, path: string, content: string) =>
+    createAuthorizedText(workspaceFsPolicy(requireActive()), path, content),
+  );
+  handleWorkbench("fs:rename", (_event, oldPath: string, newPath: string) =>
+    renameAuthorized(workspaceFsPolicy(requireActive()), oldPath, newPath),
+  );
+  handleWorkbench("fs:delete", (_event, path: string) =>
+    deleteAuthorized(workspaceFsPolicy(requireActive()), path),
+  );
   handleWorkbench("fs:write", (_event, path: string, content: string) =>
     writeAuthorizedText(workspaceFsPolicy(requireActive()), path, content),
   );
@@ -2984,20 +3054,18 @@ function createWindow() {
     },
   );
 
-  for (const provider of settings.providers) {
-    if (provider.ssh?.mode === "existing" || provider.ssh?.autoConnect === true)
-      connectSsh(provider);
-  }
+  // SSH machines stay down on startup. The user activates each
+  // machine with its Connect toggle; nothing connects by default.
   window.on("closed", () => {
     if (tunnels.size) {
       for (const tunnel of tunnels.values()) tunnel.stop();
       tunnels.clear();
-      writeManagedConfig();
-      writeSshModelsOverlay();
+      writeAppConfig();
     }
     // Tree cleanup for every engine; before-quit awaits the same
     // registry stop, so this is belt-and-braces for window-only close.
     shellRuns.cancelAll();
+    lsp?.dispose();
     void engineRegistry.stopAll();
   });
   return { window, openProject };
@@ -3163,6 +3231,8 @@ async function main() {
     isAllowedPermission(permission),
   );
   settings = loadSettings();
+  const beforeStrip = JSON.stringify(settings);
+  settings = stripStoredDiscoveredModels(settings);
   nativeTheme.themeSource = settings.theme ?? "dark";
   secretStore = new SecretStore(join(app.getPath("userData"), "secrets.json"), {
     encryptionAvailable: await keychainEncryptionAvailable(),
@@ -3182,7 +3252,7 @@ async function main() {
       provider.secretRef = secretRef(secretName(provider));
     }
   }
-  if (strippedLegacy) {
+  if (strippedLegacy || JSON.stringify(settings) !== beforeStrip) {
     saveSettings();
   }
   await secretStore.init();
@@ -3194,13 +3264,13 @@ async function main() {
         `unlock the keychain and restart, or save the key again.`,
     );
   }
-  writeManagedConfig();
+  await migrateLegacyConfigOnce();
+  writeAppConfig();
   try {
     installBundledSkills(join(outDir, "skills"), join(globalDir(), "skills"));
   } catch (error) {
     console.warn(`Installing bundled skills failed: ${error}`);
   }
-  writeSshModelsOverlay();
   const { window, openProject } = createWindow();
   browserBroker = new BrowserBroker({
     installationId: getOrCreateInstallationId(app.getPath("userData")),

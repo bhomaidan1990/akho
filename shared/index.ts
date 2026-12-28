@@ -55,21 +55,6 @@ export interface IndexingProgressUpdate {
   warnings?: string[];
 }
 
-// This is more or less a V2 of IndexingProgressUpdate for docs etc.
-export interface IndexingStatus {
-  id: string;
-  type: "docs";
-  progress: number;
-  description: string;
-  status: "indexing" | "complete" | "paused" | "failed" | "aborted" | "pending";
-  embeddingsProviderId?: string;
-  isReindexing?: boolean;
-  debugInfo?: string;
-  title: string;
-  icon?: string;
-  url?: string;
-}
-
 export type PromptTemplateFunction = (
   history: ChatMessage[],
   otherData: Record<string, string>,
@@ -93,6 +78,15 @@ export interface ILLM
   get underlyingProviderName(): string;
 
   autocompleteOptions?: Partial<TabAutocompleteOptions>;
+  knownContextLength?: number;
+  /** Trained maximum only, never the effective window. */
+  trainedContextLength?: number;
+  /** Window Ollama currently has loaded, when observed via /api/ps. */
+  loadedContextLength?: number;
+  /** Explicit user configured window. */
+  configuredContextLength?: number;
+  /** Window a request will actually use, when known. */
+  effectiveContextLength?: number;
 
   lastRequestId?: string;
 
@@ -173,79 +167,7 @@ export interface ModelInstaller {
   isInstallingModel(modelName: string): Promise<boolean>;
 }
 
-export type ContextProviderType = "normal" | "query" | "submenu";
-export type ContextIndexingType =
-  "chunk" | "embeddings" | "fullTextSearch" | "codeSnippets";
-
-export interface ContextProviderDescription {
-  title: ContextProviderName;
-  displayTitle: string;
-  description: string;
-  renderInlineAs?: string;
-  type: ContextProviderType;
-  dependsOnIndexing?: ContextIndexingType[];
-}
-
 export type FetchFunction = (url: string | URL, init?: any) => Promise<any>;
-
-export interface ContextProviderExtras {
-  config: ContinueConfig;
-  fullInput: string;
-  embeddingsProvider: ILLM | null;
-  reranker: ILLM | null;
-  llm: ILLM;
-  ide: IDE;
-  selectedCode: RangeInFile[];
-  fetch: FetchFunction;
-  isInAgentMode: boolean;
-}
-
-export interface LoadSubmenuItemsArgs {
-  config: ContinueConfig;
-  ide: IDE;
-  fetch: FetchFunction;
-}
-
-export interface ContextSubmenuItem {
-  id: string;
-  title: string;
-  description: string;
-  icon?: string;
-  metadata?: any;
-}
-
-export interface ContextSubmenuItemWithProvider extends ContextSubmenuItem {
-  providerTitle: string;
-}
-
-export interface SiteIndexingConfig {
-  title: string;
-  startUrl: string;
-  maxDepth?: number;
-  faviconUrl?: string;
-  useLocalCrawling?: boolean;
-  sourceFile?: string;
-}
-
-export interface DocsIndexingDetails {
-  startUrl: string;
-  config: SiteIndexingConfig;
-  indexingStatus: IndexingStatus | undefined;
-  chunks: Chunk[];
-}
-
-export interface IContextProvider {
-  get description(): ContextProviderDescription;
-
-  getContextItems(
-    query: string,
-    extras: ContextProviderExtras,
-  ): Promise<ContextItem[]>;
-
-  loadSubmenuItems(args: LoadSubmenuItemsArgs): Promise<ContextSubmenuItem[]>;
-
-  get deprecationMessage(): string | null;
-}
 
 export interface SessionUsage extends Usage {
   /** Total cumulative cost in USD for all LLM API calls in this session */
@@ -254,6 +176,8 @@ export interface SessionUsage extends Usage {
 
 export type PlanTaskStatus =
   "pending" | "in_progress" | "completed" | "blocked";
+
+export const MAX_PLAN_RESEARCH_BATCH_SIZE = 3;
 
 export type PlanStatus = "draft" | "approved" | "in_progress" | "completed";
 
@@ -267,6 +191,7 @@ export interface PlanTaskContextBudget {
   packetChars: number;
   estimatedTokens: number;
   dependencyResults: number;
+  truncatedSections?: string[];
   sources: {
     originalRequest: number;
     objective: number;
@@ -276,18 +201,43 @@ export interface PlanTaskContextBudget {
   };
 }
 
+export interface PlanTaskWriteBudget {
+  contextTokens: number;
+  toolCalls: number;
+  timeSeconds: number;
+  costUsd?: number;
+}
+
+export type PlanTaskWriteApplyState =
+  "pending" | "applied" | "rejected" | "abandoned" | "conflict";
+
 export interface PlanTask {
   id: string;
   title: string;
   description: string;
+  context?: string;
   files: string[];
   status: PlanTaskStatus;
+  /**
+   * Execution policy for Plan → Act. "research" dispatches through the
+   * read-only fleet; "write" uses the isolated Phase B worktree path;
+   * omitted/"agent" preserves the existing fresh Agent-session path.
+   * Declaring "write" expresses intent only and grants no permission.
+   */
+  execution?: "agent" | "research" | "write";
+  writeCapabilities?: ("write_file" | "edit_file" | "delete_file")[];
+  writeBudget?: PlanTaskWriteBudget;
+  risk?: "low" | "normal" | "high";
+  writeDispatchId?: string;
+  writeWorkerRunId?: string;
+  writeApplyState?: PlanTaskWriteApplyState;
   dependencies?: string[];
   acceptanceCriteria?: string[];
   contextBudget?: PlanTaskContextBudget;
   check?: PlanTaskCheck;
   /** Concise handoff result for later tasks and validation. */
   result?: string;
+  researchResult?: import("./subagents/workerResult").WorkerResult;
   attempts?: number;
   checkResult?: {
     passed: boolean;
@@ -344,7 +294,7 @@ export interface Session {
   chatModelTitle?: string | null;
   /** Optional structured plan for Plan → Review → Implement workflows. */
   plan?: PlanDocument;
-  /** Optional: unsent composer content, including attached context mentions and images. */
+  /** Optional: unsent composer content, including plain attachments and images. */
   composerState?: any;
   /** Optional: cumulative usage and cost for all LLM API calls in this session */
   usage?: SessionUsage;
@@ -551,8 +501,6 @@ export interface ContextItemWithId extends ContextItem {
 }
 
 export interface InputModifiers {
-  useCodebase: boolean;
-  noContext: boolean;
   fromComposer?: boolean;
 }
 
@@ -587,10 +535,15 @@ export interface McpUiState {
   content: TextResourceContents;
 }
 
+export interface InternalToolCallOptions {
+  waitForCompletion?: boolean;
+}
+
 // Will exist only on "assistant" messages with tool calls
 export interface ToolCallState {
   toolCallId: string;
   toolCall: ToolCall;
+  internalOptions?: InternalToolCallOptions;
   status: ToolStatus;
   parsedArgs: any;
   processedArgs?: Record<string, any>; // Added in preprocesing step
@@ -762,8 +715,9 @@ export interface LLMOptions {
   baseChatSystemMessage?: string;
   autocompleteOptions?: Partial<TabAutocompleteOptions>;
   contextLength?: number;
+  knownContextLength?: number;
   maxStopWords?: number;
-  completionOptions?: CompletionOptions;
+  completionOptions?: Partial<CompletionOptions>;
   requestOptions?: RequestOptions;
   template?: TemplateType;
   promptTemplates?: Partial<Record<keyof PromptTemplates, PromptTemplate>>;
@@ -779,12 +733,14 @@ export interface LLMOptions {
   /** Display-only origin, e.g. an SSH tunnel to another machine. */
   origin?: "ssh";
   originName?: string;
+  unavailable?: boolean;
 
   onPremProxyUrl?: string | null;
 
   aiGatewaySlug?: string;
   cacheBehavior?: CacheBehavior;
   capabilities?: ModelCapability;
+  routing?: ModelRoutingMetadata;
   roles?: ModelRole[];
 
   useLegacyCompletionsEndpoint?: boolean;
@@ -1111,39 +1067,6 @@ export type StepName =
   | "GenerateShellCommandStep"
   | "DraftIssueStep";
 
-export type ContextProviderName =
-  | "diff"
-  | "terminal"
-  | "debugger"
-  | "open"
-  | "google"
-  | "search"
-  | "tree"
-  | "http"
-  | "codebase"
-  | "problems"
-  | "folder"
-  | "jira"
-  | "postgres"
-  | "database"
-  | "code"
-  | "docs"
-  | "gitlab-mr"
-  | "os"
-  | "currentFile"
-  | "greptile"
-  | "outline"
-  | "highlights"
-  | "file"
-  | "issue"
-  | "repo-map"
-  | "url"
-  | "commit"
-  | "web"
-  | "discord"
-  | "clipboard"
-  | string;
-
 export type TemplateType =
   | "llama2"
   | "alpaca"
@@ -1188,11 +1111,6 @@ export interface ClientCertificateOptions {
 
 export interface StepWithParams {
   name: StepName;
-  params: { [key: string]: any };
-}
-
-export interface ContextProviderWithParams {
-  name: ContextProviderName;
   params: { [key: string]: any };
 }
 
@@ -1296,6 +1214,7 @@ export interface ConfigDependentToolParams {
   enableSubagentsPhaseC?: boolean;
   isRemote: boolean;
   modelName: string | undefined;
+  modelCapabilities?: ModelCapability;
   ide: IDE;
 }
 
@@ -1332,11 +1251,30 @@ export interface BaseCompletionOptions {
   promptCaching?: boolean;
 }
 
+/** Generic routing metadata supplied in model config, never inferred from names. */
+export interface ModelRoutingMetadata {
+  tier?: "fast" | "balanced" | "strong";
+  pricing?: {
+    inputPerMillion?: number;
+    outputPerMillion?: number;
+    source?: string;
+    asOf?: string;
+  };
+}
+
 export interface ModelCapability {
   uploadImage?: boolean;
   tools?: boolean;
   nextEdit?: boolean;
   reasoning?: boolean;
+  autocomplete?: boolean;
+  fim?: boolean;
+  lazyApply?: boolean;
+  applyToken?: boolean;
+  multiEdit?: boolean;
+  /** Template identifiers are metadata, never inferred from a model name. */
+  nextEditTemplate?: string;
+  autocompleteTemplate?: string;
 }
 
 export interface ModelDescription {
@@ -1351,12 +1289,17 @@ export interface ModelDescription {
   apiBase?: string;
   origin?: "ssh";
   originName?: string;
+  unavailable?: boolean;
   apiKeyLocation?: string;
   envSecretLocations?: Record<string, string>;
 
   onPremProxyUrl?: string | null;
 
   contextLength?: number;
+  trainedContextLength?: number;
+  loadedContextLength?: number;
+  configuredContextLength?: number;
+  effectiveContextLength?: number;
   maxStopWords?: number;
   template?: TemplateType;
   completionOptions?: BaseCompletionOptions;
@@ -1367,6 +1310,7 @@ export interface ModelDescription {
   promptTemplates?: { [key: string]: string };
   cacheBehavior?: CacheBehavior;
   capabilities?: ModelCapability;
+  routing?: ModelRoutingMetadata;
   roles?: ModelRole[];
   configurationStatus?: LLMConfigurationStatuses;
 
@@ -1417,6 +1361,8 @@ export interface TabAutocompleteOptions {
   prefixPercentage: number;
   transform?: boolean;
   template?: string;
+  /** Autocomplete template identifier from capability metadata. */
+  templateId?: string;
   multilineCompletions: "always" | "never" | "auto";
   slidingWindowPrefixPercentage: number;
   slidingWindowSize: number;
@@ -1521,6 +1467,15 @@ export interface MCPTool {
   };
 }
 
+export interface AgentPluginRuntime {
+  root: string;
+  instanceId: string;
+  scope: "workspace" | "user";
+  pluginName: string;
+  serverKey: string;
+  workingDirectory?: string;
+}
+
 type BaseInternalMCPOptions = {
   id: string;
   name: string;
@@ -1530,6 +1485,7 @@ type BaseInternalMCPOptions = {
   timeout?: number;
   requestOptions?: RequestOptions;
   sourceFile?: string;
+  agentPlugin?: AgentPluginRuntime;
 };
 
 export type InternalStdioMcpOptions = BaseInternalMCPOptions & {
@@ -1565,6 +1521,14 @@ export type InternalMcpOptions =
 
 export type MCPServerStatus = InternalMcpOptions & {
   status: MCPConnectionStatus;
+  /**
+   * Workspace-trust state at config load. Connected servers passed the
+   * trust filter; untrusted servers never start. Optional for older
+   * snapshots, where a connected status carries the same meaning.
+   */
+  trust?: McpTrustState;
+  /** False when the user disabled this server. Optional on old snapshots. */
+  enabled?: boolean;
   errors: string[];
   infos: string[];
   isProtectedResource: boolean;
@@ -1900,20 +1864,41 @@ export interface QuickActionConfig {
   sendToChat: boolean;
 }
 
-export type DefaultContextProvider = ContextProviderWithParams & {
-  query?: string;
-};
-
 export interface ExperimentalConfig {
   contextMenuPrompts?: ContextMenuConfig;
   modelRoles?: ExperimentalModelRoles;
-  defaultContext?: DefaultContextProvider[];
   promptPath?: string;
   webSearchPreset?: SharedConfigSchema["webSearchPreset"];
+  webSearchOrder?: SharedConfigSchema["webSearchOrder"];
+  webSearchConnectedEngines?: SharedConfigSchema["webSearchConnectedEngines"];
+  webReaderMode?: SharedConfigSchema["webReaderMode"];
   enableExperimentalTools?: boolean;
   enableSkillCatalog?: boolean;
+  /** Capability-based model routing for chat selection (issue #12), off by default. Off preserves existing selection exactly. */
+  enableModelRouting?: boolean;
+  /**
+   * Routing decision trace and explanation (issue #14), independent
+   * of enableModelRouting. Undefined or true emits the bounded trace
+   * and explanation while routing is on. False suppresses trace and
+   * explanation without changing routed selection. No effect while
+   * routing is off.
+   */
+  enableModelRoutingTrace?: boolean;
+  /** Deterministic routing policy and budget, used only when routing is enabled. */
+  modelRouting?: {
+    preferredTier?: "fast" | "balanced" | "strong";
+    taskType?: "simple" | "standard" | "complex";
+    risk?: "low" | "normal" | "high";
+    allowedOrigins?: Array<"local" | "ssh" | "remote" | "cloud" | "unknown">;
+    maxCost?: number;
+    maxPricingAgeDays?: number;
+  };
   /** Phase A read-only subagent workers (issue #418), off by default. */
   enableSubagentsPhaseA?: boolean;
+  /** Bounded decomposition planning (issue #16), off by default. Off restores single-agent behavior exactly. */
+  enableDecompositionPlanning?: boolean;
+  /** Parallel read-only plan workers (issue #23), off by default. Off keeps plan execution serial. */
+  enableParallelReadOnlyWorkers?: boolean;
   /** Phase B single write worker in isolated worktree, off by default. */
   enableSubagentsPhaseB?: boolean;
   /**
@@ -1931,6 +1916,22 @@ export interface ExperimentalConfig {
   subagentsMaxWriters?: number;
   /** Worker cap for Phase A, clamped to 1..3. */
   subagentsMaxWorkers?: number;
+  /**
+   * Worker capacity telemetry policy (issue #21). Local hosts stay
+   * serial unless localConcurrencyOverride is set together with a
+   * measurement reference. Provider and MCP limits are explicit
+   * configured limits, separate pools. Missing values keep
+   * capacity at one.
+   */
+  workerCapacity?: {
+    localConcurrencyOverride?: number;
+    localOverrideMeasurementRef?: string;
+    providerConcurrencyLimit?: number;
+    mcpConcurrencyLimit?: number;
+    /** Global worker limit across concurrent plan runs (issue #22). */
+    globalConcurrencyLimit?: number;
+    maxTelemetryAgeMs?: number;
+  };
   onlyUseSystemMessageTools?: boolean;
 
   /**
@@ -1953,12 +1954,7 @@ export interface ExperimentalConfig {
   modelContextProtocolServers?: ExperimentalMCPOptions[];
 
   /**
-   * If enabled, will add the current file as context.
-   */
-  useCurrentFileAsContext?: boolean;
-
-  /**
-   * If enabled, @codebase will only use tool calling
+   * If enabled, the codebase Agent tool uses tool-based retrieval
    * instead of embeddings, FTS, recently edited files, etc.
    */
   codebaseToolCallingOnly?: boolean;
@@ -2062,7 +2058,8 @@ export interface SerializedContinueConfig {
   requestOptions?: RequestOptions;
   slashCommands?: SlashCommandDescription[];
   customCommands?: CustomCommand[];
-  contextProviders?: ContextProviderWithParams[];
+  // Legacy entries are stripped on load and otherwise ignored.
+  contextProviders?: unknown;
   disableIndexing?: boolean;
   disableSessionTitles?: boolean;
   userToken?: string;
@@ -2073,7 +2070,8 @@ export interface SerializedContinueConfig {
   reranker?: RerankerDescription;
   experimental?: ExperimentalConfig;
   analytics?: AnalyticsConfig;
-  docs?: SiteIndexingConfig[];
+  // Legacy entries are stripped on load and otherwise ignored.
+  docs?: unknown;
   data?: DataDestination[];
 }
 
@@ -2094,20 +2092,19 @@ export interface Config {
   systemMessage?: string;
   /** The default completion options for all models */
   completionOptions?: BaseCompletionOptions;
-  /** Request options that will be applied to all models and context providers */
+  /** Request options that will be applied to all models */
   requestOptions?: RequestOptions;
   /** The list of slash commands that will be available in the sidebar */
   slashCommands?: SlashCommandWithSource[];
-  /** Each entry in this array will originally be a ContextProviderWithParams, the same object from your config.json.
-   */
-  contextProviders?: ContextProviderWithParams[];
+  // Legacy entries are stripped on load and otherwise ignored.
+  contextProviders?: unknown;
   /** If set to true, Continue will not index your codebase for retrieval */
   disableIndexing?: boolean;
   /** If set to true, Continue will not make extra requests to the LLM to generate a summary title of each session. */
   disableSessionTitles?: boolean;
   /** An optional token to identify a user. Not used by Continue unless you write custom coniguration that requires such a token */
   userToken?: string;
-  /** The provider used to calculate embeddings. If left empty, Continue will use transformers.js to calculate the embeddings with all-MiniLM-L6-v2 */
+  /** The provider used to calculate embeddings. If left empty, Continue will use the bundled transformers.js embedder from the bundled manifest */
   embeddingsProvider?: EmbeddingsProviderDescription;
   /** The model that Continue will use for tab autocompletions. */
   tabAutocompleteModel?: JSONModelDescription | JSONModelDescription[];
@@ -2121,7 +2118,8 @@ export interface Config {
   experimental?: ExperimentalConfig;
   /** Analytics configuration */
   analytics?: AnalyticsConfig;
-  docs?: SiteIndexingConfig[];
+  // Legacy entries are stripped on load and otherwise ignored.
+  docs?: unknown;
   data?: DataDestination[];
 }
 
@@ -2132,7 +2130,6 @@ export interface ContinueConfig {
   completionOptions?: BaseCompletionOptions;
   requestOptions?: RequestOptions;
   slashCommands: SlashCommandWithSource[];
-  contextProviders: IContextProvider[];
   disableSessionTitles?: boolean;
   disableIndexing?: boolean;
   userToken?: string;
@@ -2140,7 +2137,6 @@ export interface ContinueConfig {
   ui?: ContinueUIConfig;
   experimental?: ExperimentalConfig;
   analytics?: AnalyticsConfig;
-  docs?: SiteIndexingConfig[];
   tools: Tool[];
   mcpServerStatuses: MCPServerStatus[];
   rules: RuleWithSource[];
@@ -2155,14 +2151,12 @@ export interface BrowserSerializedContinueConfig {
   completionOptions?: BaseCompletionOptions;
   requestOptions?: RequestOptions;
   slashCommands: SlashCommandDescWithSource[];
-  contextProviders: ContextProviderDescription[];
   disableIndexing?: boolean;
   disableSessionTitles?: boolean;
   userToken?: string;
   ui?: ContinueUIConfig;
   experimental?: ExperimentalConfig;
   analytics?: AnalyticsConfig;
-  docs?: SiteIndexingConfig[];
   tools: Omit<Tool, "preprocessArgs" | "evaluateToolCallPolicy">[];
   mcpServerStatuses: MCPServerStatus[];
   rules: RuleWithSource[];
@@ -2280,6 +2274,12 @@ export interface CompleteOnboardingPayload {
   mode: OnboardingModes;
   provider?: string;
   apiKey?: string;
+  /** Discovered local model names selected by the user, by role. */
+  localModels?: {
+    chat?: string;
+    autocomplete?: string;
+    embed?: string;
+  };
 }
 
 export type ContextTokenCategory =
@@ -2307,8 +2307,10 @@ export interface ContextTokenBreakdown {
   categories: Record<ContextTokenCategory, number>;
   recalledMemory?: string[];
   totalTokens: number;
-  /** Model context length used for the capacity meter, if known. */
+  /** Effective context length used for the capacity meter, if known. */
   contextLength?: number;
+  contextLengthSource?: ContextLengthSource;
+  trainedContextLength?: number;
   /** Tokens available for input after output/safety reservations. */
   availableTokens: number;
   /** totalTokens / availableTokens */
@@ -2327,11 +2329,20 @@ export interface CompiledMessagesResult {
   breakdown?: ContextTokenBreakdown;
 }
 
+export type ContextLengthSource =
+  | "configured"
+  | "loaded"
+  | "model-default"
+  | "approved-growth"
+  | "unknown-default";
+
 export interface ChatContextWindow {
   contextLength: number;
   maxTokens: number;
   numCtx?: number;
   increased?: boolean;
+  source?: ContextLengthSource;
+  trainedContextLength?: number;
 }
 
 export interface MessageOption {

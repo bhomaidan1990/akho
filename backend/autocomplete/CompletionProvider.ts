@@ -185,6 +185,7 @@ export class CompletionProvider {
       if (llm.promptTemplates?.autocomplete) {
         options.template = llm.promptTemplates.autocomplete as string;
       }
+      options.templateId = llm.capabilities?.autocompleteTemplate;
 
       const helper = await HelperVars.create(
         input,

@@ -260,3 +260,304 @@ describe("Ollama empty response", () => {
     ).rejects.toThrow(/^model not found$/);
   });
 });
+
+describe("Ollama empty length retry", () => {
+  it("retries once with doubled budget and think off, then replies", async () => {
+    const ollama = makeOllama([]);
+    ollama.originName = "Manha";
+    const bodies: any[] = [];
+    let call = 0;
+    ollama.fetch = vi.fn(async (_url: string, init: any) => {
+      bodies.push(JSON.parse(init.body));
+      call += 1;
+      const chunk =
+        call === 1
+          ? JSON.stringify({
+              message: { role: "assistant", content: "" },
+              done: true,
+              done_reason: "length",
+            }) + "\n"
+          : JSON.stringify({
+              message: { role: "assistant", content: "Alba Berlin won." },
+              done: true,
+              done_reason: "stop",
+            }) + "\n";
+      return {
+        status: 200,
+        body: (async function* () {
+          yield new TextEncoder().encode(chunk);
+        })(),
+      };
+    });
+    // _getModelFileParams stub drops options; use real param shaping
+    ollama._getModelFileParams = (options: any, window: any) => ({
+      num_predict: options.maxTokens,
+      num_ctx: window?.numCtx,
+    });
+    const msgs = await collect(
+      ollama._streamChat(
+        [{ role: "user", content: "who won" }],
+        new AbortController().signal,
+        { stream: true, maxTokens: 4096, reasoning: true },
+        { contextLength: 16384, maxTokens: 4096, numCtx: 16384 },
+      ),
+    );
+    expect(msgs.filter((m: any) => m.content)).toEqual([
+      { role: "assistant", content: "Alba Berlin won." },
+    ]);
+    expect(bodies).toHaveLength(2);
+    expect(bodies[1].options.num_predict).toBe(8192);
+    expect(bodies[1].options.num_ctx).toBe(16384);
+    expect(bodies[1].think).toBe(false);
+    expect(JSON.stringify(bodies[1].messages)).toContain("concisely");
+  });
+
+  it("retry budget never exceeds half the context window", async () => {
+    const ollama = makeOllama([]);
+    const bodies: any[] = [];
+    let call = 0;
+    ollama.fetch = vi.fn(async (_url: string, init: any) => {
+      bodies.push(JSON.parse(init.body));
+      call += 1;
+      const chunk =
+        JSON.stringify({
+          message: {
+            role: "assistant",
+            content: call === 1 ? "" : "short reply",
+          },
+          done: true,
+          done_reason: call === 1 ? "length" : "stop",
+        }) + "\n";
+      return {
+        status: 200,
+        body: (async function* () {
+          yield new TextEncoder().encode(chunk);
+        })(),
+      };
+    });
+    ollama._getModelFileParams = (options: any, window: any) => ({
+      num_predict: options.maxTokens,
+      num_ctx: window?.numCtx,
+    });
+    const msgs = await collect(
+      ollama._streamChat(
+        [{ role: "user", content: "hi" }],
+        new AbortController().signal,
+        { stream: true, maxTokens: 4096, reasoning: true },
+        { contextLength: 8192, maxTokens: 4096, numCtx: 8192 },
+      ),
+    );
+    expect(msgs.at(-1)?.content).toBe("short reply");
+    expect(bodies).toHaveLength(2);
+    expect(bodies[1].think).toBe(false);
+    expect(bodies[1].options.num_predict).toBeLessThanOrEqual(4096);
+  });
+
+  it.each([
+    [1024, 512],
+    [2048, 1024],
+    [16384, 8192],
+  ])(
+    "retry budget is half the %i token context window",
+    async (contextLength, expected) => {
+      const ollama = makeOllama([]);
+      const bodies: any[] = [];
+      let call = 0;
+      ollama.fetch = vi.fn(async (_url: string, init: any) => {
+        bodies.push(JSON.parse(init.body));
+        call += 1;
+        const chunk =
+          JSON.stringify({
+            message: {
+              role: "assistant",
+              content: call === 1 ? "" : "short reply",
+            },
+            done: true,
+            done_reason: call === 1 ? "length" : "stop",
+          }) + "\n";
+        return {
+          status: 200,
+          body: (async function* () {
+            yield new TextEncoder().encode(chunk);
+          })(),
+        };
+      });
+      ollama._getModelFileParams = (options: any, window: any) => ({
+        num_predict: options.maxTokens,
+        num_ctx: window?.numCtx,
+      });
+      const msgs = await collect(
+        ollama._streamChat(
+          [{ role: "user", content: "hi" }],
+          new AbortController().signal,
+          { stream: true, maxTokens: 4096, reasoning: true },
+          { contextLength, maxTokens: 4096, numCtx: contextLength },
+        ),
+      );
+      expect(msgs.at(-1)?.content).toBe("short reply");
+      expect(bodies).toHaveLength(2);
+      expect(bodies[1].options.num_predict).toBe(expected);
+    },
+  );
+
+  it("does not retry when the context window is too small for a useful budget", async () => {
+    const ollama = makeOllama([]);
+    let call = 0;
+    ollama.fetch = vi.fn(async () => {
+      call += 1;
+      return {
+        status: 200,
+        body: (async function* () {
+          yield new TextEncoder().encode(
+            JSON.stringify({
+              message: { role: "assistant", content: "" },
+              done: true,
+              done_reason: "length",
+            }) + "\n",
+          );
+        })(),
+      };
+    });
+    ollama._getModelFileParams = (options: any, window: any) => ({
+      num_predict: options.maxTokens,
+      num_ctx: window?.numCtx,
+    });
+    await expect(
+      collect(
+        ollama._streamChat(
+          [{ role: "user", content: "hi" }],
+          new AbortController().signal,
+          { stream: true, maxTokens: 4096, reasoning: true },
+          { contextLength: 128, maxTokens: 4096, numCtx: 128 },
+        ),
+      ),
+    ).rejects.toThrow(/too small/);
+    expect(call).toBe(1);
+  });
+
+  it("error names machine, context, budget and think state", () => {
+    const message = emptyOllamaResponseError("length", false, {
+      model: "muse-glimmer:latest",
+      originName: "Manha",
+      contextLength: 16384,
+      maxTokens: 4096,
+      reasoning: false,
+    }).message;
+    expect(message).toContain("on Manha");
+    expect(message).toContain("4096 tokens");
+    expect(message).toContain("16384 token context");
+    expect(message).toContain("thinking off");
+  });
+
+  it("falls back to client-parsed tools when empty-length retry hits tool not found", async () => {
+    const ollama = makeOllama([]);
+    ollama._getModelFileParams = (options: any, window: any) => ({
+      num_predict: options.maxTokens,
+      num_ctx: window?.numCtx,
+    });
+    let call = 0;
+    ollama.fetch = vi.fn(async () => {
+      call += 1;
+      const chunk =
+        call === 1
+          ? JSON.stringify({
+              message: { role: "assistant", content: "" },
+              done: true,
+              done_reason: "length",
+            }) + "\n"
+          : call === 2
+            ? JSON.stringify({
+                error: "tool 'run_terminal_command' not found",
+              }) + "\n"
+            : JSON.stringify({
+                message: {
+                  role: "assistant",
+                  content:
+                    "<tool_call><function=run_terminal_command><parameter=command>pwd</parameter></function></tool_call>",
+                },
+                done: true,
+                done_reason: "stop",
+              }) + "\n";
+      return {
+        status: 200,
+        body: (async function* () {
+          yield new TextEncoder().encode(chunk);
+        })(),
+      };
+    });
+    const msgs = await collect(
+      ollama._streamChat(
+        [{ role: "user", content: "where am I" }],
+        new AbortController().signal,
+        {
+          stream: true,
+          tools: [
+            {
+              type: "function",
+              function: { name: "run_terminal_command", parameters: {} },
+            },
+          ],
+        },
+      ),
+    );
+    expect(ollama.fetch).toHaveBeenCalledTimes(3);
+    const withCalls = msgs.find((m: any) => m.toolCalls?.length);
+    expect(withCalls?.toolCalls?.[0].function.name).toBe(
+      "run_terminal_command",
+    );
+  });
+});
+
+describe("Ollama learned empty length", () => {
+  it("second turn skips doomed think-on attempt, warns once, generic retry prompt", async () => {
+    const ollama = makeOllama([]);
+    ollama.model = "learned-empty-model:latest";
+    ollama.originName = "TestBox";
+    const bodies: any[] = [];
+    ollama.fetch = vi.fn(async (_url: string, init: any) => {
+      const body = JSON.parse(init.body);
+      bodies.push(body);
+      const empty = body.think !== false;
+      const chunk =
+        JSON.stringify({
+          message: { role: "assistant", content: empty ? "" : "done" },
+          done: true,
+          done_reason: empty ? "length" : "stop",
+        }) + "\n";
+      return {
+        status: 200,
+        body: (async function* () {
+          yield new TextEncoder().encode(chunk);
+        })(),
+      };
+    });
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const opts = { stream: true, maxTokens: 4096, reasoning: true };
+      await collect(
+        ollama._streamChat(
+          [{ role: "user", content: "fix it" }],
+          new AbortController().signal,
+          opts,
+        ),
+      );
+      await collect(
+        ollama._streamChat(
+          [{ role: "user", content: "again" }],
+          new AbortController().signal,
+          opts,
+        ),
+      );
+    } finally {
+      var warnCalls = [...warn.mock.calls];
+      warn.mockRestore();
+    }
+    expect(bodies.map((b) => b.think)).toEqual([true, false, false]);
+    expect(warnCalls).toHaveLength(1);
+    expect(String(warnCalls[0][0])).toContain("learned-empty-model:latest");
+    expect(String(warnCalls[0][0])).toContain("thinking is being skipped");
+    const retryText = JSON.stringify(bodies[1].messages);
+    expect(retryText).not.toContain("source URLs");
+    expect(retryText).toContain("one complete tool call");
+  });
+});

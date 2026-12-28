@@ -5,6 +5,7 @@ import {
 } from "../../util/toolOutputBudget";
 import { MCPServerStatus, Tool, ToolCallState } from "@continuedev/shared";
 import { BuiltInToolNames } from "@continuedev/shared/tools/builtIn";
+import { normalizeTerminalSessionAction } from "@continuedev/shared/tools/definitions/terminalSession";
 import {
   closestMcpToolName,
   formatMcpToolNameList,
@@ -59,6 +60,10 @@ import {
   type McpModelCapability,
 } from "@continuedev/shared/context/mcp/mcpToolModalities";
 import { resolveFrontendMcpToolModalities } from "../util/mcpModelCapability";
+import {
+  isTrustedEnabledConnectedMcpServer,
+  mcpServerInactiveCause,
+} from "@continuedev/shared/context/mcp/mcpPresets";
 import {
   addPermissionAudit,
   DEFAULT_TOOL_SETTING,
@@ -569,7 +574,17 @@ export async function evaluateToolPolicy(
     } finally {
       if (timer) clearTimeout(timer);
     }
-    const gate = applyAuditGate(policy, auditOk);
+    const rawGate = applyAuditGate(policy, auditOk);
+    const gate =
+      rawGate.downgraded &&
+      effectivePermissions.mode === "autonomous" &&
+      effectivePermissions.autonomousOptedIn
+        ? {
+            policy: "disabled" as ToolPolicy,
+            outcome: "denied" as const,
+            downgraded: true,
+          }
+        : rawGate;
     toolCallState = {
       ...toolCallState,
       awaitingApproval: gate.policy === "allowedWithPermission",
@@ -587,7 +602,11 @@ export async function evaluateToolPolicy(
           : mcpSessionRecoveryApprovalBinding,
       toolCallState,
       auditEntry: gate.downgraded
-        ? { ...auditEntry, reason: "audit-unavailable", outcome: "ask" }
+        ? {
+            ...auditEntry,
+            reason: "audit-unavailable",
+            outcome: gate.outcome,
+          }
         : stored,
     };
   };
@@ -641,13 +660,14 @@ export async function evaluateToolPolicy(
       : undefined;
   };
 
-  // Chat and Plan are intentionally non-mutating. Do not rely on the
-  // model's advertised tool list alone: reject forged or stale
-  // write-capable calls here as well. Chat invokes no MCP tools. Plan
-  // may invoke an MCP tool only when the resolved target is explicitly
-  // read-only; approval, trust, and pinning still apply below. An
-  // unknown MCP target falls through to the corrective unknown-tool
-  // message instead of a generic mode denial.
+  // Do not rely on the model's advertised tool list alone: reject
+  // forged or stale write-capable calls here as well. Chat invokes no
+  // MCP tools and stays non-mutating. Plan keeps built-in write tools
+  // and shell out, but every tool of a trusted, enabled, connected
+  // MCP server may run, read or write, with per-call approval
+  // preserved (Belal decision 2026-12-26). Untrusted, disabled,
+  // disconnected, or unknown MCP targets stay blocked with the exact
+  // cause. Approval, trust, and pinning still apply below.
   const wrapperArgsForGate = toolCallState.parsedArgs ?? {};
   const gateServerId =
     typeof wrapperArgsForGate.server_id === "string"
@@ -667,12 +687,49 @@ export async function evaluateToolPolicy(
             `mcp://${encodeURIComponent(gateServerId)}/${encodeURIComponent(gateToolName)}`,
         )
       : undefined;
-  const planMcpWriteTarget =
+  const directMcpParts = activeTool ? mcpUriParts(activeTool) : undefined;
+  const planMcpServerId =
+    requestedName === BuiltInToolNames.CallMcpTool
+      ? gateServerId
+      : directMcpParts?.serverId;
+  const planMcpToolName =
+    requestedName === BuiltInToolNames.CallMcpTool
+      ? gateToolName
+      : directMcpParts?.toolName;
+  const planMcpStatus = planMcpServerId
+    ? effectivePermissions.mcpServerStatuses?.find(
+        (server) => server.id === planMcpServerId,
+      )
+    : undefined;
+  const planMcpTargetKnown =
+    requestedName === BuiltInToolNames.CallMcpTool
+      ? gateTargetTool !== undefined
+      : directMcpParts !== undefined;
+  // A known target with no status snapshot was connected at config
+  // load. A snapshot entry must be trusted, enabled, and connected.
+  const planMcpBlockedCause =
     mode === "plan" &&
-    requestedName === BuiltInToolNames.CallMcpTool &&
-    (gateTargetTool === undefined || gateTargetTool.readonly !== true);
+    (requestedName === BuiltInToolNames.CallMcpTool || directMcpParts)
+      ? !planMcpTargetKnown
+        ? "unknown MCP target"
+        : planMcpStatus && !isTrustedEnabledConnectedMcpServer(planMcpStatus)
+          ? mcpServerInactiveCause(planMcpStatus)
+          : undefined
+      : undefined;
+  const planMcpWriteTarget = planMcpBlockedCause !== undefined;
+  // terminal_session is action-aware like the wrapper target check:
+  // list and poll only read session state, so Plan may use them;
+  // run, interrupt, and close mutate and stay denied in Plan.
+  const terminalSessionAction =
+    requestedName === BuiltInToolNames.TerminalSession
+      ? normalizeTerminalSessionAction(toolCallState.parsedArgs ?? {})
+      : undefined;
+  const planTerminalSessionReadOnly =
+    mode === "plan" &&
+    (terminalSessionAction === "list" || terminalSessionAction === "poll");
   if (
     (mode === "chat" || mode === "plan") &&
+    !planTerminalSessionReadOnly &&
     (requestedName === BuiltInToolNames.RunTerminalCommand ||
       planMcpWriteTarget ||
       (mode === "chat" &&
@@ -680,7 +737,8 @@ export async function evaluateToolPolicy(
           requestedName === BuiltInToolNames.CallMcpTool)) ||
       (activeTool &&
         activeTool.readonly !== true &&
-        requestedName !== BuiltInToolNames.CallMcpTool) ||
+        requestedName !== BuiltInToolNames.CallMcpTool &&
+        !(mode === "plan" && directMcpParts && !planMcpBlockedCause)) ||
       (mode === "chat" && activeTool?.uri?.startsWith("mcp://")))
   ) {
     const loop = await recordPolicyDenial(mcpPolicyIdentity(), "chat-mode");
@@ -694,13 +752,15 @@ export async function evaluateToolPolicy(
           activeTool?.uri?.startsWith("mcp://"),
       ),
       withLoopGuidance(
-        requestedName === BuiltInToolNames.RunTerminalCommand
-          ? `Terminal commands are disabled in ${mode === "plan" ? "Plan" : "Chat"} mode`
-          : planMcpWriteTarget
-            ? `MCP tool ${gateServerId}/${gateToolName} is not proven read-only, so it cannot run in Plan mode. Use a read-only MCP tool to investigate, then approve the plan to act in a fresh Agent session.`
-            : mode === "plan"
-              ? "Write-capable tools are disabled in Plan mode. Investigate with read-only tools, record the plan with create_plan, then approve it to act in a fresh Agent session."
-              : "Write-capable and MCP tools are disabled in Chat mode.",
+        requestedName === BuiltInToolNames.TerminalSession
+          ? `terminal_session action "${terminalSessionAction ?? "unknown"}" is write-capable and disabled in ${mode === "plan" ? "Plan" : "Chat"} mode. Read-only actions "list" and "poll" are allowed in Plan mode; approve the plan to act in a fresh Agent session for run, interrupt, or close.`
+          : requestedName === BuiltInToolNames.RunTerminalCommand
+            ? `Terminal commands are disabled in ${mode === "plan" ? "Plan" : "Chat"} mode`
+            : planMcpWriteTarget
+              ? `MCP tool ${planMcpServerId ?? "unknown"}/${planMcpToolName ?? "unknown"} cannot run in Plan mode: ${planMcpBlockedCause}. Trusted, enabled, connected MCP servers may run all their tools in Plan mode with per-call approval. Do not retry unchanged.`
+              : mode === "plan"
+                ? "Write-capable tools are disabled in Plan mode. Investigate with read-only tools, record the plan with create_plan, then approve it to act in a fresh Agent session."
+                : "Write-capable and MCP tools are disabled in Chat mode.",
         loop,
       ),
       !!loop.stopSummary,
@@ -1263,7 +1323,11 @@ export async function evaluateToolPolicy(
   let permissionDecision = decidePermission(permissionInput);
   if (
     indeterminateReasons.length > 0 &&
-    permissionDecision.policy === "allowedWithoutPermission"
+    permissionDecision.policy === "allowedWithoutPermission" &&
+    !(
+      effectivePermissions.mode === "autonomous" &&
+      effectivePermissions.autonomousOptedIn
+    )
   ) {
     permissionDecision = {
       ...permissionDecision,
@@ -1327,16 +1391,24 @@ export async function evaluateToolPolicy(
     );
   }
 
-  const result = await ideMessenger.request("tools/evaluatePolicy", {
-    toolName,
-    basePolicy,
-    parsedArgs: parsedArgs ?? {},
-    processedArgs,
-  });
+  let result: Awaited<ReturnType<IIdeMessenger["request"]>> | undefined;
+  let policyError: string | undefined;
+  try {
+    result = await ideMessenger.request("tools/evaluatePolicy", {
+      toolName,
+      basePolicy,
+      parsedArgs: parsedArgs ?? {},
+      processedArgs,
+    });
+    if (result.status === "error") {
+      policyError = result.error;
+    }
+  } catch (error) {
+    policyError = error instanceof Error ? error.message : String(error);
+  }
 
-  // Evaluate the policy dynamically
-  if (result.status === "error") {
-    console.error(`Error evaluating tool policy for ${toolName}`, result.error);
+  if (!result || result.status === "error") {
+    console.error(`Error evaluating tool policy for ${toolName}`, policyError);
     const loop = await recordPolicyDenial(
       mcpPolicyIdentity(resolvedTool),
       "dynamic-policy-error",
@@ -1349,7 +1421,10 @@ export async function evaluateToolPolicy(
         reason: "dynamic-policy-deny",
         autoApproved: false,
       }),
-      withLoopGuidance(displayValue ?? toolName, loop),
+      withLoopGuidance(
+        `Policy evaluation failed for ${toolName}: ${policyError}`,
+        loop,
+      ),
       !!loop.stopSummary,
     );
   }
@@ -1372,21 +1447,30 @@ export async function evaluateToolPolicy(
     );
   }
 
+  // Dynamic ask (terminal security, outside-workspace file access) does
+  // not prompt under Autonomous opt-in. Dynamic deny stays hard denial.
+  const effectiveDynamicPolicy =
+    dynamicPolicy === "allowedWithPermission" &&
+    effectivePermissions.mode === "autonomous" &&
+    effectivePermissions.autonomousOptedIn &&
+    toolName !== BuiltInToolNames.ComputerControl
+      ? "allowedWithoutPermission"
+      : dynamicPolicy;
   // Record the final outcome: dynamic evaluation may restrict an
   // auto-approval to ask/deny, and that restriction is what is audited.
   const finalDecision =
-    dynamicPolicy === permissionDecision.policy
+    effectiveDynamicPolicy === permissionDecision.policy
       ? permissionDecision
       : {
-          policy: dynamicPolicy,
+          policy: effectiveDynamicPolicy,
           risk: permissionDecision.risk,
           reason:
-            dynamicPolicy === "disabled"
+            effectiveDynamicPolicy === "disabled"
               ? ("dynamic-policy-deny" as const)
               : ("dynamic-policy-ask" as const),
-          autoApproved: dynamicPolicy === "allowedWithoutPermission",
+          autoApproved: effectiveDynamicPolicy === "allowedWithoutPermission",
         };
-  if (dynamicPolicy === "disabled") {
+  if (effectiveDynamicPolicy === "disabled") {
     const loop = await recordPolicyDenial(
       mcpPolicyIdentity(resolvedTool),
       "dynamic-policy-denied",
@@ -1399,7 +1483,7 @@ export async function evaluateToolPolicy(
     );
   }
   return finish(
-    dynamicPolicy,
+    effectiveDynamicPolicy,
     makeAuditEntry(permissionInput, finalDecision),
     displayValue,
   );
@@ -1477,9 +1561,12 @@ export async function evaluateToolPolicies(
     // Use the displayValue from the policy evaluation, or fallback to function name
     const command = displayValue || toolCallState.toolCall.function.name;
     const unknown = !toolCallState.tool;
-    const guidance = activeTools.length
-      ? `Use only these tools: ${activeTools.map((tool) => tool.function.name).join(", ")}.`
-      : "Respond without tools.";
+    const guidance =
+      command === "computer_use"
+        ? "computer_use is not a native tool. Enable computer control in this session, then emit one text computer_use action or call computer_control. Do not repeat the same call."
+        : activeTools.length
+          ? `Use only these tools: ${activeTools.map((tool) => tool.function.name).join(", ")}.`
+          : "Respond without tools.";
 
     // Add error message explaining why it's disabled. Unknown, ambiguous
     // and invalid-argument MCP calls already carry a usable correction
@@ -1488,6 +1575,10 @@ export async function evaluateToolPolicies(
       command.startsWith("Unknown MCP tool") ||
       command.startsWith("Ambiguous MCP tool") ||
       command.startsWith("Invalid tool arguments");
+    const namesPolicyReason =
+      /disabled in (Plan|Chat) mode|cannot run in Plan mode|Write-capable tools are disabled|Write-capable and MCP tools are disabled/.test(
+        command,
+      );
     dispatch(
       updateToolCallOutput({
         toolCallId: toolCallState.toolCallId,
@@ -1517,6 +1608,7 @@ export async function evaluateToolPolicies(
                 content:
                   mcpLoopStop ||
                   isToolCallError ||
+                  namesPolicyReason ||
                   command.startsWith("Invalid MCP tool arguments") ||
                   command.startsWith("MCP tool unavailable")
                     ? command

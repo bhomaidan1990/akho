@@ -540,23 +540,7 @@ export function Chat() {
   const composerDraft = useAppSelector((state) => state.session.composerDraft);
   const pending = useAppSelector(selectDoneApplyStates);
   const pendingFiles = new Set(pending.map((state) => state.filepath)).size;
-  const previousPending = useRef(0);
-  useEffect(() => {
-    const needsReview = previousPending.current === 0 && pendingFiles > 0;
-    previousPending.current = pendingFiles;
-    if (
-      needsReview &&
-      desktop &&
-      panel === "Task" &&
-      !isInEdit &&
-      !inSettings &&
-      !hasComposerDraft(composerDraft) &&
-      !document.activeElement?.matches("input, textarea") &&
-      !stepsDivRef.current?.contains(document.activeElement)
-    ) {
-      setPanel("Review");
-    }
-  }, [desktop, panel, pendingFiles, isInEdit, inSettings, composerDraft]);
+  // Agent proposals never change the selected Task/Review panel.
 
   // Save incrementally while a response is streaming. The short debounce keeps
   // disk writes bounded while preserving recent messages/context on reload.
@@ -734,18 +718,6 @@ export function Chat() {
         // tool, so it can only refuse and call create_plan. The prompt
         // stays in chat and is sent exactly as written.
         dispatch(setMode("agent"));
-      }
-      const text = JSON.stringify(editorState).toLowerCase();
-      if (
-        index === undefined &&
-        stateSnapshot.session.mode === "agent" &&
-        /plan first|make a plan|review then plan/.test(text)
-      ) {
-        dispatch(setMode("plan"));
-        ideMessenger.post("showToast", [
-          "info",
-          "Switched to Plan mode for this request. Switch back in the mode selector to undo.",
-        ]);
       }
       const latestPendingApplyStates = selectDoneApplyStates(stateSnapshot);
       if (
@@ -1083,16 +1055,10 @@ export function Chat() {
               {followUpQueue.length === 1 ? "" : "s"}{" "}
               {queuePaused ? "paused" : "send after this turn"}
             </span>
-            {queuePaused ? (
+            {queuePaused && (
               <button type="button" onClick={() => setQueuePaused(false)}>
                 Resume queue
               </button>
-            ) : (
-              isStreaming && (
-                <button type="button" onClick={() => setStopChoice(true)}>
-                  Stop
-                </button>
-              )
             )}
           </div>
         )}
@@ -1193,6 +1159,7 @@ export function Chat() {
             setPanel("Task");
             return sendInput(editorState, modifiers, undefined, editor);
           }}
+          queuedCount={followUpQueue.length}
           inputId={MAIN_EDITOR_INPUT_ID}
         />
         <ErrorBoundary FallbackComponent={fallbackRender}>

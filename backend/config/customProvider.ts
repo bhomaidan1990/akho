@@ -4,8 +4,7 @@ import * as YAML from "yaml";
 
 import {
   editConfigFile,
-  getConfigJsonPath,
-  getConfigYamlPath,
+  getAppConfigPath,
   setConfigFilePermissions,
 } from "../util/paths";
 import type {
@@ -32,7 +31,7 @@ import type {
  * Security invariant (PR-1.3 / ADR-06): a token entered in the GUI is
  * stored by the desktop main-process SecretStore (Electron safeStorage,
  * no plaintext fallback). This module only ever receives a
- * `${{ secrets.NAME }}` reference for config.yaml; a plaintext token
+ * `${{ secrets.NAME }}` reference for app config; a plaintext token
  * without a reference is refused rather than written to `.env`.
  * LocalPlatformClient resolves the reference from the engine env
  * injected by main (or an externally managed env var / legacy .env
@@ -55,7 +54,7 @@ export function normalizeApiBase(apiBase: string): string {
   if (url.protocol !== "http:" && url.protocol !== "https:") {
     throw invalidUrlError(apiBase);
   }
-  // Strip credentials/query/fragment: they must never land in config.yaml.
+  // Strip credentials/query/fragment: they must never land in app config.
   url.username = "";
   url.password = "";
   url.search = "";
@@ -244,8 +243,8 @@ function uniqueName(base: string, taken: Set<string>): string {
 }
 
 /**
- * Add a custom OpenAI-compatible model to config.yaml (preferred,
- * comments/order preserved via the YAML document API) or config.json.
+ * Add a custom OpenAI-compatible model to app config (preferred,
+ * comments/order preserved via the YAML document API).
  * Config only ever receives the `${{ secrets.NAME }}` reference; the
  * token itself lives in the desktop SecretStore.
  */
@@ -314,101 +313,45 @@ export function addCustomProviderModel(
     roles: ["chat", "edit", "apply"],
   };
 
-  // getConfigYamlPath() creates a default config.yaml when neither
-  // config file exists, so this also covers first-run.
-  const yamlPath = getConfigYamlPath();
-  if (fs.existsSync(yamlPath)) {
-    const doc = YAML.parseDocument(fs.readFileSync(yamlPath, "utf8"));
-    const existing: any[] = doc.toJSON()?.models ?? [];
-    const duplicate = existing.find(
-      (m) =>
-        m?.provider === "openai" &&
-        m?.model === modelEntry.model &&
-        m?.apiBase === apiBase,
-    );
-    if (duplicate) {
-      return {
-        added: false,
-        name: duplicate.name ?? requestedName,
-        hasKey: Boolean(secretRef || duplicate.apiKey),
-        secretName,
-        secretRef,
-        error:
-          "This model from this API base is already in config.yaml" +
-          (secretName
-            ? "; the stored token was updated in the keychain."
-            : "."),
-      };
-    }
-    modelEntry.name = uniqueName(
-      requestedName,
-      new Set(existing.map((m) => m?.name).filter(Boolean)),
-    );
-    if (!doc.has("models")) {
-      doc.set("models", []);
-    }
-    doc.addIn(["models"], modelEntry);
-    fs.writeFileSync(yamlPath, doc.toString());
-    setConfigFilePermissions(yamlPath);
+  // App-owned runtime config generated from app settings. Desktop
+  // main harvests this entry back into settings before regenerating.
+  const yamlPath = getAppConfigPath();
+  const doc = YAML.parseDocument(fs.readFileSync(yamlPath, "utf8"));
+  const existing: any[] = doc.toJSON()?.models ?? [];
+  const duplicate = existing.find(
+    (m) =>
+      m?.provider === "openai" &&
+      m?.model === modelEntry.model &&
+      m?.apiBase === apiBase,
+  );
+  if (duplicate) {
     return {
-      added: true,
-      name: modelEntry.name as string,
-      hasKey: Boolean(secretRef),
+      added: false,
+      name: duplicate.name ?? requestedName,
+      hasKey: Boolean(secretRef || duplicate.apiKey),
       secretName,
       secretRef,
+      error:
+        "This model from this API base is already in app settings" +
+        (secretName ? "; the stored token was updated in the keychain." : "."),
     };
   }
-
-  // Legacy config.json: same secret-ref rule (never plaintext), even
-  // though secret templating is a config.yaml feature.
-  let finalName = requestedName;
-  let added = false;
-  editConfigFile(
-    (config) => {
-      const models = config.models ?? [];
-      if (
-        models.some(
-          (m: any) =>
-            m.provider === "openai" &&
-            m.model === modelEntry.model &&
-            m.apiBase === apiBase,
-        )
-      ) {
-        return config;
-      }
-      finalName = uniqueName(
-        requestedName,
-        new Set(models.map((m: any) => m.title).filter(Boolean)),
-      );
-      added = true;
-      return {
-        ...config,
-        models: [
-          ...models,
-          {
-            title: finalName,
-            provider: "openai",
-            model: modelEntry.model as string,
-            apiBase,
-            ...(secretRef ? { apiKey: secretRef } : {}),
-            ...(modelEntry.contextLength
-              ? { contextLength: modelEntry.contextLength as number }
-              : {}),
-          } as any,
-        ],
-      };
-    },
-    (config) => config,
+  modelEntry.name = uniqueName(
+    requestedName,
+    new Set(existing.map((m) => m?.name).filter(Boolean)),
   );
+  if (!doc.has("models")) {
+    doc.set("models", []);
+  }
+  doc.addIn(["models"], modelEntry);
+  fs.writeFileSync(yamlPath, doc.toString());
+  setConfigFilePermissions(yamlPath);
   return {
-    added,
-    name: finalName,
+    added: true,
+    name: modelEntry.name as string,
     hasKey: Boolean(secretRef),
     secretName,
     secretRef,
-    ...(added
-      ? {}
-      : { error: "This model from this API base is already in config." }),
   };
 }
 
@@ -482,21 +425,14 @@ interface LoadedConfig {
 }
 
 function loadPrimaryConfig(): LoadedConfig {
-  const yamlPath = getConfigYamlPath();
-  if (fs.existsSync(yamlPath)) {
-    const doc = YAML.parseDocument(fs.readFileSync(yamlPath, "utf8"));
-    return {
-      kind: "yaml",
-      path: yamlPath,
-      doc,
-      models: doc.toJSON()?.models ?? [],
-    };
-  }
-  const jsonPath = getConfigJsonPath();
-  const json = fs.existsSync(jsonPath)
-    ? JSON.parse(fs.readFileSync(jsonPath, "utf8"))
-    : { models: [] };
-  return { kind: "json", path: jsonPath, json, models: json.models ?? [] };
+  const yamlPath = getAppConfigPath();
+  const doc = YAML.parseDocument(fs.readFileSync(yamlPath, "utf8"));
+  return {
+    kind: "yaml",
+    path: yamlPath,
+    doc,
+    models: doc.toJSON()?.models ?? [],
+  };
 }
 
 function writeLoadedConfig(loaded: LoadedConfig): string {

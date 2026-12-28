@@ -8,8 +8,7 @@ import { stripImages } from "@continuedev/shared/util/messageContent";
 import { IIdeMessenger } from "../../../../context/IdeMessenger";
 import { renderMcpPrompt } from "./renderMcpPrompt";
 import { getRenderedV1Prompt } from "./renderPromptv1";
-import { getPromptV2ContextRequests } from "./renderPromptv2";
-import { GetContextRequest } from "./types";
+import { renderPromptV2 } from "./renderPromptv2";
 
 /*
 Slash commands can come from many sources. Render based on the source.
@@ -22,11 +21,9 @@ export async function renderSlashCommandPrompt(
   selectedCode: RangeInFile[],
 ): Promise<{
   slashedParts: MessagePart[];
-  contextRequests: GetContextRequest[];
 }> {
   const NO_COMMAND = {
     slashedParts: parts,
-    contextRequests: [],
   };
   if (!commandName) {
     return NO_COMMAND;
@@ -41,8 +38,6 @@ export async function renderSlashCommandPrompt(
   const slashedParts: MessagePart[] = [...nonTextParts];
 
   const userInput = stripImages(textParts).trimStart();
-
-  const contextRequests: GetContextRequest[] = [];
 
   switch (command.source) {
     case "mcp-prompt":
@@ -76,12 +71,8 @@ export async function renderSlashCommandPrompt(
           selectedCode,
         );
       } else {
-        const promptFileCtxRequests = await getPromptV2ContextRequests(
-          ideMessenger,
-          command,
-        );
-        contextRequests.push(...promptFileCtxRequests);
-        renderedPrompt = [command.prompt, userInput].join("\n\n").trim();
+        const inlined = await renderPromptV2(ideMessenger, command);
+        renderedPrompt = [inlined, userInput].join("\n\n").trim();
       }
 
       if (renderedPrompt) {
@@ -121,6 +112,5 @@ export async function renderSlashCommandPrompt(
   }
   return {
     slashedParts,
-    contextRequests,
   };
 }

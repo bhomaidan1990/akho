@@ -17,6 +17,11 @@ import {
   sandboxHelperState,
   sandboxMissingMessage,
   shellQuote,
+  devBundles,
+  ensureFreshBundles,
+  staleBundles,
+  missingDependencies,
+  ensureDependencies,
 } from "../scripts/startPreflight.mjs";
 
 test("sandbox helper ok only when root-owned mode 4755", () => {
@@ -345,4 +350,90 @@ test("probeUnixSocket against a real Unix socket server", async () => {
     server.close();
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("stale bundle detected when a source input is newer than output", () => {
+  const bundles = devBundles("/repo", "/repo/desktop");
+  const times = new Map();
+  const io = {
+    mtime: (path) => (times.has(path) ? times.get(path) : 100),
+    walk: (path) => [path],
+  };
+  assert.deepEqual(staleBundles(bundles, io), []);
+  // The GUI imports @continuedev/shared directly, so shared source changes
+  // must invalidate both the GUI and engine bundles.
+  times.set("/repo/shared", 200);
+  assert.deepEqual(staleBundles(bundles, io).map((b) => b.name), ["gui", "engine"]);
+  times.delete("/repo/shared");
+  times.set("/repo/backend", 200);
+  assert.deepEqual(staleBundles(bundles, io).map((b) => b.name), ["engine"]);
+  times.set("/repo/desktop/out/main.cjs", null);
+  assert.ok(staleBundles(bundles, io).map((b) => b.name).includes("shell"));
+});
+
+test("ensureFreshBundles rebuilds stale in order and cascades gui to shell", () => {
+  const bundles = devBundles("/repo", "/repo/desktop");
+  const times = new Map([["/repo/frontend/chat/src", 200]]);
+  const io = {
+    mtime: (path) => (times.has(path) ? times.get(path) : 100),
+    walk: (path) => [path],
+  };
+  const ran = [];
+  const rebuilt = ensureFreshBundles(bundles, io, (bundle) => {
+    ran.push(bundle.name);
+    times.set(bundle.output, 300);
+    if (bundle.name === "gui") times.set("/repo/frontend/chat/dist", 300);
+    return 0;
+  }, {});
+  assert.deepEqual(ran, ["gui", "shell"]);
+  assert.deepEqual(rebuilt, ["gui", "shell"]);
+  assert.deepEqual(
+    ensureFreshBundles(bundles, io, () => 1, { CONTINUE_ALLOW_STALE_BUNDLES: "1" }),
+    [],
+  );
+});
+
+test("ensureFreshBundles fails fast with exact rebuild command", () => {
+  const bundles = devBundles("/repo", "/repo/desktop");
+  const io = { mtime: () => null, walk: (path) => [path] };
+  assert.throws(
+    () => ensureFreshBundles(bundles, io, () => 1, {}),
+    /npm run build -w frontend\/chat/,
+  );
+});
+
+
+test("missing desktop dependencies are detected and installed once", () => {
+  const pkg = { dependencies: { a: "1", "typescript-language-server": "6.1.0" } };
+  const exists = (path) => path.endsWith("node_modules/a/package.json");
+  assert.deepEqual(missingDependencies(pkg, exists, "/desktop"), [
+    "typescript-language-server",
+  ]);
+  let runs = 0;
+  const installed = ensureDependencies(
+    "/desktop",
+    { exists, readFile: () => JSON.stringify(pkg) },
+    () => { runs += 1; return 0; },
+  );
+  assert.deepEqual(installed, ["typescript-language-server"]);
+  assert.equal(runs, 1);
+  assert.deepEqual(
+    ensureDependencies("/desktop", { exists: () => true, readFile: () => JSON.stringify(pkg) }, () => { runs += 1; return 0; }),
+    [],
+  );
+  assert.equal(runs, 1);
+});
+
+test("desktop entry: stale entry pointing at another checkout is refreshed", () => {
+  const { deps, calls } = entryDeps();
+  deps.exists = () => true;
+  deps.desktopDir = "/home/user/workspace/akho/desktop";
+  deps.readFile = () =>
+    "Exec=/old/continue/desktop/out/main.cjs --class=continue-desktop";
+  assert.equal(ensureDesktopEntry(deps), "installed");
+  assert.equal(calls.installer, 1);
+  deps.readFile = () =>
+    "Exec=/home/user/workspace/akho/desktop/out/main.cjs --class=continue-desktop";
+  assert.equal(ensureDesktopEntry(deps), "exists");
+  assert.equal(calls.installer, 1);
 });

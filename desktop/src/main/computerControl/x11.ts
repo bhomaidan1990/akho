@@ -62,6 +62,23 @@ const KEYSYMS: Record<string, string> = {
   down: "Down",
   left: "Left",
   right: "Right",
+  capslock: "Caps_Lock",
+  numlock: "Num_Lock",
+  scrolllock: "Scroll_Lock",
+  printscreen: "Print",
+  pause: "Pause",
+  menu: "Menu",
+  minus: "minus",
+  equal: "equal",
+  bracketleft: "bracketleft",
+  bracketright: "bracketright",
+  semicolon: "semicolon",
+  apostrophe: "apostrophe",
+  comma: "comma",
+  period: "period",
+  slash: "slash",
+  backslash: "backslash",
+  grave: "grave",
 };
 
 export function keysymFor(key: string): string {
@@ -75,6 +92,9 @@ export function keysymFor(key: string): string {
 const BUTTONS = { left: "1", middle: "2", right: "3" } as const;
 const TYPE_CHUNK_LENGTH = 20;
 const SCROLL_CHUNK_STEPS = 10;
+// Mirrors MAX_WAIT_MS in shared/contracts/computerControl.ts; the
+// desktop Node test runner cannot resolve the shared runtime graph.
+const MAX_WAIT_MS = 5000;
 
 /** Canonical validation for every entry path, before any input. */
 export function validateX11Action(action: ComputerControlAction): void {
@@ -89,6 +109,15 @@ export function validateX11Action(action: ComputerControlAction): void {
 export interface InputTarget {
   id: string;
   title: string;
+  windowClass?: string;
+  isBrowser?: boolean;
+}
+
+const BROWSER_WINDOW_CLASS =
+  /(chrom|firefox|brave|vivaldi|opera|edge|arc|epiphany|midori|falkon|qutebrowser|librewolf|waterfox|floorp|zen)/i;
+
+export function isBrowserWindowClass(windowClass: string | undefined): boolean {
+  return !!windowClass && BROWSER_WINDOW_CLASS.test(windowClass);
 }
 
 function inputError(
@@ -164,7 +193,8 @@ else:
             found = tree(found)[0]
 if found:
     title = prop(found, "_NET_WM_NAME") or prop(found, "WM_NAME") or ""
-    print(found, prop(found, "_NET_WM_PID") or 0, title)
+    wm_class = (prop(found, "WM_CLASS") or "").replace("\x00", " ").split()
+    print(found, prop(found, "_NET_WM_PID") or 0, wm_class[-1] if wm_class else "-", title)
 `;
 
 export interface X11AdapterOptions {
@@ -297,11 +327,17 @@ export class X11ComputerControlAdapter {
       ["-c", WINDOW_HELPER, which],
       this.env,
     );
-    const match = /^(\d+) (\d+) (.*)/.exec(stdout);
+    const match =
+      /^(\d+) (\d+) (\S+) (.*)/.exec(stdout) ??
+      /^(\d+) (\d+) (.*)/.exec(stdout);
     if (!match) return undefined;
+    const hasClass = match.length === 5;
+    const windowClass = hasClass && match[3] !== "-" ? match[3] : undefined;
     return {
       id: match[1],
-      title: match[3],
+      title: hasClass ? match[4] : match[3],
+      windowClass,
+      isBrowser: isBrowserWindowClass(windowClass),
       own: Number(match[2]) === this.ownPid,
     };
   }
@@ -357,9 +393,11 @@ export class X11ComputerControlAdapter {
     point?: { x: number; y: number },
   ): Promise<InputTarget | undefined> {
     const firstStep = action.sequence?.find((step) => step.step !== "wait");
+    if (action.action === "wait") return undefined;
     const keyboard =
       action.action === "type" ||
       action.action === "key" ||
+      action.action === "sequence" ||
       (action.action === "raw" &&
         !["move", "click", "scroll"].includes(firstStep?.step ?? ""));
     if (keyboard) {
@@ -371,11 +409,23 @@ export class X11ComputerControlAdapter {
           "No target window has keyboard focus. Click or focus the target field first.",
         );
       }
-      return { id: target.id, title: target.title };
+      return {
+        id: target.id,
+        title: target.title,
+        windowClass: target.windowClass,
+        isBrowser: target.isBrowser,
+      };
     }
     if (!point || action.action === "move") return undefined;
     const found = await this.windowAt(point);
-    return found && { id: found.id, title: found.title };
+    return (
+      found && {
+        id: found.id,
+        title: found.title,
+        windowClass: found.windowClass,
+        isBrowser: found.isBrowser,
+      }
+    );
   }
 
   async trackFocus(): Promise<void> {
@@ -427,7 +477,9 @@ export class X11ComputerControlAdapter {
           String(p.x),
           String(p.y),
           "click",
-          ...(action.clickCount === 2 ? ["--repeat", "2"] : []),
+          ...((action.clickCount ?? 1) > 1
+            ? ["--repeat", String(action.clickCount)]
+            : []),
           button,
         ]);
         return;
@@ -510,6 +562,28 @@ export class X11ComputerControlAdapter {
         await this.assertFocus(found);
         return;
       }
+      case "wait": {
+        await this.pause(Math.min(action.waitMs ?? 0, MAX_WAIT_MS));
+        return;
+      }
+      case "sequence": {
+        if (target) await focusTarget();
+        let firstStep = true;
+        for (const step of action.sequence ?? []) {
+          this.assertRunning();
+          if (
+            !firstStep &&
+            target &&
+            step.step !== "wait" &&
+            action.purpose === "visit-url"
+          )
+            await this.assertFocus(target);
+          firstStep = false;
+          await this.performStep(step as ComputerControlRawStep, target);
+          this.assertRunning();
+        }
+        return;
+      }
       case "raw": {
         if (target) await focusTarget();
         const steps: ComputerControlRawStep[] =
@@ -520,7 +594,7 @@ export class X11ComputerControlAdapter {
           }));
         for (const step of steps) {
           this.assertRunning();
-          await this.performStep(step);
+          await this.performStep(step, target);
           this.assertRunning();
         }
         await this.releaseKeycodes();
@@ -529,10 +603,13 @@ export class X11ComputerControlAdapter {
     }
   }
 
-  private async performStep(step: ComputerControlRawStep): Promise<void> {
+  private async performStep(
+    step: ComputerControlRawStep,
+    target?: InputTarget,
+  ): Promise<void> {
     switch (step.step) {
       case "wait":
-        return await this.pause(Math.min(step.ms, 2000));
+        return await this.pause(Math.min(step.ms, MAX_WAIT_MS));
       case "keycode": {
         const state = step.state ?? "tap";
         if (state !== "release") await this.assertFocus();
@@ -546,14 +623,26 @@ export class X11ComputerControlAdapter {
         ]);
       }
       case "key":
-        return await this.perform({ action: "key", keys: step.keys });
+        return await this.perform(
+          { action: "key", keys: step.keys },
+          undefined,
+          undefined,
+          target,
+        );
       case "type":
-        return await this.perform({ action: "type", text: step.text });
+        return await this.perform(
+          { action: "type", text: step.text },
+          undefined,
+          undefined,
+          target,
+        );
       default: {
         const { step: action, ...rest } = step;
         return await this.perform(
           { ...rest, action },
           { x: step.x, y: step.y },
+          undefined,
+          target,
         );
       }
     }

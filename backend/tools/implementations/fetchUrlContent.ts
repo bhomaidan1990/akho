@@ -1,5 +1,5 @@
 import { ToolImpl } from ".";
-import { getUrlContextItems } from "../../context/providers/URLContextProvider";
+import { getUrlContextItems } from "../urlContent";
 import { getNumberArg, getStringArg } from "../parseArgs";
 
 const DEFAULT_FETCH_URL_CHAR_LIMIT = 20000;
@@ -10,7 +10,12 @@ export const fetchUrlContentImpl: ToolImpl = async (args, extras) => {
     args.offset === undefined ? 0 : Math.max(0, getNumberArg(args, "offset"));
   const end = offset + DEFAULT_FETCH_URL_CHAR_LIMIT;
 
-  const contextItems = await getUrlContextItems(url, extras.fetch);
+  const contextItems = await getUrlContextItems(
+    url,
+    extras.fetch,
+    false,
+    extras.config?.experimental?.webReaderMode,
+  );
 
   // Track truncated content
   const truncatedUrls: string[] = [];

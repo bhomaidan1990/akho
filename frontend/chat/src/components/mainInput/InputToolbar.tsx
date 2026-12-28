@@ -1,18 +1,13 @@
-import { AtSymbolIcon, FolderOpenIcon } from "@heroicons/react/24/outline";
-import { ArrowUpIcon, StopIcon } from "@heroicons/react/24/solid";
+import { FolderOpenIcon } from "@heroicons/react/24/outline";
+import { ArrowUpIcon, RectangleStackIcon } from "@heroicons/react/24/solid";
 import { InputModifiers } from "@continuedev/shared";
 import { memo } from "react";
 import { useAppDispatch, useAppSelector } from "../../redux/hooks";
-import { selectUseActiveFile } from "../../redux/selectors";
 import { selectToolCallsByStatus } from "../../redux/selectors/selectToolCalls";
 import { selectSelectedChatModel } from "../../redux/slices/configSlice";
-import { requestStop } from "../../util/followUpQueue";
 import { exitEdit } from "../../redux/thunks/edit";
-import {
-  getMetaKeyLabel,
-  isDesktopShell,
-  isMetaEquivalentKeyPressed,
-} from "../../util";
+import { hasComposerDraft } from "../../redux/thunks/session";
+import { isDesktopShell } from "../../util";
 import { ToolTip } from "../gui/Tooltip";
 import ModelSelect from "../modelSelection/ModelSelect";
 import { ModeSelect } from "../ModeSelect";
@@ -30,16 +25,13 @@ import HoverItem from "./InputToolbar/HoverItem";
 import { inputToolbarPropsEqual } from "./inputToolbarPropsEqual";
 
 export interface ToolbarOptions {
-  hideUseCodebase?: boolean;
   hideImageUpload?: boolean;
-  hideAddContext?: boolean;
   enterText?: string;
   hideSelectModel?: boolean;
 }
 
 interface InputToolbarProps {
   onEnter?: (modifiers: InputModifiers) => void;
-  onAddContextItem?: () => void;
   onClick?: () => void;
   onImageFilesSelected?: (files: File[]) => void;
   hidden?: boolean;
@@ -47,25 +39,33 @@ interface InputToolbarProps {
   toolbarOptions?: ToolbarOptions;
   disabled?: boolean;
   isMainInput?: boolean;
+  queuedCount?: number;
 }
 
 function InputToolbar(props: InputToolbarProps) {
   const dispatch = useAppDispatch();
   const defaultModel = useAppSelector(selectSelectedChatModel);
-  const useActiveFile = useAppSelector(selectUseActiveFile);
-  const useCurrentFileAsContext = useAppSelector(
-    (state) => state.config.config.experimental?.useCurrentFileAsContext,
-  );
   const isInEdit = useAppSelector((store) => store.session.isInEdit);
   const isStreaming = useAppSelector((store) => store.session.isStreaming);
   const hasCallingTools = useAppSelector(
     (store) => selectToolCallsByStatus(store, "calling").length > 0,
   );
-  const showStop = props.isMainInput && (isStreaming || hasCallingTools);
+  const isRunning = isStreaming || hasCallingTools;
   const desktopMainInput = isDesktopShell() && props.isMainInput && !isInEdit;
   const codeToEdit = useAppSelector((store) => store.editModeState.codeToEdit);
+  const hasDraft = useAppSelector((store) =>
+    hasComposerDraft(store.session.composerDraft),
+  );
   const isEnterDisabled =
     props.disabled || (isInEdit && codeToEdit.length === 0);
+  // One submit control for the main composer, always in the same slot:
+  // Send when idle, Queue while running. Stop lives above the composer in
+  // the activity strip, so it never replaces or crowds this button.
+  // props.disabled is set while streaming, which must not block queueing,
+  // so the main submit is disabled only by an empty draft.
+  const showUnifiedSubmit = props.isMainInput && !isInEdit;
+  const submitDisabled = !hasDraft;
+  const queuedCount = props.queuedCount ?? 0;
 
   const chatModels = useAppSelector(
     (state) => state.config.config.modelsByRole.chat,
@@ -95,7 +95,7 @@ function InputToolbar(props: InputToolbarProps) {
         }}
       >
         <div className="flex min-w-0 flex-row items-center gap-1 xs:gap-1.5">
-          {!isInEdit && (
+          {!isInEdit && !desktopMainInput && (
             <ToolTip place="top" content="Select Mode">
               <HoverItem className="!p-0">
                 <ModeSelect />
@@ -111,13 +111,6 @@ function InputToolbar(props: InputToolbarProps) {
                 onImageFilesSelected={props.onImageFilesSelected}
               />
             )}
-            {props.toolbarOptions?.hideAddContext || (
-              <ToolTip place="top" content="Attach Context">
-                <HoverItem onClick={props.onAddContextItem}>
-                  <AtSymbolIcon className="h-3 w-3 hover:brightness-125" />
-                </HoverItem>
-              </ToolTip>
-            )}
           </div>
         </div>
 
@@ -128,42 +121,6 @@ function InputToolbar(props: InputToolbarProps) {
           }}
         >
           {!isInEdit && !desktopMainInput && <ContextStatus />}
-          {!desktopMainInput &&
-            useCurrentFileAsContext &&
-            !props.toolbarOptions?.hideUseCodebase &&
-            !isInEdit && (
-              <div className="hidden transition-colors duration-200 hover:underline md:flex">
-                <HoverItem
-                  className={
-                    props.activeKey === "Meta" ||
-                    props.activeKey === "Control" ||
-                    props.activeKey === "Alt"
-                      ? "underline"
-                      : ""
-                  }
-                  onClick={(e) =>
-                    props.onEnter?.({
-                      useCodebase: false,
-                      noContext: !useActiveFile,
-                    })
-                  }
-                >
-                  <ToolTip
-                    place="top-end"
-                    content={`${
-                      useActiveFile
-                        ? "Send Without Active File"
-                        : "Send With Active File"
-                    } (${getMetaKeyLabel()}⏎)`}
-                  >
-                    <span>
-                      {getMetaKeyLabel()}⏎{" "}
-                      {useActiveFile ? "No active file" : "Active file"}
-                    </span>
-                  </ToolTip>
-                </HoverItem>
-              </div>
-            )}
           {isInEdit && (
             <HoverItem
               className="hidden hover:underline sm:flex"
@@ -176,51 +133,53 @@ function InputToolbar(props: InputToolbarProps) {
               </span>
             </HoverItem>
           )}
-          {showStop ? (
-            <>
-              <ToolTip place="top" content="Queue follow-up (Enter)">
-                <button
-                  type="button"
-                  aria-label="Queue follow-up"
-                  data-testid="queue-input-button"
-                  onClick={() =>
-                    props.onEnter?.({ useCodebase: false, noContext: true })
-                  }
-                  className="flex h-8 cursor-pointer items-center justify-center rounded-full border border-solid border-vsc-input-border px-3 text-xs hover:brightness-125"
-                >
-                  Queue
-                </button>
-              </ToolTip>
-              <ToolTip place="top" content="Stop">
-                <button
-                  type="button"
-                  aria-label="Stop"
-                  data-testid="stop-input-button"
-                  onClick={() => requestStop()}
-                  className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-full border border-solid border-[#f26d6d66] bg-[#fde8e8] text-[#d64545] hover:brightness-125 dark:bg-[#2a1418] dark:text-[#f26d6d]"
-                >
-                  <StopIcon className="h-3.5 w-3.5" />
-                </button>
-              </ToolTip>
-            </>
-          ) : desktopMainInput ? (
-            <ToolTip place="top" content="Send (⏎)">
+          {showUnifiedSubmit ? (
+            <ToolTip
+              place="top"
+              content={isRunning ? "Queue follow-up (Enter)" : "Send (Enter)"}
+            >
               <button
                 type="button"
-                aria-label="Send"
+                aria-label={isRunning ? "Queue follow-up" : "Send"}
                 data-testid="submit-input-button"
-                disabled={isEnterDisabled}
-                onClick={(e) =>
-                  props.onEnter?.({
-                    useCodebase: false,
-                    noContext: useActiveFile
-                      ? isMetaEquivalentKeyPressed(e as any) || e.altKey
-                      : !(isMetaEquivalentKeyPressed(e as any) || e.altKey),
-                  })
-                }
-                className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-full border-0 bg-primary text-primary-foreground hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-50"
+                data-mode={isRunning ? "queue" : "send"}
+                disabled={submitDisabled}
+                onClick={() => props.onEnter?.({})}
+                className={`flex h-8 min-w-[92px] items-center justify-center gap-1.5 rounded-full border border-solid px-3.5 text-xs font-semibold leading-none transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2fbf8f] ${
+                  submitDisabled
+                    ? "cursor-not-allowed border-vsc-input-border bg-secondary text-description opacity-70"
+                    : "cursor-pointer border-transparent bg-[#159a72] text-white hover:bg-[#17ad80]"
+                }`}
               >
-                <ArrowUpIcon className="h-3.5 w-3.5" />
+                {isRunning ? (
+                  <RectangleStackIcon
+                    className="h-3.5 w-3.5 shrink-0"
+                    aria-hidden="true"
+                  />
+                ) : (
+                  <ArrowUpIcon
+                    className="h-3.5 w-3.5 shrink-0"
+                    aria-hidden="true"
+                  />
+                )}
+                <span className="leading-none">
+                  {isRunning ? "Queue" : "Send"}
+                </span>
+                {isRunning && queuedCount > 0 && (
+                  <span
+                    data-testid="queue-count-badge"
+                    aria-label={`${queuedCount} queued`}
+                    className="box-border flex h-[18px] min-w-[18px] shrink-0 items-center justify-center rounded-full bg-white p-0 text-[11px] font-bold leading-none text-[#0b3d2c]"
+                    style={{ lineHeight: 1 }}
+                  >
+                    <span
+                      className="leading-none"
+                      style={{ transform: "translateY(1px)" }}
+                    >
+                      {queuedCount}
+                    </span>
+                  </span>
+                )}
               </button>
             </ToolTip>
           ) : (
@@ -232,12 +191,7 @@ function InputToolbar(props: InputToolbarProps) {
                 data-testid="submit-input-button"
                 onClick={async (e) => {
                   if (props.onEnter) {
-                    props.onEnter({
-                      useCodebase: false,
-                      noContext: useActiveFile
-                        ? isMetaEquivalentKeyPressed(e as any) || e.altKey
-                        : !(isMetaEquivalentKeyPressed(e as any) || e.altKey),
-                    });
+                    props.onEnter({});
                   }
                 }}
                 disabled={isEnterDisabled}

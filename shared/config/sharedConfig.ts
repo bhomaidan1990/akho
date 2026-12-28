@@ -18,12 +18,22 @@ export const sharedConfigSchema = z
     useChromiumForDocsCrawling: z.boolean(),
     readResponseTTS: z.boolean(),
     promptPath: z.string(),
-    useCurrentFileAsContext: z.boolean(),
-    webSearchPreset: z.enum(["exa", "ddgs", "ddgs-duckduckgo"]),
+    webSearchPreset: z.enum(["exa", "ddgs", "ddgs-duckduckgo", "crawl4ai"]),
+    webSearchOrder: z.array(
+      z.enum(["exa", "ddgs", "ddgs-duckduckgo", "crawl4ai"]),
+    ),
+    webSearchConnectedEngines: z.array(
+      z.enum(["exa", "ddgs", "ddgs-duckduckgo", "crawl4ai"]),
+    ),
+    webReaderMode: z.enum(["automatic", "free", "crawl4ai"]),
     enableExperimentalTools: z.boolean(),
     enableToolOutputCompression: z.boolean(),
     enableSkillCatalog: z.boolean(),
+    enableModelRouting: z.boolean(),
+    enableModelRoutingTrace: z.boolean(),
     enableSubagentsPhaseA: z.boolean(),
+    enableDecompositionPlanning: z.boolean(),
+    enableParallelReadOnlyWorkers: z.boolean(),
     enableSubagentsPhaseB: z.boolean(),
     enableSubagentsPhaseBTestExecution: z.boolean(),
     enableSubagentsPhaseC: z.boolean(),
@@ -209,6 +219,16 @@ export function modifyAnyConfigWithSharedConfig<
   if (sharedConfig.webSearchPreset !== undefined) {
     configCopy.experimental.webSearchPreset = sharedConfig.webSearchPreset;
   }
+  if (sharedConfig.webSearchOrder !== undefined) {
+    configCopy.experimental.webSearchOrder = sharedConfig.webSearchOrder;
+  }
+  if (sharedConfig.webSearchConnectedEngines !== undefined) {
+    configCopy.experimental.webSearchConnectedEngines =
+      sharedConfig.webSearchConnectedEngines;
+  }
+  if (sharedConfig.webReaderMode !== undefined) {
+    configCopy.experimental.webReaderMode = sharedConfig.webReaderMode;
+  }
 
   if (sharedConfig.enableExperimentalTools !== undefined) {
     configCopy.experimental.enableExperimentalTools =
@@ -218,6 +238,26 @@ export function modifyAnyConfigWithSharedConfig<
   if (sharedConfig.enableSkillCatalog !== undefined) {
     configCopy.experimental.enableSkillCatalog =
       sharedConfig.enableSkillCatalog;
+  }
+
+  if (sharedConfig.enableModelRouting !== undefined) {
+    configCopy.experimental.enableModelRouting =
+      sharedConfig.enableModelRouting;
+  }
+
+  if (sharedConfig.enableModelRoutingTrace !== undefined) {
+    configCopy.experimental.enableModelRoutingTrace =
+      sharedConfig.enableModelRoutingTrace;
+  }
+
+  if (sharedConfig.enableDecompositionPlanning !== undefined) {
+    configCopy.experimental.enableDecompositionPlanning =
+      sharedConfig.enableDecompositionPlanning;
+  }
+
+  if (sharedConfig.enableParallelReadOnlyWorkers !== undefined) {
+    configCopy.experimental.enableParallelReadOnlyWorkers =
+      sharedConfig.enableParallelReadOnlyWorkers;
   }
 
   if (sharedConfig.enableSubagentsPhaseA !== undefined) {
@@ -260,10 +300,6 @@ export function modifyAnyConfigWithSharedConfig<
   }
   if (sharedConfig.readResponseTTS !== undefined) {
     configCopy.experimental.readResponseTTS = sharedConfig.readResponseTTS;
-  }
-  if (sharedConfig.useCurrentFileAsContext !== undefined) {
-    configCopy.experimental.useCurrentFileAsContext =
-      sharedConfig.useCurrentFileAsContext;
   }
 
   if (sharedConfig.onlyUseSystemMessageTools !== undefined) {

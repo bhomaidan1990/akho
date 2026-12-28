@@ -6,6 +6,7 @@ import type {
   ModelRole,
 } from "../config/yaml-schema/browser";
 import type { ToolPolicy } from "../tools/terminalSecurity";
+import type { OrchestrationRuntimeState } from "../subagents/orchestrationRuntime";
 
 import type {
   AutocompleteCodeSnippet,
@@ -25,6 +26,8 @@ import type {
 } from "../contracts/customProvider";
 import type { ProviderModelUsage } from "../contracts/providerUsage";
 import type { WebReaderStatus } from "../contracts/webReader";
+import type { WebSearchEngineId, WebSearchStatus } from "../webSearch/engines";
+import type { SessionChunk } from "../util/sessionChunks";
 import type { SharedConfigSchema } from "../config/sharedConfig";
 import type {
   GlobalContextModelSelections,
@@ -42,9 +45,7 @@ import type {
   CompleteOnboardingPayload,
   ContextItem,
   ContextItemWithId,
-  ContextSubmenuItem,
   DiffLine,
-  DocsIndexingDetails,
   ExperimentalModelRoles,
   FileSymbolMap,
   LLMFullCompletionOptions,
@@ -56,9 +57,9 @@ import type {
   RangeInFile,
   SerializedContinueConfig,
   Session,
-  SiteIndexingConfig,
   StreamDiffLinesPayload,
   ToolCall,
+  InternalToolCallOptions,
 } from "../index";
 import type {
   MemoryFact,
@@ -122,7 +123,15 @@ export type ToCoreFromIdeOrWebviewProtocol = {
   "history/list": [ListHistoryOptions, BaseSessionMetadata[]];
   "history/delete": [{ id: string }, void];
   "history/load": [{ id: string }, Session];
+  "history/loadChunk": [
+    { id: string; index: number; transferId: string },
+    SessionChunk & { total: number },
+  ];
   "history/save": [Session, void];
+  "history/saveChunk": [
+    { sessionId: string; transferId: string } & SessionChunk,
+    void,
+  ];
   "history/clear": [undefined, void];
   "history/search": [{ query: string; limit?: number }, SessionSearchResult[]];
   "history/export": [
@@ -245,16 +254,6 @@ export type ToCoreFromIdeOrWebviewProtocol = {
     },
     GlobalContextModelSelections,
   ];
-  "context/getContextItems": [
-    {
-      name: string;
-      query: string;
-      fullInput: string;
-      selectedCode: RangeInFile[];
-      isInAgentMode: boolean;
-    },
-    ContextItemWithId[],
-  ];
 
   "mcp/reloadServer": [
     {
@@ -305,10 +304,7 @@ export type ToCoreFromIdeOrWebviewProtocol = {
     void,
   ];
   "context/getSymbolsForFiles": [{ uris: string[] }, FileSymbolMap];
-  "context/loadSubmenuItems": [{ title: string }, ContextSubmenuItem[]];
   "autocomplete/complete": [AutocompleteInput, CompletionSuggestion[]];
-  "context/addDocs": [SiteIndexingConfig, void];
-  "context/removeDocs": [Pick<SiteIndexingConfig, "startUrl">, void];
   "autocomplete/cancel": [undefined, void];
   "autocomplete/accept": [{ completionId: string }, void];
   "nextEdit/predict": [
@@ -406,6 +402,15 @@ export type ToCoreFromIdeOrWebviewProtocol = {
   "stats/getProviderUsage": [undefined, ProviderModelUsage[]];
   "webReader/getStatus": [undefined, WebReaderStatus];
   "webReader/setKey": [{ apiKey: string }, WebReaderStatus];
+  "webSearch/getStatus": [undefined, WebSearchStatus];
+  "webSearch/connect": [
+    { engine: WebSearchEngineId },
+    { engine: WebSearchEngineId; message: string },
+  ];
+  "webSearch/setKey": [
+    { engine: WebSearchEngineId; apiKey: string },
+    WebSearchStatus,
+  ];
   "tts/kill": [undefined, void];
 
   // Codebase indexing
@@ -424,22 +429,18 @@ export type ToCoreFromIdeOrWebviewProtocol = {
   "files/deleted": [{ uris?: string[] }, void];
   "files/closed": [{ uris?: string[] }, void];
 
-  // Docs etc. Indexing. TODO move codebase to this
-  "indexing/reindex": [{ type: string; id: string }, void];
-  "indexing/abort": [{ type: string; id: string }, void];
-  "docs/initStatuses": [undefined, void];
-  "docs/getDetails": [{ startUrl: string }, DocsIndexingDetails];
-  "docs/getIndexedPages": [{ startUrl: string }, string[]];
   addAutocompleteModel: [{ model: ModelDescription }, void];
 
   "tools/call": [
     {
       toolCall: ToolCall;
       sessionId?: string;
+      autonomousOptedIn?: boolean;
       /** Approval covered one session re-init plus retry (issue 440). */
       mcpSessionRecoveryApproved?: boolean;
       mcpSessionRecoveryApprovalBinding?: string;
       taskId?: string;
+      internalOptions?: InternalToolCallOptions;
       mode?: MessageModes;
       modelKey?: string;
     },
@@ -473,6 +474,8 @@ export type ToCoreFromIdeOrWebviewProtocol = {
   ];
   "tools/journal": [{ sessionId: string }, ToolOperation[]];
   // Phase A subagents (issue #418): cancel one read-only worker.
+  /** Effective model-host capacity used by orchestration dispatchers. */
+  "subagents/getOrchestrationState": [undefined, OrchestrationRuntimeState];
   "subagents/cancelWorker": [
     { runId: string; workerId: string },
     { cancelled: boolean },
@@ -484,6 +487,7 @@ export type ToCoreFromIdeOrWebviewProtocol = {
       appliedFiles?: string[];
       error?: string;
       cleanupWarning?: string;
+      verificationReasons?: string[];
     },
   ];
   "subagents/rejectWorkerDiff": [
@@ -498,15 +502,63 @@ export type ToCoreFromIdeOrWebviewProtocol = {
     { afterSeq: number },
     {
       events: {
+        eventId: string;
         seq: number;
         runId: string;
         workerId?: string;
         attempt: number;
         type: string;
         ts: number;
+        payload: Record<string, unknown>;
       }[];
       headSeq: number;
       snapshotNeeded: boolean;
+      snapshot?: {
+        headSeq: number;
+        runs: {
+          runId: string;
+          runRef?: string;
+          attempt: number;
+          createdAt: number;
+          workers: {
+            workerId: string;
+            title: string;
+            status: string;
+            applyState?: string;
+            waitingReason?: string;
+            modelTitle?: string;
+            modelLocation?: string;
+            elapsedMs?: number;
+            tokensUsed?: number;
+            contextTokens?: number;
+            scheduling?: import("../subagents/workerResult").WorkerSchedulingState;
+          }[];
+          settled: boolean;
+          classification: string;
+          reason: string;
+          pendingApproval: boolean;
+          unresolvedDiffIds: string[];
+          planVersions: {
+            planVersion: number;
+            planHash: string;
+            subtaskIds: string[];
+            parentPlanVersion?: number;
+            originatingCheckIds?: string[];
+            decisionReason?: string;
+            approvalReasons?: string[];
+            plan?: import("../subagents/decompositionPlan").DecompositionPlan;
+          }[];
+          checkProvenanceRefs: {
+            checkId: string;
+            provenanceRef: string;
+            status: string;
+          }[];
+          checkRecords: import("../subagents/verification").CheckRecord[];
+          repairHistory: import("../subagents/repairReplan").RepairHistoryEntry[];
+          approvalState?: import("../subagents/repairReplan").ApprovalState;
+          replanCount: number;
+        }[];
+      };
       journalHealth?: {
         durable: boolean;
         degraded: boolean;
@@ -535,6 +587,10 @@ export type ToCoreFromIdeOrWebviewProtocol = {
         createdAt: number;
         diff?: import("../subagents/workerResult").WorkerDiffSummary;
         lastError?: string;
+        checks?: import("../subagents/verification").CheckRecord[];
+        verificationOutcome?: import("../subagents/verification").CheckOutcome;
+        applyApplicable: boolean;
+        applyBlockedReason?: string;
       }[];
     },
   ];

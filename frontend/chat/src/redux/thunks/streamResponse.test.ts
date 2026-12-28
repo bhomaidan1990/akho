@@ -7,7 +7,11 @@ import {
 } from "@continuedev/shared";
 import { describe, expect, it, vi } from "vitest";
 import { createMockStore, getEmptyRootState } from "../../util/test/mockStore";
-import { streamNormalInput } from "./streamNormalInput";
+import {
+  resolveWebSearchQuery,
+  streamNormalInput,
+  WEB_SEARCH_GROUNDING_INSTRUCTION,
+} from "./streamNormalInput";
 import { streamResponseThunk } from "./streamResponse";
 
 // Mock external dependencies only - let selectors run naturally
@@ -56,6 +60,7 @@ const mockClaudeModel: ModelDescription = {
   provider: "anthropic",
   underlyingProviderName: "anthropic",
   completionOptions: { reasoningBudgetTokens: 2048 },
+  capabilities: { tools: true, uploadImage: true },
 };
 
 // Mock editor state (what user types in the input)
@@ -70,10 +75,7 @@ const mockEditorState: JSONContent = {
 };
 
 // Mock input modifiers (codebase context, etc.)
-const mockModifiers: InputModifiers = {
-  useCodebase: true,
-  noContext: false,
-};
+const mockModifiers: InputModifiers = {};
 
 export function getRootStateWithClaude(): RootState {
   const state = getEmptyRootState();
@@ -83,6 +85,10 @@ export function getRootStateWithClaude(): RootState {
       ...state.config,
       config: {
         ...state.config.config,
+        ui: {
+          ...state.config.config.ui,
+          planSwitchPreference: "never" as const,
+        },
         selectedModelByRole: {
           ...state.config.config.selectedModelByRole,
           chat: mockClaudeModel,
@@ -142,8 +148,56 @@ describe("streamResponseThunk", () => {
     }
   });
 
+  it("explains the deterministic Agent route for a single-step request", async () => {
+    const state = getRootStateWithClaude();
+    state.session.mode = "agent";
+    state.config.config.ui = {
+      ...state.config.config.ui,
+      planSwitchPreference: "ask",
+      suggestPlan: true,
+    };
+    const store = createMockStore(state);
+    store.mockIdeMessenger.responses["llm/complete"] = JSON.stringify({
+      schemaVersion: 1,
+      band: "single_step",
+      estimatedSteps: 1,
+      independentSubtasks: 0,
+      dependencyDepth: 1,
+      ambiguity: "low",
+      risk: "low",
+      contextPressure: "low",
+      needsInvestigation: false,
+      splitRecommended: false,
+      planRecommended: false,
+      explicitPlanRequest: false,
+      confidence: 0.95,
+      rationale: "One contained operation.",
+      subtaskOutline: [],
+    });
+
+    await store.dispatch(
+      streamResponseThunk({
+        editorState: mockEditorState,
+        modifiers: mockModifiers,
+      }) as any,
+    );
+
+    const notice = store
+      .getActions()
+      .find((action: any) => action.type === "session/setUserNotice");
+    expect(notice?.payload.message).toContain("Continuing in Agent");
+    expect(notice?.payload.message).toContain("single_step");
+    expect(notice?.payload.message).toContain(
+      "does not meet the Plan threshold",
+    );
+    expect(
+      (store.getState() as RootState).session.userNotice?.message,
+    ).toContain("dependency depth 1");
+  });
+
   it.each([
     ["Who played yesterday?", true, true],
+    ["Football matches in Germany last week", true, true],
     ["Who played yesterday?", false, false],
     ["Show yesterday's commits", true, false],
     ["Answer offline: who played yesterday?", true, false],
@@ -151,7 +205,7 @@ describe("streamResponseThunk", () => {
     "web reminder for %s (enabled: %s)",
     async (content, enabled, expected) => {
       const state = getRootStateWithClaude();
-      state.session.mode = "plan";
+      state.session.mode = "chat";
       state.session.history = [
         { message: { id: "1", role: "user", content }, contextItems: [] },
         {
@@ -172,6 +226,12 @@ describe("streamResponseThunk", () => {
       expect(JSON.stringify(last.content).includes("search_web")).toBe(
         expected,
       );
+      const toolCalls = (store.getState() as RootState).session.history.flatMap(
+        (item) => item.toolCallStates ?? [],
+      );
+      expect(
+        toolCalls.some((call) => call.toolCall.function.name === "search_web"),
+      ).toBe(expected);
       expect(state.session.history[0].message.content).toBe(content);
     },
   );
@@ -1165,6 +1225,7 @@ describe("streamResponseThunk", () => {
         },
       },
       sessionId: "session-123",
+      autonomousOptedIn: false,
       mcpSessionRecoveryApproved: false,
     });
 
@@ -1715,5 +1776,27 @@ describe("streamResponseThunk", () => {
         title: "Session summary",
       },
     });
+  });
+});
+
+describe("web search grounding", () => {
+  it("resolves last week to a calendar date range", () => {
+    const q = resolveWebSearchQuery(
+      "who won football matches in Germany last week",
+      new Date("2026-12-26T12:00:00Z"),
+    );
+    expect(q).toContain("date range 2026-12-19 to 2026-12-25");
+    expect(q).toContain("today 2026-12-26");
+  });
+
+  it("forbids placeholders and invented facts", () => {
+    expect(WEB_SEARCH_GROUNDING_INSTRUCTION).toContain(
+      "only facts explicitly stated",
+    );
+    expect(WEB_SEARCH_GROUNDING_INSTRUCTION).toContain(
+      "Never use placeholders",
+    );
+    expect(WEB_SEARCH_GROUNDING_INSTRUCTION).toContain("insufficient");
+    expect(WEB_SEARCH_GROUNDING_INSTRUCTION).not.toContain("short sample");
   });
 });

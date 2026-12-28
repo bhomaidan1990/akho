@@ -1,15 +1,18 @@
 import { SlashCommandDescWithSource } from "@continuedev/shared";
-import { SUPPORTED_PROMPT_CONTEXT_PROVIDERS } from "@continuedev/shared/promptFiles";
 import { resolveRelativePathInDir } from "@continuedev/shared/util/ideUtils";
 import { IIdeMessenger } from "../../../../context/IdeMessenger";
-import { GetContextRequest } from "./types";
 
-export async function getPromptV2ContextRequests(
+/**
+ * Inline plain file attachments referenced as @path in a prompt file.
+ * URLs and legacy provider names stay as plain text for the Agent,
+ * which can fetch or search with its tools.
+ */
+export async function renderPromptV2(
   ideMessenger: IIdeMessenger,
   command: SlashCommandDescWithSource,
-): Promise<GetContextRequest[]> {
+): Promise<string> {
   if (!command.prompt) {
-    return [];
+    return "";
   }
   const workspaceDirs = await ideMessenger.ide.getWorkspaceDirs();
   const visitedFiles = new Set<string>();
@@ -17,53 +20,33 @@ export async function getPromptV2ContextRequests(
     visitedFiles.add(command.sourceFile);
   }
 
-  const contextRequests: GetContextRequest[] = [];
-
-  async function addContextRequestsRecursive(promptBody: string) {
-    // Files
-    const templateMatches = promptBody.matchAll(/@([^\s]+)/g);
-    for (const match of templateMatches) {
+  async function inlineAttachments(promptBody: string): Promise<string> {
+    const matches = [...promptBody.matchAll(/@([^\s]+)/g)];
+    let rendered = promptBody;
+    for (const match of matches) {
       const name = match[1];
-
-      if (SUPPORTED_PROMPT_CONTEXT_PROVIDERS.includes(name)) {
-        contextRequests.push({
-          provider: name,
-        });
-        continue;
-      }
-
-      // URLs
       if (name.startsWith("http")) {
-        contextRequests.push({
-          provider: "url",
-          query: name,
-        });
         continue;
       }
-
-      // Files
       const resolvedFileUri = await resolveRelativePathInDir(
-        match[1],
+        name,
         ideMessenger.ide,
         workspaceDirs,
       );
-      if (resolvedFileUri) {
-        const contents = await ideMessenger.ide.readFile(resolvedFileUri);
-        if (name.endsWith(".prompt")) {
-          if (visitedFiles.has(resolvedFileUri)) {
-            return [];
-          }
-          visitedFiles.add(resolvedFileUri);
-          // As well as any context providers it references
-          await addContextRequestsRecursive(contents);
-        }
-        contextRequests.push({
-          provider: "file",
-          query: resolvedFileUri,
-        });
+      if (!resolvedFileUri || visitedFiles.has(resolvedFileUri)) {
+        continue;
       }
+      visitedFiles.add(resolvedFileUri);
+      const contents = await ideMessenger.ide.readFile(resolvedFileUri);
+      const inlined = name.endsWith(".prompt")
+        ? await inlineAttachments(contents)
+        : contents;
+      rendered = rendered.replace(
+        match[0],
+        `\n\n[Attached file: ${name}]\n${inlined}\n`,
+      );
     }
+    return rendered;
   }
-  await addContextRequestsRecursive(command.prompt);
-  return contextRequests;
+  return inlineAttachments(command.prompt);
 }

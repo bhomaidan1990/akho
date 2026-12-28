@@ -2,19 +2,27 @@ import {
   ChatHistoryItem,
   ModelDescription,
   PlanDocument,
+  PlanTask,
   Session,
   Tool,
 } from "@continuedev/shared";
 import { modelSelectionKey } from "@continuedev/shared/llm/modelSelection";
+import { DECOMPOSITION_CAPS } from "@continuedev/shared/subagents/decompositionPlan";
+import { BuiltInToolNames } from "@continuedev/shared/tools/builtIn";
+import { phaseBWriteWorkerRunId } from "@continuedev/shared/subagents/writeRunIdentity";
 import { fetchUrlContentTool } from "@continuedev/shared/tools/definitions/fetchUrlContent";
 import { loadToolsTool } from "@continuedev/shared/tools/definitions/loadTools";
 import { readSkillTool } from "@continuedev/shared/tools/definitions/readSkill";
 import { searchSkillsTool } from "@continuedev/shared/tools/definitions/searchSkills";
+import { delegateWriteTool } from "@continuedev/shared/tools/definitions/delegateWrite";
+import { delegateResearchTool } from "@continuedev/shared/tools/definitions/delegateResearch";
 import { describe, expect, it, vi } from "vitest";
 import { MockIdeMessenger } from "../../context/MockIdeMessenger";
 import { createMockStore, getEmptyRootState } from "../../util/test/mockStore";
 import { updateConfig } from "../slices/configSlice";
+import { addPermissionRule, setToolPolicy } from "../slices/uiSlice";
 import {
+  cancelToolCall,
   newSession,
   setPlan,
   updateHistoryItemAtIndex,
@@ -23,9 +31,19 @@ import { loadSession } from "./session";
 import {
   approveChangedPlan,
   findPlanRequest,
+  buildResearchDispatchArguments,
+  mapPlanResearchWorkerResults,
+  researchSchedulingExplanation,
+  researchWorkerDispatchFallbackReason,
+  buildPlanWriteDispatchArguments,
+  formatWriteTaskForWorker,
+  planWriteDispatchId,
+  formatResearchTaskForAgent,
+  formatResearchTaskForWorker,
   formatTaskForImplementation,
   formatValidationForImplementation,
   measurePlanTaskContext,
+  readyResearchBatch,
   startPlanImplementation,
 } from "./startPlanImplementation";
 
@@ -182,7 +200,1276 @@ function setup(
   };
 }
 
+describe("Plan research dispatch", () => {
+  const researchPlan: PlanDocument = {
+    ...plan,
+    originalRequest: REQUEST,
+    tasks: [
+      {
+        ...plan.tasks[0],
+        execution: "research",
+        acceptanceCriteria: [
+          "Identify the caller",
+          "Cite file and line evidence",
+        ],
+      },
+      {
+        id: "task-2",
+        title: "Trace tests",
+        description: "Find regression coverage.",
+        files: ["src/settings.test.ts"],
+        status: "pending",
+        execution: "research",
+      },
+    ],
+  };
+
+  it("caps a grouped Plan research dispatch at three, independently of the generic decomposition cap", () => {
+    const tasks = Array.from({ length: 6 }, (_, index) => ({
+      ...researchPlan.tasks[0],
+      id: `task-${index + 1}`,
+      title: `Research task ${index + 1}`,
+    }));
+    const planWithManyResearchTasks = { ...researchPlan, tasks };
+
+    expect(DECOMPOSITION_CAPS.maxTasks).toBe(8);
+    expect(
+      readyResearchBatch(
+        planWithManyResearchTasks,
+        0,
+        DECOMPOSITION_CAPS.maxTasks,
+      ).map((task) => task.id),
+    ).toEqual(["task-1", "task-2", "task-3"]);
+  });
+
+  it("builds a validated read-only decomposition for multiple independent research tasks", () => {
+    const args = buildResearchDispatchArguments(
+      researchPlan,
+      researchPlan.tasks,
+    ) as any;
+    expect(args).not.toHaveProperty("waitForCompletion");
+    expect(args.plan.schemaVersion).toBe(1);
+    expect(args.plan.subtasks).toHaveLength(2);
+    expect(args.plan.subtasks.map((task: any) => task.id)).toEqual([
+      "task-1",
+      "task-2",
+    ]);
+    expect(args.plan.subtasks[0].context).toContain(REQUEST);
+    expect(args.plan.subtasks[0].context).not.toContain(
+      "Task: Update the reader",
+    );
+    expect(args.plan.subtasks[0].context).not.toContain("Acceptance criteria:");
+    expect(args.plan.subtasks[0].files).toEqual(["src/settings.ts"]);
+    const firstPrompt = formatResearchTaskForWorker(
+      researchPlan,
+      researchPlan.tasks[0],
+      0,
+    );
+    expect(firstPrompt.length).toBeLessThanOrEqual(
+      DECOMPOSITION_CAPS.maxTaskContextChars,
+    );
+    expect(args.plan.subtasks[0].budget.contextTokens).toBeGreaterThanOrEqual(
+      Math.ceil(firstPrompt.length / 4) + 600,
+    );
+    for (const task of args.plan.subtasks) {
+      expect(task.kind).toBe("read");
+      expect(task.mode).toBe("read-only");
+      expect(task.writeCapabilities).toEqual([]);
+      expect(task.requiredReadCapabilities).toContain("read_file");
+      expect(task.budget.toolCalls).toBe(8);
+    }
+  });
+
+  it("prioritizes typed dependency evidence when long historical context reaches the packet budget", () => {
+    const dependencyResult = {
+      schemaVersion: 1 as const,
+      status: "completed" as const,
+      summary: "Verified dependency outcome.",
+      findings: [
+        {
+          claim: "Dependency claim.",
+          evidence: [
+            {
+              path: "src/dep.ts",
+              line: 19,
+              observation: "The dependency path was read and verified.",
+              verified: true,
+            },
+          ],
+        },
+      ],
+      filesRead: ["src/dep.ts"],
+      blockers: [],
+    };
+    const planWithDependency: PlanDocument = {
+      ...researchPlan,
+      originalRequest: `Original request context. ${"historical details ".repeat(600)}`,
+      tasks: [
+        {
+          ...researchPlan.tasks[0],
+          status: "completed",
+          result: "Dependency complete.",
+          researchResult: dependencyResult,
+        },
+        {
+          ...researchPlan.tasks[1],
+          dependencies: [researchPlan.tasks[0].id],
+        },
+      ],
+    };
+
+    const prompt = formatResearchTaskForWorker(
+      planWithDependency,
+      planWithDependency.tasks[1],
+      1,
+    );
+    expect(prompt).toContain("Dependency task task-1");
+    expect(prompt).toContain("Dependency claim.");
+    expect(prompt).toContain("src/dep.ts:19");
+    expect(prompt).toContain("verified in originating run");
+    expect(prompt).toContain("TRUNCATED");
+    expect(prompt.length).toBeLessThanOrEqual(
+      DECOMPOSITION_CAPS.maxTaskContextChars,
+    );
+  });
+
+  it("fails visibly instead of clipping required task acceptance criteria", () => {
+    const oversizedTask: PlanTask = {
+      ...researchPlan.tasks[0],
+      acceptanceCriteria: ["Required criterion ".repeat(25)],
+    };
+    expect(() =>
+      buildResearchDispatchArguments(researchPlan, [oversizedTask]),
+    ).toThrow(/acceptance criteria/);
+  });
+
+  it("uses the direct Phase A task shape for a single research task", () => {
+    const args = buildResearchDispatchArguments(researchPlan, [
+      researchPlan.tasks[0],
+    ]) as any;
+    expect(args).not.toHaveProperty("waitForCompletion");
+    expect(args.tasks).toHaveLength(1);
+    expect(args.tasks[0].workerId).toBe("task-1");
+    expect(args.tasks[0].title).toBe("Update the reader");
+    expect(args.tasks[0].prompt.length).toBeLessThanOrEqual(
+      DECOMPOSITION_CAPS.maxTaskContextChars,
+    );
+    expect(args.tasks[0].prompt).toContain("Original user request");
+    expect(args.tasks[0].prompt).toContain("Acceptance criteria");
+    expect(args.tasks[0].prompt).toContain(
+      "writes, and nested delegation are unavailable",
+    );
+    expect(args.tasks[0].prompt).toContain("nested delegation");
+  });
+
+  it("explains serial, capacity-limited, parallel, and queued Plan research dispatch", () => {
+    const base = {
+      workerId: "task-1",
+      subtaskId: "task-1",
+      title: "Trace routing",
+      status: "completed" as const,
+      modelTitle: "Selected chat model",
+      modelLocation: "Local",
+      elapsedMs: 1,
+      tokensUsed: 1,
+      contextTokens: 1,
+      toolsAllowed: ["read_file"],
+      toolsCalled: ["read_file"],
+      validationFailures: 0,
+    };
+    const flagSerial = researchSchedulingExplanation({
+      ...base,
+      scheduling: {
+        parallelEnabled: false,
+        origin: "local",
+        resourceLimit: 3,
+        poolKey: "pool-local",
+        capacityStatus: "trusted",
+        usage: { contextTokens: 1, toolCalls: 1, tokens: 1 },
+      },
+    } as any);
+    expect(flagSerial).toContain(
+      "serial because parallel research-plan subtasks are disabled",
+    );
+
+    const capacitySerial = researchSchedulingExplanation({
+      ...base,
+      scheduling: {
+        parallelEnabled: true,
+        origin: "ssh",
+        resourceLimit: 1,
+        poolKey: "pool-ssh",
+        capacityStatus: "trusted",
+        usage: { contextTokens: 1, toolCalls: 1, tokens: 1 },
+      },
+    } as any);
+    expect(capacitySerial).toContain(
+      "trusted ssh model-host capacity currently permits only 1",
+    );
+
+    const parallel = researchSchedulingExplanation({
+      ...base,
+      routing: { reason: "Selected by automatic task capability routing" },
+      scheduling: {
+        parallelEnabled: true,
+        origin: "remote",
+        resourceLimit: 3,
+        poolKey: "pool-remote",
+        capacityStatus: "trusted",
+        usage: { contextTokens: 1, toolCalls: 1, tokens: 1 },
+      },
+    } as any);
+    expect(parallel).toContain("parallel scheduling enabled");
+    expect(parallel).toContain("effective limit of 3");
+    expect(parallel).toContain("Model routing: Selected by automatic");
+
+    const queued = researchSchedulingExplanation({
+      ...base,
+      status: "queued",
+      waitingReason: "Waiting for a dependency and an available slot.",
+      scheduling: {
+        parallelEnabled: true,
+        origin: "local",
+        resourceLimit: 2,
+        poolKey: "pool-local",
+        capacityStatus: "trusted",
+        usage: { contextTokens: 1, toolCalls: 1, tokens: 1 },
+      },
+    } as any);
+    expect(queued).toContain("Queued: Waiting for a dependency");
+  });
+
+  it("explains backend single-agent fallbacks and unsettled asynchronous worker runs", () => {
+    const fallback = researchWorkerDispatchFallbackReason({
+      output: [
+        {
+          content: JSON.stringify({
+            mode: "single-agent",
+            notice: "Decomposition is disabled. No workers started.",
+            workersStarted: 0,
+          }),
+        },
+      ],
+    } as any);
+    expect(fallback).toContain("Research workers were not dispatched");
+    expect(fallback).toContain("Decomposition is disabled");
+
+    const unsettled = researchWorkerDispatchFallbackReason({
+      output: [{ content: JSON.stringify({ async: true, ref: "run-ref" }) }],
+    } as any);
+    expect(unsettled).toContain("instead of returning settled results");
+  });
+
+  it("maps out-of-order workers by stable Plan task id and preserves full typed evidence", () => {
+    const evidence = {
+      path: "src/settings.ts",
+      line: 42,
+      observation: "The active model is selected here.",
+      verified: true,
+    };
+    const worker = (workerId: string) => ({
+      workerId,
+      subtaskId: workerId,
+      title: workerId,
+      status: "completed",
+      modelTitle: "Model",
+      modelLocation: "Local",
+      elapsedMs: 1,
+      tokensUsed: 1,
+      contextTokens: 1,
+      toolsAllowed: ["read_file", "submit_result"],
+      toolsCalled: ["read_file", "submit_result"],
+      validationFailures: 0,
+      result: {
+        schemaVersion: 1,
+        status: "completed",
+        summary: `Evidence for ${workerId}`,
+        findings: [{ claim: `Claim for ${workerId}`, evidence: [evidence] }],
+        filesRead: ["src/settings.ts"],
+        blockers: [],
+      },
+    });
+    const mapped = mapPlanResearchWorkerResults(researchPlan.tasks, {
+      runId: "run-1",
+      createdAt: 1,
+      workers: [worker("task-2"), worker("task-1")],
+    } as any);
+
+    expect(mapped.get("task-1")?.status).toBe("completed");
+    expect(mapped.get("task-2")?.status).toBe("completed");
+    expect(
+      mapped.get("task-1")?.researchResult?.findings[0].evidence[0],
+    ).toEqual(evidence);
+  });
+
+  it("blocks missing or duplicate worker identities instead of falling back to array position", () => {
+    const worker = (workerId: string) => ({
+      workerId,
+      status: "completed",
+      modelTitle: "Model",
+      modelLocation: "Local",
+      elapsedMs: 1,
+      tokensUsed: 1,
+      contextTokens: 1,
+      toolsAllowed: [],
+      toolsCalled: [],
+      validationFailures: 0,
+      result: {
+        schemaVersion: 1,
+        status: "completed",
+        summary: "done",
+        findings: [
+          {
+            claim: "Claim",
+            evidence: [
+              {
+                path: "src/settings.ts",
+                line: 42,
+                observation: "Verified evidence.",
+                verified: true,
+              },
+            ],
+          },
+        ],
+        filesRead: ["src/settings.ts"],
+        blockers: [],
+      },
+    });
+    const snapshot = {
+      runId: "run-2",
+      createdAt: 1,
+      workers: [worker("task-2"), worker("task-2")],
+    } as any;
+    const mapped = mapPlanResearchWorkerResults(researchPlan.tasks, snapshot);
+    expect(mapped.get("task-1")?.status).toBe("blocked");
+    expect(mapped.get("task-1")?.result).toContain("No worker result");
+    expect(mapped.get("task-2")?.status).toBe("blocked");
+    expect(mapped.get("task-2")?.result).toContain("duplicate entries");
+  });
+
+  it("preserves independently verified tasks when another task fails aggregate verification", () => {
+    const makeWorker = (workerId: string, verified: boolean) => ({
+      workerId,
+      subtaskId: workerId,
+      title: workerId,
+      status: "completed",
+      modelTitle: "Model",
+      modelLocation: "Local",
+      elapsedMs: 1,
+      tokensUsed: 1,
+      contextTokens: 1,
+      toolsAllowed: [],
+      toolsCalled: [],
+      validationFailures: 0,
+      result: {
+        schemaVersion: 1,
+        status: "completed",
+        summary: workerId,
+        findings: [
+          {
+            claim: workerId,
+            evidence: [
+              {
+                path: `src/${workerId}.ts`,
+                line: 12,
+                observation: "Evidence from the worker run.",
+                verified,
+              },
+            ],
+          },
+        ],
+        filesRead: [`src/${workerId}.ts`],
+        blockers: [],
+      },
+    });
+    const partial = mapPlanResearchWorkerResults(researchPlan.tasks, {
+      runId: "run-partial",
+      createdAt: 1,
+      verificationOutcome: "FAIL",
+      workers: [makeWorker("task-2", false), makeWorker("task-1", true)],
+    } as any);
+
+    expect(partial.get("task-1")?.status).toBe("completed");
+    expect(
+      partial.get("task-1")?.researchResult?.findings[0].evidence[0].verified,
+    ).toBe(true);
+    expect(partial.get("task-2")?.status).toBe("blocked");
+    expect(partial.get("task-2")?.result).toContain("independently verified");
+  });
+
+  it("does not accept completed claims without verified evidence or after run verification blocks", () => {
+    const worker = {
+      workerId: "task-1",
+      status: "completed",
+      modelTitle: "Model",
+      modelLocation: "Local",
+      elapsedMs: 1,
+      tokensUsed: 1,
+      contextTokens: 1,
+      toolsAllowed: [],
+      toolsCalled: [],
+      validationFailures: 0,
+      result: {
+        schemaVersion: 1,
+        status: "completed",
+        summary: "Model claimed completion.",
+        findings: [
+          {
+            claim: "Unverified claim",
+            evidence: [
+              {
+                path: "src/settings.ts",
+                line: 42,
+                observation: "Model-reported only.",
+                verified: false,
+              },
+            ],
+          },
+        ],
+        filesRead: [],
+        blockers: [],
+      },
+    };
+    const noVerifiedEvidence = mapPlanResearchWorkerResults(
+      [researchPlan.tasks[0]],
+      { runId: "run-3", createdAt: 1, workers: [worker] } as any,
+    );
+    expect(noVerifiedEvidence.get("task-1")?.status).toBe("blocked");
+    expect(noVerifiedEvidence.get("task-1")?.result).toContain(
+      "independently verified",
+    );
+
+    const failedVerification = mapPlanResearchWorkerResults(
+      [researchPlan.tasks[0]],
+      {
+        runId: "run-4",
+        createdAt: 1,
+        verificationOutcome: "NOT RUN",
+        workers: [
+          {
+            ...worker,
+            result: {
+              ...worker.result,
+              findings: [
+                {
+                  claim: "Verified claim",
+                  evidence: [
+                    {
+                      path: "src/settings.ts",
+                      line: 42,
+                      observation: "Verified.",
+                      verified: true,
+                    },
+                  ],
+                },
+              ],
+            },
+          },
+        ],
+      } as any,
+    );
+    expect(failedVerification.get("task-1")?.status).toBe("blocked");
+    expect(failedVerification.get("task-1")?.result).toContain(
+      "verification is NOT RUN",
+    );
+  });
+
+  it("gives the single-agent fallback an explicit PLAN update completion contract", () => {
+    const packet = formatResearchTaskForAgent(
+      researchPlan,
+      researchPlan.tasks[0],
+      0,
+    );
+    expect(packet).toContain("read-only worker fleet is unavailable");
+    expect(packet).toContain("call update_plan");
+    expect(packet).toContain("mark only task_id task-1 completed");
+    expect(
+      formatResearchTaskForWorker(researchPlan, researchPlan.tasks[0], 0),
+    ).not.toContain("call update_plan");
+  });
+});
+
 describe("startPlanImplementation", () => {
+  it("blocks research when Delegate Research is configured but disabled by tool policy", async () => {
+    const { config, files, request, session, start, store } = setup(
+      undefined,
+      false,
+    );
+    const researchTask: PlanTask = {
+      ...plan.tasks[0],
+      execution: "research",
+    };
+    store.dispatch(
+      updateConfig({
+        ...config,
+        experimental: {
+          ...config.experimental,
+          enableSubagentsPhaseA: true,
+        },
+        tools: [delegateResearchTool],
+      }),
+    );
+    store.dispatch(
+      setToolPolicy({
+        toolName: BuiltInToolNames.DelegateResearch,
+        policy: "disabled",
+      }),
+    );
+    store.dispatch(setPlan({ ...plan, tasks: [researchTask] }));
+
+    await start();
+
+    expect(session().plan?.tasks[0]).toMatchObject({
+      status: "blocked",
+      result: expect.stringContaining("disabled by the active tool"),
+    });
+    expect(session().plan?.status).toBe("in_progress");
+    expect(
+      request.mock.calls.some(([type]) => type === "llm/compileChat"),
+    ).toBe(false);
+    expect(request.mock.calls.some(([type]) => type === "tools/call")).toBe(
+      false,
+    );
+    const markdown = [...files.values()].at(-1) ?? "";
+    expect(markdown).toContain('"status":"blocked"');
+    expect(session().userNotice?.message).toContain("No single-agent fallback");
+  });
+
+  it("blocks a policy-denied research dispatch without continuing the parent model", async () => {
+    const { config, files, messenger, request, session, start, store } =
+      setup();
+    const researchTask: PlanTask = {
+      ...plan.tasks[0],
+      execution: "research",
+    };
+    store.dispatch(
+      updateConfig({
+        ...config,
+        experimental: {
+          ...config.experimental,
+          enableSubagentsPhaseA: true,
+        },
+        tools: [delegateResearchTool],
+      }),
+    );
+    store.dispatch(setPlan({ ...plan, tasks: [researchTask] }));
+    messenger.responseHandlers["tools/evaluatePolicy"] = async () =>
+      ({ policy: "disabled", displayValue: "research dispatch denied" }) as any;
+
+    await start();
+
+    expect(session().plan?.tasks[0]).toMatchObject({
+      status: "blocked",
+      result: expect.stringContaining("research dispatch denied"),
+    });
+    expect(
+      request.mock.calls.filter(([type]) => type === "llm/compileChat"),
+    ).toHaveLength(1);
+    expect(request.mock.calls.some(([type]) => type === "tools/call")).toBe(
+      false,
+    );
+    expect([...files.values()].at(-1)).toContain('"status":"blocked"');
+    expect(session().userNotice?.kind).toBe("plan-failure");
+  });
+
+  it("blocks research and settles the pending call when policy evaluation throws", async () => {
+    const { config, files, messenger, request, session, start, store } = setup(
+      undefined,
+      false,
+    );
+    const researchTask: PlanTask = {
+      ...plan.tasks[0],
+      execution: "research",
+    };
+    store.dispatch(
+      updateConfig({
+        ...config,
+        experimental: {
+          ...config.experimental,
+          enableSubagentsPhaseA: true,
+        },
+        tools: [delegateResearchTool],
+      }),
+    );
+    store.dispatch(setPlan({ ...plan, tasks: [researchTask] }));
+    messenger.responseHandlers["tools/evaluatePolicy"] = async () => {
+      throw new Error("policy transport unavailable");
+    };
+
+    await start();
+
+    const dispatchCall = session()
+      .history.flatMap((item) => item.toolCallStates ?? [])
+      .find(
+        (call) =>
+          call.toolCall.function.name === BuiltInToolNames.DelegateResearch,
+      );
+    expect(dispatchCall?.status).toBe("errored");
+    expect(session().plan?.tasks[0]).toMatchObject({
+      status: "blocked",
+      result: expect.stringContaining("policy transport unavailable"),
+    });
+    expect(
+      request.mock.calls.filter(([type]) => type === "llm/compileChat"),
+    ).toHaveLength(1);
+    expect([...files.values()].at(-1)).toContain('"status":"blocked"');
+  });
+
+  it("settles an explicitly denied research approval as blocked in PLAN.md", async () => {
+    const { config, files, messenger, request, session, start, store } =
+      setup();
+    const researchTask: PlanTask = {
+      ...plan.tasks[0],
+      execution: "research",
+    };
+    store.dispatch(
+      updateConfig({
+        ...config,
+        experimental: {
+          ...config.experimental,
+          enableSubagentsPhaseA: true,
+        },
+        tools: [delegateResearchTool],
+      }),
+    );
+    store.dispatch(setPlan({ ...plan, tasks: [researchTask] }));
+    messenger.responseHandlers["tools/evaluatePolicy"] = async () =>
+      ({ policy: "allowedWithPermission" }) as any;
+
+    const run = start();
+    const deadline = Date.now() + 5000;
+    let pendingCall: { toolCallId: string } | undefined;
+    while (Date.now() < deadline && !pendingCall) {
+      const current = session();
+      pendingCall = current.history
+        .flatMap((item) => item.toolCallStates ?? [])
+        .find(
+          (call) =>
+            call.toolCall.function.name === BuiltInToolNames.DelegateResearch &&
+            call.status === "generated" &&
+            call.awaitingApproval,
+        );
+      if (!pendingCall) {
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      }
+    }
+    expect(pendingCall).toBeDefined();
+    store.dispatch(cancelToolCall({ toolCallId: pendingCall!.toolCallId }));
+    await run;
+
+    expect(session().plan?.tasks[0]).toMatchObject({
+      status: "blocked",
+      result: expect.stringContaining("denied or cancelled"),
+    });
+    expect(
+      request.mock.calls.filter(([type]) => type === "llm/compileChat"),
+    ).toHaveLength(1);
+    expect(request.mock.calls.some(([type]) => type === "tools/call")).toBe(
+      false,
+    );
+    expect([...files.values()].at(-1)).toContain('"status":"blocked"');
+    expect(session().userNotice?.kind).toBe("plan-failure");
+  });
+
+  function researchWorker(
+    workerId: string,
+    status: "completed" | "blocked" = "completed",
+  ) {
+    return {
+      workerId,
+      subtaskId: workerId,
+      title: workerId,
+      status,
+      modelTitle: "Model",
+      modelLocation: "Local",
+      elapsedMs: 12,
+      tokensUsed: 120,
+      contextTokens: 300,
+      toolsAllowed: ["read_file", "grep_search", "submit_result"],
+      toolsCalled: ["read_file", "submit_result"],
+      validationFailures: 0,
+      result: {
+        schemaVersion: 1,
+        status,
+        summary: status === "completed" ? `Verified ${workerId}` : "",
+        findings:
+          status === "completed"
+            ? [
+                {
+                  claim: `Finding for ${workerId}`,
+                  evidence: [
+                    {
+                      path: "src/settings.ts",
+                      line: 42,
+                      observation:
+                        "The worker read and checked this source line.",
+                      verified: true,
+                    },
+                  ],
+                },
+              ]
+            : [],
+        filesRead: status === "completed" ? ["src/settings.ts"] : [],
+        blockers:
+          status === "blocked" ? ["Required source was unavailable."] : [],
+      },
+    };
+  }
+
+  function enableResearchWorkers(config: any, store: any, parallel = true) {
+    store.dispatch(
+      updateConfig({
+        ...config,
+        experimental: {
+          ...config.experimental,
+          enableSubagentsPhaseA: true,
+          enableDecompositionPlanning: true,
+          enableParallelReadOnlyWorkers: parallel,
+          enableSubagentsPhaseC: true,
+        },
+        tools: [delegateResearchTool],
+      }),
+    );
+  }
+
+  it("settles grouped Phase C research through the internal wait option and does not continue the parent model", async () => {
+    const { config, files, messenger, session, start, store } = setup(
+      undefined,
+      false,
+    );
+    const tasks: PlanTask[] = [
+      { ...plan.tasks[0], execution: "research" },
+      {
+        id: "task-2",
+        title: "Trace related tests",
+        description: "Find the regression coverage.",
+        files: ["src/settings.test.ts"],
+        status: "pending",
+        execution: "research",
+      },
+    ];
+    enableResearchWorkers(config, store);
+    store.dispatch(setPlan({ ...plan, tasks }));
+
+    let modelTurns = 0;
+    messenger.llmStreamChat = async function* () {
+      modelTurns++;
+      const current = session();
+      if (
+        current.plan &&
+        !current.plan.currentTaskId &&
+        current.plan.tasks.every((task) => task.status === "completed")
+      ) {
+        store.dispatch(setPlan({ ...current.plan, status: "completed" }));
+      }
+      yield [{ role: "assistant", content: "Plan dispatch turn" }] as any;
+      return undefined;
+    };
+
+    const dispatches: any[] = [];
+    messenger.responseHandlers["tools/call"] = async (data) => {
+      dispatches.push(data);
+      return {
+        contextItems: [
+          {
+            name: "Delegate Research",
+            description: "Settled Phase C worker snapshot",
+            content: JSON.stringify({
+              runId: "run-plan-research-1",
+              createdAt: 1,
+              verificationOutcome: "PASS",
+              workers: [researchWorker("task-1"), researchWorker("task-2")],
+            }),
+          },
+        ],
+      } as any;
+    };
+
+    await start();
+
+    expect(dispatches).toHaveLength(1);
+    expect(dispatches[0].internalOptions).toEqual({ waitForCompletion: true });
+    const args = JSON.parse(dispatches[0].toolCall.function.arguments);
+    expect(args).not.toHaveProperty("waitForCompletion");
+    expect(args.plan.subtasks.map((task: any) => task.id)).toEqual([
+      "task-1",
+      "task-2",
+    ]);
+    expect(session().plan?.tasks.map((task) => task.status)).toEqual([
+      "completed",
+      "completed",
+    ]);
+    expect(session().plan?.status).toBe("completed");
+    expect([...files.values()].at(-1)).toContain("- [x] Update the reader");
+    expect([...files.values()].at(-1)).toContain("- [x] Trace related tests");
+    // Direct dispatch uses no model turn; only Plan validation runs.
+    // There is no parent-model continuation after the worker result.
+    expect(modelTurns).toBe(1);
+  });
+
+  it("persists partial research failure and never starts dependent or later tasks", async () => {
+    const { config, files, messenger, session, start, store } = setup(
+      undefined,
+      false,
+    );
+    const tasks: PlanTask[] = [
+      { ...plan.tasks[0], execution: "research" },
+      {
+        id: "task-2",
+        title: "Trace unavailable tests",
+        description: "Inspect test infrastructure.",
+        files: ["test/"],
+        status: "pending",
+        execution: "research",
+      },
+      {
+        id: "task-3",
+        title: "Summarize findings",
+        description: "Synthesize completed research.",
+        files: [],
+        status: "pending",
+        execution: "agent",
+        dependencies: ["task-1", "task-2"],
+      },
+    ];
+    enableResearchWorkers(config, store);
+    store.dispatch(setPlan({ ...plan, tasks }));
+
+    const dispatches: any[] = [];
+    messenger.responseHandlers["tools/call"] = async (data) => {
+      dispatches.push(data);
+      return {
+        contextItems: [
+          {
+            name: "Delegate Research",
+            description: "Partial worker snapshot",
+            content: JSON.stringify({
+              runId: "run-plan-research-partial",
+              createdAt: 1,
+              workers: [
+                researchWorker("task-1"),
+                researchWorker("task-2", "blocked"),
+              ],
+            }),
+          },
+        ],
+      } as any;
+    };
+
+    await start();
+
+    expect(dispatches).toHaveLength(1);
+    expect(session().plan?.tasks.map((task) => task.status)).toEqual([
+      "completed",
+      "blocked",
+      "pending",
+    ]);
+    expect(session().plan?.tasks[1].result).toContain(
+      "Required source was unavailable",
+    );
+    expect(session().userNotice?.kind).toBe("plan-failure");
+    const markdown = [...files.values()].at(-1) ?? "";
+    expect(markdown).toContain("- [x] Update the reader");
+    expect(markdown).toContain("- [ ] Trace unavailable tests (blocked)");
+    expect(markdown).toContain("- [ ] Summarize findings");
+  });
+
+  it("blocks a backend single-agent fallback result instead of claiming workers completed", async () => {
+    const { config, files, messenger, session, start, store } = setup(
+      undefined,
+      false,
+    );
+    const tasks: PlanTask[] = [
+      { ...plan.tasks[0], execution: "research" },
+      {
+        id: "task-2",
+        title: "Trace related tests",
+        description: "Find the regression coverage.",
+        files: ["src/settings.test.ts"],
+        status: "pending",
+        execution: "research",
+      },
+    ];
+    enableResearchWorkers(config, store);
+    store.dispatch(setPlan({ ...plan, tasks }));
+
+    const dispatches: any[] = [];
+    messenger.responseHandlers["tools/call"] = async (data) => {
+      dispatches.push(data);
+      return {
+        contextItems: [
+          {
+            name: "Delegate Research",
+            description: "Backend single-agent fallback",
+            content: JSON.stringify({
+              mode: "single-agent",
+              notice: "Backend decomposition capability is unavailable.",
+              workersStarted: 0,
+            }),
+          },
+        ],
+      } as any;
+    };
+
+    await start();
+
+    expect(dispatches).toHaveLength(1);
+    expect(session().plan?.tasks.map((task) => task.status)).toEqual([
+      "blocked",
+      "blocked",
+    ]);
+    expect(session().plan?.tasks[0].result).toContain(
+      "Backend decomposition capability is unavailable",
+    );
+    expect(session().userNotice?.kind).toBe("plan-failure");
+    expect([...files.values()].at(-1)).toContain(
+      "- [ ] Update the reader (blocked)",
+    );
+  });
+
+  it("keeps research tasks incomplete when the settled result cannot be persisted to PLAN.md", async () => {
+    const { config, files, messenger, session, start, store } = setup(
+      undefined,
+      false,
+    );
+    enableResearchWorkers(config, store, false);
+    store.dispatch(
+      setPlan({
+        ...plan,
+        tasks: [{ ...plan.tasks[0], execution: "research" }],
+      }),
+    );
+
+    let workerSettled = false;
+    messenger.responseHandlers["tools/call"] = async () => {
+      workerSettled = true;
+      return {
+        contextItems: [
+          {
+            name: "Delegate Research",
+            description: "Settled worker result",
+            content: JSON.stringify({
+              runId: "run-plan-research-write-failure",
+              createdAt: 1,
+              workers: [researchWorker("task-1")],
+            }),
+          },
+        ],
+      } as any;
+    };
+    messenger.responseHandlers["writeFile"] = async ({ path, contents }) => {
+      if (workerSettled) {
+        throw new Error("PLAN.md disk full");
+      }
+      files.set(path, contents);
+    };
+
+    await start();
+
+    expect(session().plan?.tasks[0].status).toBe("in_progress");
+    expect(session().plan?.tasks[0].status).not.toBe("completed");
+    expect(session().userNotice?.message).toContain("could not be saved");
+    expect(session().userNotice?.details).toContain("PLAN.md disk full");
+    expect([...files.values()].at(-1)).not.toContain("- [x] Update the reader");
+  });
+
+  it("resumes a research Plan without redispatching completed tasks", async () => {
+    const { config, messenger, session, start, store } = setup(
+      undefined,
+      false,
+    );
+    const tasks: PlanTask[] = [
+      {
+        ...plan.tasks[0],
+        execution: "research",
+        status: "completed",
+        result: "Already completed and persisted.",
+      },
+      {
+        id: "task-2",
+        title: "Trace tests",
+        description: "Find regression coverage.",
+        files: ["src/settings.test.ts"],
+        status: "pending",
+        execution: "research",
+      },
+    ];
+    enableResearchWorkers(config, store, false);
+    store.dispatch(
+      setPlan({
+        ...plan,
+        status: "in_progress",
+        planningSessionId: "planning",
+        tasks,
+      }),
+    );
+    messenger.llmStreamChat = async function* () {
+      const current = session();
+      if (
+        current.plan &&
+        !current.plan.currentTaskId &&
+        current.plan.tasks.every((task) => task.status === "completed")
+      ) {
+        store.dispatch(setPlan({ ...current.plan, status: "completed" }));
+      }
+      yield [{ role: "assistant", content: "Plan validation" }] as any;
+      return undefined;
+    };
+
+    const dispatches: any[] = [];
+    messenger.responseHandlers["tools/call"] = async (data) => {
+      dispatches.push(data);
+      return {
+        contextItems: [
+          {
+            name: "Delegate Research",
+            description: "Settled single worker snapshot",
+            content: JSON.stringify({
+              runId: "run-plan-research-resume",
+              createdAt: 1,
+              workers: [researchWorker("task-2")],
+            }),
+          },
+        ],
+      } as any;
+    };
+
+    await start();
+
+    expect(dispatches).toHaveLength(1);
+    expect(dispatches[0].internalOptions).toEqual({ waitForCompletion: true });
+    const args = JSON.parse(dispatches[0].toolCall.function.arguments);
+    expect(args.tasks).toHaveLength(1);
+    expect(args.tasks[0].workerId).toBe("task-2");
+    expect(args.tasks.some((task: any) => task.workerId === "task-1")).toBe(
+      false,
+    );
+    expect(session().plan?.tasks.map((task) => task.status)).toEqual([
+      "completed",
+      "completed",
+    ]);
+  });
+
+  it("dispatches a Plan write task once and completes only after its child Apply event", async () => {
+    const { config, files, messenger, request, session, start, store } = setup(
+      undefined,
+      true,
+    );
+    const writeTask: PlanTask = {
+      ...plan.tasks[0],
+      execution: "write",
+      writeCapabilities: ["edit_file"],
+      risk: "normal",
+      writeBudget: {
+        contextTokens: 10000,
+        toolCalls: 10,
+        timeSeconds: 180,
+      },
+    };
+    const dispatchId = "plan-write-plan-1-task-1-1";
+    const childRunId = phaseBWriteWorkerRunId(dispatchId, "task-1");
+    store.dispatch(
+      updateConfig({
+        ...config,
+        experimental: {
+          ...config.experimental,
+          enableSubagentsPhaseB: true,
+          enableDecompositionPlanning: true,
+        },
+        tools: [delegateWriteTool],
+      }),
+    );
+    store.dispatch(setPlan({ ...plan, tasks: [writeTask] }));
+    store.dispatch(
+      addPermissionRule({
+        id: "allow-delegate-write",
+        toolName: BuiltInToolNames.DelegateWrite,
+        decision: "allow",
+        createdAt: 1,
+      }),
+    );
+
+    let applied = false;
+    const toolCalls: any[] = [];
+    messenger.responseHandlers["subagents/workerEvents"] = async () => {
+      const events = applied
+        ? [
+            {
+              eventId: "apply-event-1",
+              seq: 1,
+              runId: childRunId,
+              workerId: "task-1",
+              attempt: 1,
+              type: "apply_outcome",
+              ts: Date.now(),
+              payload: { outcome: "applied" },
+            },
+          ]
+        : [];
+      return {
+        events,
+        headSeq: events.length,
+        snapshotNeeded: false,
+        snapshot: { headSeq: events.length, runs: [] },
+        journalHealth: { healthy: true },
+      } as any;
+    };
+    messenger.responseHandlers["subagents/recoveredWriteRuns"] = async () =>
+      ({ runs: [] }) as any;
+    messenger.responseHandlers["tools/call"] = async ({ toolCall }) => {
+      toolCalls.push(toolCall);
+      expect(toolCall.function.name).toBe(BuiltInToolNames.DelegateWrite);
+      expect(JSON.parse(toolCall.function.arguments)).toMatchObject({
+        runId: dispatchId,
+        attempt: 1,
+        plan: {
+          subtasks: [
+            {
+              id: "task-1",
+              kind: "write",
+              mode: "write",
+              writeCapabilities: ["edit_file"],
+            },
+          ],
+        },
+      });
+      applied = true;
+      return {
+        contextItems: [
+          {
+            name: "Delegate Write",
+            description: "Write plan result",
+            content: JSON.stringify({
+              mode: "write-plan",
+              status: "pending-diff",
+              runId: dispatchId,
+              records: [
+                {
+                  id: "task-1",
+                  status: "pending-diff",
+                  diffRunId: childRunId,
+                  applyState: "pending",
+                },
+              ],
+            }),
+          },
+        ],
+      } as any;
+    };
+
+    await start();
+
+    expect(toolCalls).toHaveLength(1);
+    expect(session().plan?.tasks[0]).toMatchObject({
+      status: "completed",
+      execution: "write",
+      writeDispatchId: dispatchId,
+      writeWorkerRunId: childRunId,
+      writeApplyState: "applied",
+    });
+    expect(session().plan?.status).toBe("completed");
+    const finalPlanMarkdown = [...files.values()].at(-1) ?? "";
+    expect(finalPlanMarkdown).toContain('"writeApplyState":"applied"');
+    expect(finalPlanMarkdown).toContain("- [x] Update the reader");
+    expect(
+      request.mock.calls.filter(([type]) => type === "tools/call"),
+    ).toHaveLength(1);
+    // Dispatch precompile plus the separate final integration check.
+    expect(
+      request.mock.calls.filter(([type]) => type === "llm/compileChat"),
+    ).toHaveLength(2);
+  });
+
+  it("blocks write tasks when Phase B is disabled and never falls back to Agent", async () => {
+    const { request, session, start, store, messenger } = setup(
+      undefined,
+      false,
+    );
+    const writeTask: PlanTask = {
+      ...plan.tasks[0],
+      execution: "write",
+      writeCapabilities: ["edit_file"],
+      risk: "normal",
+      writeBudget: {
+        contextTokens: 10000,
+        toolCalls: 10,
+        timeSeconds: 180,
+      },
+    };
+    messenger.responseHandlers["subagents/workerEvents"] = async () =>
+      ({
+        events: [],
+        headSeq: 0,
+        snapshotNeeded: false,
+        snapshot: { headSeq: 0, runs: [] },
+        journalHealth: { healthy: true },
+      }) as any;
+    messenger.responseHandlers["subagents/recoveredWriteRuns"] = async () =>
+      ({ runs: [] }) as any;
+    store.dispatch(setPlan({ ...plan, tasks: [writeTask] }));
+
+    await start();
+
+    expect(session().plan?.tasks[0].status).toBe("blocked");
+    expect(session().plan?.tasks[0].writeApplyState).toBe("pending");
+    expect(request.mock.calls.some(([type]) => type === "tools/call")).toBe(
+      false,
+    );
+    expect(
+      request.mock.calls.some(([type]) => type === "llm/compileChat"),
+    ).toBe(false);
+    expect(session().userNotice?.message).toContain(
+      "normal Agent path was not used",
+    );
+  });
+
+  it("does not trust a checked write checkbox without a durable Apply event", async () => {
+    const { request, session, start, messenger, store } = setup(
+      undefined,
+      false,
+    );
+    const writeTask: PlanTask = {
+      ...plan.tasks[0],
+      status: "completed",
+      execution: "write",
+      writeCapabilities: ["edit_file"],
+      risk: "normal",
+      writeBudget: {
+        contextTokens: 10000,
+        toolCalls: 10,
+        timeSeconds: 180,
+      },
+      writeDispatchId: "plan-write-plan-1-task-1-1",
+      writeWorkerRunId: phaseBWriteWorkerRunId(
+        "plan-write-plan-1-task-1-1",
+        "task-1",
+      ),
+      writeApplyState: "pending",
+    };
+    messenger.responseHandlers["subagents/workerEvents"] = async () =>
+      ({
+        events: [],
+        headSeq: 0,
+        snapshotNeeded: false,
+        snapshot: { headSeq: 0, runs: [] },
+        journalHealth: { healthy: true },
+      }) as any;
+    messenger.responseHandlers["subagents/recoveredWriteRuns"] = async () =>
+      ({ runs: [] }) as any;
+    store.dispatch(setPlan({ ...plan, tasks: [writeTask] }));
+
+    await start();
+
+    expect(session().plan?.status).toBe("in_progress");
+    expect(session().plan?.tasks[0].status).toBe("blocked");
+    expect(session().userNotice?.message).toContain(
+      "No durable Apply outcome exists",
+    );
+    expect(
+      request.mock.calls.some(([type]) => type === "llm/compileChat"),
+    ).toBe(false);
+  });
+
   it("sends a task packet with the original request but without planning messages", async () => {
     const { request, session, start } = setup();
     await start();
@@ -205,7 +1492,9 @@ describe("startPlanImplementation", () => {
     expect(sent).not.toContain("LATER ANSWER");
     expect(sent).not.toContain("PLAN SAVED");
     expect(
-      request.mock.calls.some(([type]) => type === "context/getContextItems"),
+      request.mock.calls.some(
+        ([type]) => (type as string) === "context/getContextItems",
+      ),
     ).toBe(false);
     expect(session().mode).toBe("agent");
     expect(session().title).toBe("Planning");
@@ -733,7 +2022,7 @@ describe("Plan to Act review regressions", () => {
     );
     expect(budget.sessionId).toBe("fresh-session-3");
     expect(budget.packetChars).toBe(packet.length);
-    expect(budget.estimatedTokens).toBe(Math.ceil(packet.length / 4));
+    expect(budget.estimatedTokens).toBe(Math.ceil(packet.length / 4) + 600);
     expect(budget.dependencyResults).toBe(1);
     expect(budget.sources.originalRequest).toBeGreaterThan(0);
     expect(budget.sources.dependencies).toBeGreaterThan(0);
@@ -741,6 +2030,73 @@ describe("Plan to Act review regressions", () => {
     expect(
       Object.values(budget.sources).reduce((a, b) => a + b, 0),
     ).toBeLessThanOrEqual(packet.length);
+  });
+
+  it("builds a bounded one-task Phase B dispatch from the reviewed Plan packet", () => {
+    const task: PlanTask = {
+      ...richPlan.tasks[2],
+      execution: "write",
+      writeCapabilities: ["edit_file", "write_file"],
+      risk: "high",
+      writeBudget: {
+        contextTokens: 12000,
+        toolCalls: 18,
+        timeSeconds: 240,
+        costUsd: 0.75,
+      },
+    };
+    const writePlan = {
+      ...richPlan,
+      tasks: [...richPlan.tasks.slice(0, 2), task],
+    };
+    const packet = formatWriteTaskForWorker(writePlan, task, 2);
+    expect(packet).toContain("Original user request");
+    expect(packet).toContain("reader accepts both names");
+    expect(packet).not.toContain("docs-only secret result");
+    expect(packet).toContain(
+      "Allowed write capabilities: edit_file, write_file",
+    );
+    expect(packet).toContain("Do not apply, commit, push or merge changes.");
+
+    const dispatchId = planWriteDispatchId(writePlan, task, 1);
+    expect(dispatchId).toBe("plan-write-plan-1-task-3-1");
+    expect(planWriteDispatchId(writePlan, task, 1)).toBe(dispatchId);
+    expect(planWriteDispatchId(writePlan, task, 2)).not.toBe(dispatchId);
+
+    const args = buildPlanWriteDispatchArguments(
+      writePlan,
+      task,
+      2,
+      dispatchId,
+      1,
+    ) as any;
+    expect(args.runId).toBe(dispatchId);
+    expect(args.attempt).toBe(1);
+    expect(args.plan.subtasks).toHaveLength(1);
+    expect(args.plan.subtasks[0]).toMatchObject({
+      id: "task-3",
+      kind: "write",
+      mode: "write",
+      writeCapabilities: ["edit_file", "write_file"],
+      risk: "high",
+      budget: {
+        contextTokens: 12000,
+        toolCalls: 18,
+        timeSeconds: 240,
+        costUsd: 0.75,
+      },
+    });
+    expect(args.plan.subtasks[0].context).toBe(packet);
+  });
+
+  it("rejects a write task without an explicit allowlist or bounded budget", () => {
+    const task: PlanTask = {
+      ...richPlan.tasks[2],
+      execution: "write",
+    };
+    expect(() =>
+      formatWriteTaskForWorker({ ...richPlan, tasks: [task] }, task, 0),
+    ).toThrow(/explicit write capabilities and a bounded write budget/);
   });
 
   it("validation packet carries original plan, acceptance, decisions, files, checks and diff instruction", () => {

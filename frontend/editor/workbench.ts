@@ -3,6 +3,10 @@ import type {
   ChatModel,
   ChatModels,
   Desktop,
+  GitFileChange,
+  GitRequest,
+  GitResult,
+  GitState,
   ModelState,
   PlaintextSecretInfo,
   PlanPanelState,
@@ -11,13 +15,60 @@ import type {
   ReviewState,
   ShellOutcome,
   SshConnection,
+  WorkspaceSearchResult,
 } from "@continuedev/shared/editor";
-import * as monaco from "monaco-editor";
+import * as monaco from "monaco-editor/editor";
+import "monaco-editor/features/register.all";
+import {
+  css,
+  html,
+  json,
+  typescript,
+} from "monaco-editor/languages/features/register.all";
+import "monaco-editor/languages/definitions/css/register";
+import "monaco-editor/languages/definitions/html/register";
+import "monaco-editor/languages/definitions/javascript/register";
+import "monaco-editor/languages/definitions/less/register";
+import "monaco-editor/languages/definitions/scss/register";
+import "monaco-editor/languages/definitions/typescript/register";
 
 import "./workbench.css";
 import { completionEndColumn } from "./autocomplete";
+import {
+  DEFAULT_EDITOR_PREFERENCES,
+  readEditorPreferences,
+  writeEditorPreferences,
+  type EditorPreferences,
+} from "./editorPreferences";
+import { isLspLanguage, workerFileForLabel } from "./monacoWorkers";
+import { registerLsp } from "./lsp";
+import {
+  activateEditorGroup,
+  addEditorTab,
+  closeEditorGroup,
+  closeEditorTab,
+  createEditorGroupsState,
+  focusNextEditorGroup,
+  getEditorGroup,
+  groupsContainingTab,
+  listEditorGroups,
+  moveEditorTab,
+  resizeEditorSplit,
+  splitActiveEditorGroup,
+  type EditorGroupsState,
+} from "./editorGroups";
+import { EditorGroupViewStateStore } from "./editorGroupViewState";
+import {
+  NavigationHistory,
+  type NavigationLocation,
+} from "./navigationHistory";
 import { fileIcon, folderIcon } from "./icons";
 import { sidebarModelLocation } from "./modelLocation";
+import {
+  sshApprovalNotice,
+  sshStatusDetail,
+  sshToggleLabel,
+} from "./sshStatus";
 import {
   collectModelOverrides,
   mergeOverrideRowValues,
@@ -29,6 +80,12 @@ import { isManagedPlanPath, renderPlanPreview } from "./planPreview";
 import { renderPlanPanel } from "./planPanel";
 import {
   changeAt,
+  closeAllReviewTabs as closeAllReviewTabState,
+  closeReviewTab as closeReviewTabState,
+  hideReview as hideReviewTabState,
+  openReviewTab as openReviewTabState,
+  ReviewModelStore,
+  type ReviewTabState,
   reconcileReview,
   rejectChange,
   removeReview,
@@ -39,18 +96,68 @@ import {
   type Tab,
   visibleReview,
 } from "./review";
-import { filterSettings } from "./searchSettings";
+import {
+  collectWorkspaceFiles,
+  filterSettings,
+  filterWorkspaceFiles,
+} from "./searchSettings";
 import { parseArgvInput } from "./shellPanelInput";
-import { mountWorkspaceSplit, type WorkspaceSplit } from "./workspaceSplit";
-import { loadYaml, savedLine } from "./settingsStatus";
+import { gitBadgeCount, refreshedGitDiff, renderGitPanel } from "./gitPanel";
+import {
+  mountEditorGroupLayout,
+  mountWorkspaceSplit,
+  type EditorGroupLayout,
+  type WorkspaceSplit,
+} from "./workspaceSplit";
+import { savedLine } from "./settingsStatus";
+import {
+  explorerAncestorDirectories,
+  explorerChildPath,
+  explorerDirectoryForEntry,
+  explorerParentDirectory,
+  isSingleFileName,
+} from "./explorerFileOperations";
+import {
+  McpNoticeStore,
+  mcpNoticeAutoDismissMs,
+  type McpNotice,
+} from "./mcpNotices";
 
 const desktop = (window as unknown as { desktop: Desktop }).desktop;
 const byId = <T extends HTMLElement>(id: string) =>
   document.getElementById(id) as T;
 
+void [css, html, json];
+for (const defaults of [
+  typescript.typescriptDefaults,
+  typescript.javascriptDefaults,
+]) {
+  defaults.setDiagnosticsOptions({
+    noSemanticValidation: true,
+    noSyntaxValidation: true,
+  });
+  defaults.setModeConfiguration({
+    ...defaults.modeConfiguration,
+    hovers: false,
+    definitions: false,
+    references: false,
+    rename: false,
+    codeActions: false,
+    documentRangeFormattingEdits: false,
+    diagnostics: false,
+  });
+}
+
 self.MonacoEnvironment = {
-  getWorkerUrl: () => "./editor.worker.js",
+  getWorker: (_moduleId: string, label: string) =>
+    new Worker(new URL(`./${workerFileForLabel(label)}`, location.href)),
 };
+
+registerLsp(monaco, {
+  request: (method, params) => desktop.lspRequest(method, params),
+  notify: (method, params) => desktop.lspNotify(method, params),
+  onDiagnostics: (handler) => desktop.onLspDiagnostics(handler as never),
+});
 
 monaco.editor.defineTheme("continue-dark", {
   base: "vs-dark",
@@ -95,18 +202,46 @@ lightScheme.addEventListener("change", () =>
   monaco.editor.setTheme(monacoTheme()),
 );
 
+function editorPreferenceStorage() {
+  try {
+    return window.localStorage;
+  } catch {
+    return { getItem: () => null, setItem: () => undefined };
+  }
+}
+
+let editorPreferences = readEditorPreferences(editorPreferenceStorage());
+
 const editorOptions: monaco.editor.IStandaloneEditorConstructionOptions = {
   theme: monacoTheme(),
   automaticLayout: true,
   fontFamily:
     "'JetBrains Mono', 'Fira Code', 'Cascadia Code', ui-monospace, monospace",
-  fontSize: 13,
-  minimap: { enabled: false },
+  fontSize: editorPreferences.fontSize,
+  minimap: { enabled: editorPreferences.minimap },
+  wordWrap: editorPreferences.wordWrap,
+  tabSize: editorPreferences.tabSize,
   scrollBeyondLastLine: false,
   smoothScrolling: true,
   padding: { top: 10 },
   renderLineHighlight: "line",
 };
+
+function persistEditorPreferences(update: Partial<EditorPreferences>) {
+  editorPreferences = { ...editorPreferences, ...update };
+  writeEditorPreferences(editorPreferenceStorage(), editorPreferences);
+  const options = {
+    fontSize: editorPreferences.fontSize,
+    minimap: { enabled: editorPreferences.minimap },
+    wordWrap: editorPreferences.wordWrap,
+    tabSize: editorPreferences.tabSize,
+  };
+  for (const view of editorGroupViews.values())
+    view.editor?.updateOptions(options);
+  editor?.updateOptions(options);
+  diffEditor?.updateOptions(options);
+  monaco.editor.remeasureFonts();
+}
 
 void document.fonts
   .load("13px 'JetBrains Mono'")
@@ -115,6 +250,7 @@ void document.fonts
 const app = byId<HTMLDivElement>("app");
 const chatSlot = byId("chat-slot");
 const editorHost = byId<HTMLDivElement>("editor");
+const diffHost = byId<HTMLDivElement>("diff-editor");
 const tabsEl = byId<HTMLDivElement>("tabs");
 const reviewBar = byId<HTMLDivElement>("review-bar");
 const settings = byId("settings");
@@ -126,13 +262,120 @@ const panelTabs = Array.from(
   document.querySelectorAll<HTMLButtonElement>("[data-panel]"),
 );
 let settingsChannel: BroadcastChannel | undefined;
+let mcpNoticeChannel: BroadcastChannel | undefined;
 let settingsOpener: HTMLElement | null = null;
 let tabs: Tab[] = [];
 let workspacePath = "";
 let activeTab: Tab | undefined;
 let split: WorkspaceSplit;
 let activeProjectId: string | null = null;
-const projectTabs = new Map<string, { tabs: Tab[]; activeTab?: Tab }>();
+interface EditorGroupView {
+  pane: HTMLElement;
+  tabsEl: HTMLDivElement;
+  editorHost: HTMLDivElement;
+  imagePreview: HTMLDivElement;
+  image: HTMLImageElement;
+  imageMeta: HTMLElement;
+  pdfPreview: HTMLDivElement;
+  planPreview: HTMLDivElement;
+  emptyEditor: HTMLDivElement;
+  editor?: monaco.editor.IStandaloneCodeEditor;
+  currentPath?: string;
+  pdfTab?: Tab;
+  pdfDispose?: () => void;
+}
+const editorGroupViews = new Map<string, EditorGroupView>();
+const editorGroupViewStates =
+  new EditorGroupViewStateStore<monaco.editor.ICodeEditorViewState>();
+let editorGroupHost: HTMLDivElement;
+let reviewTabsEl: HTMLDivElement;
+let editorGroupLayout: EditorGroupLayout | undefined;
+let editorGroupTemplates:
+  | Record<
+      "tabs" | "editor" | "image" | "pdf" | "plan" | "empty",
+      HTMLDivElement
+    >
+  | undefined;
+let editorGroupOriginalsUsed = false;
+const projectTabs = new Map<
+  string,
+  { tabs: Tab[]; activeTab?: Tab; groups: EditorGroupsState }
+>();
+const navigationHistories = new Map<string, NavigationHistory>();
+let navigationTimer: ReturnType<typeof setTimeout> | undefined;
+let restoringNavigation = false;
+
+function navigationHistory() {
+  if (!activeProjectId) return undefined;
+  let history = navigationHistories.get(activeProjectId);
+  if (!history) {
+    history = new NavigationHistory();
+    navigationHistories.set(activeProjectId, history);
+  }
+  return history;
+}
+
+function recordCurrentNavigation() {
+  if (
+    restoringNavigation ||
+    review ||
+    !activeProjectId ||
+    !activeTab ||
+    !editor ||
+    editor.getModel() !== activeTab.model
+  ) {
+    return;
+  }
+  const position = editor.getPosition();
+  if (!position) return;
+  navigationHistory()?.record({
+    path: activeTab.path,
+    groupId: editorGroupsState.activeGroupId,
+    line: position.lineNumber,
+    column: position.column,
+  });
+}
+
+async function restoreNavigation(location: NavigationLocation | undefined) {
+  const projectId = activeProjectId;
+  if (!location || !projectId) return;
+  if (navigationTimer) clearTimeout(navigationTimer);
+  restoringNavigation = true;
+  try {
+    const groupId =
+      location.groupId &&
+      getEditorGroup(editorGroupsState, location.groupId)?.tabs.includes(
+        location.path,
+      )
+        ? location.groupId
+        : undefined;
+    await openFile(location.path, undefined, groupId);
+    if (projectId !== activeProjectId) return;
+    const tab = tabs.find((candidate) => candidate.path === location.path);
+    if (!tab || !editor || editor.getModel() !== tab.model) return;
+    editor.setPosition({
+      lineNumber: location.line,
+      column: location.column,
+    });
+    editor.revealPositionInCenter({
+      lineNumber: location.line,
+      column: location.column,
+    });
+    editor.focus();
+  } catch (error) {
+    console.error("Failed to restore editor navigation", error);
+  } finally {
+    restoringNavigation = false;
+  }
+}
+
+function navigateHistory(direction: "back" | "forward") {
+  recordCurrentNavigation();
+  const history = navigationHistory();
+  if (!history) return;
+  const location = direction === "back" ? history.back() : history.forward();
+  void restoreNavigation(location);
+}
 /**
  * Pending edit reviews for the active project (PR-2.1): a queue, not
  * a single slot — a second proposed edit must not replace the first
@@ -140,24 +383,91 @@ const projectTabs = new Map<string, { tabs: Tab[]; activeTab?: Tab }>();
  */
 let reviewQueue: ApplyState[] = [];
 let reviewScope: ReviewState | undefined;
+let pendingOpenTxId: string | undefined;
 let review: ApplyState | undefined;
 let reviewChanges: monaco.editor.ILineChange[] | undefined;
+let reviewTabState: ReviewTabState = { txIds: [] };
+const reviewTabsByScope = new Map<string, ReviewTabState>();
 const reviewUndo = new Map<string, string[]>();
+
+function reviewTabScopeKey(
+  projectId: string | null = activeProjectId,
+  scope: ReviewState | undefined = reviewScope,
+) {
+  return projectId && scope?.sessionId
+    ? `${projectId}::${scope.sessionId}`
+    : undefined;
+}
+
+function rememberReviewTabs() {
+  const key = reviewTabScopeKey();
+  if (key) reviewTabsByScope.set(key, reviewTabState);
+}
+
+function restoreReviewTabs(
+  projectId: string | null,
+  scope: ReviewState | undefined,
+): ReviewTabState {
+  const key = reviewTabScopeKey(projectId, scope);
+  return key ? (reviewTabsByScope.get(key) ?? { txIds: [] }) : { txIds: [] };
+}
 let editor: monaco.editor.IStandaloneCodeEditor | undefined;
+let editorGroupsState: EditorGroupsState = createEditorGroupsState();
 let diffEditor: monaco.editor.IStandaloneDiffEditor | undefined;
+type DiffViewState = ReturnType<
+  monaco.editor.IStandaloneDiffEditor["saveViewState"]
+>;
+const reviewModels = new ReviewModelStore<
+  monaco.editor.ITextModel,
+  DiffViewState
+>();
+let activeReviewModelKey: string | undefined;
+
+function reviewModelKey(txId: string) {
+  return [
+    activeProjectId ?? "home",
+    reviewScope?.sessionId ?? "unknown",
+    txId,
+  ].join("::");
+}
+
+function saveReviewViewState() {
+  if (!review || !diffEditor || !activeReviewModelKey) return;
+  const models = reviewModels.get(activeReviewModelKey);
+  if (models) models.viewState = diffEditor.saveViewState() ?? undefined;
+}
+
+function disposeReviewModelKey(key: string) {
+  const models = reviewModels.get(key);
+  if (!models) return;
+  const active = diffEditor?.getModel();
+  if (
+    active?.original === models.original ||
+    active?.modified === models.modified
+  ) {
+    diffEditor?.setModel(null);
+    activeReviewModelKey = undefined;
+  }
+  reviewModels.dispose(key);
+}
+
+function disposeReviewModels(txId: string) {
+  disposeReviewModelKey(reviewModelKey(txId));
+}
 
 // Read buffers on demand, including unsaved changes. Never use the foreground
 // workspace's editor when a background engine requests context.
 desktop.onContextRequest((projectId, query) => {
   const state =
     projectId === activeProjectId
-      ? { tabs, activeTab }
+      ? { tabs, activeTab, groups: editorGroupsState }
       : projectTabs.get(projectId);
   if (!state) return {};
   if (query.kind === "open") {
     return { open: state.tabs.map((tab) => tab.model.uri.toString()) };
   }
-  const model = state.activeTab?.model;
+  const group = getEditorGroup(state.groups, state.groups.activeGroupId);
+  const model = state.tabs.find((tab) => tab.path === group?.activePath)?.model;
   if (query.kind === "current" && model) {
     return {
       current: {
@@ -285,6 +595,7 @@ function syncChatBounds() {
     width: Math.round(rect.width),
     height: Math.round(rect.height),
   });
+  if (!diffHost.hidden) diffEditor?.layout();
 }
 
 function languageFor(path: string) {
@@ -303,79 +614,698 @@ function toRelative(path: string) {
     : plain;
 }
 
-function showEditor() {
-  diffEditor?.dispose();
-  diffEditor = undefined;
-  if (!editor) {
-    editor = monaco.editor.create(editorHost, editorOptions);
-    editor.addCommand(
-      monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS,
-      () => void saveActive(),
-    );
-    editor.addAction({
-      id: "continue.editSelection",
-      label: "Edit Selection with AI",
-      keybindings: [monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyI],
-      contextMenuGroupId: "1_modification",
-      run: editSelection,
-    });
-    // Monaco finishes restoring its alternative version after notifying
-    // the editor of undo/redo. Read the dirty state once the edit settles.
-    editor.onDidChangeModelContent(() => queueMicrotask(renderTabs));
+function cloneWithoutIds<T extends HTMLElement>(node: T): T {
+  const clone = node.cloneNode(true) as T;
+  clone.removeAttribute("id");
+  clone.querySelectorAll("[id]").forEach((item) => item.removeAttribute("id"));
+  return clone;
+}
+
+function groupTab(path: string | undefined) {
+  return path ? tabs.find((tab) => tab.path === path) : undefined;
+}
+
+function saveGroupViewState(groupId: string) {
+  if (!activeProjectId) return;
+  const group = getEditorGroup(editorGroupsState, groupId);
+  const view = editorGroupViews.get(groupId);
+  if (!group?.activePath || !view?.editor) return;
+  const tab = groupTab(group.activePath);
+  if (!tab || view.editor.getModel() !== tab.model) return;
+  editorGroupViewStates.set(
+    activeProjectId,
+    groupId,
+    tab.path,
+    view.editor.saveViewState() ?? undefined,
+  );
+}
+
+function setActiveEditorGroup(groupId: string, render = true) {
+  if (groupId === editorGroupsState.activeGroupId) return;
+  recordCurrentNavigation();
+  saveGroupViewState(editorGroupsState.activeGroupId);
+  editorGroupsState = activateEditorGroup(editorGroupsState, groupId);
+  const group = getEditorGroup(editorGroupsState, groupId);
+  const view = editorGroupViews.get(groupId);
+  if (!group || !view?.editor) return;
+  activeTab = groupTab(group.activePath);
+  editor = view.editor;
+  for (const [id, item] of editorGroupViews) {
+    item.pane.classList.toggle("active-group", id === groupId);
   }
-  return editor;
+  if (render) renderTabs();
+  if (activeTab) reportTab(activeTab, "opened");
+  if (openPanel === "problems") renderProblems();
+}
+
+function showGroupPreview(view: EditorGroupView, tab: Tab | undefined) {
+  const showImage = Boolean(tab?.imageDataUrl) && !review;
+  const pdf = !review && tab?.pdfData ? tab : undefined;
+  if (view.pdfTab !== pdf) {
+    view.pdfDispose?.();
+    view.pdfTab = pdf;
+    view.pdfDispose = pdf
+      ? renderPdf(view.pdfPreview, pdf.pdfData!, pdf.path)
+      : undefined;
+  }
+  view.imagePreview.hidden = !showImage;
+  view.pdfPreview.hidden = !pdf;
+  const plan = !review && tab?.planPreview ? tab : undefined;
+  view.planPreview.hidden = !plan;
+  if (plan && view.planPreview.dataset.path !== plan.path) {
+    view.planPreview.dataset.path = plan.path;
+    view.planPreview.innerHTML = renderPlanPreview(plan.model.getValue());
+  }
+  if (!plan) {
+    delete view.planPreview.dataset.path;
+    view.planPreview.replaceChildren();
+  }
+  view.editorHost.style.display = showImage || pdf || plan ? "none" : "";
+  view.emptyEditor.hidden = Boolean(tab);
+  if (!showImage) {
+    view.image.removeAttribute("src");
+    view.imagePreview.classList.remove("zoomed");
+  }
+  if (showImage && tab && view.image.dataset.path !== tab.path) {
+    view.image.dataset.path = tab.path;
+    view.imagePreview.classList.remove("zoomed");
+    view.image.src = tab.imageDataUrl!;
+    view.image.alt = tab.path;
+    view.image.onclick = () => view.imagePreview.classList.toggle("zoomed");
+    view.image.onload = () => {
+      view.imageMeta.textContent =
+        tab.path +
+        " · " +
+        view.image.naturalWidth +
+        "×" +
+        view.image.naturalHeight +
+        " · click to zoom";
+    };
+  }
+}
+
+function syncGroupView(groupId: string) {
+  const group = getEditorGroup(editorGroupsState, groupId);
+  const view = editorGroupViews.get(groupId);
+  if (!group || !view?.editor) return;
+  if (
+    view.currentPath &&
+    view.editor.getModel() &&
+    view.editor.getModel() === groupTab(view.currentPath)?.model &&
+    activeProjectId
+  ) {
+    editorGroupViewStates.set(
+      activeProjectId,
+      groupId,
+      view.currentPath,
+      view.editor.saveViewState() ?? undefined,
+    );
+  }
+  const tab = groupTab(group.activePath);
+  if (!tab || tab.imageDataUrl || tab.pdfData || tab.planPreview) {
+    if (view.editor.getModel()) view.editor.setModel(null);
+  } else if (view.editor.getModel() !== tab.model) {
+    view.editor.setModel(tab.model);
+    view.editor.restoreViewState(
+      activeProjectId
+        ? (editorGroupViewStates.get(activeProjectId, groupId, tab.path) ??
+            null)
+        : null,
+    );
+  }
+  view.currentPath = tab?.path;
+  view.editor.updateOptions({ readOnly: Boolean(tab?.binary) });
+  showGroupPreview(view, tab);
+  if (groupId === editorGroupsState.activeGroupId) {
+    activeTab = tab;
+    editor = view.editor;
+  }
+}
+
+function syncAllGroupViews() {
+  for (const group of listEditorGroups(editorGroupsState)) {
+    syncGroupView(group.id);
+  }
+  const group = getEditorGroup(
+    editorGroupsState,
+    editorGroupsState.activeGroupId,
+  );
+  const view = editorGroupViews.get(editorGroupsState.activeGroupId);
+  activeTab = groupTab(group?.activePath);
+  editor = view?.editor;
+  renderTabs();
+}
+
+function createEditorGroupView(groupId: string): EditorGroupView {
+  const isFirst = groupId === "group-1" && !editorGroupOriginalsUsed;
+  if (!isFirst && !editorGroupTemplates) {
+    throw new Error("The initial editor group is not mounted");
+  }
+  if (isFirst) editorGroupOriginalsUsed = true;
+  const pane = document.createElement("section");
+  pane.className = "editor-group-pane";
+  pane.dataset.groupId = groupId;
+  const header = element("div", "editor-group-header");
+  const content = element("div", "editor-group-content");
+  const templates = editorGroupTemplates!;
+  const groupTabs = isFirst ? tabsEl : cloneWithoutIds(templates.tabs);
+  const groupEditor = isFirst ? editorHost : cloneWithoutIds(templates.editor);
+  const imagePreview = isFirst
+    ? byId<HTMLDivElement>("image-preview")
+    : cloneWithoutIds(templates.image);
+  const pdfPreview = isFirst
+    ? byId<HTMLDivElement>("pdf-preview")
+    : cloneWithoutIds(templates.pdf);
+  const planPreview = isFirst
+    ? byId<HTMLDivElement>("plan-preview")
+    : cloneWithoutIds(templates.plan);
+  const emptyEditor = isFirst
+    ? byId<HTMLDivElement>("empty-editor")
+    : cloneWithoutIds(templates.empty);
+  if (!isFirst) {
+    groupTabs.replaceChildren();
+    groupEditor.replaceChildren();
+    pdfPreview.replaceChildren();
+    planPreview.replaceChildren();
+    imagePreview.classList.remove("zoomed");
+  }
+  groupTabs.classList.add("editor-group-tabs");
+  groupEditor.classList.add("editor-group-monaco");
+  imagePreview.classList.add("editor-group-image-preview");
+  pdfPreview.classList.add("editor-group-pdf-preview");
+  planPreview.classList.add("editor-group-plan-preview");
+  emptyEditor.classList.add("editor-group-empty");
+  const image = imagePreview.querySelector("img");
+  const imageMeta = imagePreview.querySelector("p");
+  if (
+    !(image instanceof HTMLImageElement) ||
+    !(imageMeta instanceof HTMLElement)
+  ) {
+    throw new Error("Editor preview template is missing its image elements");
+  }
+  const toolbar = element("div", "editor-group-toolbar");
+  const addAction = (label: string, title: string, action: () => void) => {
+    const button = document.createElement("button");
+    button.className = "editor-group-action";
+    button.type = "button";
+    button.textContent = label;
+    button.title = title;
+    button.setAttribute("aria-label", title);
+    button.onclick = (event) => {
+      event.stopPropagation();
+      action();
+    };
+    toolbar.append(button);
+  };
+  addAction("↔", "Split Editor Right", () =>
+    splitEditorGroup("horizontal", groupId),
+  );
+  addAction("↕", "Split Editor Down", () =>
+    splitEditorGroup("vertical", groupId),
+  );
+  addAction("⇥", "Move Tab to Next Group", () =>
+    moveActiveTabToNextGroup(groupId),
+  );
+  addAction("⇢", "Focus Next Group", () =>
+    focusEditorGroupRelative(1, groupId),
+  );
+  addAction("⇠", "Focus Previous Group", () =>
+    focusEditorGroupRelative(-1, groupId),
+  );
+  addAction(
+    "×",
+    "Close Editor Group",
+    () => void closeEditorGroupById(groupId),
+  );
+  header.append(groupTabs, toolbar);
+  content.append(
+    groupEditor,
+    imagePreview,
+    pdfPreview,
+    planPreview,
+    emptyEditor,
+  );
+  pane.append(header, content);
+
+  const view: EditorGroupView = {
+    pane,
+    tabsEl: groupTabs,
+    editorHost: groupEditor,
+    imagePreview,
+    image,
+    imageMeta,
+    pdfPreview,
+    planPreview,
+    emptyEditor,
+  };
+  view.editor = monaco.editor.create(groupEditor, editorOptions);
+  view.editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS, () => {
+    setActiveEditorGroup(groupId, false);
+    void saveActive();
+  });
+  view.editor.addAction({
+    id: "continue.editSelection." + groupId,
+    label: "Edit Selection with AI",
+    keybindings: [monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyI],
+    contextMenuGroupId: "1_modification",
+    run: () => {
+      setActiveEditorGroup(groupId, false);
+      editSelection();
+    },
+  });
+  view.editor.onDidChangeModelContent(() => queueMicrotask(renderTabs));
+  view.editor.onDidChangeCursorPosition(() => {
+    if (
+      groupId !== editorGroupsState.activeGroupId ||
+      restoringNavigation ||
+      review ||
+      !activeTab
+    )
+      return;
+    if (navigationTimer) clearTimeout(navigationTimer);
+    navigationTimer = setTimeout(recordCurrentNavigation, 350);
+  });
+  view.editor.onDidFocusEditorWidget(() =>
+    setActiveEditorGroup(groupId, false),
+  );
+  pane.addEventListener("focusin", () => setActiveEditorGroup(groupId, false));
+  pane.addEventListener("pointerdown", () =>
+    setActiveEditorGroup(groupId, false),
+  );
+  groupTabs.onkeydown = (event) => {
+    const group = getEditorGroup(editorGroupsState, groupId);
+    if (!group?.tabs.length) return;
+    const focusedPath = (event.target as HTMLElement).closest<HTMLElement>(
+      ".tab",
+    )?.dataset.path;
+    const index = Math.max(
+      0,
+      group.tabs.indexOf(focusedPath ?? group.activePath ?? ""),
+    );
+    const targets: Record<string, number> = {
+      ArrowLeft: index - 1,
+      ArrowRight: index + 1,
+      Home: 0,
+      End: group.tabs.length - 1,
+    };
+    if (event.key in targets) {
+      event.preventDefault();
+      const path =
+        group.tabs[
+          (targets[event.key] + group.tabs.length) % group.tabs.length
+        ];
+      const tab = groupTab(path);
+      if (tab) activate(tab, groupId);
+    } else if (event.key === "Delete") {
+      event.preventDefault();
+      const tab = groupTab(focusedPath ?? group.activePath);
+      if (tab) void closeTab(tab, groupId);
+    }
+  };
+  if (!isFirst) {
+    image.removeAttribute("src");
+    imageMeta.textContent = "";
+    for (const button of emptyEditor.querySelectorAll<HTMLButtonElement>(
+      "[data-command]",
+    )) {
+      button.onclick = () => runShortcut(button.dataset.command!);
+    }
+  }
+  editorGroupViews.set(groupId, view);
+  return view;
+}
+
+function syncEditorGroupLayout() {
+  const groups = listEditorGroups(editorGroupsState);
+  const live = new Set(groups.map((group) => group.id));
+  for (const [id, view] of editorGroupViews) {
+    if (live.has(id)) continue;
+    view.pdfDispose?.();
+    view.editor?.setModel(null);
+    view.editor?.dispose();
+    editorGroupViews.delete(id);
+  }
+  for (const group of groups) {
+    if (!editorGroupViews.has(group.id)) createEditorGroupView(group.id);
+  }
+  const projectKeyForLayout = activeProjectId ?? "home";
+  editorGroupLayout?.update(
+    editorGroupsState,
+    new Map([...editorGroupViews].map(([id, view]) => [id, view.pane])),
+    projectKeyForLayout,
+    (splitId, sizes) => {
+      if ((activeProjectId ?? "home") !== projectKeyForLayout) return;
+      if (sizes.length < 2) return;
+      const total = sizes[0] + sizes[1];
+      if (!Number.isFinite(total) || total <= 0) return;
+      editorGroupsState = resizeEditorSplit(editorGroupsState, splitId, [
+        sizes[0] / total,
+        sizes[1] / total,
+      ]);
+    },
+  );
+  for (const [id, view] of editorGroupViews) {
+    view.pane.classList.toggle(
+      "active-group",
+      id === editorGroupsState.activeGroupId,
+    );
+  }
+}
+
+function initializeEditorGroupWorkbench() {
+  if (editorGroupLayout) return;
+  editorGroupHost = byId<HTMLDivElement>("editor-groups");
+  editorGroupHost.classList.add("editor-group-layout");
+  byId("split-editor-wrap").remove();
+
+  reviewTabsEl = element("div", "review-tabs");
+  reviewTabsEl.id = "review-tabs";
+  byId("editor-pane").insertBefore(reviewTabsEl, editorGroupHost);
+
+  editorGroupTemplates = {
+    tabs: cloneWithoutIds(tabsEl),
+    editor: cloneWithoutIds(editorHost),
+    image: cloneWithoutIds(byId<HTMLDivElement>("image-preview")),
+    pdf: cloneWithoutIds(byId<HTMLDivElement>("pdf-preview")),
+    plan: cloneWithoutIds(byId<HTMLDivElement>("plan-preview")),
+    empty: cloneWithoutIds(byId<HTMLDivElement>("empty-editor")),
+  };
+  createEditorGroupView("group-1");
+  editorGroupLayout = mountEditorGroupLayout(editorGroupHost);
+  syncEditorGroupLayout();
+}
+
+function focusGroupEditor(groupId: string) {
+  const group = getEditorGroup(editorGroupsState, groupId);
+  const tab = groupTab(group?.activePath);
+  if (!tab || tab.imageDataUrl || tab.pdfData || tab.planPreview) return;
+  editorGroupViews.get(groupId)?.editor?.focus();
+}
+
+function splitEditorGroup(
+  orientation: "horizontal" | "vertical",
+  groupId = editorGroupsState.activeGroupId,
+) {
+  if (!activeProjectId) return;
+  saveGroupViewState(editorGroupsState.activeGroupId);
+  editorGroupsState = activateEditorGroup(editorGroupsState, groupId);
+  const next = splitActiveEditorGroup(editorGroupsState, orientation);
+  if (next === editorGroupsState) {
+    syncAllGroupViews();
+    return;
+  }
+  editorGroupsState = next;
+  const seeded = getEditorGroup(next, next.activeGroupId)?.activePath;
+  if (activeProjectId && seeded) {
+    editorGroupViewStates.set(
+      activeProjectId,
+      next.activeGroupId,
+      seeded,
+      editorGroupViewStates.get(activeProjectId, groupId, seeded),
+    );
+  }
+  syncEditorGroupLayout();
+  syncAllGroupViews();
+  const seededTab = groupTab(seeded);
+  if (seededTab) reportTab(seededTab, "opened");
+  focusGroupEditor(editorGroupsState.activeGroupId);
+}
+
+function focusEditorGroupRelative(
+  direction: 1 | -1,
+  fromGroupId = editorGroupsState.activeGroupId,
+) {
+  if (fromGroupId !== editorGroupsState.activeGroupId)
+    setActiveEditorGroup(fromGroupId);
+  const next = focusNextEditorGroup(editorGroupsState, direction);
+  if (next === editorGroupsState) {
+    focusGroupEditor(editorGroupsState.activeGroupId);
+    return;
+  }
+  saveGroupViewState(editorGroupsState.activeGroupId);
+  editorGroupsState = next;
+  const group = getEditorGroup(editorGroupsState, next.activeGroupId);
+  const view = editorGroupViews.get(next.activeGroupId);
+  activeTab = groupTab(group?.activePath);
+  editor = view?.editor;
+  renderTabs();
+  if (activeTab) reportTab(activeTab, "opened");
+  if (openPanel === "problems") renderProblems();
+  focusGroupEditor(next.activeGroupId);
+}
+
+function moveActiveTabToNextGroup(
+  sourceGroupId = editorGroupsState.activeGroupId,
+) {
+  if (sourceGroupId !== editorGroupsState.activeGroupId)
+    setActiveEditorGroup(sourceGroupId);
+  const source = getEditorGroup(editorGroupsState, sourceGroupId);
+  const path = source?.activePath;
+  if (!path) {
+    noticeGentle("Open a file in this group before moving a tab.");
+    return;
+  }
+  if (listEditorGroups(editorGroupsState).length < 2) {
+    noticeGentle("Split the editor before moving a tab to another group.");
+    return;
+  }
+  saveGroupViewState(sourceGroupId);
+  const targetGroupId = focusNextEditorGroup(
+    editorGroupsState,
+    1,
+  ).activeGroupId;
+  if (activeProjectId) {
+    editorGroupViewStates.set(
+      activeProjectId,
+      targetGroupId,
+      path,
+      editorGroupViewStates.get(activeProjectId, sourceGroupId, path),
+    );
+  }
+  const tab = groupTab(path);
+  if (!tab) return;
+  editorGroupsState = moveEditorTab(
+    editorGroupsState,
+    sourceGroupId,
+    targetGroupId,
+    path,
+  );
+  syncGroupView(sourceGroupId);
+  syncGroupView(targetGroupId);
+  setActiveEditorGroup(targetGroupId);
+  focusGroupEditor(targetGroupId);
+  reportTab(tab, "opened");
+  renderTabs();
+}
+
+async function closeEditorGroupById(groupId: string) {
+  if (!activeProjectId) return;
+  const group = getEditorGroup(editorGroupsState, groupId);
+  if (!group) return;
+  if (listEditorGroups(editorGroupsState).length <= 1) {
+    noticeGentle("The last editor group cannot be closed.");
+    return;
+  }
+  const finalMemberships = group.tabs
+    .filter((path) => groupsContainingTab(editorGroupsState, path).length === 1)
+    .map((path) => groupTab(path))
+    .filter((tab): tab is Tab => Boolean(tab));
+  const dirty = finalMemberships.filter(
+    (tab) =>
+      !tab.planPreview &&
+      tab.model.getAlternativeVersionId() !== tab.savedVersion,
+  );
+  if (dirty.length) {
+    const choice = await askGentle(
+      "Close editor group",
+      "Closing this group will discard unsaved changes in: " +
+        dirty.map((tab) => tab.path).join(", ") +
+        ". Continue?",
+      [
+        { id: "keep", label: "Keep group open" },
+        { id: "close", label: "Close group", primary: true },
+      ],
+    );
+    if (choice !== "close") return;
+    const current = getEditorGroup(editorGroupsState, groupId);
+    if (
+      !current ||
+      finalMemberships.some(
+        (tab) =>
+          groupsContainingTab(editorGroupsState, tab.path).length > 1 ||
+          !current.tabs.includes(tab.path),
+      )
+    ) {
+      return;
+    }
+  }
+  const wasActive = groupId === editorGroupsState.activeGroupId;
+  saveGroupViewState(groupId);
+  const next = closeEditorGroup(editorGroupsState, groupId);
+  if (next === editorGroupsState) return;
+  editorGroupsState = next;
+  if (activeProjectId)
+    editorGroupViewStates.deleteGroup(activeProjectId, groupId);
+  syncEditorGroupLayout();
+  syncAllGroupViews();
+  for (const tab of finalMemberships) {
+    tabs = tabs.filter((candidate) => candidate !== tab);
+    reportTab(tab, "closed");
+    editorGroupViewStates.deleteFile(activeProjectId ?? "", tab.path);
+    tab.model.dispose();
+  }
+  renderTabs();
+  if (wasActive && activeTab) reportTab(activeTab, "opened");
+  if (wasActive) focusGroupEditor(editorGroupsState.activeGroupId);
+}
+
+function showEditor() {
+  const view = editorGroupViews.get(editorGroupsState.activeGroupId);
+  if (!view?.editor) throw new Error("The active editor group is not mounted");
+  editor = view.editor;
+  return view.editor;
 }
 
 function renderTabs() {
-  const focused = tabsEl.contains(document.activeElement);
-  tabsEl.replaceChildren(
-    ...tabs.map((tab) => {
-      const el = document.createElement("div");
+  let focusedTabs: HTMLDivElement | undefined;
+  for (const group of listEditorGroups(editorGroupsState)) {
+    const view = editorGroupViews.get(group.id);
+    if (!view) continue;
+    view.pane.classList.toggle(
+      "active-group",
+      group.id === editorGroupsState.activeGroupId,
+    );
+    if (view.tabsEl.contains(document.activeElement)) focusedTabs = view.tabsEl;
+    const fileTabs = group.tabs.flatMap((path) => {
+      const tab = groupTab(path);
+      if (!tab) return [];
       const dirty =
         !tab.planPreview &&
         tab.model.getAlternativeVersionId() !== tab.savedVersion;
-      el.className = `tab${tab === activeTab ? " active" : ""}${dirty ? " dirty" : ""}`;
-      el.title = tab.path;
-      el.setAttribute("role", "tab");
-      el.setAttribute("aria-selected", String(tab === activeTab));
-      el.tabIndex = tab === activeTab ? 0 : -1;
-      const name = document.createElement("span");
-      name.className = "name";
-      name.textContent = tab.path.split("/").pop()!;
+      const selected = group.activePath === tab.path && !review;
+      const item = document.createElement("div");
+      item.className =
+        "tab" + (selected ? " active" : "") + (dirty ? " dirty" : "");
+      item.title = tab.path;
+      item.dataset.path = tab.path;
+      item.setAttribute("role", "tab");
+      item.setAttribute("aria-selected", String(selected));
+      item.tabIndex = selected ? 0 : -1;
+      const name = element("span", "name", tab.path.split("/").pop()!);
       const icon = element("span", "icon");
-      icon.innerHTML = fileIcon(name.textContent);
+      icon.innerHTML = fileIcon(name.textContent ?? "");
       if (tab.savedVersion === null) {
-        name.textContent = `Conflict: ${name.textContent}`;
-        el.title = `${tab.path} changed on disk. Saving will ask before overwriting.`;
+        name.textContent = "Conflict: " + name.textContent;
+        item.title =
+          tab.path + " changed on disk. Saving will ask before overwriting.";
       }
-      const close = document.createElement("button");
-      close.className = "close";
+      const close = element("button", "close", "×");
+      close.type = "button";
       close.tabIndex = -1;
-      close.setAttribute("aria-label", `Close ${name.textContent}`);
-      close.textContent = "×";
+      close.setAttribute("aria-label", "Close " + name.textContent);
       close.onclick = (event) => {
         event.stopPropagation();
-        closeTab(tab);
+        void closeTab(tab, group.id);
       };
-      el.append(icon, name, close);
-      el.onclick = () => activate(tab);
-      el.onauxclick = (event) => {
+      item.append(icon, name, close);
+      item.onclick = () => activate(tab, group.id);
+      item.onauxclick = (event) => {
         if (event.button === 1) {
           event.preventDefault();
-          closeTab(tab);
+          void closeTab(tab, group.id);
         }
       };
-      return el;
-    }),
+      return [item];
+    });
+    view.tabsEl.replaceChildren(...fileTabs);
+  }
+
+  const pending = sessionReviews(reviewQueue, reviewScope);
+  const reviewTabEls = reviewTabState.txIds.flatMap((txId, index) => {
+    const state = pending.find((item) => reviewKey(item) === txId);
+    if (!state) return [];
+    const selected = review?.txId === txId;
+    const path = toRelative(state.filepath ?? "");
+    const item = document.createElement("div");
+    item.className = "tab review-tab" + (selected ? " active" : "");
+    item.title = path + " · transaction " + txId;
+    item.setAttribute("role", "tab");
+    item.setAttribute("aria-selected", String(selected));
+    item.tabIndex = selected ? 0 : -1;
+    const name = element(
+      "span",
+      "name",
+      (path.split("/").pop() ?? path) + " · " + txId.slice(0, 6),
+    );
+    const close = element("button", "close", "×");
+    close.type = "button";
+    close.tabIndex = -1;
+    close.setAttribute(
+      "aria-label",
+      "Close review " + path + " " + (index + 1),
+    );
+    close.onclick = (event) => {
+      event.stopPropagation();
+      closeReviewTab(txId);
+    };
+    item.append(name, close);
+    item.onclick = () => openReviewTab(state);
+    item.onauxclick = (event) => {
+      if (event.button === 1) {
+        event.preventDefault();
+        closeReviewTab(txId);
+      }
+    };
+    return [item];
+  });
+  const closeAll = element("button", "review-close-all", "Close all");
+  closeAll.type = "button";
+  closeAll.tabIndex = -1;
+  closeAll.setAttribute("aria-label", "Close all review tabs");
+  closeAll.title = "Close all review tabs; pending edits stay open";
+  closeAll.onclick = closeAllReviewTabs;
+  if (reviewTabsEl) {
+    reviewTabsEl.onkeydown = (event) => {
+      const items = [...reviewTabsEl.querySelectorAll<HTMLElement>(".tab")];
+      const index = items.indexOf(
+        (event.target as HTMLElement).closest(".tab") as HTMLElement,
+      );
+      if (index < 0) return;
+      const targets: Record<string, number> = {
+        ArrowLeft: index - 1,
+        ArrowRight: index + 1,
+        Home: 0,
+        End: items.length - 1,
+      };
+      if (event.key in targets) {
+        event.preventDefault();
+        items[(targets[event.key] + items.length) % items.length]?.focus();
+      } else if (event.key === "Delete") {
+        event.preventDefault();
+        const txId = reviewTabState.txIds[index];
+        if (txId) closeReviewTab(txId);
+      }
+    };
+  }
+  reviewTabsEl?.replaceChildren(
+    ...reviewTabEls,
+    ...(reviewTabEls.length ? [closeAll] : []),
   );
-  if (focused) tabsEl.querySelector<HTMLElement>(".tab.active")?.focus();
-  app.classList.toggle("has-file", tabs.length > 0 || !!review);
+  if (focusedTabs)
+    focusedTabs.querySelector<HTMLElement>(".tab.active")?.focus();
+  app.classList.toggle(
+    "has-file",
+    tabs.length > 0 || reviewTabState.txIds.length > 0,
+  );
+  const selectedPath = review?.filepath
+    ? toRelative(review.filepath)
+    : activeTab?.path;
   document
     .querySelectorAll(".node[data-path]")
     .forEach((node) =>
       node.classList.toggle(
         "active",
-        (node as HTMLElement).dataset.path === activeTab?.path,
+        (node as HTMLElement).dataset.path === selectedPath,
       ),
     );
 }
@@ -413,38 +1343,9 @@ const BINARY_EXTENSIONS = new Set([
 const extensionOf = (path: string) =>
   path.split(".").pop()?.toLowerCase() ?? "";
 
-let pdfShown: { tab: Tab; dispose: () => void } | undefined;
-
 function showPreview(tab: Tab | undefined) {
-  const host = byId("image-preview");
-  const show = Boolean(tab?.imageDataUrl) && !review;
-  const pdf = !review && tab?.pdfData ? tab : undefined;
-  if (pdfShown?.tab !== pdf) {
-    pdfShown?.dispose();
-    pdfShown = pdf && {
-      tab: pdf,
-      dispose: renderPdf(byId("pdf-preview"), pdf.pdfData!, pdf.path),
-    };
-  }
-  byId("pdf-preview").hidden = !pdf;
-  host.hidden = !show;
-  const plan = !review && tab?.planPreview ? tab : undefined;
-  const planHost = byId("plan-preview");
-  planHost.hidden = !plan;
-  if (plan) {
-    planHost.innerHTML = renderPlanPreview(plan.model.getValue());
-  }
-  editorHost.style.display = show || pdf || plan ? "none" : "";
-  if (show && tab) {
-    const img = byId<HTMLImageElement>("image-preview-img");
-    img.src = tab.imageDataUrl!;
-    img.alt = tab.path;
-    img.onclick = () => host.classList.toggle("zoomed");
-    img.onload = () => {
-      byId("image-preview-meta").textContent =
-        `${tab.path} · ${img.naturalWidth}×${img.naturalHeight} · click to zoom`;
-    };
-  }
+  const view = editorGroupViews.get(editorGroupsState.activeGroupId);
+  if (view) showGroupPreview(view, tab);
 }
 
 function reportTab(tab: Tab, change: "opened" | "closed") {
@@ -483,20 +1384,23 @@ function reportEdits(model: monaco.editor.ITextModel) {
   });
 }
 
-function activate(tab: Tab) {
+function activate(tab: Tab, groupId = editorGroupsState.activeGroupId) {
+  if (!review) recordCurrentNavigation();
+  saveGroupViewState(editorGroupsState.activeGroupId);
+  editorGroupsState = addEditorTab(editorGroupsState, groupId, tab.path);
   activeTab = tab;
+  const view = editorGroupViews.get(groupId);
+  if (view?.editor) editor = view.editor;
   reportTab(tab, "opened");
-  if (!review) {
-    if (tab.imageDataUrl || tab.pdfData || tab.planPreview) {
-      showPreview(tab);
-    } else {
-      showPreview(undefined);
-      const view = showEditor();
-      view.setModel(tab.model);
-      view.updateOptions({ readOnly: Boolean(tab.binary) });
-    }
+  syncGroupView(groupId);
+  if (review) {
+    renderTabs();
+    hideReview();
+    return;
   }
   renderTabs();
+  if (openPanel === "problems") renderProblems();
+  recordCurrentNavigation();
 }
 
 type GentleChoice = { id: string; label: string; primary?: boolean };
@@ -509,8 +1413,13 @@ function askGentle(
 ): Promise<string> {
   return new Promise((resolve) => {
     document.querySelector(".gentle-card")?.remove();
+    const previousFocus =
+      document.activeElement instanceof HTMLElement
+        ? document.activeElement
+        : undefined;
     const card = element("div", "gentle-card");
     card.setAttribute("role", "alertdialog");
+    card.setAttribute("aria-modal", "true");
     card.setAttribute("aria-label", title);
     const head = element("div", "gentle-card-head");
     const icon = element("span", "gentle-card-icon", "!");
@@ -525,6 +1434,7 @@ function askGentle(
     const actions = element("div", "gentle-card-actions");
     const settle = (id: string) => {
       card.remove();
+      if (previousFocus?.isConnected) previousFocus.focus();
       resolve(id);
     };
     dismiss.onclick = () => settle("dismiss");
@@ -539,6 +1449,52 @@ function askGentle(
     }
     card.append(head, actions);
     document.body.append(card);
+    actions.querySelector<HTMLButtonElement>("button")?.focus();
+    card.addEventListener("keydown", (event) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        settle("dismiss");
+      }
+    });
+  });
+}
+
+function askGentleInput(
+  title: string,
+  initial: string,
+): Promise<string | null> {
+  return new Promise((resolve) => {
+    document.querySelector(".gentle-card")?.remove();
+    const card = element("div", "gentle-card");
+    card.setAttribute("role", "alertdialog");
+    card.setAttribute("aria-label", title);
+    const head = element("div", "gentle-card-head");
+    const text = element("div", "gentle-card-text");
+    text.append(element("div", "gentle-card-title", title));
+    const dismiss = element("button", "gentle-card-dismiss", "\u00d7");
+    dismiss.setAttribute("aria-label", "Dismiss");
+    head.append(text, dismiss);
+    const input = element("input", "gentle-card-input");
+    input.value = initial;
+    const actions = element("div", "gentle-card-actions");
+    const settle = (value: string | null) => {
+      card.remove();
+      resolve(value);
+    };
+    dismiss.onclick = () => settle(null);
+    const cancel = element("button", "button secondary small", "Cancel");
+    cancel.onclick = () => settle(null);
+    const ok = element("button", "button primary small", "OK");
+    ok.onclick = () => settle(input.value);
+    input.onkeydown = (event) => {
+      if (event.key === "Enter") settle(input.value);
+      else if (event.key === "Escape") settle(null);
+    };
+    actions.append(cancel, ok);
+    card.append(head, input, actions);
+    document.body.append(card);
+    input.focus();
+    input.select();
   });
 }
 
@@ -548,57 +1504,84 @@ function noticeGentle(message: string) {
   ]);
 }
 
-async function closeTab(tab: Tab) {
+async function closeTab(tab: Tab, groupId = editorGroupsState.activeGroupId) {
+  const group = getEditorGroup(editorGroupsState, groupId);
+  if (!group?.tabs.includes(tab.path)) return;
+  const remaining = groupsContainingTab(editorGroupsState, tab.path).filter(
+    (id) => id !== groupId,
+  );
   if (
+    remaining.length === 0 &&
     !tab.planPreview &&
     tab.model.getAlternativeVersionId() !== tab.savedVersion
   ) {
     const choice = await askGentle(
       "Unsaved changes",
-      `${tab.path} has unsaved changes. Close it anyway? History is preserved.`,
+      tab.path + " has unsaved changes. Close it anyway? History is preserved.",
       [
         { id: "keep", label: "Keep open" },
         { id: "close", label: "Close anyway", primary: true },
       ],
     );
-    if (choice !== "close") {
+    if (choice !== "close") return;
+    if (
+      !getEditorGroup(editorGroupsState, groupId)?.tabs.includes(tab.path) ||
+      groupsContainingTab(editorGroupsState, tab.path).length > 1
+    ) {
       return;
     }
   }
-  tabs.splice(tabs.indexOf(tab), 1);
-  reportTab(tab, "closed");
-  tab.model.dispose();
-  if (activeTab === tab) {
-    activeTab = tabs[tabs.length - 1];
-    if (activeTab) {
-      activate(activeTab);
-    } else if (!review) {
-      showPreview(undefined);
-      editor?.setModel(null);
-    }
+  editorGroupsState = closeEditorTab(editorGroupsState, groupId, tab.path);
+  if (activeProjectId) {
+    editorGroupViewStates.set(activeProjectId, groupId, tab.path, undefined);
+  }
+  syncGroupView(groupId);
+  if (remaining.length === 0) {
+    tabs = tabs.filter((candidate) => candidate !== tab);
+    reportTab(tab, "closed");
+    editorGroupViewStates.deleteFile(activeProjectId ?? "", tab.path);
+    tab.model.dispose();
+  }
+  if (groupId === editorGroupsState.activeGroupId) {
+    const activeGroup = getEditorGroup(editorGroupsState, groupId);
+    activeTab = groupTab(activeGroup?.activePath);
+    editor = editorGroupViews.get(groupId)?.editor;
+    if (!activeTab) editor?.setModel(null);
   }
   renderTabs();
+  if (groupId === editorGroupsState.activeGroupId && activeTab) {
+    reportTab(activeTab, "opened");
+    const view = editorGroupViews.get(groupId);
+    if (!view?.tabsEl.contains(document.activeElement)) {
+      focusGroupEditor(groupId);
+    }
+  }
 }
 
-async function openFile(path: string, txId?: string) {
+async function openFile(path: string, txId?: string, targetGroupId?: string) {
   const pending = txId
-    ? selectReview(sessionReviews(reviewQueue, reviewScope), txId)
+    ? (selectReview(sessionReviews(reviewQueue, reviewScope), txId) ??
+      reviewQueue.find(
+        (item) =>
+          item.txId === txId && item.sessionId === reviewScope?.sessionId,
+      ))
     : undefined;
   if (pending) {
-    renderReview(pending);
+    openReviewTab(pending);
     desktop.sendToChat("desktop/focusSettings", "navigation");
     diffEditor?.focus();
     if (pending.kind === "create") return;
   } else {
-    if (review) renderReview();
     if (txId) {
-      noticeGentle("This edit is no longer pending.");
+      pendingOpenTxId = txId;
       return;
     }
+    if (review) hideReview();
   }
   const relative = toRelative(pending?.filepath ?? path);
   const projectId = activeProjectId;
-  let tab = tabs.find((t) => t.path === relative);
+  let groupId = targetGroupId ?? editorGroupsState.activeGroupId;
+  let tab = groupTab(relative);
   if (tab?.planPreview && !pending) {
     const content = await desktop.read(relative);
     if (projectId !== activeProjectId) return;
@@ -606,7 +1589,7 @@ async function openFile(path: string, txId?: string) {
       tab.model.setValue(content);
       tab.savedVersion = tab.model.getAlternativeVersionId();
     }
-    activate(tab);
+    activate(tab, groupId);
     return;
   }
   if (!tab) {
@@ -616,41 +1599,49 @@ async function openFile(path: string, txId?: string) {
     let content: string;
     const binary = !pending && BINARY_EXTENSIONS.has(ext);
     if (!pending && IMAGE_EXTENSIONS.has(ext)) {
-      // Images render as a preview tab, never as Monaco binary text.
       imageDataUrl = (await desktop.readImage(relative)).dataUrl;
       content = "";
     } else if (!pending && ext === "pdf") {
       pdfData = await desktop.readPdf(relative);
       content = "";
     } else if (binary) {
-      content = `${relative} is a binary file and cannot be shown as text.`;
+      content = relative + " is a binary file and cannot be shown as text.";
     } else {
       content = pending?.originalFileContent ?? (await desktop.read(relative));
     }
     if (projectId !== activeProjectId) return;
-    tab = tabs.find((t) => t.path === relative);
-    if (tab) {
-      activate(tab);
-      return;
+    if (!getEditorGroup(editorGroupsState, groupId)) {
+      groupId = editorGroupsState.activeGroupId;
     }
-    const model = monaco.editor.createModel(
-      content,
-      imageDataUrl || pdfData ? undefined : languageFor(relative),
-      monaco.Uri.file(`${workspacePath}/${relative}`),
-    );
-    tab = {
-      path: relative,
-      model,
-      savedVersion: model.getAlternativeVersionId(),
-      imageDataUrl,
-      pdfData,
-      binary,
-      planPreview: !pending && isManagedPlanPath(relative),
-    };
-    if (!tab.planPreview) reportEdits(model);
-    tabs.push(tab);
+    tab = groupTab(relative);
+    if (!tab) {
+      const model = monaco.editor.createModel(
+        content,
+        imageDataUrl || pdfData ? undefined : languageFor(relative),
+        monaco.Uri.file(workspacePath + "/" + relative),
+      );
+      tab = {
+        path: relative,
+        model,
+        savedVersion: model.getAlternativeVersionId(),
+        imageDataUrl,
+        pdfData,
+        binary,
+        planPreview: !pending && isManagedPlanPath(relative),
+      };
+      if (!tab.planPreview) reportEdits(model);
+      tabs.push(tab);
+    }
   }
-  activate(tab);
+  if (pending) {
+    editorGroupsState = addEditorTab(editorGroupsState, groupId, tab.path);
+    activeTab = tab;
+    editor = editorGroupViews.get(groupId)?.editor;
+    syncGroupView(groupId);
+    renderTabs();
+  } else {
+    activate(tab, groupId);
+  }
 }
 
 function insertText(text: string) {
@@ -708,10 +1699,17 @@ function editSelection() {
 }
 
 async function saveActive() {
-  if (!activeTab || diffEditor) {
+  if (!activeTab || review) {
     return;
   }
   await saveTab(activeTab, desktop, confirm);
+  if (isLspLanguage(activeTab.model.getLanguageId())) {
+    await desktop
+      .lspNotify("textDocument/didSave", {
+        textDocument: { uri: activeTab.model.uri.toString() },
+      })
+      .catch(() => undefined);
+  }
   renderTabs();
 }
 
@@ -795,129 +1793,200 @@ function renderReviewTitle(state: ApplyState, path: string) {
   byId("review-file").title = path;
   const pending = sessionReviews(reviewQueue, reviewScope);
   const pendingFiles = new Set(pending.map((item) => item.filepath)).size;
+  const pendingLabel =
+    pending.length > 1
+      ? ` (${pending.length} edits, ${pendingFiles} ${pendingFiles === 1 ? "file" : "files"})`
+      : "";
   byId("review-file").textContent =
-    path +
-    (state.kind === "create" ? " (new file)" : "") +
-    (pending.length > 1
-      ? ` (${pending.length} edits in ${pendingFiles} pending ${pendingFiles === 1 ? "file" : "files"})`
-      : "");
+    path + (state.kind === "create" ? " (new file)" : "") + pendingLabel;
 }
 
 function renderReview(selected?: ApplyState) {
-  const visible =
-    diffEditor &&
-    review &&
-    selected &&
-    reviewKey(review) === reviewKey(selected)
-      ? diffEditor
-      : undefined;
-  const focused = editorHost.contains(document.activeElement);
-  const previousContent = review?.fileContent;
+  const previous = review;
+  const focused =
+    editorGroupHost.contains(document.activeElement) ||
+    diffHost.contains(document.activeElement) ||
+    reviewBar.contains(document.activeElement);
+  if (
+    previous &&
+    (previous.txId !== selected?.txId ||
+      previous.sessionId !== selected?.sessionId)
+  ) {
+    saveReviewViewState();
+  }
+  if (selected) saveGroupViewState(editorGroupsState.activeGroupId);
   review = selected;
+
   if (!review) {
-    const models = diffEditor?.getModel();
-    diffEditor?.dispose();
-    models?.original.dispose();
-    models?.modified.dispose();
-    diffEditor = undefined;
+    activeReviewModelKey = undefined;
+    diffHost.hidden = true;
     reviewBar.hidden = true;
-    if (activeTab) {
-      activate(activeTab);
-      if (focused) editor?.focus();
-    }
+    editorGroupHost.hidden = false;
+    syncAllGroupViews();
+    if (focused) editor?.focus();
     renderTabs();
     return;
   }
+
   const state = review;
+  const txId = reviewKey(state);
+  const modelKey = reviewModelKey(txId);
+  activeReviewModelKey = modelKey;
   const path = toRelative(state.filepath ?? "");
   renderReviewTitle(state, path);
-  if (visible) {
-    if (state.fileContent !== previousContent) {
-      const view = visible.getModifiedEditor();
-      const position = view.getPosition();
-      view.setValue(state.fileContent ?? "");
-      if (position) view.setPosition(position);
-    } else {
-      reviewChanges = visible.getLineChanges() ?? undefined;
-    }
-    renderChanges();
-    return;
+  editorGroupHost.hidden = true;
+  diffHost.hidden = false;
+
+  if (!diffEditor) {
+    diffEditor = monaco.editor.createDiffEditor(diffHost, {
+      ...editorOptions,
+      readOnly: true,
+      ignoreTrimWhitespace: false,
+      renderSideBySide: diffHost.clientWidth > 900,
+    });
+    diffEditor.onDidUpdateDiff(() => {
+      if (!review || !diffEditor) return;
+      reviewChanges = diffEditor.getLineChanges() ?? undefined;
+      renderChanges();
+    });
+    diffEditor.getModifiedEditor().onDidChangeCursorPosition(renderChanges);
   }
-  editor?.dispose();
-  editor = undefined;
-  showPreview(undefined);
-  const oldModels = diffEditor?.getModel();
-  diffEditor?.dispose();
-  oldModels?.original.dispose();
-  oldModels?.modified.dispose();
-  diffEditor = monaco.editor.createDiffEditor(editorHost, {
-    ...editorOptions,
-    readOnly: true,
-    ignoreTrimWhitespace: false,
-    renderSideBySide: editorHost.clientWidth > 900,
-  });
-  const language = languageFor(path);
-  diffEditor.setModel({
-    original: monaco.editor.createModel(
-      state.originalFileContent ?? "",
-      language,
-    ),
-    modified: monaco.editor.createModel(state.fileContent ?? "", language),
-  });
+
+  let models = reviewModels.get(modelKey);
+  if (!models) {
+    const language = languageFor(path);
+    models = {
+      original: monaco.editor.createModel(
+        state.originalFileContent ?? "",
+        language,
+      ),
+      modified: monaco.editor.createModel(state.fileContent ?? "", language),
+    };
+    reviewModels.set(modelKey, models);
+  } else {
+    const viewState = diffEditor.saveViewState();
+    const position = diffEditor.getModifiedEditor().getPosition();
+    if (models.original.getValue() !== (state.originalFileContent ?? "")) {
+      models.original.setValue(state.originalFileContent ?? "");
+    }
+    if (models.modified.getValue() !== (state.fileContent ?? "")) {
+      models.modified.setValue(state.fileContent ?? "");
+    }
+    diffEditor.restoreViewState(viewState);
+    if (position) diffEditor.getModifiedEditor().setPosition(position);
+  }
+
+  const current = diffEditor.getModel();
+  if (
+    !current ||
+    current.original !== models.original ||
+    current.modified !== models.modified
+  ) {
+    diffEditor.setModel({
+      original: models.original,
+      modified: models.modified,
+    });
+    diffEditor.restoreViewState(models.viewState ?? null);
+  }
   byId("review-stats").replaceChildren();
   byId("review-change").textContent = "";
-  reviewChanges = undefined;
-  diffEditor.onDidUpdateDiff(() => {
-    reviewChanges = diffEditor?.getLineChanges() ?? undefined;
-    renderChanges();
-  });
-  diffEditor.getModifiedEditor().onDidChangeCursorPosition(renderChanges);
+  reviewChanges = diffEditor.getLineChanges() ?? undefined;
   renderChanges();
   if (focused) diffEditor.focus();
   reviewBar.hidden = false;
+  diffEditor.layout();
   renderTabs();
 }
 
+function openReviewTab(state: ApplyState) {
+  const txId = reviewKey(state);
+  reviewTabState = openReviewTabState(reviewTabState, txId);
+  rememberReviewTabs();
+  renderReview(state);
+}
+
+function hideReview() {
+  if (!review) return;
+  reviewTabState = hideReviewTabState(reviewTabState);
+  rememberReviewTabs();
+  renderReview();
+}
+
+function closeReviewTab(txId: string) {
+  const wasActive = review?.txId === txId;
+  reviewTabState = closeReviewTabState(reviewTabState, txId);
+  rememberReviewTabs();
+  disposeReviewModels(txId);
+  if (wasActive) renderReview();
+  else renderTabs();
+}
+
+function closeAllReviewTabs() {
+  const closed = [...reviewTabState.txIds];
+  reviewTabState = closeAllReviewTabState();
+  rememberReviewTabs();
+  closed.forEach(disposeReviewModels);
+  if (review) renderReview();
+  else renderTabs();
+}
+
 function syncReviews(scope?: ReviewState) {
+  if (reviewScope?.sessionId !== scope?.sessionId) {
+    saveReviewViewState();
+    rememberReviewTabs();
+    reviewScope = scope;
+    reviewTabState = restoreReviewTabs(activeProjectId, scope);
+    renderReview();
+    return;
+  }
   const next = visibleReview(reviewQueue, reviewScope, scope, review);
   reviewScope = scope;
-  if (review || (next && !editor?.hasTextFocus())) renderReview(next);
+  if (review) renderReview(next);
+  else renderTabs();
 }
 
 function showReview(state: ApplyState) {
   // Replay (restore/activate) re-emits pending states; dedupe by tx.
   const key = reviewKey(state);
   const existing = reviewQueue.findIndex((s) => reviewKey(s) === key);
-  if (existing >= 0) {
-    reviewQueue[existing] = state;
-    if (review && reviewKey(review) === key) {
-      renderReview(state);
-    }
-    return;
-  }
-  reviewQueue.push(state);
-}
+  if (existing >= 0) reviewQueue[existing] = state;
+  else reviewQueue.push(state);
 
-function closeReview(state: ApplyState) {
-  reviewUndo.delete(reviewKey(state));
-  const remaining = removeReview(reviewQueue, state, review);
-  if (!remaining) {
+  if (pendingOpenTxId === key) {
+    pendingOpenTxId = undefined;
+    openReviewTab(state);
     return;
   }
-  const path = toRelative(state.filepath ?? "");
-  const open = tabs.find((tab) => tab.path === path);
-  if (open) reconcileReview(open, state);
-  if (review) {
-    renderReview(remaining.visible);
+  // Restore only an explicit selection; new proposals never steal focus.
+  if (review?.txId === key || reviewTabState.activeTxId === key) {
+    renderReview(state);
   } else {
     renderTabs();
   }
+}
+
+function closeReview(state: ApplyState) {
+  const txId = reviewKey(state);
+  disposeReviewModels(txId);
+  reviewUndo.delete(txId);
+  reviewTabState = closeReviewTabState(reviewTabState, txId);
+  for (const [key, state] of reviewTabsByScope) {
+    reviewTabsByScope.set(key, closeReviewTabState(state, txId));
+  }
+  rememberReviewTabs();
+  const remaining = removeReview(reviewQueue, state, review);
+  const path = toRelative(state.filepath ?? "");
+  const open = tabs.find((tab) => tab.path === path);
+  if (open) reconcileReview(open, state);
+  if (review) renderReview(remaining?.visible);
+  else renderTabs();
 }
 
 const chevronIcon =
   '<svg aria-hidden="true" viewBox="0 0 16 16"><path d="M6 4l4 4-4 4" /></svg>';
 
 const openDirs = new Set<string>();
+let selectedExplorerDirectory = ".";
 
 function watchOpenDirs() {
   desktop.watchDirs([
@@ -931,6 +2000,136 @@ function watchOpenDirs() {
         ),
     ),
   ]);
+}
+
+function openTabForPath(path: string) {
+  return tabs.find((tab) => tab.path === path);
+}
+
+async function closeTabEverywhere(tab: Tab) {
+  for (const groupId of groupsContainingTab(editorGroupsState, tab.path)) {
+    await closeTab(tab, groupId);
+  }
+}
+
+async function renameExplorerFile(path: string) {
+  const name = await askGentleInput(
+    "Rename file",
+    path.split("/").pop() ?? path,
+  );
+  if (name === null) return;
+  const nextName = name.trim();
+  if (!isSingleFileName(nextName)) {
+    noticeGentle("Enter a valid file name without path separators.");
+    return;
+  }
+  const nextPath = explorerChildPath(explorerParentDirectory(path), nextName);
+  if (nextPath === path) return;
+
+  const tab = openTabForPath(path);
+  if (tab && tab.model.getAlternativeVersionId() !== tab.savedVersion) {
+    noticeGentle("Save or close the modified tab before renaming this file.");
+    return;
+  }
+
+  try {
+    await desktop.renameFile(path, nextPath);
+    if (tab) await closeTabEverywhere(tab);
+    await openFile(nextPath);
+    await renderDir(".", tree, 0);
+    void refreshGit();
+    watchOpenDirs();
+  } catch (error) {
+    noticeGentle(
+      error instanceof Error ? error.message : "Could not rename file.",
+    );
+  }
+}
+
+async function deleteExplorerFile(path: string) {
+  const tab = openTabForPath(path);
+  if (tab && tab.model.getAlternativeVersionId() !== tab.savedVersion) {
+    noticeGentle("Save or close the modified tab before deleting this file.");
+    return;
+  }
+  const choice = await askGentle(
+    "Delete file?",
+    `Delete ${path}? This cannot be undone.`,
+    [
+      { id: "cancel", label: "Cancel" },
+      { id: "delete", label: "Delete", primary: true },
+    ],
+  );
+  if (choice !== "delete") return;
+
+  try {
+    await desktop.deleteFile(path);
+    if (tab) await closeTabEverywhere(tab);
+    await renderDir(".", tree, 0);
+    watchOpenDirs();
+  } catch (error) {
+    noticeGentle(
+      error instanceof Error ? error.message : "Could not delete file.",
+    );
+  }
+}
+
+async function createExplorerFile(directory: string) {
+  const name = await askGentleInput("New file name", "");
+  if (name === null) return;
+  const filename = name.trim();
+  if (!isSingleFileName(filename)) {
+    noticeGentle("Enter a valid file name without path separators.");
+    return;
+  }
+
+  const target = explorerChildPath(directory, filename);
+  try {
+    for (const ancestor of explorerAncestorDirectories(directory)) {
+      openDirs.add(ancestor);
+    }
+    await desktop.createFile(target, "");
+    watchOpenDirs();
+    await renderDir(".", tree, 0);
+    await openFile(target);
+  } catch (error) {
+    noticeGentle(
+      error instanceof Error ? error.message : "Could not create file.",
+    );
+  }
+}
+
+function openExplorerContextActions(path: string, isDirectory: boolean) {
+  selectedExplorerDirectory = explorerDirectoryForEntry(path, isDirectory);
+  const choices = isDirectory
+    ? [
+        { id: "create", label: "New File" },
+        { id: "cancel", label: "Cancel" },
+      ]
+    : [
+        { id: "create", label: "New File in Folder" },
+        { id: "rename", label: "Rename" },
+        { id: "delete", label: "Delete", primary: true },
+        { id: "cancel", label: "Cancel" },
+      ];
+  void askGentle(
+    isDirectory ? "Folder actions" : "File actions",
+    path,
+    choices,
+  ).then((action) => {
+    if (action === "create") {
+      void createExplorerFile(selectedExplorerDirectory);
+    } else if (action === "rename" && !isDirectory) {
+      void renameExplorerFile(path);
+    } else if (action === "delete" && !isDirectory) {
+      void deleteExplorerFile(path);
+    }
+  });
+}
+
+function wireExplorerOperations() {
+  byId<HTMLButtonElement>("explorer-new-file").onclick = () =>
+    void createExplorerFile(selectedExplorerDirectory);
 }
 
 async function renderDir(dir: string, container: HTMLElement, depth: number) {
@@ -969,6 +2168,16 @@ async function renderDir(dir: string, container: HTMLElement, depth: number) {
         : fileIcon(entry.name);
       node.append(twisty, icon, label);
       node.title = entry.name;
+      node.onfocus = () => {
+        selectedExplorerDirectory = explorerDirectoryForEntry(
+          path,
+          entry.isDir,
+        );
+      };
+      node.oncontextmenu = (event) => {
+        event.preventDefault();
+        openExplorerContextActions(path, entry.isDir);
+      };
       wrapper.append(node);
       if (entry.isDir) {
         const children = document.createElement("div");
@@ -995,6 +2204,14 @@ async function renderDir(dir: string, container: HTMLElement, depth: number) {
         node.onclick = () => void openFile(path);
       }
       node.onkeydown = (event) => {
+        if (
+          event.key === "ContextMenu" ||
+          (event.shiftKey && event.key === "F10")
+        ) {
+          event.preventDefault();
+          openExplorerContextActions(path, entry.isDir);
+          return;
+        }
         if (event.key === "Enter" || event.key === " ") {
           event.preventDefault();
           node.click();
@@ -1043,15 +2260,16 @@ const providerLabels: Record<string, string> = {
   ollama: "Ollama",
 };
 
+// Marked examples only: placeholder text, never defaults or logic.
 const modelPlaceholders: Record<string, string> = {
-  openai: "gpt-5-mini, gpt-5",
-  anthropic: "claude-sonnet-5-5, claude-haiku-5-5",
-  gemini: "gemini-3-pro",
-  openrouter: "qwen/qwen3-coder",
-  mistral: "codestral-latest",
-  deepseek: "deepseek-chat",
-  groq: "llama-4-scout",
-  "openai-compatible": "my-model",
+  openai: "Example: model-id-from-provider-docs",
+  anthropic: "Example: model-id-from-provider-docs",
+  gemini: "Example: model-id-from-provider-docs",
+  openrouter: "Example: provider/model-id",
+  mistral: "Example: model-id-from-provider-docs",
+  deepseek: "Example: model-id-from-provider-docs",
+  groq: "Example: model-id-from-provider-docs",
+  "openai-compatible": "Example: my-model",
   ollama: "Leave empty to use every model on the server",
 };
 
@@ -1114,7 +2332,8 @@ function renderSettingsState() {
     );
     const qualify = (m: ChatModel) => {
       // SSH models: clean name only, yellow grouping/icon elsewhere.
-      if (m.origin === "ssh") return m.title.replace(/ \(SSH: .+\)$/, "");
+      if (m.origin === "ssh")
+        return `${m.title.replace(/ \(SSH: .+\)$/, "")} · ${m.originName ?? "SSH"}`;
       const { kind } = modelLocation(
         m.provider,
         m.apiBase,
@@ -1150,8 +2369,14 @@ function renderSettingsState() {
       ...(role?.models.length
         ? role.models.map((m) =>
             Object.assign(element("option", "", qualify(m)), {
-              value: m.title,
-              selected: m.title === role.selected,
+              value:
+                select.dataset.role === "imageDescription"
+                  ? m.title
+                  : (m.key ?? m.title),
+              selected:
+                (select.dataset.role === "imageDescription"
+                  ? m.title
+                  : (m.key ?? m.title)) === role.selected,
             }),
           )
         : canOff
@@ -1227,30 +2452,6 @@ function applySettingsSearch(query: string) {
   byId("settings-main").scrollTop = 0;
 }
 
-async function showYaml(on: boolean) {
-  byId("settings-yaml").hidden = !on;
-  byId("settings-form").hidden = on;
-  byId("settings-saved").hidden = on;
-  const toggle = byId("settings-yaml-toggle");
-  toggle.setAttribute("aria-pressed", String(on));
-  toggle.textContent = on ? "Edit as form" : "Edit as YAML";
-  if (on) {
-    await loadYaml(() => desktop.readConfig(), {
-      path: byId("yaml-path"),
-      text: byId<HTMLTextAreaElement>("yaml-text"),
-      status: byId("yaml-status"),
-      save: byId<HTMLButtonElement>("yaml-save"),
-    });
-  }
-}
-
-function setYamlStatus(ok: boolean, error = "") {
-  const status = byId("yaml-status");
-  status.className = `pill ${ok ? "" : "bad"}`;
-  status.textContent = ok ? "Valid" : "Invalid";
-  status.title = error;
-}
-
 function leaveConfigTab() {
   if (!settingsMain.dataset.tab) return;
   desktop.setChatVisible(false);
@@ -1266,14 +2467,12 @@ function showSettingsSection(button: HTMLButtonElement, fromChat = false) {
   }
   button.setAttribute("aria-current", "true");
   button.scrollIntoView({ block: "nearest" });
-  void showYaml(false);
   const search = byId<HTMLInputElement>("settings-search");
   if (search.value) {
     search.value = "";
     applySettingsSearch("");
   }
   search.disabled = !!configTab;
-  byId<HTMLButtonElement>("settings-yaml-toggle").disabled = !!configTab;
   settingsMain.scrollTop = 0;
   if (configTab) {
     settingsMain.dataset.tab = configTab;
@@ -1326,6 +2525,169 @@ function connectSettings(projectId: string) {
       desktop.setChatVisible(true);
       if (!data.fromWorkbench)
         desktop.sendToChat("desktop/focusSettings", "content");
+    }
+  };
+  return channel;
+}
+
+// MCP info cards live here, centered at center bottom, outside
+// the chat section. Chat forwards them over BroadcastChannel, the
+// same mechanism as settings. Cards and behavior are unchanged.
+const mcpNoticeStore = new McpNoticeStore();
+const mcpNoticeTimers = new Map<string, ReturnType<typeof setTimeout>>();
+
+function renderMcpNotices() {
+  const container = byId("mcp-notices");
+  container.replaceChildren(
+    ...mcpNoticeStore.visible().map((notice) => {
+      const card = element("div", "mcp-notice");
+      card.dataset.level = notice.level;
+      card.setAttribute("role", "status");
+      const dismiss = () => {
+        mcpNoticeStore.remove(notice.dedupeKey);
+        renderMcpNotices();
+      };
+      const head = element("div", "mcp-notice-head");
+      const icon = element(
+        "span",
+        "mcp-notice-icon",
+        notice.level === "success"
+          ? "\u2713"
+          : notice.level === "error"
+            ? "\u00d7"
+            : "i",
+      );
+      icon.setAttribute("aria-hidden", "true");
+      const body = element("div");
+      if (notice.title) {
+        body.append(element("div", "mcp-notice-title", notice.title));
+      }
+      if (notice.progress !== null) {
+        body.append(
+          element(
+            "div",
+            "mcp-notice-message",
+            notice.message.replace(" tools available.", " tools"),
+          ),
+        );
+      }
+      const close = element("button", "mcp-notice-close", "\u00d7");
+      close.setAttribute("aria-label", "Dismiss");
+      close.onclick = dismiss;
+      head.append(icon, body, close);
+      card.append(head);
+      if (notice.progress !== undefined) {
+        const bar = element("div", "mcp-notice-progress");
+        const fill = element("div");
+        if (notice.progress === null) fill.className = "connecting";
+        else fill.style.width = `${Math.round(notice.progress * 100)}%`;
+        bar.append(fill);
+        card.append(bar);
+      }
+      const actions = element("div", "mcp-notice-actions");
+      if (notice.details) {
+        const details = element("code", "mcp-notice-details", notice.details);
+        details.hidden = true;
+        const toggle = element("button", "", "Details");
+        toggle.onclick = () => {
+          details.hidden = !details.hidden;
+          toggle.textContent = details.hidden ? "Details" : "Hide details";
+        };
+        card.append(details);
+        actions.append(toggle);
+      }
+      if (notice.level === "error") {
+        const copy = element("button", "", "Copy details");
+        copy.onclick = async () => {
+          try {
+            await navigator.clipboard.writeText(
+              [notice.title, notice.message, notice.details]
+                .filter(Boolean)
+                .join("\n\n"),
+            );
+          } catch {
+            copy.textContent = "Copy failed";
+          }
+        };
+        const logs = element("button", "", "View logs");
+        logs.onclick = showLogs;
+        actions.append(copy, logs);
+      }
+      for (const action of notice.actions ?? []) {
+        if (action.href) {
+          // Approval link: opens in the system browser via the
+          // window-open handler. Card stays until auth resolves.
+          const link = element(
+            "a",
+            action.style === "primary" ? "primary" : "",
+            action.label,
+          );
+          link.href = action.href;
+          link.target = "_blank";
+          link.rel = "noreferrer";
+          actions.append(link);
+          continue;
+        }
+        const button = element(
+          "button",
+          action.style === "primary" ? "primary" : "",
+          action.label,
+        );
+        button.onclick = () => {
+          if (action.id.startsWith("mcp-retry:")) {
+            mcpNoticeChannel?.postMessage({
+              retry: action.id.slice("mcp-retry:".length),
+            });
+          }
+          dismiss();
+        };
+        actions.append(button);
+      }
+      if (actions.childElementCount) card.append(actions);
+      return card;
+    }),
+  );
+}
+
+// SSH approval requests surface in the same compact cards, outside
+// the chat write section, never only in terminal logs or Settings.
+async function syncSshApprovalNotices() {
+  const info = await desktop.settings();
+  for (const provider of info.providers) {
+    if (!provider.ssh) continue;
+    const notice = sshApprovalNotice(
+      provider.id,
+      provider.title,
+      provider.sshStatus,
+    );
+    if (notice) mcpNoticeStore.upsert(notice);
+    else mcpNoticeStore.remove(`ssh-approval:${provider.id}`);
+  }
+  renderMcpNotices();
+}
+
+function connectMcpNotices(projectId: string) {
+  const channel = new BroadcastChannel(`mcp-notices:${projectId}`);
+  channel.onmessage = ({ data }) => {
+    if (typeof data?.dismiss === "string") {
+      mcpNoticeStore.remove(data.dismiss);
+      renderMcpNotices();
+      return;
+    }
+    const notice = data?.notice as McpNotice | undefined;
+    if (!notice?.dedupeKey || !notice.message) return;
+    mcpNoticeStore.upsert(notice);
+    renderMcpNotices();
+    clearTimeout(mcpNoticeTimers.get(notice.dedupeKey));
+    const auto = mcpNoticeAutoDismissMs(notice);
+    if (auto > 0) {
+      mcpNoticeTimers.set(
+        notice.dedupeKey,
+        setTimeout(() => {
+          mcpNoticeStore.remove(notice.dedupeKey);
+          renderMcpNotices();
+        }, auto),
+      );
     }
   };
   return channel;
@@ -1384,7 +2746,7 @@ function wireSettingsPage() {
     const add = byId<HTMLDetailsElement>("provider-add");
     resetProviderForm();
     add.open = true;
-    if (event.currentTarget === byId("server-ssh") || !managesConfigState) {
+    if (event.currentTarget === byId("server-ssh")) {
       add.querySelector<HTMLButtonElement>('[data-connection="ssh"]')!.click();
       byId("ssh-host").focus();
     }
@@ -1415,32 +2777,9 @@ function wireSettingsPage() {
   };
   byId<HTMLInputElement>("settings-search").oninput = (event) =>
     applySettingsSearch((event.target as HTMLInputElement).value);
-  byId("settings-yaml-toggle").onclick = () =>
-    void showYaml(byId("settings-yaml").hidden === true);
-  byId<HTMLTextAreaElement>("yaml-text").oninput = () =>
-    byId("yaml-status").classList.add("subtle");
-  byId("yaml-save").onclick = async () => {
-    try {
-      const yamlText = byId<HTMLTextAreaElement>("yaml-text");
-      const result = await desktop.writeConfig(yamlText.value);
-      setYamlStatus(result.ok, result.error);
-      if (result.text !== undefined) yamlText.value = result.text;
-      if (result.moved) {
-        byId("yaml-status").textContent =
-          `Saved, ${result.moved} ${result.moved === 1 ? "key" : "keys"} moved to the system keychain`;
-      }
-      if (!result.ok && result.error) {
-        byId("yaml-status").textContent = result.error;
-      }
-    } catch (error) {
-      setYamlStatus(false, String(error));
-      byId("yaml-status").textContent = String(error);
-    }
-  };
   byId("settings-show-logs").onclick = showLogs;
   byId("settings-copy-logs").onclick = () => void desktop.copyLogs();
   byId("settings-save-logs").onclick = () => void desktop.saveLogs();
-  byId("settings-open-config").onclick = () => void desktop.openConfig();
 }
 
 const modelIcons = {
@@ -1519,6 +2858,7 @@ function setOverlay(
 }
 
 function closeOverlays() {
+  resetWorkspaceSearch();
   setOverlay(undefined);
 }
 
@@ -1665,19 +3005,54 @@ function renderProjectTabs(state: ProjectState) {
   byId("home").classList.toggle("active", !state.activeId);
 }
 
+function syncModeSegmented(mode: string | undefined) {
+  for (const button of document.querySelectorAll<HTMLButtonElement>(
+    "#mode-segmented button",
+  )) {
+    button.setAttribute(
+      "aria-pressed",
+      String(button.dataset.mode === (mode ?? "agent")),
+    );
+  }
+}
+
 async function switchProject(state: ProjectState) {
+  syncModeSegmented(state.mode);
   if (state.activeId !== activeProjectId) {
+    if (navigationTimer) clearTimeout(navigationTimer);
+    recordCurrentNavigation();
+    saveReviewViewState();
+    for (const group of listEditorGroups(editorGroupsState)) {
+      saveGroupViewState(group.id);
+    }
     if (!settings.hidden) setOverlay(undefined, true);
     if (activeProjectId) {
-      projectTabs.set(activeProjectId, { tabs, activeTab });
+      rememberReviewTabs();
+      projectTabs.set(activeProjectId, {
+        tabs,
+        activeTab,
+        groups: editorGroupsState,
+      });
+    }
+    for (const view of editorGroupViews.values()) {
+      view.editor?.setModel(null);
+      view.currentPath = undefined;
     }
   }
-  // Closing a background folder changes the live set, not the active ID.
   const live = new Set(state.projects.map((p) => p.id));
   for (const [id, saved] of projectTabs) {
     if (!live.has(id)) {
       saved.tabs.forEach((tab) => tab.model.dispose());
+      editorGroupViewStates.deleteProject(id);
+      const prefix = id + "::";
+      for (const key of [...reviewModels.keys()]) {
+        if (key.startsWith(prefix)) disposeReviewModelKey(key);
+      }
+      for (const [key] of reviewTabsByScope) {
+        if (key.startsWith(prefix)) reviewTabsByScope.delete(key);
+      }
       projectTabs.delete(id);
+      navigationHistories.delete(id);
     }
   }
   if (state.activeId === activeProjectId) {
@@ -1691,20 +3066,28 @@ async function switchProject(state: ProjectState) {
   settingsChannel = activeProjectId
     ? connectSettings(activeProjectId)
     : undefined;
-  // Reviews belong to the previous project; main replays the new
-  // active project's pending transactions on activate (PR-2.1).
+  mcpNoticeChannel?.close();
+  mcpNoticeStore.clear();
+  renderMcpNotices();
+  mcpNoticeChannel = activeProjectId
+    ? connectMcpNotices(activeProjectId)
+    : undefined;
   reviewQueue = [];
   reviewScope = state.reviewState;
+  reviewTabState = restoreReviewTabs(activeProjectId, reviewScope);
   syncPlanPanel(state.planState);
   const restored = activeProjectId
     ? projectTabs.get(activeProjectId)
     : undefined;
   tabs = restored?.tabs ?? [];
-  activeTab = restored?.activeTab;
+  editorGroupsState = restored?.groups ?? createEditorGroupsState();
+  activeTab = groupTab(
+    getEditorGroup(editorGroupsState, editorGroupsState.activeGroupId)
+      ?.activePath,
+  );
   app.classList.toggle("home", !activeProjectId);
-  if (!activeTab) {
-    editor?.setModel(null);
-  }
+  syncEditorGroupLayout();
+  syncAllGroupViews();
   renderReview();
   if (!activeProjectId) {
     if (openPanel === "terminal") showPanel(null);
@@ -1718,7 +3101,7 @@ async function switchProject(state: ProjectState) {
   const info = await desktop.info();
   if (state.activeId !== activeProjectId) return;
   workspacePath = info.path;
-  document.title = `${info.name} - Continue`;
+  document.title = info.name + " - Continue";
   byId("workspace-name").textContent = info.name;
   const branch = byId("branch");
   branch.hidden = !info.branch;
@@ -1732,9 +3115,6 @@ async function switchProject(state: ProjectState) {
 // The form is write-only for keys: blank keeps, a value rotates,
 // "Remove stored key" deletes. UI payloads carry hasKey only.
 let editingProvider: ProviderInfo | null = null;
-// False when config.yaml is hand-maintained: non-SSH providers are
-// read-only here, SSH servers persist in app settings instead.
-let managesConfigState = true;
 
 // Per-model context/output override rows, one per listed model.
 // Blank means engine defaults. Values round-trip through
@@ -1791,7 +3171,7 @@ function renderModelOverrideRows(overrides?: ProviderInfo["modelOverrides"]) {
       const context = document.createElement("input");
       context.type = "number";
       context.min = "256";
-      context.max = "1048576";
+      context.max = String(Number.MAX_SAFE_INTEGER);
       context.placeholder = "Context, e.g. 131072";
       context.dataset.overrideContext = "";
       context.value = values[model].contextLength;
@@ -1861,7 +3241,6 @@ function startEditProvider(provider: ProviderInfo) {
       byId<HTMLSelectElement>("ssh-port-mode").value = ssh.localPort
         ? "manual"
         : "auto";
-      byId<HTMLInputElement>("ssh-startup").checked = ssh.autoConnect;
     }
   }
   kind.value = ssh
@@ -1870,7 +3249,9 @@ function startEditProvider(provider: ProviderInfo) {
       ? "openai-compatible"
       : provider.provider;
   kind.dispatchEvent(new Event("change"));
-  byId<HTMLInputElement>("provider-models").value = provider.models.join(", ");
+  byId<HTMLInputElement>("provider-models").value = ssh
+    ? ""
+    : provider.models.join(", ");
   renderModelOverrideRows(provider.modelOverrides);
   byId<HTMLInputElement>("provider-base").value = provider.apiBase ?? "";
   const key = byId<HTMLInputElement>("provider-key");
@@ -1976,7 +3357,7 @@ async function renderProviders() {
           ssh.mode === "existing"
             ? `Existing tunnel · 127.0.0.1:${port}`
             : `${ssh.startOllama ? "Start Ollama" : "Tunnel only"} · ${port ? `127.0.0.1:${port}` : "Automatic"} → ${ssh.host}:${ssh.remotePort}`;
-        key.textContent = sshStatus?.detail ?? "Disconnected";
+        key.textContent = sshStatusDetail(sshStatus);
         status.setAttribute("role", "status");
         dot.style.background =
           sshStatus?.state === "connected"
@@ -2013,12 +3394,12 @@ async function renderProviders() {
         text,
       );
       if (!ssh) row.append(status);
-      if (ssh?.mode === "managed") {
-        const running = sshStatus && sshStatus.state !== "failed";
+      if (ssh) {
+        const running = sshToggleLabel(sshStatus) === "Disconnect";
         const toggle = element(
           "button",
           "button secondary small",
-          running ? "Disconnect" : "Connect",
+          sshToggleLabel(sshStatus),
         );
         toggle.onclick = async () => {
           toggle.disabled = true;
@@ -2033,31 +3414,10 @@ async function renderProviders() {
     }),
   );
   const note = byId("config-note");
-  note.hidden = info.managesConfig && info.canStoreKeys;
-  // Hand-maintained config is a normal state, not a fault, so that
-  // message gets the calm info treatment. The no-keychain message
-  // below is a real limitation and keeps the warning styling.
-  note.classList.toggle("note-info", !info.managesConfig);
+  note.hidden = info.canStoreKeys;
+  note.classList.remove("note-info");
   note.replaceChildren();
-  if (!info.managesConfig) {
-    note.append(
-      element("span", "note-info-marker", "i"),
-      element(
-        "span",
-        "",
-        `Your config.yaml (${info.configPath}) is hand-maintained, so ` +
-          "providers from it are read-only here. SSH servers added " +
-          "here are stored in app settings. Edit config.yaml to add " +
-          "or change other providers.",
-      ),
-      Object.assign(
-        element("button", "button secondary small", "Open config.yaml"),
-        {
-          onclick: () => void desktop.openConfig(),
-        },
-      ),
-    );
-  } else if (!info.canStoreKeys) {
+  if (!info.canStoreKeys) {
     note.append(
       element(
         "span",
@@ -2069,9 +3429,7 @@ async function renderProviders() {
     );
   }
   await renderPlaintextSecrets(info.canStoreKeys);
-  managesConfigState = info.managesConfig;
-  // The form stays available: SSH servers can be added and edited
-  // with a hand-maintained config (they persist in app settings).
+  // Providers persist in app settings, the source of truth.
   byId<HTMLDetailsElement>("provider-add").hidden = false;
   byId("ollama-row").hidden = info.providers.some(
     (provider) =>
@@ -2081,34 +3439,16 @@ async function renderProviders() {
         info.ollamaUrl.replace(/\/+$/, "").toLowerCase(),
   );
   const addServer = byId<HTMLButtonElement>("server-add");
-  // Never a dead button: the form opens even with a hand-maintained
-  // config.yaml (SSH servers persist in app settings; non-SSH saves
-  // explain that config.yaml must be edited instead).
   addServer.disabled = false;
-  addServer.title = info.managesConfig
-    ? ""
-    : "Add an SSH server here; non-SSH providers are edited in hand-maintained config.yaml";
+  addServer.title = "";
   const addSsh = byId<HTMLButtonElement>("server-ssh");
   addSsh.disabled = false;
-  addSsh.title = info.managesConfig
-    ? ""
-    : "SSH servers are stored in app settings, config.yaml is not changed";
-  // Local/cloud connection types only take effect through a managed
-  // config.yaml, so they stay unavailable with a hand-maintained one.
-  for (const button of document.querySelectorAll<HTMLButtonElement>(
-    "[data-connection]",
-  )) {
-    if (button.dataset.connection !== "ssh" && !info.managesConfig) {
-      button.disabled = true;
-      button.title =
-        "config.yaml is hand-maintained; edit it to add non-SSH providers";
-    }
-  }
+  addSsh.title = "SSH servers are stored in app settings";
   return info;
 }
 
 /**
- * Legacy plaintext secrets (.env / preset config apiKey), listed per
+ * Legacy plaintext secrets (.env), listed per
  * item with hasKey only. Migration is explicit per item and never
  * automatic; declining leaves the item listed with this warning.
  */
@@ -2131,7 +3471,7 @@ async function renderPlaintextSecrets(canStoreKeys: boolean) {
       "span",
       "note-body",
       canStoreKeys
-        ? "Migrate each one into the system keychain; config will keep " +
+        ? "Migrate each one into the system keychain; app settings keep " +
             "only a secret reference and the plaintext will be removed. " +
             "Nothing is migrated automatically."
         : "OS encryption is unavailable, so migration is disabled and " +
@@ -2256,6 +3596,7 @@ function showOllamaResult(result: { url: string; models: string[] | null }) {
 
 function wireSettings() {
   desktop.onSshStatus(() => {
+    void syncSshApprovalNotices();
     if (!byId("settings").hidden) void renderProviders();
   });
   const urlInput = byId<HTMLInputElement>("ollama-url");
@@ -2336,7 +3677,7 @@ function wireSettings() {
       sshPort: sshPort.value ? sshPort.valueAsNumber : undefined,
       remotePort: remote.valueAsNumber,
       localPort: local.disabled ? undefined : local.valueAsNumber,
-      autoConnect: byId<HTMLInputElement>("ssh-startup").checked,
+      autoConnect: false,
       startOllama: mode.value === "start",
     };
   };
@@ -2347,13 +3688,15 @@ function wireSettings() {
     for (const button of buttons) {
       const selected = button.dataset.connection === connection;
       button.setAttribute("aria-pressed", String(selected));
-      button.disabled =
-        (Boolean(editingProvider) && !selected) ||
-        (!managesConfigState && button.dataset.connection !== "ssh");
+      button.disabled = Boolean(editingProvider) && !selected;
     }
     byId("provider-kind-label").hidden = ollama;
     byId("provider-key-label").hidden = byId("provider-base-label").hidden =
       ssh;
+    // SSH names are discovered only after connect, never typed or
+    // stored in Settings. Override rows still allow explicit limits.
+    byId("provider-models-label").hidden = ssh;
+    if (ssh) models.value = "";
     fields.disabled = fields.hidden = !ssh;
     syncSsh();
     if (!ssh)
@@ -2411,12 +3754,6 @@ function wireSettings() {
     const error = byId("provider-error");
     error.textContent = "";
     let saveResult: { warning?: string } = {};
-    if (!managesConfigState && kind.value !== "ssh") {
-      error.textContent =
-        "config.yaml is hand-maintained; edit it to add or change " +
-        "non-SSH providers. SSH servers can be added here.";
-      return;
-    }
     try {
       const ssh = kind.value === "ssh" ? readSsh() : undefined;
       saveResult = await desktop.saveProvider({
@@ -2432,7 +3769,7 @@ function wireSettings() {
           : (editingProvider?.title ?? providerLabels[kind.value]),
         ssh,
         connect: event.submitter !== null,
-        models: models.value.split(","),
+        models: ssh ? [] : models.value.split(","),
         modelOverrides: readModelOverrides() ?? {},
         apiKey: ssh ? undefined : byId<HTMLInputElement>("provider-key").value,
         apiBase: ssh ? undefined : base.value,
@@ -2462,6 +3799,177 @@ interface Command {
 
 let paletteCommands: Command[] = [];
 let paletteIndex = 0;
+let paletteMode: "commands" | "files" | "search" = "commands";
+let quickOpenFiles: string[] = [];
+let workspaceSearchResults: WorkspaceSearchResult[] = [];
+let workspaceSearchStatus = "Enter a search term";
+let workspaceSearchRequest = 0;
+let workspaceSearchTimer: ReturnType<typeof setTimeout> | undefined;
+
+function resetWorkspaceSearch() {
+  workspaceSearchRequest++;
+  if (workspaceSearchTimer) clearTimeout(workspaceSearchTimer);
+  workspaceSearchTimer = undefined;
+}
+
+let gitState: GitState | undefined;
+let gitDiff: GitResult["diff"];
+let gitCommitText: string | undefined;
+let gitBusy = false;
+let gitMessage = "";
+let gitVisible = false;
+let gitModels:
+  | { original: monaco.editor.ITextModel; modified: monaco.editor.ITextModel }
+  | undefined;
+let gitRefreshTimer: ReturnType<typeof setTimeout> | undefined;
+
+function renderGit() {
+  const badge = byId("git-badge");
+  const count = gitBadgeCount(gitState);
+  badge.hidden = count === 0;
+  badge.textContent = String(count);
+  if (gitState?.isRepo) {
+    const branch = byId("branch");
+    branch.hidden = false;
+    branch.textContent = gitState.detached
+      ? `HEAD ${gitState.head ?? ""}`.trim()
+      : gitState.branch;
+    branch.title = "Open source control";
+  }
+  renderGitPanel(
+    byId("git-panel"),
+    gitState,
+    gitDiff,
+    gitCommitText,
+    gitBusy,
+    gitMessage,
+    {
+      action: runGitAction,
+      openDiff: openGitDiff,
+      closeDiff: closeGitDiff,
+      refresh: refreshGit,
+    },
+  );
+  syncChatBounds();
+}
+
+async function refreshGit() {
+  if (!activeProjectId || gitBusy) return;
+  gitBusy = true;
+  renderGit();
+  try {
+    const result = await desktop.git({ action: "state" });
+    gitState = result.state;
+    gitMessage = result.ok ? "" : (result.message ?? "");
+  } catch (error) {
+    gitMessage = error instanceof Error ? error.message : String(error);
+  } finally {
+    gitBusy = false;
+    renderGit();
+  }
+}
+
+function scheduleGitRefresh() {
+  clearTimeout(gitRefreshTimer);
+  gitRefreshTimer = setTimeout(() => void refreshGit(), 400);
+}
+
+async function runGitAction(request: GitRequest) {
+  if (gitBusy) return;
+  gitBusy = true;
+  gitMessage = "Running git...";
+  renderGit();
+  try {
+    const result = await desktop.git(request);
+    if (result.state) gitState = result.state;
+    if (result.commitDiff) gitCommitText = result.commitDiff.text;
+    gitMessage = result.ok
+      ? (result.message ?? "")
+      : (result.message ?? "git command failed");
+    if (result.ok && gitDiff && request.action !== "commitDiff") {
+      const refreshed = await desktop.git({
+        action: "diff",
+        path: gitDiff.path,
+        staged: gitDiff.staged,
+      });
+      gitDiff = refreshedGitDiff(gitDiff, refreshed);
+      if (refreshed.ok) {
+        if (gitDiff) showGitDiffModels();
+        else closeGitDiff();
+      } else {
+        gitMessage =
+          refreshed.message ??
+          "Could not refresh the diff; showing the previous version.";
+      }
+    }
+  } catch (error) {
+    gitMessage = error instanceof Error ? error.message : String(error);
+  } finally {
+    gitBusy = false;
+    renderGit();
+  }
+}
+
+function showGitDiffModels() {
+  if (!gitDiff) return;
+  if (!diffEditor) {
+    diffEditor = monaco.editor.createDiffEditor(diffHost, {
+      ...editorOptions,
+      readOnly: true,
+      ignoreTrimWhitespace: false,
+      renderSideBySide: diffHost.clientWidth > 900,
+    });
+  }
+  gitModels?.original.dispose();
+  gitModels?.modified.dispose();
+  const language = languageFor(gitDiff.path);
+  gitModels = {
+    original: monaco.editor.createModel(gitDiff.original, language),
+    modified: monaco.editor.createModel(gitDiff.modified, language),
+  };
+  editorGroupHost.hidden = true;
+  reviewBar.hidden = true;
+  diffHost.hidden = false;
+  diffEditor.setModel(gitModels);
+  diffEditor.layout();
+}
+
+async function openGitDiff(file: GitFileChange, staged: boolean) {
+  if (gitBusy) return;
+  gitBusy = true;
+  renderGit();
+  try {
+    const result = await desktop.git({
+      action: "diff",
+      path: file.path,
+      staged,
+    });
+    gitDiff = result.diff;
+    gitMessage = result.ok ? "" : (result.message ?? "");
+    showGitDiffModels();
+  } finally {
+    gitBusy = false;
+    renderGit();
+  }
+}
+
+function closeGitDiff() {
+  gitDiff = undefined;
+  gitModels?.original.dispose();
+  gitModels?.modified.dispose();
+  gitModels = undefined;
+  renderReview(review);
+  renderGit();
+}
+
+function toggleGit(force?: boolean) {
+  gitVisible = force ?? !gitVisible;
+  byId("git-panel").hidden = !gitVisible;
+  byId("tree").hidden = gitVisible;
+  if (gitVisible && app.classList.contains("no-explorer")) toggleExplorer();
+  if (gitVisible) void refreshGit();
+  renderGit();
+}
 
 function toggleExplorer() {
   split.setExplorerVisible(!app.classList.toggle("no-explorer"));
@@ -2497,7 +4005,7 @@ function showTerminalNeedsProjectHint() {
   byId<HTMLButtonElement>("welcome-open")?.focus();
 }
 
-type PanelTab = "terminal" | "logs" | "plan" | "plan-execution";
+type PanelTab = "terminal" | "logs" | "problems" | "plan" | "plan-execution";
 let openPanel: PanelTab | null = null;
 
 function showPanel(next: PanelTab | null) {
@@ -2520,6 +4028,8 @@ function showPanel(next: PanelTab | null) {
     byId<HTMLInputElement>("shell-input").focus();
   } else if (next === "logs") {
     void refreshLogs(true);
+  } else if (next === "problems") {
+    renderProblems();
   }
 }
 
@@ -2585,6 +4095,70 @@ function wirePlanPanelBody(
       });
     };
   }
+}
+
+function renderProblems() {
+  const list = byId("problems-list");
+  const summary = byId("problems-summary");
+  const markers = tabs.flatMap((tab) =>
+    monaco.editor
+      .getModelMarkers({ resource: tab.model.uri })
+      .map((marker) => ({
+        path: tab.path,
+        marker,
+      })),
+  );
+  const severityRank = (severity: monaco.MarkerSeverity) =>
+    severity === monaco.MarkerSeverity.Error
+      ? 0
+      : severity === monaco.MarkerSeverity.Warning
+        ? 1
+        : severity === monaco.MarkerSeverity.Info
+          ? 2
+          : 3;
+  markers.sort(
+    (a, b) => severityRank(a.marker.severity) - severityRank(b.marker.severity),
+  );
+  const counts = {
+    errors: markers.filter(
+      (item) => item.marker.severity === monaco.MarkerSeverity.Error,
+    ).length,
+    warnings: markers.filter(
+      (item) => item.marker.severity === monaco.MarkerSeverity.Warning,
+    ).length,
+  };
+  summary.textContent = markers.length
+    ? `${markers.length} problems, ${counts.errors} errors, ${counts.warnings} warnings`
+    : "No problems in open files";
+  const rows = markers.slice(0, 200).map(({ path, marker }) => {
+    const row = element("button", "problem-row");
+    row.type = "button";
+    const severity =
+      marker.severity === monaco.MarkerSeverity.Error
+        ? "error"
+        : marker.severity === monaco.MarkerSeverity.Warning
+          ? "warning"
+          : "info";
+    row.append(
+      element("span", `problem-severity ${severity}`, severity),
+      element("span", "problem-file", `${path}:${marker.startLineNumber}`),
+      element("span", "problem-message", marker.message),
+    );
+    row.title = marker.message;
+    row.onclick = () => {
+      const tab = tabs.find((candidate) => candidate.path === path);
+      if (!tab) return;
+      activate(tab);
+      editor?.setPosition({
+        lineNumber: marker.startLineNumber,
+        column: marker.startColumn,
+      });
+      editor?.revealLineInCenter(marker.startLineNumber);
+      editor?.focus();
+    };
+    return row;
+  });
+  list.replaceChildren(...rows);
 }
 
 function wirePanel() {
@@ -2735,6 +4309,158 @@ async function commandsFor(): Promise<Command[]> {
           { label: "Toggle Explorer", hint: "Ctrl B", run: toggleExplorer },
         ]
       : []),
+    ...(inProject
+      ? [
+          {
+            label: "Search Workspace",
+            hint: "Ctrl Shift F",
+            run: openWorkspaceSearch,
+          },
+          {
+            label: "Problems",
+            hint: "Ctrl Shift M",
+            run: () => showPanel("problems"),
+          },
+          {
+            label: "Back",
+            hint: "Alt Left",
+            run: () => navigateHistory("back"),
+          },
+          {
+            label: "Forward",
+            hint: "Alt Right",
+            run: () => navigateHistory("forward"),
+          },
+          {
+            label: "Toggle Word Wrap",
+            run: () =>
+              persistEditorPreferences({
+                wordWrap: editorPreferences.wordWrap === "on" ? "off" : "on",
+              }),
+          },
+          {
+            label: "Toggle Minimap",
+            run: () =>
+              persistEditorPreferences({ minimap: !editorPreferences.minimap }),
+          },
+          {
+            label: "Toggle Tab Size",
+            hint: "2 / 4 spaces",
+            run: () =>
+              persistEditorPreferences({
+                tabSize: editorPreferences.tabSize === 2 ? 4 : 2,
+              }),
+          },
+          {
+            label: "Increase Font Size",
+            run: () =>
+              persistEditorPreferences({
+                fontSize: Math.min(22, editorPreferences.fontSize + 1),
+              }),
+          },
+          {
+            label: "Decrease Font Size",
+            run: () =>
+              persistEditorPreferences({
+                fontSize: Math.max(11, editorPreferences.fontSize - 1),
+              }),
+          },
+          {
+            label: "Reset Editor Settings",
+            run: () => persistEditorPreferences(DEFAULT_EDITOR_PREFERENCES),
+          },
+
+          {
+            label: "Split Editor Right",
+            hint: "Ctrl \\",
+            run: () => splitEditorGroup("horizontal"),
+          },
+          {
+            label: "Split Editor Down",
+            run: () => splitEditorGroup("vertical"),
+          },
+          {
+            label: "Move Tab to Next Group",
+            run: () => moveActiveTabToNextGroup(),
+          },
+          {
+            label: "Focus Next Group",
+            run: () => focusEditorGroupRelative(1),
+          },
+          {
+            label: "Focus Previous Group",
+            run: () => focusEditorGroupRelative(-1),
+          },
+          {
+            label: "Close Editor Group",
+            run: () =>
+              void closeEditorGroupById(editorGroupsState.activeGroupId),
+          },
+          {
+            label: "Quick Open",
+            hint: "Ctrl P",
+            run: openQuickOpen,
+          },
+          {
+            label: "Find",
+            hint: "Ctrl F",
+            run: () => void editor?.getAction("actions.find")?.run(),
+          },
+          {
+            label: "Replace",
+            hint: "Ctrl H",
+            run: () =>
+              void editor
+                ?.getAction("editor.action.startFindReplaceAction")
+                ?.run(),
+          },
+          {
+            label: "Go to Line",
+            hint: "Ctrl G",
+            run: () => void editor?.getAction("editor.action.gotoLine")?.run(),
+          },
+          {
+            label: "Go to Symbol in File",
+            hint: "Ctrl Shift O",
+            run: () =>
+              void editor?.getAction("editor.action.quickOutline")?.run(),
+          },
+          {
+            label: "Go to Definition",
+            hint: "F12",
+            run: () =>
+              void editor?.getAction("editor.action.revealDefinition")?.run(),
+          },
+          {
+            label: "Peek Definition",
+            hint: "Alt F12",
+            run: () =>
+              void editor?.getAction("editor.action.peekDefinition")?.run(),
+          },
+          {
+            label: "Find References",
+            hint: "Shift F12",
+            run: () =>
+              void editor?.getAction("editor.action.goToReferences")?.run(),
+          },
+          {
+            label: "Rename Symbol",
+            hint: "F2",
+            run: () => void editor?.getAction("editor.action.rename")?.run(),
+          },
+          {
+            label: "Code Actions",
+            hint: "Ctrl .",
+            run: () => void editor?.getAction("editor.action.quickFix")?.run(),
+          },
+          {
+            label: "Format Document",
+            hint: "Shift Alt F",
+            run: () =>
+              void editor?.getAction("editor.action.formatDocument")?.run(),
+          },
+        ]
+      : []),
     {
       label: "Toggle Terminal",
       hint: inProject ? "Ctrl `" : "Open a folder first",
@@ -2759,36 +4485,58 @@ async function commandsFor(): Promise<Command[]> {
 }
 
 function renderPalette() {
-  const query = byId<HTMLInputElement>("palette-input").value.toLowerCase();
-  const commands = [...paletteCommands];
-  if (activeProjectId) {
+  const query = byId<HTMLInputElement>("palette-input").value;
+  const commands =
+    paletteMode === "files"
+      ? filterWorkspaceFiles(quickOpenFiles, query)
+          .slice(0, 60)
+          .map((path) => ({
+            label: path,
+            hint: "Open file",
+            run: () => openFile(path),
+          }))
+      : paletteMode === "search"
+        ? workspaceSearchResults.map((result) => ({
+            label: `${result.filepath}:${result.lineNumber}`,
+            hint: result.text.trim(),
+            run: () => openSearchResult(result),
+          }))
+        : [...paletteCommands];
+  if (paletteMode === "commands" && activeProjectId) {
     commands.push(
       { label: "Widen Chat", run: () => split.resizeChat(32) },
       { label: "Narrow Chat", run: () => split.resizeChat(-32) },
     );
   }
-  const matches = commands.filter((c) =>
-    `${c.label} ${c.hint ?? ""}`.toLowerCase().includes(query),
-  );
+  const matches =
+    paletteMode === "files" || paletteMode === "search"
+      ? commands
+      : commands.filter((c) =>
+          `${c.label} ${c.hint ?? ""}`
+            .toLowerCase()
+            .includes(query.toLowerCase()),
+        );
   paletteIndex = Math.min(paletteIndex, Math.max(0, matches.length - 1));
-  byId("palette-list").replaceChildren(
-    ...matches.map((command, index) => {
-      const item = element("li", index === paletteIndex ? "selected" : "");
-      item.setAttribute("role", "option");
-      item.append(
-        element("span", "", command.label),
-        element("span", "hint", command.hint ?? ""),
-      );
-      item.onmousemove = () => {
-        if (paletteIndex !== index) {
-          paletteIndex = index;
-          renderPalette();
-        }
-      };
-      item.onclick = () => runCommand(command);
-      return item;
-    }),
-  );
+  const items = matches.map((command, index) => {
+    const item = element("li", index === paletteIndex ? "selected" : "");
+    item.setAttribute("role", "option");
+    item.append(
+      element("span", "", command.label),
+      element("span", "hint", command.hint ?? ""),
+    );
+    item.onmousemove = () => {
+      if (paletteIndex !== index) {
+        paletteIndex = index;
+        renderPalette();
+      }
+    };
+    item.onclick = () => runCommand(command);
+    return item;
+  });
+  if (!matches.length && paletteMode === "search") {
+    items.push(element("li", "hint", workspaceSearchStatus));
+  }
+  byId("palette-list").replaceChildren(...items);
   byId("palette-list").children[paletteIndex]?.scrollIntoView({
     block: "nearest",
   });
@@ -2801,20 +4549,112 @@ function runCommand(command: Command) {
 }
 
 async function openPalette() {
+  resetWorkspaceSearch();
+  paletteMode = "commands";
   paletteCommands = await commandsFor();
   paletteIndex = 0;
   const input = byId<HTMLInputElement>("palette-input");
+  input.placeholder = "Type a command or folder name";
   input.value = "";
   setOverlay(byId("palette"));
   renderPalette();
   input.focus();
 }
 
+function updateWorkspaceSearch(query: string) {
+  resetWorkspaceSearch();
+  const request = workspaceSearchRequest;
+  const projectId = activeProjectId;
+  const text = query.trim();
+  workspaceSearchResults = [];
+  workspaceSearchStatus = text
+    ? "Searching workspace..."
+    : "Enter a search term";
+  renderPalette();
+  if (!text || !projectId) return;
+
+  workspaceSearchTimer = setTimeout(async () => {
+    try {
+      const results = await desktop.searchWorkspace(text, 200);
+      if (
+        request !== workspaceSearchRequest ||
+        projectId !== activeProjectId ||
+        paletteMode !== "search" ||
+        byId("palette").hidden
+      ) {
+        return;
+      }
+      workspaceSearchResults = results;
+      workspaceSearchStatus = results.length
+        ? `${results.length} matches`
+        : "No matches";
+    } catch (error) {
+      if (
+        request !== workspaceSearchRequest ||
+        projectId !== activeProjectId ||
+        paletteMode !== "search" ||
+        byId("palette").hidden
+      ) {
+        return;
+      }
+      workspaceSearchStatus =
+        error instanceof Error ? error.message : "Workspace search failed";
+    }
+    renderPalette();
+  }, 180);
+}
+
+function openWorkspaceSearch() {
+  resetWorkspaceSearch();
+  paletteMode = "search";
+  workspaceSearchResults = [];
+  workspaceSearchStatus = "Enter a search term";
+  paletteIndex = 0;
+  const input = byId<HTMLInputElement>("palette-input");
+  input.placeholder = "Search text in workspace files";
+  input.value = "";
+  setOverlay(byId("palette"));
+  renderPalette();
+  input.focus();
+}
+
+async function openSearchResult(result: WorkspaceSearchResult) {
+  await openFile(result.filepath);
+  const position = { lineNumber: result.lineNumber, column: 1 };
+  if (editor?.getModel()) {
+    editor.setPosition(position);
+    editor.revealLineInCenter(result.lineNumber);
+    editor.focus();
+  }
+}
+
+async function openQuickOpen() {
+  if (!activeProjectId) return;
+  resetWorkspaceSearch();
+  const projectId = activeProjectId;
+  paletteMode = "files";
+  quickOpenFiles = [];
+  paletteIndex = 0;
+  const input = byId<HTMLInputElement>("palette-input");
+  input.placeholder = "Type a file name or path";
+  input.value = "";
+  setOverlay(byId("palette"));
+  byId("palette-list").replaceChildren(
+    element("li", "hint", "Indexing workspace files..."),
+  );
+  input.focus();
+  const files = await collectWorkspaceFiles((dir) => desktop.list(dir));
+  if (projectId !== activeProjectId || byId("palette").hidden) return;
+  quickOpenFiles = files;
+  renderPalette();
+}
+
 function wirePalette() {
   const input = byId<HTMLInputElement>("palette-input");
   input.oninput = () => {
     paletteIndex = 0;
-    renderPalette();
+    if (paletteMode === "search") updateWorkspaceSearch(input.value);
+    else renderPalette();
   };
   input.onkeydown = (event) => {
     const matches = renderPalette();
@@ -2832,14 +4672,21 @@ function wirePalette() {
 
 function focusNextPane() {
   if (!activeProjectId || overlays.some((overlay) => !overlay.hidden)) return;
+  const activeGroupTabs =
+    editorGroupViews.get(editorGroupsState.activeGroupId)?.tabsEl ?? tabsEl;
   const panes = [
     { host: tree, target: tree.querySelector<HTMLElement>(".node") },
-    { host: tabsEl, target: tabsEl.querySelector<HTMLElement>(".tab.active") },
+    {
+      host: activeGroupTabs,
+      target: activeGroupTabs.querySelector<HTMLElement>(".tab.active"),
+    },
     {
       host: byId("editor-pane"),
-      target: editorHost.checkVisibility()
-        ? (diffEditor ?? (activeTab && editor))
-        : undefined,
+      target: diffHost.checkVisibility()
+        ? diffEditor
+        : editorHost.checkVisibility()
+          ? activeTab && editor
+          : undefined,
     },
   ].filter(
     ({ host, target }) =>
@@ -2879,6 +4726,7 @@ function runShortcut(command: string) {
       if (project) void closeFolder(project);
     },
     palette: openPalette,
+    "quick-open": openQuickOpen,
     settings: openSettings,
     "ollama-ssh": () => {
       void openSettings();
@@ -2890,6 +4738,7 @@ function runShortcut(command: string) {
       inProject &&
       chatCommand("navigateTo", { path: "/history", toggle: true }),
     "toggle-explorer": () => inProject && toggleExplorer(),
+    "toggle-git": () => inProject && toggleGit(),
     "toggle-terminal": () => togglePanel("terminal"),
     "next-pane": focusNextPane,
     "show-logs": showLogs,
@@ -2905,6 +4754,7 @@ async function init() {
     { explorer: byId("explorer"), editor: byId("editor-pane"), chat: chatSlot },
     showExplorer,
   );
+  initializeEditorGroupWorkbench();
   for (const button of document.querySelectorAll<HTMLButtonElement>(
     "[data-command]",
   )) {
@@ -2924,6 +4774,10 @@ async function init() {
   wirePalette();
   wireShellPanel();
   wirePanel();
+  wireExplorerOperations();
+  monaco.editor.onDidChangeMarkers(() => {
+    if (openPanel === "problems") renderProblems();
+  });
   byId("home").onclick = () => void desktop.activate(null);
   byId("welcome-open").onclick = () => void desktop.openFolder();
   byId("welcome-settings").onclick = () => void openSettings();
@@ -2940,6 +4794,80 @@ async function init() {
   window.addEventListener("keydown", (event) => {
     if (event.key === "Escape" && overlays.some((o) => !o.hidden)) {
       closeOverlays();
+      return;
+    }
+    const target = event.target as Node;
+    const inEditorNavigation =
+      byId("editor-pane").contains(target) ||
+      tree.contains(target) ||
+      tabsEl.contains(target);
+    if (
+      activeProjectId &&
+      !overlays.some((overlay) => !overlay.hidden) &&
+      (event.ctrlKey || event.metaKey) &&
+      !event.shiftKey &&
+      !event.altKey &&
+      event.key === "\\" &&
+      inEditorNavigation
+    ) {
+      event.preventDefault();
+      event.stopPropagation();
+      splitEditorGroup("horizontal");
+      return;
+    }
+    if (
+      activeProjectId &&
+      !overlays.some((overlay) => !overlay.hidden) &&
+      (event.ctrlKey || event.metaKey) &&
+      !event.shiftKey &&
+      !event.altKey &&
+      event.key.toLowerCase() === "p" &&
+      inEditorNavigation
+    ) {
+      event.preventDefault();
+      event.stopPropagation();
+      void openQuickOpen();
+    }
+    if (
+      activeProjectId &&
+      !overlays.some((overlay) => !overlay.hidden) &&
+      (event.ctrlKey || event.metaKey) &&
+      event.shiftKey &&
+      !event.altKey &&
+      event.key.toLowerCase() === "f" &&
+      inEditorNavigation
+    ) {
+      event.preventDefault();
+      event.stopPropagation();
+      openWorkspaceSearch();
+      return;
+    }
+    if (
+      activeProjectId &&
+      !overlays.some((overlay) => !overlay.hidden) &&
+      (event.ctrlKey || event.metaKey) &&
+      event.shiftKey &&
+      !event.altKey &&
+      event.key.toLowerCase() === "m" &&
+      inEditorNavigation
+    ) {
+      event.preventDefault();
+      event.stopPropagation();
+      showPanel("problems");
+    }
+    if (
+      activeProjectId &&
+      !overlays.some((overlay) => !overlay.hidden) &&
+      event.altKey &&
+      !event.ctrlKey &&
+      !event.metaKey &&
+      !event.shiftKey &&
+      inEditorNavigation &&
+      (event.key === "ArrowLeft" || event.key === "ArrowRight")
+    ) {
+      event.preventDefault();
+      event.stopPropagation();
+      navigateHistory(event.key === "ArrowLeft" ? "back" : "forward");
     }
   });
 
@@ -2957,6 +4885,8 @@ async function init() {
       workspaceId: activeProjectId,
     });
   };
+  byId("hide-review").onclick = hideReview;
+
   byId("accept").onclick = () => settleReview(true);
   byId("reject").onclick = () => settleReview(false);
   byId("previous-change").onclick = () => goToChange(-1);
@@ -2993,23 +4923,6 @@ async function init() {
     },
     true,
   );
-  tabsEl.onkeydown = (event) => {
-    if (!activeTab) return;
-    const index = tabs.indexOf(activeTab);
-    const targets: Record<string, number> = {
-      ArrowLeft: index - 1,
-      ArrowRight: index + 1,
-      Home: 0,
-      End: tabs.length - 1,
-    };
-    if (event.key in targets) {
-      event.preventDefault();
-      activate(tabs.at(targets[event.key] % tabs.length)!);
-    } else if (event.key === "Delete") {
-      event.preventDefault();
-      closeTab(activeTab);
-    }
-  };
 
   desktop.onOpenFile(({ filepath, txId }) => void openFile(filepath, txId));
   setInterval(() => {
@@ -3034,7 +4947,10 @@ async function init() {
       .catch(() => undefined);
   }, 1000);
   desktop.onInsertText(insertText);
+  byId("branch").onclick = () => toggleGit(true);
+  window.addEventListener("focus", scheduleGitRefresh);
   desktop.onFilesChanged((dir) => {
+    scheduleGitRefresh();
     const container =
       dir === "."
         ? tree
@@ -3083,6 +4999,14 @@ async function init() {
       closeReview(state);
     }
   });
+  for (const button of document.querySelectorAll<HTMLButtonElement>(
+    "#mode-segmented button",
+  )) {
+    button.onclick = () => {
+      syncModeSegmented(button.dataset.mode);
+      desktop.sendToChat("desktop/setMode", { mode: button.dataset.mode });
+    };
+  }
   desktop.onCommand(runShortcut);
   desktop.onProjects((state) => {
     renderProjectTabs(state);

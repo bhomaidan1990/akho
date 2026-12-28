@@ -41,6 +41,7 @@ export interface CapturedScreen {
   width: number;
   height: number;
   displayId?: string;
+  isPrimary?: boolean;
   scaleFactor?: number;
   logicalWidth?: number;
   logicalHeight?: number;
@@ -150,6 +151,7 @@ export async function captureScreens(deps: {
       width,
       height,
       ...(source.display_id ? { displayId: source.display_id } : {}),
+      isPrimary: source.display_id === deps.primaryDisplayId,
       // Geometry only when the source matches a known display. A
       // Wayland portal source may not match: scale and logical size
       // stay absent rather than guessed, and computer control

@@ -162,10 +162,10 @@ describe("stopAtStartOf", () => {
     return data.items;
   }
 
-  async getContextItems(
+  async getItems(
     query: string,
-    extras: ContextProviderExtras,
-  ): Promise<ContextItem[]> {
+    extras: any,
+  ): Promise<any[]> {
     const response = await extras.fetch(
       new URL(
         \`/proxy/context/\${this.options.id}/retrieve\`,

@@ -76,11 +76,17 @@ export function desktopEntryPath(env, home) {
  * failure is reported and startup continues.
  * Returns "skipped" | "exists" | "installed" | "failed".
  */
-export function ensureDesktopEntry({ platform, env, home, exists, runInstaller, log }) {
+export function ensureDesktopEntry({ platform, env, home, exists, readFile, desktopDir, runInstaller, log }) {
   if (platform !== "linux" || env.CONTINUE_NO_DESKTOP_ENTRY) return "skipped";
   try {
     const entry = desktopEntryPath(env, home);
-    if (exists(entry)) return "exists";
+    if (exists(entry)) {
+      const current =
+        !desktopDir ||
+        !readFile ||
+        readFile(entry).includes(join(desktopDir, "out", "main.cjs"));
+      if (current) return "exists";
+    }
     const status = runInstaller();
     if (status !== 0) {
       log("Could not install desktop entry. Run manually: node scripts/install-desktop-entry.mjs");
@@ -239,4 +245,79 @@ export async function linuxInputMethodEnv(
     },
     fellBack: true,
   };
+}
+
+export function devBundles(repoDir, desktopDir) {
+  const inRepo = (paths) => paths.map((path) => join(repoDir, path));
+  const inDesktop = (paths) => paths.map((path) => join(desktopDir, path));
+  const bundle = (name, output, inputs, cwd, args) => ({
+    name, output, inputs, cwd, args, command: `npm ${args.join(" ")}`,
+  });
+  return [
+    bundle("gui", join(repoDir, "frontend/chat/dist/index.html"),
+      inRepo(["frontend/chat/src", "frontend/chat/index.html", "shared",
+        "frontend/chat/package.json", "frontend/chat/vite.config.ts",
+        "frontend/chat/tailwind.config.cjs", "frontend/chat/postcss.config.cjs"]),
+      repoDir, ["run", "build", "-w", "frontend/chat"]),
+    bundle("engine", join(desktopDir, "out/engine.cjs"),
+      [...inRepo(["backend", "shared"]),
+       ...inDesktop(["src/engine", "src/ipc", "src/security",
+         "scripts/build-engine.mjs", "scripts/installedVersion.mjs",
+         "scripts/importMetaUrl.js", "package.json"])],
+      desktopDir, ["run", "build:engine"]),
+    bundle("shell", join(desktopDir, "out/main.cjs"),
+      [...inDesktop(["src/main", "src/ipc", "src/security", "src/nativeHost",
+         "skills", "resources", "scripts/build-shell.mjs"]),
+       ...inRepo(["frontend/editor", "frontend/chat/dist",
+         "browser-extension/dist"])],
+      desktopDir, ["run", "build:shell"]),
+  ];
+}
+
+export function staleBundles(bundles, io) {
+  return bundles.filter((bundle) => {
+    const output = io.mtime(bundle.output);
+    if (output == null) return true;
+    return bundle.inputs.some((input) =>
+      io.walk(input).some((file) => (io.mtime(file) ?? 0) > output),
+    );
+  });
+}
+
+export function ensureFreshBundles(bundles, io, run, env, log = () => {}) {
+  if (env.CONTINUE_ALLOW_STALE_BUNDLES === "1") return [];
+  const rebuilt = [];
+  for (const bundle of bundles) {
+    if (!staleBundles([bundle], io).length) continue;
+    log(`Stale ${bundle.name} bundle; rebuilding: ${bundle.command}`);
+    if (run(bundle) !== 0) {
+      throw new Error(
+        `Stale ${bundle.name} bundle and rebuild failed. Run: cd ${bundle.cwd} && ${bundle.command}`,
+      );
+    }
+    rebuilt.push(bundle.name);
+  }
+  return rebuilt;
+}
+
+export function missingDependencies(packageJson, exists, desktopDir) {
+  return Object.keys(packageJson.dependencies ?? {}).filter(
+    (name) => !exists(join(desktopDir, "node_modules", name, "package.json")),
+  );
+}
+
+export function ensureDependencies(desktopDir, io, run, log = () => {}) {
+  const missing = missingDependencies(
+    JSON.parse(io.readFile(join(desktopDir, "package.json"))),
+    io.exists,
+    desktopDir,
+  );
+  if (!missing.length) return [];
+  log(`Missing desktop dependencies (${missing.join(", ")}); running npm install`);
+  if (run() !== 0) {
+    throw new Error(
+      `Desktop dependencies are missing (${missing.join(", ")}) and npm install failed. Run: cd ${desktopDir} && npm install`,
+    );
+  }
+  return missing;
 }

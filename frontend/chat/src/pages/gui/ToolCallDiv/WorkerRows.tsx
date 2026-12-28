@@ -77,6 +77,17 @@ function WorkerRow({
     worker.status === "queued" ||
     worker.status === "running" ||
     worker.status === "cancelling";
+  // Verification gate, issue #26: Apply is unavailable until
+  // provenance-backed checks pass for this exact diff. The backend
+  // re-assesses before mutation; this only mirrors that state.
+  const applyBlockedReason =
+    worker.applyBlockedReason ??
+    (worker.mode === "write" &&
+    worker.diff &&
+    worker.diff.files.length > 0 &&
+    worker.verificationOutcome !== "PASS"
+      ? "Apply unavailable: verification did not pass for this exact diff. Reject or Abandon it, or rerun the write task to produce verified evidence."
+      : undefined);
 
   return (
     <div
@@ -125,6 +136,72 @@ function WorkerRow({
           </button>
         )}
       </div>
+      {(worker.repairAttempts ?? 0) > 0 || worker.decisionReason ? (
+        <div
+          className="mt-1 text-[12px] text-description"
+          data-testid={`worker-repair-${worker.workerId}`}
+        >
+          Repairs: {worker.repairAttempts ?? 0} of 2
+          {worker.decisionReason ? `. ${worker.decisionReason}` : ""}
+        </div>
+      ) : null}
+      {worker.scheduling && (
+        <div
+          className="mt-1 text-[12px] text-description"
+          data-testid={`worker-scheduling-${worker.workerId}`}
+        >
+          {worker.scheduling.parallelEnabled
+            ? "Parallel read-only"
+            : "Serial (parallel read-only off)"}{" "}
+          · origin {worker.scheduling.origin} · resource limit{" "}
+          {worker.scheduling.resourceLimit} ({worker.scheduling.poolKey},{" "}
+          {worker.scheduling.capacityStatus}) · context{" "}
+          {worker.scheduling.usage.contextTokens} tokens ·{" "}
+          {worker.scheduling.usage.toolCalls} tool calls ·{" "}
+          {worker.scheduling.usage.tokens} tokens · cost{" "}
+          {worker.scheduling.usage.costUsd === undefined
+            ? "unknown"
+            : `$${worker.scheduling.usage.costUsd.toFixed(4)}`}
+        </div>
+      )}
+      {worker.routing && (
+        <details
+          className="mt-1 text-[12px] text-description"
+          data-testid={`worker-routing-${worker.workerId}`}
+        >
+          <summary className="cursor-pointer">
+            Model selection: {worker.routing.source} · {worker.routing.origin}
+            {worker.routing.tier ? ` · ${worker.routing.tier}` : ""}
+            {worker.routing.estimatedCost !== undefined
+              ? ` · estimated ${worker.routing.estimatedCost.toFixed(4)}`
+              : ""}
+          </summary>
+          <div className="bg-list-active-background mt-1 rounded px-2 py-1.5">
+            <div className="font-medium text-foreground">
+              {worker.routing.modelId}
+            </div>
+            <div>{worker.routing.reason}</div>
+            {worker.routing.excluded.length > 0 && (
+              <div className="mt-1">
+                Excluded candidates:
+                {worker.routing.excluded.map((entry) => (
+                  <div key={entry.modelId}>
+                    {entry.modelId}: {entry.reasons.join("; ")}
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </details>
+      )}
+      {worker.waitingReason && (
+        <div
+          className="mt-1 text-[12px] text-description"
+          data-testid={`worker-waiting-${worker.workerId}`}
+        >
+          {worker.waitingReason}
+        </div>
+      )}
       {showWriteSection && (
         <div
           className="mt-2 flex flex-col gap-1 text-[12px]"
@@ -148,6 +225,15 @@ function WorkerRow({
               {file.renamedFrom ? ` (from ${file.renamedFrom})` : ""}
             </div>
           ))}
+          {worker.isolation && (
+            <div data-testid="worker-isolation">
+              Isolation: {worker.isolation.description} Test execution:{" "}
+              {worker.isolation.testExecution === "host-approved"
+                ? "host-approved, not sandboxed"
+                : "blocked"}
+              .
+            </div>
+          )}
           {worker.diff?.patchPreview && (
             <details>
               <summary className="cursor-pointer text-description">
@@ -158,6 +244,27 @@ function WorkerRow({
               </pre>
             </details>
           )}
+          {worker.checks && worker.checks.length > 0 && (
+            <div data-testid="worker-diff-verification">
+              Verification: {worker.verificationOutcome ?? "NOT RUN"}
+              {worker.checks.map((check) => (
+                <div key={check.id} className="text-description">
+                  {check.id}: {check.outcome} ({check.evidenceKind})
+                  {check.reason ? `. ${check.reason}` : ""}
+                </div>
+              ))}
+            </div>
+          )}
+          {applyBlockedReason &&
+            (applyState === "pending" || applyState === "conflict") && (
+              <div
+                className="text-yellow-500"
+                role="alert"
+                data-testid="worker-apply-blocked"
+              >
+                {applyBlockedReason}
+              </div>
+            )}
           {applyError && (
             <div className="text-red-500" role="alert">
               {applyError}
@@ -171,7 +278,8 @@ function WorkerRow({
                 type="button"
                 data-testid="worker-diff-apply"
                 className="rounded border border-border bg-transparent px-2 py-0.5 text-[12px] text-foreground disabled:opacity-50"
-                disabled={busy}
+                disabled={busy || applyBlockedReason !== undefined}
+                title={applyBlockedReason}
                 onClick={async () => {
                   setBusy(true);
                   try {
@@ -371,9 +479,21 @@ export function WorkerRows({
     return undefined;
   }, [toolCallState.output]);
 
+  const planSubtasks = Array.isArray(
+    (toolCallState.parsedArgs?.plan as { subtasks?: unknown[] } | undefined)
+      ?.subtasks,
+  )
+    ? ((toolCallState.parsedArgs?.plan as { subtasks: unknown[] })
+        .subtasks as Array<{ objective?: string; dependencies?: string[] }>)
+    : [];
   const tasks = Array.isArray(toolCallState.parsedArgs?.tasks)
     ? toolCallState.parsedArgs.tasks
-    : [];
+    : planSubtasks.map((subtask) => ({
+        title: subtask.objective ?? "Plan subtask",
+        waitingReason: subtask.dependencies?.length
+          ? `Waiting for dependency ${subtask.dependencies.join(", ")}.`
+          : undefined,
+      }));
 
   const ideMessenger = useContext(IdeMessengerContext);
   const [recovered, setRecovered] = useState<WorkerSnapshot[]>();
@@ -414,6 +534,12 @@ export function WorkerRows({
             error: run.lastError,
             mode: "write" as const,
             diff: run.diff,
+            checks: run.checks,
+            verificationOutcome: run.verificationOutcome,
+            applyBlockedReason: run.applyApplicable
+              ? undefined
+              : (run.applyBlockedReason ??
+                "Apply unavailable: verification did not pass for this exact diff."),
             applyState: "pending" as const,
           })),
         );
@@ -451,25 +577,129 @@ export function WorkerRows({
                     : "Research worker",
               },
             ]
-        ).map((task: { title?: string }, index: number) => (
-          <div
-            key={index}
-            className="rounded-md border border-border px-3 py-2 text-[13px] text-description"
-          >
-            {task.title ?? `Worker ${index + 1}`} ·{" "}
-            {toolCallState.status === "generated"
-              ? "Waiting for approval"
-              : toolCallState.status === "canceled"
-                ? "Canceled"
-                : "Queued"}
-          </div>
-        ))}
+        ).map(
+          (task: { title?: string; waitingReason?: string }, index: number) => (
+            <div
+              key={index}
+              className="rounded-md border border-border px-3 py-2 text-[13px] text-description"
+            >
+              {task.title ?? `Worker ${index + 1}`} ·{" "}
+              {toolCallState.status === "generated"
+                ? "Waiting for approval"
+                : toolCallState.status === "canceled"
+                  ? "Canceled"
+                  : "Queued"}
+              {task.waitingReason ? ` · ${task.waitingReason}` : ""}
+            </div>
+          ),
+        )}
       </div>
     );
   }
 
   return (
     <div className="flex flex-col gap-2" data-testid="worker-rows">
+      {snapshot.repairReplan && (
+        <div
+          className="rounded-md border border-border px-3 py-2 text-[12px]"
+          data-testid="worker-repair-replan"
+        >
+          <div className="font-medium text-foreground">
+            Repair attempts: {snapshot.repairReplan.repairAttempts} of 2 per
+            task · Replans: {snapshot.repairReplan.replanCount}
+            {snapshot.repairReplan.planVersion
+              ? ` · Plan version ${snapshot.repairReplan.planVersion}`
+              : ""}
+          </div>
+          {snapshot.repairReplan.decisionReason && (
+            <div className="text-description">
+              {snapshot.repairReplan.decisionReason}
+            </div>
+          )}
+          {snapshot.repairReplan.approval && (
+            <div
+              className="text-description"
+              data-testid="worker-approval-state"
+              data-status={snapshot.repairReplan.approval.status}
+            >
+              Approval: {snapshot.repairReplan.approval.status}
+              {snapshot.repairReplan.approval.reasons.length
+                ? ` (${snapshot.repairReplan.approval.reasons.join(", ")})`
+                : ""}
+              {snapshot.repairReplan.approval.nextAction
+                ? `. ${snapshot.repairReplan.approval.nextAction}`
+                : ""}
+            </div>
+          )}
+          {snapshot.repairReplan.blocked && (
+            <div className="text-yellow-500" data-testid="worker-blocked-state">
+              BLOCKED. Evidence:{" "}
+              {snapshot.repairReplan.blocked.evidenceCheckIds.join(", ") ||
+                "none"}
+              . Next action: {snapshot.repairReplan.blocked.nextAction}
+            </div>
+          )}
+          {snapshot.repairReplan.history.map((entry) => (
+            <div
+              key={entry.id}
+              className="text-description"
+              data-testid={`worker-repair-history-${entry.id}`}
+            >
+              Repair {entry.repairAttempt} for {entry.subtaskId ?? "task"}:{" "}
+              {entry.failureCategory}, {entry.outcome}, {entry.tokens} tokens,{" "}
+              {entry.latencyMs}ms
+              {entry.modelId ? `, model ${entry.modelId}` : ""}
+              {entry.costUsd !== undefined
+                ? `, cost ${entry.costUsd}`
+                : ", cost unknown"}
+            </div>
+          ))}
+        </div>
+      )}
+      {snapshot.checks && snapshot.checks.length > 0 && (
+        <div
+          className="rounded-md border border-border px-3 py-2 text-[12px]"
+          data-testid="worker-checks"
+        >
+          <div className="font-medium text-foreground">
+            Verification: {snapshot.verificationOutcome ?? "NOT RUN"}
+          </div>
+          {snapshot.checks.map((check) => (
+            <div
+              key={check.id}
+              className="text-description"
+              data-testid={`worker-check-${check.id}`}
+              data-outcome={check.outcome}
+            >
+              {check.id}: {check.outcome} ({check.evidenceKind})
+              {check.exitStatus !== null ? `, exit ${check.exitStatus}` : ""}
+              {check.critic
+                ? `, critic ${check.critic.modelId}` +
+                  (check.critic.costUsd !== undefined
+                    ? `, cost ${check.critic.costUsd}`
+                    : ", cost unknown")
+                : ""}
+              {check.reason ? `. ${check.reason}` : ""}
+            </div>
+          ))}
+        </div>
+      )}
+      {snapshot.capacity && (
+        <div
+          className="rounded-md border border-border px-3 py-2 text-[12px]"
+          data-testid="worker-capacity-reason"
+          role="status"
+          aria-live="polite"
+        >
+          <div className="font-medium text-foreground">
+            Run capacity: {snapshot.capacity.capacity} effective lane(s) ·{" "}
+            {snapshot.capacity.status}
+          </div>
+          <div className="text-description">
+            {snapshot.capacity.explanation}
+          </div>
+        </div>
+      )}
       {snapshot.workers.map((worker) => (
         <WorkerRow
           key={worker.workerId}

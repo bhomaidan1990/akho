@@ -13,7 +13,7 @@ export const RuleTypeDescriptions: Record<RuleType, string> = {
     "Included when files matching a glob pattern are referenced",
   [RuleType.AgentRequested]:
     "Available to AI, which decides whether to include it. Must provide a description",
-  [RuleType.Manual]: "Only included when explicitly mentioned using @ruleName",
+  [RuleType.Manual]: "Only included when explicitly invoked as a slash command",
 };
 
 /**

@@ -6,19 +6,23 @@ import { selectSelectedChatModel } from "../../redux/slices/configSlice";
 interface ThinkingIndicatorProps {
   historyItem: ChatHistoryItem;
 }
-/*
-    Thinking animation
-    Only for reasoning (long load time) models for now
-*/
+// Harness state for a silent round: ellipses for reasoning models, an
+// elapsed "Thought Xs" for models without a thinking channel.
 const ThinkingIndicator = ({ historyItem }: ThinkingIndicatorProps) => {
   // Animation for thinking ellipses
   const [animation, setAnimation] = useState(2);
+  const [seconds, setSeconds] = useState(0);
   useEffect(() => {
+    const start = Date.now();
     const interval = setInterval(() => {
       setAnimation((prevState) => (prevState === 2 ? 0 : prevState + 1));
     }, 600);
+    const clock = setInterval(() => {
+      setSeconds(Math.floor((Date.now() - start) / 1000));
+    }, 1000);
     return () => {
       clearInterval(interval);
+      clearInterval(clock);
     };
   }, []);
 
@@ -28,16 +32,20 @@ const ThinkingIndicator = ({ historyItem }: ThinkingIndicatorProps) => {
   const hasContent = Array.isArray(historyItem.message.content)
     ? !!historyItem.message.content.length
     : !!historyItem.message.content;
-  const isO1 = selectedModel?.model.startsWith("o1");
+  const isReasoning = selectedModel?.capabilities?.reasoning ?? false;
   const isThinking =
     isStreaming && !historyItem.isGatheringContext && !hasContent;
-  if (!isThinking || !isO1) {
+  if (!isThinking) {
     return null;
   }
 
   return (
     <div className="px-2 py-2">
-      <span className="text-lightgray">{`Thinking.${".".repeat(animation)}`}</span>
+      <span className="text-lightgray">
+        {isReasoning
+          ? `Thinking.${".".repeat(animation)}`
+          : `Thought ${seconds}s`}
+      </span>
     </div>
   );
 };

@@ -65,4 +65,7 @@ export const Bedrock: ModelProvider = {
   ],
   id: "bedrock",
   displayName: "Bedrock",
+  provenance:
+    "Bundled catalog maintained in this repository from Amazon Bedrock model documentation; verify against Bedrock docs before updating.",
+  defaultCapabilities: { tools: true, uploadImage: true, reasoning: true },
 };

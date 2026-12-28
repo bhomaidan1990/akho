@@ -22,6 +22,12 @@ export interface Entry {
   isDir: boolean;
 }
 
+export interface WorkspaceSearchResult {
+  filepath: string;
+  lineNumber: number;
+  text: string;
+}
+
 export interface ApplyState {
   streamId: string;
   sessionId?: string;
@@ -78,6 +84,7 @@ export interface ProjectState {
   activeId: string | null;
   reviewState?: ReviewState;
   planState?: PlanPanelState;
+  mode?: string;
   projects: ProjectInfo[];
 }
 
@@ -98,6 +105,10 @@ export interface SshStatus {
   state: "connecting" | "connected" | "offline" | "failed" | "disconnected";
   port?: number;
   detail: string;
+  /** SSH is waiting on, or failed for, user authentication approval. */
+  authRequired?: boolean;
+  /** Validated Tailscale approval URL only, never raw stderr. */
+  approvalUrl?: string;
 }
 
 export interface ProviderInfo {
@@ -127,13 +138,14 @@ export interface PlaintextSecretInfo {
 
 export interface SettingsInfo {
   ollamaUrl: string;
-  managesConfig: boolean;
   configPath: string;
   canStoreKeys: boolean;
   providers: ProviderInfo[];
 }
 
 export interface ChatModel {
+  /** Stable selection identity; titles can collide across providers. */
+  key?: string;
   title: string;
   provider: string;
   apiBase?: string;
@@ -168,15 +180,96 @@ export interface ShellOutcome {
   errorCode?: string;
 }
 
+export interface GitFileChange {
+  path: string;
+  origPath?: string;
+  index: string;
+  worktree: string;
+  additions?: number;
+  deletions?: number;
+}
+export interface GitState {
+  isRepo: boolean;
+  gitMissing?: boolean;
+  branch: string;
+  detached: boolean;
+  head?: string;
+  upstream?: string;
+  protectedBranch?: boolean;
+  ahead: number;
+  behind: number;
+  files: GitFileChange[];
+  truncated: boolean;
+  branches: string[];
+  history: {
+    hash: string;
+    shortHash: string;
+    subject: string;
+    author: string;
+    date: string;
+  }[];
+  stashes: { index: number; message: string }[];
+  error?: string;
+}
+export type GitRequest =
+  | { action: "state" }
+  | { action: "diff"; path: string; staged: boolean }
+  | { action: "stage" | "unstage"; path: string }
+  | { action: "discard" | "deleteUntracked"; path: string; confirm: boolean }
+  | {
+      action: "stageHunk" | "unstageHunk" | "discardHunk";
+      path: string;
+      patch: string;
+      confirm?: boolean;
+    }
+  | { action: "commit"; message: string }
+  | { action: "switchBranch"; name: string; create?: boolean }
+  | { action: "fetch" | "pull" }
+  | { action: "push"; confirmProtected?: boolean }
+  | { action: "commitDiff"; hash: string }
+  | { action: "stashPush"; message?: string }
+  | {
+      action: "stashApply" | "stashPop" | "stashDrop";
+      index: number;
+      confirm?: boolean;
+    };
+export interface GitResult {
+  ok: boolean;
+  message?: string;
+  state?: GitState;
+  diff?: {
+    path: string;
+    staged: boolean;
+    original: string;
+    modified: string;
+    hunks: {
+      path: string;
+      header: string;
+      patch: string;
+      additions: number;
+      deletions: number;
+    }[];
+    binary: boolean;
+  };
+  commitDiff?: { hash: string; text: string };
+}
+
 export interface Desktop {
   info(): Promise<{ path: string; name: string; branch: string }>;
   list(dir: string): Promise<Entry[]>;
+  searchWorkspace(
+    query: string,
+    maxResults?: number,
+  ): Promise<WorkspaceSearchResult[]>;
   watchDirs(dirs: string[]): void;
   onFilesChanged(handler: (dir: string) => void): void;
   read(path: string): Promise<string>;
   readImage(path: string): Promise<{ dataUrl: string; size: number }>;
   readPdf(path: string): Promise<Uint8Array>;
   write(path: string, content: string): Promise<void>;
+  createFile(path: string, content: string): Promise<void>;
+  renameFile(oldPath: string, newPath: string): Promise<void>;
+  deleteFile(path: string): Promise<void>;
   complete(
     projectId: string,
     input: AutocompleteInput,
@@ -225,7 +318,6 @@ export interface Desktop {
   readLogs(): Promise<string>;
   copyLogs(): Promise<{ ok: boolean }>;
   saveLogs(): Promise<{ ok: boolean; path?: string }>;
-  openConfig(): Promise<void>;
   listPlaintextSecrets(): Promise<PlaintextSecretInfo[]>;
   migratePlaintextSecret(id: string): Promise<
     | { ok: true; migrated: string; remaining: PlaintextSecretInfo[] }
@@ -237,6 +329,7 @@ export interface Desktop {
         remaining: PlaintextSecretInfo[];
       }
   >;
+  git(request: GitRequest): Promise<GitResult>;
   shellRunArgv(request: unknown): Promise<ShellOutcome>;
   shellRunRawShell(request: unknown): Promise<ShellOutcome>;
   shellCancel(runId: string): Promise<boolean>;
@@ -255,10 +348,11 @@ export interface Desktop {
   onApplyState(handler: (state: ApplyState) => void): void;
   onModelState(handler: (state: ModelState) => void): void;
   onPlanState(handler: (state: PlanPanelState) => void): void;
-  readConfig(): Promise<{ path: string; text: string }>;
-  writeConfig(
-    text: string,
-  ): Promise<{ ok: boolean; error?: string; text?: string; moved?: number }>;
   platform: string;
   popupMenu(label: string, x: number, y: number): void;
+  lspRequest(method: string, params: unknown): Promise<unknown>;
+  lspNotify(method: string, params: unknown): Promise<void>;
+  onLspDiagnostics(
+    handler: (value: { uri: string; diagnostics: unknown[] }) => void,
+  ): void;
 }

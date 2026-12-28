@@ -3,13 +3,11 @@ import { ConfigResult, ConfigValidationError } from "./yaml-schema";
 import {
   BrowserSerializedContinueConfig,
   ContinueConfig,
-  IContextProvider,
   IDE,
   ILLMLogger,
 } from "../index.js";
 import { createCoalescedRunner } from "../util/coalesce.js";
 import { GlobalContext } from "../util/GlobalContext.js";
-import { getConfigYamlPath } from "../util/paths.js";
 
 import EventEmitter from "node:events";
 import { Logger } from "../util/Logger.js";
@@ -271,7 +269,7 @@ export class ConfigHandler {
       config,
       errors = [],
       configLoadInterrupted,
-    } = await this.currentProfile.reloadConfig(this.additionalContextProviders);
+    } = await this.currentProfile.reloadConfig();
 
     if (injectErrors) {
       errors.unshift(...injectErrors);
@@ -281,8 +279,15 @@ export class ConfigHandler {
 
     this.initter.emit("init");
 
-    if (errors.length) {
-      Logger.error("Errors loading config: ", errors);
+    for (const error of errors) {
+      const severity = error.severity ?? (error.fatal ? "error" : "warning");
+      if (severity === "error") {
+        Logger.error(`Error loading config: ${error.message}`);
+      } else if (severity === "info") {
+        Logger.info(`Config notice: ${error.message}`);
+      } else {
+        Logger.warn(`Config warning: ${error.message}`);
+      }
     }
 
     return {
@@ -319,9 +324,7 @@ export class ConfigHandler {
         configLoadInterrupted: true,
       };
     }
-    return await this.currentProfile.getSerializedConfig(
-      this.additionalContextProviders,
-    );
+    return await this.currentProfile.getSerializedConfig();
   }
 
   async loadConfig(): Promise<ConfigResult<ContinueConfig>> {
@@ -333,9 +336,7 @@ export class ConfigHandler {
         configLoadInterrupted: true,
       };
     }
-    const config = await this.currentProfile.loadConfig(
-      this.additionalContextProviders,
-    );
+    const config = await this.currentProfile.loadConfig();
     return config;
   }
 
@@ -355,25 +356,7 @@ export class ConfigHandler {
       return;
     }
 
-    getConfigYamlPath();
     const configFile = element?.sourceFile ?? profile.profileDescription.uri;
     await this.ide.openFile(configFile);
-  }
-
-  // Ancient method of adding custom providers through vs code
-  private additionalContextProviders: IContextProvider[] = [];
-  registerCustomContextProvider(contextProvider: IContextProvider) {
-    this.additionalContextProviders.push(contextProvider);
-    void this.reloadConfig("Custom context provider registered");
-  }
-  /**
-   * Retrieves the titles of additional context providers that are of type "submenu".
-   *
-   * @returns {string[]} An array of titles of the additional context providers that have a description type of "submenu".
-   */
-  getAdditionalSubmenuContextProviders(): string[] {
-    return this.additionalContextProviders
-      .filter((provider) => provider.description.type === "submenu")
-      .map((provider) => provider.description.title);
   }
 }

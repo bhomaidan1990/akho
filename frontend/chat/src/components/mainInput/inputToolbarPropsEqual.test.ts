@@ -27,9 +27,6 @@ describe("inputToolbarPropsEqual (submit-button wiring)", () => {
 
   it("not equal when other callbacks change", () => {
     expect(
-      inputToolbarPropsEqual(base, { ...base, onAddContextItem: () => {} }),
-    ).toBe(false);
-    expect(
       inputToolbarPropsEqual(base, { ...base, onImageFilesSelected: () => {} }),
     ).toBe(false);
     expect(inputToolbarPropsEqual(base, { ...base, onClick: () => {} })).toBe(

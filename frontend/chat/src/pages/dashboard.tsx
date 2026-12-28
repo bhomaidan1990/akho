@@ -19,33 +19,21 @@ import { useAppSelector } from "../redux/hooks";
 import { buildConfigRoute, ROUTES } from "../util/navigation";
 import { buildDashboardMetrics } from "./dashboardMetrics";
 
-function formatProgress(progress: number): number {
-  return Math.round(Math.min(1, Math.max(0, progress)) * 100);
-}
-
 export default function Dashboard() {
   const navigate = useNavigate();
   const config = useAppSelector((state) => state.config.config);
-  const indexingStatuses = useAppSelector(
-    (state) => state.indexing.indexing.statuses,
-  );
   const sessionTitle = useAppSelector((state) => state.session.title);
   const sessionHistory = useAppSelector((state) => state.session.history);
   const isStreaming = useAppSelector((state) => state.session.isStreaming);
   const selectedChatModel = config.selectedModelByRole.chat;
 
-  const indexingItems = useMemo(
-    () => Object.values(indexingStatuses),
-    [indexingStatuses],
-  );
   const metrics = useMemo(
     () =>
       buildDashboardMetrics({
         modelsByRole: config.modelsByRole,
         mcpServers: config.mcpServerStatuses,
-        indexingStatuses: indexingItems,
       }),
-    [config.modelsByRole, config.mcpServerStatuses, indexingItems],
+    [config.modelsByRole, config.mcpServerStatuses],
   );
 
   const ideMessenger = useContext(IdeMessengerContext);
@@ -72,7 +60,6 @@ export default function Dashboard() {
   );
   const mcpServers = config.mcpServerStatuses;
   const hasMcpAttention = metrics.failedMcpServers > 0;
-  const hasIndexingErrors = metrics.failedIndexing > 0;
 
   return (
     <div className="h-full min-h-0 overflow-y-auto">
@@ -151,19 +138,10 @@ export default function Dashboard() {
             onClick={() => navigate(buildConfigRoute("tools"))}
           />
           <DashboardMetricCard
-            title="Indexing"
-            value={metrics.activeIndexing}
-            detail={
-              <>
-                Active sources
-                {metrics.failedIndexing > 0 &&
-                  ` · ${metrics.failedIndexing} failed`}
-                {metrics.completedIndexing > 0 &&
-                  ` · ${metrics.completedIndexing} complete`}
-              </>
-            }
+            title="Codebase search"
+            value={config.disableIndexing ? "Keyword" : "Indexed"}
+            detail="Retrieval used by the codebase Agent tool."
             icon={<ArrowPathIcon className="h-5 w-5" />}
-            tone={hasIndexingErrors ? "danger" : "default"}
             onClick={() => navigate(buildConfigRoute("indexing"))}
           />
           <DashboardMetricCard
@@ -256,82 +234,6 @@ export default function Dashboard() {
             )}
           </DashboardPanel>
         </div>
-
-        <DashboardPanel
-          title="Indexing activity"
-          description="Documentation indexing jobs and their most recently reported states."
-          actions={
-            <Button
-              variant="ghost"
-              size="sm"
-              onClick={() => navigate(buildConfigRoute("indexing"))}
-            >
-              Indexing settings
-            </Button>
-          }
-        >
-          {indexingItems.length === 0 ? (
-            <p className="m-0 text-sm text-description-muted">
-              No indexing status has been reported yet.
-            </p>
-          ) : (
-            <ul className="m-0 grid list-none grid-cols-1 gap-3 p-0 md:grid-cols-2">
-              {indexingItems.slice(0, 6).map((item) => {
-                const progress = formatProgress(item.progress);
-                return (
-                  <li
-                    key={item.id}
-                    className="min-w-0 rounded-default border border-solid border-vsc-input-border p-3"
-                  >
-                    <div className="flex items-start justify-between gap-3">
-                      <div className="min-w-0">
-                        <p className="m-0 truncate text-sm font-medium text-foreground">
-                          {item.title}
-                        </p>
-                        <p className="mb-0 mt-1 line-clamp-2 text-xs text-description-muted">
-                          {item.description}
-                        </p>
-                      </div>
-                      <DashboardStatusBadge status={item.status} />
-                    </div>
-                    {item.status === "indexing" && (
-                      <div className="mt-3">
-                        <div
-                          className="h-1.5 overflow-hidden rounded-full bg-vsc-input-background"
-                          role="progressbar"
-                          aria-label={`${item.title} progress`}
-                          aria-valuemin={0}
-                          aria-valuemax={100}
-                          aria-valuenow={progress}
-                        >
-                          <div
-                            className="h-full rounded-full bg-primary transition-[width]"
-                            style={{ width: `${progress}%` }}
-                          />
-                        </div>
-                        <p className="mb-0 mt-1 text-right text-[11px] tabular-nums text-description-muted">
-                          {progress}%
-                        </p>
-                      </div>
-                    )}
-                  </li>
-                );
-              })}
-            </ul>
-          )}
-          {indexingItems.length > 6 && (
-            <p className="mb-0 mt-3 text-xs text-description-muted">
-              Showing 6 of {indexingItems.length} indexing sources.
-            </p>
-          )}
-          {hasIndexingErrors && (
-            <p className="mb-0 mt-3 text-xs text-error" role="status">
-              {metrics.failedIndexing} indexing{" "}
-              {metrics.failedIndexing === 1 ? "source has" : "sources have"}{" "}
-              reported a failure. Open Indexing settings to inspect them.
-            </p>
-          )}
-        </DashboardPanel>
       </div>
     </div>
   );

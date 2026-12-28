@@ -1,9 +1,6 @@
 import { SlashCommandDescWithSource } from "@continuedev/shared";
 import { beforeEach, describe, it, vi } from "vitest";
-import {
-  MockIdeMessenger,
-  MockResponseHandler,
-} from "../../../../context/MockIdeMessenger";
+import { MockIdeMessenger } from "../../../../context/MockIdeMessenger";
 import { getRenderedV1Prompt } from "./renderPromptv1";
 
 function getTestPromptV1Command(body: string): SlashCommandDescWithSource {
@@ -17,24 +14,6 @@ function getTestPromptV1Command(body: string): SlashCommandDescWithSource {
 describe("get rendered v1 prompt file", () => {
   const ideMessenger = new MockIdeMessenger();
   const firstDir = ideMessenger.responses["getWorkspaceDirs"]?.[0] ?? "";
-  const customGetContextItems: MockResponseHandler<
-    "context/getContextItems"
-  > = async ({ name }) => {
-    if (name === "diff") {
-      return [
-        {
-          id: {
-            itemId: "id",
-            providerTitle: "diff",
-          },
-          name: "name",
-          description: "description",
-          content: "Diff provider content",
-        },
-      ];
-    }
-    return [];
-  };
   beforeEach(async () => {
     vi.clearAllMocks();
     ideMessenger.resetMocks();
@@ -77,9 +56,7 @@ describe("get rendered v1 prompt file", () => {
     expect(rendered).toBe("Content with URL Test file content\n\nUser input");
   });
 
-  it("should handle supported providers", async () => {
-    ideMessenger.responseHandlers["context/getContextItems"] =
-      customGetContextItems;
+  it("renders a migration note for legacy placeholders", async () => {
     const rawContent = "Tell me about {{{ diff }}} please";
     const command = getTestPromptV1Command(rawContent);
     const rendered = await getRenderedV1Prompt(
@@ -89,7 +66,7 @@ describe("get rendered v1 prompt file", () => {
       [],
     );
     expect(rendered).toBe(
-      "Tell me about Diff provider content please\n\nUser input",
+      'Tell me about [Legacy context placeholder "diff" was removed. Use Agent tools to gather this instead.] please\n\nUser input',
     );
   });
 
@@ -103,7 +80,7 @@ describe("get rendered v1 prompt file", () => {
     ideMessenger.responseHandlers["readFile"] = async (filepath) => {
       throw new Error(`File not found: ${filepath}`);
     };
-    const rawContent = "Content with provider {{{ nonexistent }}}";
+    const rawContent = "Content with file {{{ nonexistent }}}";
     const command = getTestPromptV1Command(rawContent);
     const rendered = await getRenderedV1Prompt(
       ideMessenger,
@@ -112,7 +89,7 @@ describe("get rendered v1 prompt file", () => {
       [],
     );
     expect(rendered).toBe(
-      `Content with provider [Error reading file "nonexistent"]\n\nUser input`,
+      `Content with file [Error reading file "nonexistent"]\n\nUser input`,
     );
 
     // Restore console.error
@@ -120,8 +97,6 @@ describe("get rendered v1 prompt file", () => {
   });
 
   it("should handle multiple attachments", async () => {
-    ideMessenger.responseHandlers["context/getContextItems"] =
-      customGetContextItems;
     ideMessenger.responses["readFile"] = "Test file content";
     const rawContent = "Content with {{{ diff }}} and {{{ file.txt }}}";
     const command = getTestPromptV1Command(rawContent);
@@ -131,8 +106,7 @@ describe("get rendered v1 prompt file", () => {
       "User input",
       [],
     );
-    expect(rendered).toBe(
-      "Content with Diff provider content and Test file content\n\nUser input",
-    );
+    expect(rendered).toContain("Legacy context placeholder");
+    expect(rendered).toContain("Test file content");
   });
 });

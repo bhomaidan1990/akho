@@ -1,12 +1,12 @@
 import { expect, test, vi } from "vitest";
 import { fetchUrlContentImpl } from "./fetchUrlContent";
 
-vi.mock("../../context/providers/URLContextProvider", () => ({
+vi.mock("../urlContent", () => ({
   getUrlContextItems: vi.fn(),
 }));
 
 import { ToolExtras } from "../..";
-import { getUrlContextItems } from "../../context/providers/URLContextProvider";
+import { getUrlContextItems } from "../urlContent";
 const mockExtras = {
   fetch: vi.fn() as any,
   ide: {} as any,

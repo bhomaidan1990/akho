@@ -189,6 +189,39 @@ describe("mcp fingerprint stability (no re-consent)", () => {
     expect(diff.join(" ")).not.toContain("hunter2");
   });
 
+  it("fingerprints the effective Agent Plugin working directory when both cwd fields exist", () => {
+    const pluginServer = {
+      ...base,
+      cwd: "./",
+      agentPlugin: {
+        root: "/ws/.continue/plugins/echo",
+        instanceId: "a".repeat(64),
+        scope: "workspace",
+        pluginName: "echo",
+        serverKey: "echo",
+        workingDirectory: "/ws/one",
+      },
+    } as InternalMcpOptions;
+    const portableCwdChanged = {
+      ...pluginServer,
+      cwd: "./different",
+    };
+    const effectiveCwdChanged = {
+      ...pluginServer,
+      agentPlugin: {
+        ...pluginServer.agentPlugin!,
+        workingDirectory: "/ws/two",
+      },
+    };
+    expect(mcpFingerprintFields(pluginServer).cwd).toBe("/ws/one");
+    expect(mcpServerFingerprint(portableCwdChanged)).toBe(
+      mcpServerFingerprint(pluginServer),
+    );
+    expect(mcpServerFingerprint(effectiveCwdChanged)).not.toBe(
+      mcpServerFingerprint(pluginServer),
+    );
+  });
+
   it("normalizes absent vs empty args/env/cwd and URL casing/default port", () => {
     const minimal: InternalMcpOptions = {
       id: "min",

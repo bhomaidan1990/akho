@@ -230,7 +230,7 @@ describe("compileChatMessages breakdown", () => {
       ...call("read_file", "old.md", "unrelated ".repeat(8000)),
       ...messages.slice(1),
     ];
-    const params = { ...request, msgs, knownContextLength: 10000 };
+    const params = { ...request, msgs, knownContextLength: 12000 };
     const { minimumTokens, ...demand } = measureChatDemand(params);
     expect(minimumTokens).toBe(
       measureChatDemand({ ...request, msgs: messages }).minimumTokens,
@@ -250,7 +250,12 @@ describe("compileChatMessages breakdown", () => {
   });
 
   it("summarizes only optional output under pressure and keeps the original request", () => {
-    const params = { ...request, msgs: messages, knownContextLength: 7000 };
+    const params = {
+      ...request,
+      msgs: messages,
+      knownContextLength: 5000,
+      maxTokens: 1024,
+    };
     const result = compileChatMessages(params);
     const { minimumTokens, ...demand } = measureChatDemand(params);
     expect(minimumTokens).toBeLessThan(result.breakdown!.totalTokens);
@@ -337,5 +342,52 @@ describe("compileChatMessages breakdown", () => {
         msgs: [msgs[2], msgs[4], messages.at(-1)!],
       }),
     ).toThrow(/no tool call/);
+  });
+});
+
+describe("adaptive system trim and small loaded window", () => {
+  it("trims system tail to fit, preserving head and user request", () => {
+    const system = "CORE MODE RULES. " + "workspace rule detail. ".repeat(3000);
+    const result = compileChatMessages({
+      modelName: "gpt-4",
+      knownContextLength: 8192,
+      maxTokens: 1024,
+      supportsImages: false,
+      tools: [],
+      msgs: [
+        { role: "system", content: system },
+        {
+          role: "user",
+          content: "who won basketball matches in Germany last week",
+        },
+      ],
+    });
+    const compiledSystem = String(result.compiledChatMessages[0].content);
+    expect(compiledSystem.startsWith("CORE MODE RULES.")).toBe(true);
+    expect(compiledSystem).toContain("trimmed to fit");
+    expect(result.compiledChatMessages[1].content).toContain("basketball");
+    expect(result.breakdown?.prunedTokens).toBeGreaterThan(0);
+  });
+
+  it("4096 window with large tools and system throws named integer counts", () => {
+    const system = "rule ".repeat(6000);
+    expect(() =>
+      compileChatMessages({
+        modelName: "fixture:latest",
+        knownContextLength: 4096,
+        maxTokens: 1024,
+        supportsImages: false,
+        tools: Array.from({ length: 60 }, () => lsTool),
+        msgs: [
+          { role: "system", content: system },
+          {
+            role: "user",
+            content: "who won basketball matches in Germany last week",
+          },
+        ],
+      }),
+    ).toThrow(
+      /Model: fixture:latest[\s\S]*contextLength: 4096[\s\S]*required input: ~\d+\n/,
+    );
   });
 });

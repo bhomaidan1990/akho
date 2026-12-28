@@ -54,6 +54,13 @@ describe("deriveModelKindClass (issue 477)", () => {
         nativeTools: true,
       }),
     ).toBe("remote/native-tool");
+    expect(
+      deriveModelKindClass({
+        provider: "openai",
+        apiBase: "https://self-hosted.example.com/v1",
+        nativeTools: true,
+      }),
+    ).toBe("remote/native-tool");
   });
 
   it("missing config records unknown without inventing a class", () => {

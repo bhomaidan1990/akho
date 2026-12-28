@@ -157,14 +157,14 @@ describe("testCustomProviderConnection", () => {
   });
 });
 
-describe("addCustomProviderModel (config.yaml write)", () => {
+describe("addCustomProviderModel (app-config.yaml write)", () => {
   it("preserves comments, writes only the secretRef, dedupes", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "continue-custom-"));
     const prev = process.env.CONTINUE_GLOBAL_DIR;
     process.env.CONTINUE_GLOBAL_DIR = dir;
     try {
       fs.writeFileSync(
-        path.join(dir, "config.yaml"),
+        path.join(dir, "app-config.yaml"),
         "# my config\nname: test\nmodels: []\n",
       );
       vi.resetModules();
@@ -184,7 +184,7 @@ describe("addCustomProviderModel (config.yaml write)", () => {
         contextLength: 32768,
       });
       expect(result.added).toBe(true);
-      const yaml = fs.readFileSync(path.join(dir, "config.yaml"), "utf8");
+      const yaml = fs.readFileSync(path.join(dir, "app-config.yaml"), "utf8");
       expect(yaml).toContain("# my config");
       expect(yaml).toContain("llama-test");
       expect(yaml).toContain(result.secretRef!);
@@ -212,7 +212,7 @@ describe("addCustomProviderModel (config.yaml write)", () => {
     process.env.CONTINUE_GLOBAL_DIR = dir;
     try {
       fs.writeFileSync(
-        path.join(dir, "config.yaml"),
+        path.join(dir, "app-config.yaml"),
         "name: test\nmodels: []\n",
       );
       vi.resetModules();
@@ -226,7 +226,7 @@ describe("addCustomProviderModel (config.yaml write)", () => {
       expect(result.added).toBe(false);
       expect(result.error).toContain("plaintext");
       expect(fs.existsSync(path.join(dir, ".env"))).toBe(false);
-      const yaml = fs.readFileSync(path.join(dir, "config.yaml"), "utf8");
+      const yaml = fs.readFileSync(path.join(dir, "app-config.yaml"), "utf8");
       expect(yaml).not.toContain("dummy-token");
       expect(yaml).not.toContain("llama-test");
     } finally {
@@ -249,7 +249,7 @@ describe("list/update/remove custom providers (Phase 3 slice 3A)", () => {
     const prev = process.env.CONTINUE_GLOBAL_DIR;
     process.env.CONTINUE_GLOBAL_DIR = dir;
     try {
-      fs.writeFileSync(path.join(dir, "config.yaml"), yaml);
+      fs.writeFileSync(path.join(dir, "app-config.yaml"), yaml);
       vi.resetModules();
       const mod = await import("./customProvider");
       run(mod, dir);
@@ -331,7 +331,7 @@ describe("list/update/remove custom providers (Phase 3 slice 3A)", () => {
       });
       expect(renamed).toMatchObject({ updated: true, hasKey: true });
       expect(renamed.removedSecretNames).toBeUndefined();
-      let text = fs.readFileSync(path.join(dir, "config.yaml"), "utf8");
+      let text = fs.readFileSync(path.join(dir, "app-config.yaml"), "utf8");
       expect(text).toContain("# keep this comment");
       expect(text).toContain(mod.secretRefForName(secretName));
       expect(text).not.toContain("contextLength");
@@ -351,7 +351,7 @@ describe("list/update/remove custom providers (Phase 3 slice 3A)", () => {
         secretRef: mod.secretRefForName(newName),
       });
       expect(rotated.removedSecretNames).toEqual([secretName]);
-      text = fs.readFileSync(path.join(dir, "config.yaml"), "utf8");
+      text = fs.readFileSync(path.join(dir, "app-config.yaml"), "utf8");
       expect(text).toContain(mod.secretRefForName(newName));
       expect(text).not.toContain(secretName);
 
@@ -365,7 +365,7 @@ describe("list/update/remove custom providers (Phase 3 slice 3A)", () => {
       });
       expect(cleared).toMatchObject({ updated: true, hasKey: false });
       expect(cleared.removedSecretNames).toEqual([newName]);
-      text = fs.readFileSync(path.join(dir, "config.yaml"), "utf8");
+      text = fs.readFileSync(path.join(dir, "app-config.yaml"), "utf8");
       expect(text).not.toContain(newName);
       // Preset entry untouched throughout.
       expect(text).toContain("ANTHROPIC_API_KEY");
@@ -375,7 +375,7 @@ describe("list/update/remove custom providers (Phase 3 slice 3A)", () => {
   it("asks for the token again when the server address changes", async () => {
     const { yaml, secretName } = seedYaml(await import("./customProvider"));
     await withConfig(yaml, (mod, dir) => {
-      const file = path.join(dir, "config.yaml");
+      const file = path.join(dir, "app-config.yaml");
       const before = fs.readFileSync(file, "utf8");
       const edit = {
         original: {
@@ -404,7 +404,7 @@ describe("list/update/remove custom providers (Phase 3 slice 3A)", () => {
   it("deny: plaintext token, unknown identity, clash, clearKey+token write nothing", async () => {
     const { yaml } = seedYaml(await import("./customProvider"));
     await withConfig(yaml, (mod, dir) => {
-      const before = fs.readFileSync(path.join(dir, "config.yaml"), "utf8");
+      const before = fs.readFileSync(path.join(dir, "app-config.yaml"), "utf8");
       const identity = {
         name: "Local Box",
         model: "llama-test",
@@ -457,7 +457,7 @@ describe("list/update/remove custom providers (Phase 3 slice 3A)", () => {
       });
       expect(removed.removed).toBe(false);
       expect(removed.removedSecretNames).toBeUndefined();
-      expect(fs.readFileSync(path.join(dir, "config.yaml"), "utf8")).toBe(
+      expect(fs.readFileSync(path.join(dir, "app-config.yaml"), "utf8")).toBe(
         before,
       );
     });
@@ -473,7 +473,7 @@ describe("list/update/remove custom providers (Phase 3 slice 3A)", () => {
       });
       expect(result).toMatchObject({ removed: true, hasKey: false });
       expect(result.removedSecretNames).toEqual([secretName]);
-      const text = fs.readFileSync(path.join(dir, "config.yaml"), "utf8");
+      const text = fs.readFileSync(path.join(dir, "app-config.yaml"), "utf8");
       expect(text).not.toContain("Local Box");
       expect(text).toContain("Preset");
     });

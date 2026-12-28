@@ -4,7 +4,6 @@ import {
 } from "@continuedev/shared/config/yaml-schema/browser";
 import { createSlice, PayloadAction } from "@reduxjs/toolkit";
 import { BrowserSerializedContinueConfig } from "@continuedev/shared";
-import { DEFAULT_CONTEXT_LENGTH } from "@continuedev/shared/llm/constants";
 
 export type ConfigState = {
   configError: ConfigValidationError[] | undefined;
@@ -14,7 +13,6 @@ export type ConfigState = {
 
 export const EMPTY_CONFIG: BrowserSerializedContinueConfig = {
   slashCommands: [],
-  contextProviders: [],
   tools: [],
   mcpServerStatuses: [],
   modelsByRole: {
@@ -83,11 +81,8 @@ export const configSlice = createSlice({
     },
   },
   selectors: {
-    selectSelectedChatModelContextLength: (state): number => {
-      return (
-        state.config.selectedModelByRole.chat?.contextLength ||
-        DEFAULT_CONTEXT_LENGTH
-      );
+    selectSelectedChatModelContextLength: (state): number | undefined => {
+      return state.config.selectedModelByRole.chat?.contextLength;
     },
     selectSelectedChatModel: (state) => {
       return state.config.selectedModelByRole.chat;

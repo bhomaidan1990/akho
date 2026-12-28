@@ -1,5 +1,5 @@
 import { HelperVars } from "../../autocomplete/util/HelperVars.js";
-import { NEXT_EDIT_MODELS } from "@continuedev/shared/llm/constants";
+import { NEXT_EDIT_TEMPLATES } from "@continuedev/shared/llm/constants";
 import { getUriPathBasename } from "@continuedev/shared/util/uri";
 import { MERCURY_SYSTEM_PROMPT, UNIQUE_TOKEN } from "../constants.js";
 import {
@@ -8,7 +8,7 @@ import {
   recentlyViewedCodeSnippetsBlock,
 } from "../templating/mercuryCoderNextEdit.js";
 import {
-  NEXT_EDIT_MODEL_TEMPLATES,
+  NEXT_EDIT_TEMPLATES_BY_ID,
   PromptTemplateRenderer,
 } from "../templating/NextEditPromptEngine.js";
 import { ModelSpecificContext, Prompt, PromptMetadata } from "../types.js";
@@ -18,9 +18,10 @@ export class MercuryCoderProvider extends BaseNextEditModelProvider {
   private templateRenderer: PromptTemplateRenderer;
 
   constructor() {
-    super(NEXT_EDIT_MODELS.MERCURY_CODER);
+    super(NEXT_EDIT_TEMPLATES.MERCURY_CODER);
 
-    const template = NEXT_EDIT_MODEL_TEMPLATES[NEXT_EDIT_MODELS.MERCURY_CODER];
+    const template =
+      NEXT_EDIT_TEMPLATES_BY_ID[NEXT_EDIT_TEMPLATES.MERCURY_CODER];
     this.templateRenderer = new PromptTemplateRenderer(template.template);
   }
 

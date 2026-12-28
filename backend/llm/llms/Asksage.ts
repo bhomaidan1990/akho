@@ -60,7 +60,6 @@ class Asksage extends BaseLLM {
   static providerName = "askSage";
   static defaultOptions: Partial<LLMOptions> = {
     apiBase: DEFAULT_API_URL,
-    model: "gpt-4o",
   };
 
   private sessionTokenPromise: Promise<string> | null = null;

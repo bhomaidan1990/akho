@@ -19,7 +19,6 @@ import {
 import { stringifyMcpPrompt } from "../../commands/slash/mcpSlashCommand";
 import { convertRuleBlockToSlashCommand } from "../../commands/slash/ruleBlockSlashCommand";
 import { MCPManagerSingleton } from "../../context/mcp/MCPManagerSingleton";
-import MCPContextProvider from "../../context/providers/MCPContextProvider";
 import { initSlashCommand } from "../../promptFiles/initPrompt";
 import { getConfigDependentToolDefinitions } from "../../tools";
 import { encodeMCPToolUri } from "../../tools/callTool";
@@ -35,7 +34,9 @@ import {
 } from "@continuedev/shared/context/mcp/mcpSessionRecovery";
 import { resolveMcpToolModalities } from "@continuedev/shared/context/mcp/mcpToolModalities";
 import { GlobalContext } from "../../util/GlobalContext";
-import { getConfigJsonPath, getConfigYamlPath } from "../../util/paths";
+import { readDisabledMcpServers } from "../../context/mcp/mcpDisabledStore";
+import { getMcpTrustState } from "../../context/mcp/workspaceTrust";
+import { getAppConfigPath } from "../../util/paths";
 import { localPathOrUriToPath } from "../../util/pathToUri";
 import { IdeInfoService } from "../../util/IdeInfoService";
 import { TTS } from "../../util/tts";
@@ -43,7 +44,6 @@ import { getWorkspaceContinueRuleDotFiles } from "../getWorkspaceContinueRuleDot
 import { loadContinueConfigFromJson } from "../load";
 import { CodebaseRulesCache } from "../markdown/loadCodebaseRules";
 import { loadMarkdownRules } from "../markdown/loadMarkdownRules";
-import { migrateJsonSharedConfig } from "../migrateSharedConfig";
 import { rectifySelectedModelsFromGlobalContext } from "../selectedModels";
 import { loadContinueConfigFromYaml } from "../yaml/loadYaml";
 import { resolveToolOutputCompressionSettings } from "../../compression/settings";
@@ -95,15 +95,11 @@ export default async function doLoadConfig(options: {
   const uniqueId = await ide.getUniqueId();
   const ideSettings = await ide.getIdeSettings();
 
-  // Migrations for old config files
-  // Removes
-  const configJsonPath = getConfigJsonPath();
-  if (fs.existsSync(configJsonPath)) {
-    migrateJsonSharedConfig(configJsonPath, ide);
-  }
-
+  // App settings are the source of truth; the engine loads the
+  // app-owned runtime config generated from them. The legacy global
+  // config was imported once into settings and is never read here.
   const configYamlPath = localPathOrUriToPath(
-    overrideConfigYamlByPath || getConfigYamlPath(),
+    overrideConfigYamlByPath || getAppConfigPath(),
   );
 
   let newConfig: ContinueConfig | undefined;
@@ -158,7 +154,7 @@ export default async function doLoadConfig(options: {
   // Remove ability have undefined errors, just have an array
   errors = [...(errors ?? [])];
 
-  // Load rules and always include the RulesContextProvider
+  // Load rules; they are applied as system rules, not mentioned
   const { rules, errors: rulesErrors } = await loadRules(ide);
   errors.push(...rulesErrors);
   newConfig.rules.unshift(...rules);
@@ -180,29 +176,24 @@ export default async function doLoadConfig(options: {
 
   newConfig.slashCommands.push(initSlashCommand);
 
-  // Show deprecation warnings for providers
-  const globalContext = new GlobalContext();
-  newConfig.contextProviders.forEach((provider) => {
-    if (provider.deprecationMessage) {
-      const providerTitle = provider.description.title;
-      const shownWarnings =
-        globalContext.get("shownDeprecatedProviderWarnings") ?? {};
-      if (!shownWarnings[providerTitle]) {
-        void ide.showToast("warning", provider.deprecationMessage);
-        globalContext.update("shownDeprecatedProviderWarnings", {
-          ...shownWarnings,
-          [providerTitle]: true,
-        });
-      }
-    }
-  });
-
   // Rectify model selections for each role
   newConfig = rectifySelectedModelsFromGlobalContext(newConfig, profileId);
 
   // Add things from MCP servers
   const mcpManager = MCPManagerSingleton.getInstance();
-  const mcpServerStatuses = mcpManager.getStatuses();
+  const workspaceDirs =
+    typeof ide.getWorkspaceDirs === "function"
+      ? await ide.getWorkspaceDirs()
+      : [];
+  const disabledMcpServers = new Set(readDisabledMcpServers());
+  const mcpServerStatuses = mcpManager.getStatuses().map((server) => ({
+    ...server,
+    trust: getMcpTrustState(
+      mcpManager.getConnection?.(server.id)?.options ?? server,
+      workspaceDirs,
+    ),
+    enabled: server.status !== "disabled" && !disabledMcpServers.has(server.id),
+  }));
 
   // Statuses are plain serializable snapshots; the adapter boundary
   // keeps the SDK client out of them (see mcpAdapter.ts).
@@ -224,7 +215,9 @@ export default async function doLoadConfig(options: {
           parameters: tool.inputSchema,
         },
         faviconUrl: server.faviconUrl,
-        // MCP annotations are advisory; readOnlyHint opts this tool into Plan mode.
+        // MCP annotations are advisory. Read-only classification still
+        // drives approval and retry policy; Plan mode offers every tool
+        // of a trusted, enabled, connected server (2026-12-26).
         readonly: isMcpToolReadOnly(liveOptions, tool),
         type: "function" as const,
         uri: encodeMCPToolUri(server.id, tool.name),
@@ -293,30 +286,6 @@ export default async function doLoadConfig(options: {
           }),
         );
       newConfig.slashCommands.push(...serverSlashCommands);
-
-      const submenuItems = server.resources
-        .map((resource) => ({
-          title: resource.name,
-          description: resource.description ?? resource.name,
-          id: resource.uri,
-          icon: server.faviconUrl,
-        }))
-        .concat(
-          server.resourceTemplates.map((template) => ({
-            title: template.name,
-            description: template.description ?? template.name,
-            id: template.uriTemplate,
-            icon: server.faviconUrl,
-          })),
-        );
-      if (submenuItems.length > 0) {
-        const serverContextProvider = new MCPContextProvider({
-          submenuItems,
-          mcpId: server.id,
-          serverName: server.name,
-        });
-        newConfig.contextProviders.push(serverContextProvider);
-      }
     }
   }
 
@@ -338,6 +307,7 @@ export default async function doLoadConfig(options: {
         newConfig.experimental?.enableSubagentsPhaseC ?? false,
       isRemote: await ide.isWorkspaceRemote(),
       modelName: newConfig.selectedModelByRole.chat?.model,
+      modelCapabilities: newConfig.selectedModelByRole.chat?.capabilities,
       ide,
     })),
   );

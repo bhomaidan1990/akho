@@ -44,4 +44,7 @@ export const MiniMax: ModelProvider = {
   ],
   id: "minimax",
   displayName: "MiniMax",
+  provenance:
+    "Bundled catalog maintained in this repository from MiniMax model documentation; verify against MiniMax docs before updating.",
+  defaultCapabilities: { tools: true, reasoning: true },
 };

@@ -149,13 +149,26 @@ export function getConfigJsonPath(): string {
   return p;
 }
 
-export function getConfigYamlPath(): string {
-  const p = path.join(getContinueGlobalPath(), "config.yaml");
+/**
+ * App-owned runtime config, generated from app settings by the
+ * desktop main process into userData and passed to the engine with
+ * CONTINUE_APP_CONFIG_PATH. The deprecated legacy global config is
+ * imported once into app settings and is never read or written by
+ * the runtime, so there is deliberately no legacy path helper here.
+ * Without the env var (tests, headless runs) an app-owned file in
+ * the global dir is used, created with defaults when absent.
+ */
+export function getAppConfigPath(): string {
+  const fromEnv = process.env.CONTINUE_APP_CONFIG_PATH;
+  const p = fromEnv
+    ? path.isAbsolute(fromEnv)
+      ? fromEnv
+      : path.resolve(process.cwd(), fromEnv)
+    : path.join(getContinueGlobalPath(), "app-config.yaml");
   const exists = fs.existsSync(p);
   const isEmpty = exists && fs.readFileSync(p, "utf8").trim() === "";
-  const needsCreation = !exists && !fs.existsSync(getConfigJsonPath());
-
-  if (needsCreation || isEmpty) {
+  if (!exists || isEmpty) {
+    fs.mkdirSync(path.dirname(p), { recursive: true });
     fs.writeFileSync(p, YAML.stringify(defaultConfig));
     setConfigFilePermissions(p);
   }
@@ -163,11 +176,7 @@ export function getConfigYamlPath(): string {
 }
 
 export function getPrimaryConfigFilePath(): string {
-  const configYamlPath = getConfigYamlPath();
-  if (fs.existsSync(configYamlPath)) {
-    return configYamlPath;
-  }
-  return getConfigJsonPath();
+  return getAppConfigPath();
 }
 
 export function getConfigTsPath(): string {
@@ -215,45 +224,33 @@ export function getDevDataFilePath(
   return path.join(versionPath, `${String(eventName)}.jsonl`);
 }
 
-function editConfigJson(
-  callback: (config: SerializedContinueConfig) => SerializedContinueConfig,
-): void {
-  const config = fs.readFileSync(getConfigJsonPath(), "utf8");
-  let configJson = JSONC.parse(config);
-  // Check if it's an object
-  if (typeof configJson === "object" && configJson !== null) {
-    configJson = callback(configJson as any) as any;
-    fs.writeFileSync(getConfigJsonPath(), JSONC.stringify(configJson, null, 2));
-  } else {
-    console.warn("config.json is not a valid object");
-  }
-}
-
 function editConfigYaml(callback: (config: ConfigYaml) => ConfigYaml): void {
-  const configPath = getConfigYamlPath();
+  const configPath = getAppConfigPath();
   const config = fs.readFileSync(configPath, "utf8");
   let configYaml = YAML.parse(config);
-  // Check if it's an object
   if (typeof configYaml === "object" && configYaml !== null) {
     configYaml = callback(configYaml as any) as any;
     fs.writeFileSync(configPath, YAML.stringify(configYaml));
     setConfigFilePermissions(configPath);
   } else {
-    console.warn("config.yaml is not a valid object");
+    console.warn("app config is not a valid object");
   }
 }
 
+/**
+ * Edit the app-owned runtime config. The JSON callback is retained
+ * for call-site compatibility but never runs: legacy config files
+ * are not runtime sources after the one-time import into settings.
+ * Desktop main harvests custom-model edits back into app settings
+ * before regenerating this file.
+ */
 export function editConfigFile(
-  configJsonCallback: (
+  _configJsonCallback: (
     config: SerializedContinueConfig,
   ) => SerializedContinueConfig,
   configYamlCallback: (config: ConfigYaml) => ConfigYaml,
 ): void {
-  if (fs.existsSync(getConfigYamlPath())) {
-    editConfigYaml(configYamlCallback);
-  } else if (fs.existsSync(getConfigJsonPath())) {
-    editConfigJson(configJsonCallback);
-  }
+  editConfigYaml(configYamlCallback);
 }
 
 function getMigrationsFolderPath(): string {

@@ -166,7 +166,8 @@ export function createContextApprovals(
           Date.now() < expiresAt
         );
       }
-      if (!focused) return false;
+      // Remembered consent is honored without a prompt. A new
+      void focused;
       if (remembered(key, proposed)) return true;
       const controller = new AbortController();
       const signal = controller.signal;

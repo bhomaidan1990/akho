@@ -12,7 +12,7 @@ import {
   assembleChatContext,
   preloadedSkills,
   assembleContextWithMemory,
-  BUNDLED_SKILL_NAMES,
+  skillDeclaresPreload,
   MAX_INJECTED_FACT_CHARS,
   MAX_INJECTED_MEMORY_CHARS,
   MAX_INJECTED_MEMORY_FACTS,
@@ -276,10 +276,16 @@ the result before moving on. Update the plan when evidence changes it.
     });
   });
 
-  test("lists exactly the skills shipped with the desktop app as bundled", () => {
-    expect([...BUNDLED_SKILL_NAMES].sort()).toEqual(
-      readdirSync(new URL("../../desktop/skills", import.meta.url)).sort(),
-    );
+  test("every shipped skill declares preload in its own frontmatter", () => {
+    const names = readdirSync(new URL("../../desktop/skills", import.meta.url));
+    expect(names.length).toBeGreaterThan(0);
+    for (const name of names) {
+      expect(shipped(name)).toContain('preload: "true"');
+    }
+    // Renamed skill with metadata is eligible; familiar name without is not.
+    expect(skillDeclaresPreload({ metadata: { preload: "true" } })).toBe(true);
+    expect(skillDeclaresPreload({ metadata: {} })).toBe(false);
+    expect(skillDeclaresPreload({})).toBe(false);
   });
 
   test("reports the preloaded skills with the finished answer", async () => {

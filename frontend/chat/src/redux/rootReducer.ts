@@ -3,7 +3,6 @@ import { Session } from "@continuedev/shared";
 import { hasOpenApproval, isRunning } from "./sessionScope";
 import configReducer from "./slices/configSlice";
 import editModeStateReducer from "./slices/editState";
-import indexingReducer from "./slices/indexingSlice";
 import { profilesReducer } from "./slices/profilesSlice";
 import sessionReducer, {
   closeBackgroundSession,
@@ -22,7 +21,6 @@ const slicesReducer = combineReducers({
   ui: uiReducer,
   editModeState: editModeStateReducer,
   config: configReducer,
-  indexing: indexingReducer,
   tabs: tabsReducer,
   profiles: profilesReducer,
 });

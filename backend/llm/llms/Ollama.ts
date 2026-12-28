@@ -13,6 +13,7 @@ import {
   LLMOptions,
   ModelInstaller,
   ThinkingChatMessage,
+  AssistantChatMessage,
 } from "../../index.js";
 import { DEFAULT_MAX_TOKENS } from "@continuedev/shared/llm/constants";
 import { parseMistralToolCalls } from "@continuedev/shared/tools/systemMessageTools/mistralToolCalls";
@@ -24,7 +25,12 @@ import {
   getTokenCountingBufferSafety,
   measureChatDemand,
 } from "../countTokens.js";
-import { parseXmlToolCalls } from "./parseXmlToolCalls.js";
+import {
+  couldBeToolMarker,
+  splitCompleteToolBuffer,
+  translateNativeComputerUse,
+  parseXmlToolCalls,
+} from "./parseXmlToolCalls.js";
 import { recordFailure } from "../../diagnostics/failureLedger.js";
 import { describeError } from "@continuedev/shared/util/errorReport";
 
@@ -33,7 +39,10 @@ type OllamaChatMessage = {
   content: string;
   images?: string[] | null;
   thinking?: string;
+  tool_name?: string;
+  tool_call_id?: string;
   tool_calls?: {
+    id?: string;
     function: {
       name: string;
       arguments: JSONSchema7Object;
@@ -229,7 +238,14 @@ export function ollamaDefaultMaxTokens(
 export function emptyOllamaResponseError(
   doneReason: string | undefined,
   sawThinking: boolean,
-  model?: { title?: string; model?: string },
+  model?: {
+    title?: string;
+    model?: string;
+    originName?: string;
+    contextLength?: number;
+    maxTokens?: number;
+    reasoning?: boolean;
+  },
 ): Error {
   // Name the exact model: with a main model plus an image describer,
   // "the model" does not tell the user which one burned its budget.
@@ -239,28 +255,43 @@ export function emptyOllamaResponseError(
       : `Model "${model.model}"`
     : "The model";
   if (doneReason === "length") {
-    return new Error(
-      sawThinking
-        ? `${label} used its entire output budget on thinking and produced no reply (done_reason: length). Increase maxTokens for this model in your config, shorten the prompt/context, or switch to a non-thinking model.`
-        : `${label} hit its output limit before producing any reply (done_reason: length). Increase maxTokens for this model in your config or shorten the prompt/context.`,
+    const where = model?.originName ? ` on ${model.originName}` : "";
+    const budget =
+      model?.maxTokens !== undefined
+        ? ` Output budget was ${model.maxTokens} tokens` +
+          (model.contextLength
+            ? ` in a ${model.contextLength} token context window`
+            : "") +
+          `, thinking ${model.reasoning ? "on" : "off"}.`
+        : "";
+    const error = new Error(
+      (sawThinking
+        ? `${label}${where} used its entire output budget on thinking and produced no reply (done_reason: length).`
+        : `${label}${where} hit its output limit before producing any reply (done_reason: length).`) +
+        budget +
+        ` Increase maxTokens for this model in your config, shorten the prompt/context, or switch to a non-thinking model.`,
     );
+    (error as { code?: string }).code = "ollama_empty_length";
+    return error;
   }
   return new Error(
     `${label} returned an empty reply with no content and no tool calls. Try again, shorten the prompt/context, or switch models.`,
   );
 }
 
+export function isOllamaToolNotFoundError(message: string): boolean {
+  return /(?:^|[\s:{"'])tool '[^']+' not found/i.test(message.trim());
+}
+
 type OllamaLoadedModel = {
   context_length?: number;
-  size?: number;
-  size_vram?: number;
+  digest?: string;
 };
 
 class Ollama extends BaseLLM implements ModelInstaller {
   static providerName = "ollama";
   static defaultOptions: Partial<LLMOptions> = {
     apiBase: defaultOllamaApiBase(),
-    model: "codellama-7b",
     maxEmbeddingBatchSize: 64,
   };
 
@@ -274,23 +305,31 @@ class Ollama extends BaseLLM implements ModelInstaller {
   // a dead endpoint (e.g. SSH tunnel down) must not spam /api/show errors
   // for every model on every reload. Retry at most once a minute.
   private static modelInfoFailures = new Map<string, number>();
+  private static emptyLengthThinkOffUntil = new Map<string, number>();
+  private static readonly EMPTY_LENGTH_THINK_OFF_MS = 30 * 60_000;
   private static readonly MODEL_INFO_RETRY_MS = 60_000;
   private readonly configuredLimit?: number;
   private readonly configuredOutput?: number;
   private trainedLimit?: number;
+  /** Modelfile num_ctx only. Trained context is not a default window. */
   private modelDefault?: number;
+  private loadedLimit?: number;
   private readonly windows = new Map<string, ChatContextWindow>();
-  private static fittedWindows = new Map<string, Promise<number | undefined>>();
 
   constructor(options: LLMOptions) {
     super(options);
     this.configuredLimit = options.contextLength;
+    // Discovery reports the trained maximum. It bounds growth, it is
+    // never presented or allocated as the effective window.
+    this.trainedLimit = options.detectedContextLength;
     this.configuredOutput = options.completionOptions?.maxTokens;
-    this._contextLength =
-      options.contextLength ?? options.detectedContextLength;
+    this._contextLength = options.contextLength;
   }
 
-  ensureModelInfo(): Promise<void> {
+  ensureModelInfo(force = false): Promise<void> {
+    if (force) {
+      this.modelInfoPromise = undefined;
+    }
     if (this.modelInfoPromise) {
       return this.modelInfoPromise;
     }
@@ -300,7 +339,11 @@ class Ollama extends BaseLLM implements ModelInstaller {
     }
     const failureKey = this.getEndpoint("api/show") + "|" + this._getModel();
     const lastFailure = Ollama.modelInfoFailures.get(failureKey);
-    if (lastFailure && Date.now() - lastFailure < Ollama.MODEL_INFO_RETRY_MS) {
+    if (
+      !force &&
+      lastFailure &&
+      Date.now() - lastFailure < Ollama.MODEL_INFO_RETRY_MS
+    ) {
       return Promise.resolve();
     }
 
@@ -320,31 +363,29 @@ class Ollama extends BaseLLM implements ModelInstaller {
     })
       .then(async (response) => {
         if (response?.status !== 200) {
-          // console.warn(
-          //   "Error calling Ollama /api/show endpoint: ",
-          //   await response.text(),
-          // );
+          this.modelInfoPromise = undefined;
+          Ollama.modelInfoFailures.set(failureKey, Date.now());
           return;
         }
         Ollama.modelInfoFailures.delete(failureKey);
         const body = await response.json();
-        this.trainedLimit = this.trainedContextLength(body.model_info);
+        this.trainedLimit =
+          this.trainedContextFromInfo(body.model_info) ?? this.trainedLimit;
         this.modelDefault = this.contextLengthFromShow(body);
         if (Array.isArray(body.capabilities)) {
           const reported = body.capabilities;
           this.capabilities = {
             ...this.capabilities,
-            // Reported capabilities are authoritative against claims,
-            // but an explicit false is a user disable, not a claim.
-            tools:
-              this.capabilities?.tools === false
-                ? false
-                : reported.includes("tools"),
+            // Server metadata fills unspecified capabilities. A user
+            // override already present wins over the server report.
+            tools: this.capabilities?.tools ?? reported.includes("tools"),
             uploadImage:
-              this.capabilities?.uploadImage === false
-                ? false
-                : reported.includes("vision"),
-            reasoning: reported.includes("thinking"),
+              this.capabilities?.uploadImage ?? reported.includes("vision"),
+            reasoning:
+              this.capabilities?.reasoning ?? reported.includes("thinking"),
+            autocomplete:
+              this.capabilities?.autocomplete ?? reported.includes("insert"),
+            fim: this.capabilities?.fim ?? reported.includes("insert"),
           };
         }
         if (body.parameters) {
@@ -466,6 +507,11 @@ class Ollama extends BaseLLM implements ModelInstaller {
     planId?: string,
   ): Promise<ChatContextWindow> {
     signal.throwIfAborted();
+    if (this.unavailable) {
+      throw new Error(
+        `Ollama model ${this._getModel()} is unavailable because SSH machine ${this.originName ?? "for this model"} is not activated. Activate ${this.originName ?? "the machine"} in Settings, then retry.`,
+      );
+    }
     if (planId) {
       const window = this.windows.get(planId);
       this.windows.delete(planId);
@@ -509,34 +555,37 @@ class Ollama extends BaseLLM implements ModelInstaller {
       contextLength: effective,
       maxTokens,
       numCtx: explicitTarget ?? (loaded ? current : undefined),
+      source: explicitTarget
+        ? "configured"
+        : loaded
+          ? "loaded"
+          : this.modelDefault
+            ? "model-default"
+            : "unknown-default",
+      trainedContextLength: this.trainedLimit,
       ...(explicitTarget && loaded && explicitTarget > loaded
         ? { increased: true }
         : {}),
     };
     if (explicitTarget) return window;
-    if (
-      loaded &&
-      (!this.trainedLimit || limit <= current || !ide?.requestContextGrowth)
-    )
-      return window;
-    const { requiredTokens, minimumTokens } = measureChatDemand({
-      ...params,
-      knownContextLength: current,
-      maxTokens,
-    });
-    if (!loaded) {
+    if (loaded && (!this.trainedLimit || limit <= current)) return window;
+    const { requiredTokens, minimumTokens, systemTokens, toolTokens } =
+      measureChatDemand({
+        ...params,
+        knownContextLength: current,
+        maxTokens,
+      });
+    if (!loaded && !this.trainedLimit && !this.modelDefault) {
       if (
-        !this.modelDefault &&
-        (messages.some((message) => message.metadata?.contextRequired) ||
-          requiredTokens + maxTokens + getTokenCountingBufferSafety(current) >
-            current)
+        messages.some((message) => message.metadata?.contextRequired) ||
+        requiredTokens + maxTokens + getTokenCountingBufferSafety(current) >
+          current
       )
         throw new Error(
-          "Ollama did not report its current context. Load the model and retry or shorten this request.",
+          `Ollama model ${this._getModel()} at ${this.apiBase} did not report its context length via /api/ps, /api/show, or /api/tags. Check the endpoint is reachable, load the model and retry, set contextLength in config, or shorten this request.`,
         );
       return window;
     }
-    if (!ide?.requestContextGrowth) return window;
     const required =
       requiredTokens + maxTokens + getTokenCountingBufferSafety(limit) <= limit
         ? requiredTokens + maxTokens
@@ -550,8 +599,26 @@ class Ollama extends BaseLLM implements ModelInstaller {
     ) {
       proposed = Math.min(proposed * 2, limit);
     }
+    const label = this.originName
+      ? `${this._getModel()} on ${this.originName}`
+      : this._getModel();
+    const counts =
+      `context ${current} tokens (${loaded ? "loaded window from /api/ps" : "current window, model not loaded"}), ` +
+      `trained context ${this.trainedLimit}, tools about ${toolTokens}, ` +
+      `system prompt about ${systemTokens}, required input about ` +
+      `${Math.ceil(required - maxTokens)}, output reserve ${maxTokens}`;
     if (required + getTokenCountingBufferSafety(proposed) > proposed)
-      return window;
+      throw new Error(
+        `Not enough context for ${label}: ${counts}. ` +
+          `Even the trained context cannot fit this request. ` +
+          `Choose a model with a larger context or shorten the request, then resubmit.`,
+      );
+    // No approval channel (unattended stream, or a consumed context
+    // plan being recomputed for a precompiled request): return the
+    // loaded window and let compile be the guard. It throws the
+    // named counts error if the request truly does not fit, and a
+    // precompiled approved request is not re-litigated here.
+    if (!ide?.requestContextGrowth) return window;
     const approved = await ide.requestContextGrowth(
       {
         apiBase: this.apiBase!,
@@ -564,14 +631,22 @@ class Ollama extends BaseLLM implements ModelInstaller {
       signal,
     );
     signal.throwIfAborted();
-    return approved
-      ? {
-          contextLength: proposed,
-          maxTokens,
-          numCtx: proposed,
-          increased: true,
-        }
-      : window;
+    if (!approved)
+      throw new Error(
+        `Not enough context for ${label}: ${counts}. ` +
+          `Context growth to ${proposed} tokens was not approved, so ` +
+          `the request was not sent. Resubmit and choose Allow once or ` +
+          `Remember up to this size, set contextLength for this model ` +
+          `in your config, or choose a model with a larger loaded context.`,
+      );
+    return {
+      contextLength: proposed,
+      maxTokens,
+      numCtx: proposed,
+      increased: true,
+      source: "approved-growth",
+      trainedContextLength: this.trainedLimit,
+    };
   }
 
   async currentContext(signal?: AbortSignal) {
@@ -595,6 +670,41 @@ class Ollama extends BaseLLM implements ModelInstaller {
         })
         .catch(() => undefined);
     let [running] = await Promise.all([runningModel(), this.ensureModelInfo()]);
+    if (!running && !this.modelDefault && !this.trainedLimit) {
+      // The model object may have been created before an SSH tunnel came
+      // up, so the first /api/show failure must not poison this request.
+      // Retry metadata on the same endpoint, then fall back to /api/tags
+      // details.context_length before declaring the context unknown.
+      await this.ensureModelInfo(true);
+      if (!this.modelDefault && !this.trainedLimit) {
+        {
+          // No cross-reconnect cache: changed metadata must win.
+          try {
+            const response = await this.fetch(this.getEndpoint("api/tags"), {
+              signal,
+              headers,
+            });
+            const data = await response.json();
+            const entry = Array.isArray(data?.models)
+              ? data.models.find(
+                  (candidate: { name?: string; model?: string }) =>
+                    (candidate.model ?? candidate.name)?.replace(
+                      /:latest$/,
+                      "",
+                    ) === model.replace(/:latest$/, ""),
+                )
+              : undefined;
+            const value = entry?.details?.context_length;
+            if (Number.isSafeInteger(value) && value > 0) {
+              this.trainedLimit = value;
+            }
+          } catch {
+            signal?.throwIfAborted();
+          }
+        }
+      }
+      if (running === undefined) running = await runningModel();
+    }
     if (signal && running === null && this.trainedLimit) {
       signal.throwIfAborted();
       const load = await this.fetch(this.getEndpoint("api/chat"), {
@@ -620,24 +730,6 @@ class Ollama extends BaseLLM implements ModelInstaller {
       await load.text();
       running = await runningModel();
     }
-    if (signal && running && this.trainedLimit && !this.configuredLimit) {
-      const key = `${this.getEndpoint("api/ps")}|${model}|${running.digest}`;
-      let fitted = Ollama.fittedWindows.get(key);
-      if (!fitted) {
-        fitted = this.fitWindow(
-          running,
-          this.trainedLimit,
-          signal,
-          headers,
-          runningModel,
-        );
-        Ollama.fittedWindows.set(key, fitted);
-        fitted.catch(() => Ollama.fittedWindows.delete(key));
-      }
-      const window = await fitted;
-      if (window === undefined) Ollama.fittedWindows.delete(key);
-      if (window) running = { ...running, context_length: window };
-    }
     const loaded =
       Number.isSafeInteger(running?.context_length) &&
       running.context_length > 0
@@ -647,6 +739,7 @@ class Ollama extends BaseLLM implements ModelInstaller {
       this.configuredLimit ?? Infinity,
       this.trainedLimit ?? Infinity,
     );
+    this.loadedLimit = loaded;
     const current = Math.min(
       loaded ?? this.modelDefault ?? this.contextLength,
       limit,
@@ -656,68 +749,33 @@ class Ollama extends BaseLLM implements ModelInstaller {
     return { current, loaded, limit, digest };
   }
 
-  private async fitWindow(
-    baseline: OllamaLoadedModel,
-    trained: number,
-    signal: AbortSignal,
-    headers: Record<string, string>,
-    runningModel: () => Promise<OllamaLoadedModel | null | undefined>,
-  ): Promise<number | undefined> {
-    const model = this._getModel();
-    const fitsOnGpu = (entry: OllamaLoadedModel) =>
-      Number(entry.size) > 0 && Number(entry.size_vram) >= Number(entry.size);
-    const start = Number(baseline.context_length);
-    if (
-      !Number.isSafeInteger(start) ||
-      start >= trained ||
-      !fitsOnGpu(baseline)
-    )
-      return 0;
-    const load = (numCtx: number) =>
-      this.fetch(this.getEndpoint("api/chat"), {
-        signal,
-        method: "POST",
-        headers,
-        body: JSON.stringify({
-          model,
-          messages: [],
-          stream: false,
-          options: { num_ctx: numCtx },
-        }),
-      }).then(
-        async (response) => {
-          await response.text();
-          return runningModel();
-        },
-        (): OllamaLoadedModel => {
-          signal.throwIfAborted();
-          return {};
-        },
-      );
-    for (
-      let numCtx = trained;
-      numCtx > start;
-      numCtx = 2 ** Math.ceil(Math.log2(numCtx)) / 2
-    ) {
-      const entry = await load(numCtx);
-      if (!entry) return undefined;
-      if (entry.context_length === numCtx && fitsOnGpu(entry)) return numCtx;
-    }
-    await load(start);
-    return start;
+  get trainedContextLength(): number | undefined {
+    return this.trainedLimit;
+  }
+
+  get loadedContextLength(): number | undefined {
+    return this.loadedLimit;
+  }
+
+  override get configuredContextLength(): number | undefined {
+    return this.configuredLimit;
+  }
+
+  /** Effective window only: configured, loaded, or Modelfile default. */
+  get knownContextLength(): number | undefined {
+    return this.configuredLimit ?? this.loadedLimit ?? this.modelDefault;
+  }
+
+  override get effectiveContextLength(): number | undefined {
+    return this.knownContextLength;
   }
 
   get contextLength() {
     const DEFAULT_OLLAMA_CONTEXT_LENGTH = 8192; // twice of https://github.com/ollama/ollama/blob/29ddfc2cab7f5a83a96c3133094f67b22e4f27d1/envconfig/config.go#L185
-    // Prefer what the model actually supports (from /api/show) over the
-    // 8k fallback: vision models like lfm3-vl train at 64k, and an 8k
-    // budget makes agent turns drown in system prompt + tool results.
-    // Cap at 32k to bound KV-cache VRAM on local GPUs.
-    const detected = this.modelDefault ?? this.trainedLimit;
-    return (
-      this._contextLength ??
-      (detected ? Math.min(detected, 32768) : DEFAULT_OLLAMA_CONTEXT_LENGTH)
-    );
+    // Internal arithmetic fallback only. Display and serialization
+    // use knownContextLength, so unknown is never presented as 8192
+    // or capped at 32768.
+    return this.knownContextLength ?? DEFAULT_OLLAMA_CONTEXT_LENGTH;
   }
 
   private _getModelFileParams(
@@ -739,13 +797,33 @@ class Ollama extends BaseLLM implements ModelInstaller {
     };
   }
 
-  private _convertToOllamaMessage(message: ChatMessage): OllamaChatMessage {
+  private _convertToOllamaMessage(
+    message: ChatMessage,
+    toolNames?: Map<string, string>,
+  ): OllamaChatMessage {
     const ollamaMessage: OllamaChatMessage = {
       role: message.role,
       content: "",
     };
 
     ollamaMessage.content = renderChatMessage(message);
+    if (message.role === "tool") {
+      const name =
+        toolNames?.get(message.toolCallId) ??
+        (typeof message.metadata?.toolName === "string"
+          ? message.metadata.toolName
+          : undefined) ??
+        (typeof message.metadata?.name === "string"
+          ? message.metadata.name
+          : undefined);
+      if (message.toolCallId) ollamaMessage.tool_call_id = message.toolCallId;
+      ollamaMessage.tool_name = name ?? "tool";
+      if (!message.toolCallId && !name) {
+        ollamaMessage.role = "user";
+        ollamaMessage.content = "Tool result: " + ollamaMessage.content;
+        delete ollamaMessage.tool_name;
+      }
+    }
 
     // Convert assistant tool calls to Ollama format, stripping unsupported
     // fields like `index` (which causes errors on Gemma3 models).
@@ -773,6 +851,7 @@ class Ollama extends BaseLLM implements ModelInstaller {
               : {};
           }
           return {
+            ...(tc.id ? { id: tc.id } : {}),
             function: {
               name: tc.function!.name!,
               arguments: args,
@@ -924,11 +1003,236 @@ class Ollama extends BaseLLM implements ModelInstaller {
     options: CompletionOptions,
     window?: ChatContextWindow,
   ): AsyncGenerator<ChatMessage> {
+    // Some Ollama models emit tool calls as XML that the server parses
+    // itself. A truncated or malformed call ends the turn with a server
+    // error such as "XML syntax error on line 24: unexpected EOF"
+    // instead of a reply, and nothing was executed. Retry that turn
+    // once, with a repair note so a low-temperature model does not
+    // repeat the same malformed output. Never retry after assistant
+    // content or a tool call was yielded, and never retry other errors.
+    let yieldedAssistant = false;
+    const emptyKey = this.getEndpoint("api/chat") + "|" + this._getModel();
+    const thinkOffUntil = Ollama.emptyLengthThinkOffUntil.get(emptyKey) ?? 0;
+    const learnedThinkOff = thinkOffUntil > Date.now();
+    if (!learnedThinkOff && thinkOffUntil) {
+      Ollama.emptyLengthThinkOffUntil.delete(emptyKey);
+    }
+    const firstOptions = learnedThinkOff
+      ? { ...options, reasoning: false }
+      : options;
+    try {
+      for await (const msg of this._streamChatOnce(
+        messages,
+        signal,
+        firstOptions,
+        window,
+      )) {
+        if (
+          msg.role === "assistant" &&
+          ((typeof msg.content === "string" && msg.content.trim()) ||
+            msg.toolCalls?.length)
+        ) {
+          yieldedAssistant = true;
+        }
+        yield msg;
+      }
+    } catch (error) {
+      if (yieldedAssistant || signal.aborted) {
+        throw error;
+      }
+      const tried = new Set<string>();
+      let current: unknown = error;
+      while (true) {
+        const message =
+          current instanceof Error ? current.message : String(current);
+        const kind =
+          (current as { code?: string }).code === "ollama_empty_length"
+            ? "empty"
+            : /XML syntax error/i.test(message)
+              ? "xml"
+              : isOllamaToolNotFoundError(message)
+                ? "tool"
+                : null;
+        if (!kind || tried.has(kind) || signal.aborted) {
+          throw current;
+        }
+        tried.add(kind);
+        try {
+          const retry =
+            kind === "empty"
+              ? this._emptyLengthRetry(
+                  messages,
+                  signal,
+                  options,
+                  window,
+                  emptyKey,
+                  learnedThinkOff,
+                )
+              : kind === "xml"
+                ? this._xmlRepairRetry(
+                    messages,
+                    signal,
+                    options,
+                    window,
+                    message,
+                  )
+                : this._clientParsedToolRetry(
+                    messages,
+                    signal,
+                    options,
+                    window,
+                  );
+          for await (const msg of retry) {
+            if (
+              msg.role === "assistant" &&
+              ((typeof msg.content === "string" && msg.content.trim()) ||
+                msg.toolCalls?.length)
+            ) {
+              yieldedAssistant = true;
+            }
+            yield msg;
+          }
+          return;
+        } catch (retryError) {
+          if (yieldedAssistant) {
+            throw retryError;
+          }
+          current = retryError;
+        }
+      }
+    }
+  }
+
+  private async *_emptyLengthRetry(
+    messages: ChatMessage[],
+    signal: AbortSignal,
+    options: CompletionOptions,
+    window: ChatContextWindow | undefined,
+    emptyKey: string,
+    learnedThinkOff: boolean,
+  ): AsyncGenerator<ChatMessage> {
+    const wanted = Math.min(
+      Math.max((options.maxTokens ?? window?.maxTokens ?? 4096) * 2, 8192),
+      16384,
+    );
+    // Cap output at half the window so the retry is not truncated again.
+    const halfWindow = window?.contextLength
+      ? Math.floor(window.contextLength / 2)
+      : undefined;
+    if (halfWindow !== undefined && halfWindow < 128) {
+      const error = new Error(
+        `Ollama model ${this._getModel()} hit its output limit with no reply, and its ${window!.contextLength} token context window is too small for a useful retry budget. Increase the context window or switch models.`,
+      );
+      (error as { code?: string }).code = "ollama_empty_length";
+      throw error;
+    }
+    const retryMaxTokens =
+      halfWindow !== undefined ? Math.min(wanted, halfWindow) : wanted;
+    if (!learnedThinkOff && options.reasoning !== false) {
+      Ollama.emptyLengthThinkOffUntil.set(
+        emptyKey,
+        Date.now() + Ollama.EMPTY_LENGTH_THINK_OFF_MS,
+      );
+      console.warn(
+        `Ollama model ${this._getModel()}${this.originName ? ` on ${this.originName}` : ""} hit its output limit with no reply; retrying once with maxTokens ${retryMaxTokens} and thinking off; thinking is being skipped for this model for the next 30 minutes because it burned the budget with no reply.`,
+      );
+    } else if (!learnedThinkOff) {
+      console.warn(
+        `Ollama model ${this._getModel()}${this.originName ? ` on ${this.originName}` : ""} hit its output limit with no reply; retrying once with maxTokens ${retryMaxTokens} and thinking off.`,
+      );
+    }
+    yield* this._streamChatOnce(
+      [
+        ...messages,
+        {
+          role: "user",
+          content:
+            "Your previous reply hit the output limit before producing any answer. Reply now directly and concisely, without thinking or repetition, or make one complete tool call if a tool is needed.",
+        },
+      ],
+      signal,
+      { ...options, maxTokens: retryMaxTokens, reasoning: false },
+      window ? { ...window, maxTokens: retryMaxTokens } : window,
+    );
+  }
+
+  private async *_xmlRepairRetry(
+    messages: ChatMessage[],
+    signal: AbortSignal,
+    options: CompletionOptions,
+    window: ChatContextWindow | undefined,
+    message: string,
+  ): AsyncGenerator<ChatMessage> {
+    console.warn(
+      `Ollama could not parse the model reply (${message}); retrying once with a repair note.`,
+    );
+    yield* this._streamChatOnce(
+      [
+        ...messages,
+        {
+          role: "user",
+          content:
+            "Your previous reply could not be parsed because its tool call markup was incomplete or malformed, so nothing was executed. Reply again with one complete, well-formed tool call, or plain text if no tool is needed. Keep argument values free of unescaped angle brackets and placeholder text.",
+        },
+      ],
+      signal,
+      options,
+      window,
+    );
+  }
+
+  private async *_clientParsedToolRetry(
+    messages: ChatMessage[],
+    signal: AbortSignal,
+    options: CompletionOptions,
+    window?: ChatContextWindow,
+  ): AsyncGenerator<ChatMessage> {
+    console.warn(
+      "Ollama rejected a native tool call; retrying once with client-parsed tool markup.",
+    );
+    const names = (options.tools ?? [])
+      .map((tool) => tool.function.name)
+      .filter(Boolean);
+    const catalog = names.length
+      ? ` Use only these exact tool names: ${names.join(", ")}.`
+      : "";
+    yield* this._streamChatOnce(
+      [
+        ...messages,
+        {
+          role: "user",
+          content:
+            "Ollama rejected the native tool call, so nothing was executed. Reply with one complete tool call as assistant text using a <tool_call> block (or [TOOL_CALLS] if that is your format), or plain text if no tool is needed." +
+            catalog,
+        },
+      ],
+      signal,
+      options,
+      window,
+      true,
+    );
+  }
+
+  private async *_streamChatOnce(
+    messages: ChatMessage[],
+    signal: AbortSignal,
+    options: CompletionOptions,
+    window?: ChatContextWindow,
+    omitNativeTools = false,
+  ): AsyncGenerator<ChatMessage> {
     await this.ensureModelInfo();
+    const toolNames = new Map<string, string>();
+    for (const message of messages) {
+      if (message.role !== "assistant" && message.role !== "thinking") continue;
+      for (const call of message.toolCalls ?? []) {
+        if (call.id && call.function?.name)
+          toolNames.set(call.id, call.function.name);
+      }
+    }
     const ollamaMessages = this._reorderMessagesForToolCompat(
       messages.flatMap((message, index) => {
         if (message.role === "thinking") return [];
-        const converted = this._convertToOllamaMessage(message);
+        const converted = this._convertToOllamaMessage(message, toolNames);
         const previous = messages[index - 1];
         if (message.role === "assistant" && previous?.role === "thinking") {
           converted.thinking = renderChatMessage(previous);
@@ -953,7 +1257,7 @@ class Ollama extends BaseLLM implements ModelInstaller {
       stream: options.stream,
       format: options.responseSchema,
     };
-    if (options.tools?.length) {
+    if (options.tools?.length && !omitNativeTools) {
       chatOptions.tools = options.tools.map((tool) => ({
         type: "function",
         function: {
@@ -1009,6 +1313,10 @@ class Ollama extends BaseLLM implements ModelInstaller {
         throw emptyOllamaResponseError(doneReason, sawThinking, {
           title: this.title,
           model: this._getModel(),
+          originName: this.originName,
+          contextLength: window?.contextLength,
+          maxTokens: options.maxTokens ?? window?.maxTokens,
+          reasoning: options.reasoning,
         });
       }
     };
@@ -1091,9 +1399,13 @@ class Ollama extends BaseLLM implements ModelInstaller {
           typeof content === "string"
         ) {
           const parsed = parseXmlToolCalls(content);
-          if (parsed.toolCalls.length) {
+          if (parsed.toolCalls.length || parsed.transformed) {
+            // Terminate/question become final text with no tool call;
+            // never leak the raw computer_use block as content.
             chatMessage.content = parsed.text;
-            chatMessage.toolCalls = parsed.toolCalls;
+            if (parsed.toolCalls.length) {
+              chatMessage.toolCalls = parsed.toolCalls;
+            }
           }
         }
         if (toolCalls?.length) {
@@ -1104,14 +1416,27 @@ class Ollama extends BaseLLM implements ModelInstaller {
           }
           // Continue handles the response as a tool call delta but
           // But ollama returns the full object in one response with no streaming
-          chatMessage.toolCalls = toolCalls.map((tc) => ({
-            type: "function",
-            id: `tc_${uuidv4()}`, // Generate a proper UUID with a prefix
-            function: {
-              name: tc.function.name,
-              arguments: JSON.stringify(tc.function.arguments),
-            },
-          }));
+          const nativeCalls: NonNullable<AssistantChatMessage["toolCalls"]> =
+            [];
+          for (const tc of toolCalls) {
+            if (tc.function.name === "computer_use") {
+              const translated = translateNativeComputerUse(
+                (tc.function.arguments ?? {}) as Record<string, unknown>,
+              );
+              nativeCalls.push(...translated.toolCalls);
+              if (translated.text) chatMessage.content = translated.text;
+            } else {
+              nativeCalls.push({
+                type: "function",
+                id: `tc_${uuidv4()}`,
+                function: {
+                  name: tc.function.name,
+                  arguments: JSON.stringify(tc.function.arguments),
+                },
+              });
+            }
+          }
+          if (nativeCalls.length) chatMessage.toolCalls = nativeCalls;
         }
 
         // Return both thinking and chat messages if applicable
@@ -1136,22 +1461,41 @@ class Ollama extends BaseLLM implements ModelInstaller {
       let buffer = "";
       // Buffer XML text tool calls that arrive split across stream chunks
       let xmlPending = "";
-      const flushXml = function* (): Generator<ChatMessage> {
-        const parsed = parseXmlToolCalls(xmlPending);
-        xmlPending = "";
+      let pendingThinking = "";
+      let pendingUsage: AssistantChatMessage["usage"];
+      const flushXml = function* (all = false): Generator<ChatMessage> {
+        const split = all
+          ? { complete: xmlPending, remainder: "" }
+          : splitCompleteToolBuffer(xmlPending);
+        if (!split.complete) return;
+        xmlPending = split.remainder;
+        const parsed = parseXmlToolCalls(split.complete);
+        if (pendingThinking) {
+          const thinkingMsg: ChatMessage = {
+            role: "thinking",
+            content: pendingThinking,
+          } as ChatMessage;
+          pendingThinking = "";
+          noteMessage(thinkingMsg);
+          yield thinkingMsg;
+        }
         if (parsed.toolCalls.length) {
           const msg: ChatMessage = {
             role: "assistant",
             content: parsed.text,
             toolCalls: parsed.toolCalls,
+            ...(pendingUsage ? { usage: pendingUsage } : {}),
           };
+          pendingUsage = undefined;
           noteMessage(msg);
           yield msg;
         } else if (parsed.text) {
           const msg: ChatMessage = {
             role: "assistant",
             content: parsed.text,
+            ...(pendingUsage ? { usage: pendingUsage } : {}),
           };
+          pendingUsage = undefined;
           noteMessage(msg);
           yield msg;
         }
@@ -1178,20 +1522,49 @@ class Ollama extends BaseLLM implements ModelInstaller {
           // be masked as a parse error (nor as an empty reply:
           // throwIfEmpty rethrows aborts).
           {
+            // Buffer raw chunk text before conversion when a tool
+            // marker may be split across chunks: converting a
+            // fragment first would transform half a block and lose
+            // the assembled whole.
+            const rawContent =
+              "message" in j && j.message?.role === "assistant"
+                ? j.message.content
+                : undefined;
+            if (
+              !options.responseSchema &&
+              typeof rawContent === "string" &&
+              rawContent &&
+              !("message" in j && j.message?.tool_calls?.length) &&
+              (xmlPending || couldBeToolMarker(rawContent))
+            ) {
+              if ("done" in j && j.done) doneReason = j.done_reason;
+              if ("message" in j && j.message?.thinking)
+                pendingThinking += j.message.thinking;
+              if (
+                "done" in j &&
+                j.done &&
+                Number.isSafeInteger(j.prompt_eval_count) &&
+                Number.isSafeInteger(j.eval_count)
+              ) {
+                pendingUsage = {
+                  promptTokens: j.prompt_eval_count,
+                  completionTokens: j.eval_count,
+                };
+              }
+              xmlPending += rawContent;
+              yield* flushXml();
+              continue;
+            }
             for (const msg of convertChatMessage(j)) {
               if (
                 !options.responseSchema &&
                 msg.role === "assistant" &&
                 typeof msg.content === "string" &&
                 !msg.toolCalls?.length &&
-                (xmlPending ||
-                  msg.content.includes("<tool_call") ||
-                  /<t(o(o(l(_(c(a(l(l)?)?)?)?)?)?)?)?$/.test(msg.content))
+                (xmlPending || couldBeToolMarker(msg.content))
               ) {
                 xmlPending += msg.content;
-                if (xmlPending.includes("</tool_call>")) {
-                  yield* flushXml();
-                }
+                yield* flushXml();
                 continue;
               }
               noteMessage(msg);
@@ -1201,7 +1574,7 @@ class Ollama extends BaseLLM implements ModelInstaller {
         }
       }
       if (xmlPending) {
-        yield* flushXml();
+        yield* flushXml(true);
       }
       throwIfEmpty();
     }
@@ -1265,7 +1638,7 @@ class Ollama extends BaseLLM implements ModelInstaller {
   detectedCapabilities: Record<string, string[]> = {};
   detectedContextLengths: Record<string, number> = {};
 
-  private trainedContextLength(info?: Record<string, unknown>) {
+  private trainedContextFromInfo(info?: Record<string, unknown>) {
     const value =
       info?.[`${info["general.architecture"]}.context_length`] ??
       Object.entries(info ?? {}).find(([key]) =>
@@ -1306,6 +1679,14 @@ class Ollama extends BaseLLM implements ModelInstaller {
       if (capabilities) {
         this.detectedCapabilities[model] = capabilities;
       }
+      const trained = this.trainedContextFromInfo(info.model_info);
+      if (trained) {
+        this.detectedContextLengths[model] = trained;
+      }
+      if (model === this._getModel()) {
+        this.trainedLimit = trained ?? this.trainedLimit;
+        this.modelDefault = this.contextLengthFromShow(info);
+      }
       return capabilities;
     } catch {
       return undefined;
@@ -1317,14 +1698,9 @@ class Ollama extends BaseLLM implements ModelInstaller {
     model_info?: Record<string, unknown>;
   }): number | undefined {
     const numCtx = Number(body.parameters?.match(/^num_ctx\s+(\d+)\s*$/m)?.[1]);
-    if (Number.isSafeInteger(numCtx) && numCtx > 0) {
-      return numCtx;
-    }
-    // No num_ctx override in the Modelfile: the trained context from
-    // model_info is the detected window. Without this, SSH autodetect
-    // saw no context for huge-context models and silently capped the
-    // effective budget at 32768.
-    return this.trainedContextLength(body.model_info);
+    // Modelfile num_ctx is a model default window. Trained context
+    // from model_info is only a maximum, handled separately.
+    return Number.isSafeInteger(numCtx) && numCtx > 0 ? numCtx : undefined;
   }
 
   async listModels(): Promise<string[]> {
@@ -1345,6 +1721,17 @@ class Ollama extends BaseLLM implements ModelInstaller {
     );
     const data = await response.json();
     if (response.ok) {
+      // Rediscovery replaces, never accumulates, stale names or
+      // metadata from a previous connection.
+      this.detectedCapabilities = {};
+      this.detectedContextLengths = {};
+      const tagsContext = new Map<string, number>();
+      for (const model of data.models ?? []) {
+        const value = model?.details?.context_length;
+        if (model?.name && Number.isSafeInteger(value) && value > 0) {
+          tagsContext.set(model.name, value);
+        }
+      }
       const names: string[] = data.models.map((model: any) => model.name);
       const canComplete = await Promise.all(
         names.map(async (name) => {
@@ -1359,9 +1746,11 @@ class Ollama extends BaseLLM implements ModelInstaller {
             if (capabilities) {
               this.detectedCapabilities[name] = capabilities;
             }
-            const contextLength = info && this.contextLengthFromShow(info);
-            if (contextLength) {
-              this.detectedContextLengths[name] = contextLength;
+            const trained =
+              (info && this.trainedContextFromInfo(info.model_info)) ??
+              tagsContext.get(name);
+            if (trained) {
+              this.detectedContextLengths[name] = trained;
             }
             return !capabilities || capabilities.includes("completion");
           } catch {

@@ -1,7 +1,7 @@
 import { Console } from "node:console";
 import { watch } from "node:fs/promises";
 import { homedir } from "node:os";
-import { join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
 import type { FromCoreProtocol, ToCoreProtocol } from "core/engine";
@@ -41,7 +41,7 @@ if (
 
 async function startEngine(workspaceDir: string) {
   const [
-    { Core },
+    { Core, shutdownSubagents },
     { ReverseMessageIde },
     { registerApplyHandlers },
     { IpcMessenger },
@@ -116,6 +116,26 @@ async function startEngine(workspaceDir: string) {
       (await context({ kind: "terminal" })).terminal ?? "";
   }
   const core = new Core(messenger, ide);
+  // Graceful shutdown: desktop main stops the engine tree on quit.
+  // Cancel async workers first so they settle as cancelled in the
+  // journal instead of looking alive after restart, then exit
+  // before the tree kill grace expires. Restored runs stay
+  // inspectable and are never rerun automatically.
+  let shuttingDown = false;
+  const onShutdownSignal = () => {
+    if (shuttingDown) {
+      return;
+    }
+    shuttingDown = true;
+    try {
+      shutdownSubagents();
+    } catch {
+      // Shutdown must proceed even if worker cleanup fails.
+    }
+    setTimeout(() => process.exit(0), 500).unref?.();
+  };
+  process.once("SIGTERM", onShutdownSignal);
+  process.once("SIGINT", onShutdownSignal);
   new ReverseMessageIde(messenger.on.bind(messenger) as any, ide);
   // Durable edit transactions (PR-2.1): main injects the userData DB
   // path + stable workspace id + generation via env. Direct/manual
@@ -125,8 +145,8 @@ async function startEngine(workspaceDir: string) {
   void watchCapabilities(workspacePath, core, ide).catch((error) =>
     console.warn("Workspace capability watcher stopped", error.code),
   );
-  void watchGlobalConfig(core).catch((error) =>
-    console.warn("Global config watcher stopped", error.code),
+  void watchAppConfig(core).catch((error) =>
+    console.warn("App config watcher stopped", error.code),
   );
   const applyHandlers = registerApplyHandlers(messenger as any, core, ide, {
     workspaceId: messenger.workspaceId ?? workspaceIdForPath(workspacePath),
@@ -168,12 +188,20 @@ async function startEngine(workspaceDir: string) {
   });
 }
 
-async function watchGlobalConfig(core: import("core/engine").Core) {
-  const globalDir =
-    process.env.CONTINUE_GLOBAL_DIR ?? join(homedir(), ".continue");
-  for await (const { filename } of watch(globalDir, { persistent: false })) {
-    if (filename === "config.yaml") {
-      await core.configHandler.reloadConfig("Global config.yaml changed");
+async function watchAppConfig(core: import("core/engine").Core) {
+  // Watch only the app-owned runtime config generated from app
+  // settings. The legacy global config is never watched or read.
+  const appConfigPath =
+    process.env.CONTINUE_APP_CONFIG_PATH ??
+    join(
+      process.env.CONTINUE_GLOBAL_DIR ?? join(homedir(), ".continue"),
+      "app-config.yaml",
+    );
+  for await (const { filename } of watch(dirname(appConfigPath), {
+    persistent: false,
+  })) {
+    if (filename === basename(appConfigPath)) {
+      await core.configHandler.reloadConfig("App settings changed");
     }
   }
 }

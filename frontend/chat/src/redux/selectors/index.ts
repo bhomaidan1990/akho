@@ -49,22 +49,3 @@ export const selectSlashCommands = createSelector(
     return slashCommands || [];
   },
 );
-
-export const selectSubmenuContextProviders = createSelector(
-  [(state: RootState) => state.config.config.contextProviders],
-  (providers) => {
-    return providers?.filter((desc) => desc.type === "submenu") || [];
-  },
-);
-
-export const selectDefaultContextProviders = createSelector(
-  [(state: RootState) => state.config.config.experimental?.defaultContext],
-  (defaultProviders) => {
-    return defaultProviders ?? [];
-  },
-);
-
-export const selectUseActiveFile = createSelector(
-  [(state: RootState) => state.config.config.experimental?.defaultContext],
-  (defaultContext) => defaultContext?.includes("activeFile" as any),
-);

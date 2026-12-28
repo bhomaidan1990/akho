@@ -13,12 +13,16 @@ export const createPlanTool: Tool = {
   function: {
     name: BuiltInToolNames.CreatePlan,
     description:
-      "Create or replace the structured plan for the current conversation. Use this in Plan mode after inspecting the workspace. Include an objective, concise summary, ordered tasks with relevant file paths, risks, and a testing strategy. This changes only the conversation plan; it does not edit project files.",
+      'Create or replace the structured plan for the current conversation. Use this in Plan mode after inspecting the workspace. Always include a short non-empty title, objective, concise summary, ordered tasks, relevant file paths, risks and testing strategy. Use execution "research" for read-only fleet work, "write" only for implementation that must use an isolated Phase B worktree, and "agent" for ordinary fresh Agent-session work. A write task must declare minimum write_capabilities, risk and write_budget. Plan approval is not write approval or Apply approval: delegate_write asks separately, and every diff still requires explicit human Apply/Reject. This changes only the plan; it does not edit project files.',
     parameters: {
       type: "object",
       required: ["title", "objective", "summary", "tasks"],
       properties: {
-        title: { type: "string", description: "Short descriptive plan title." },
+        title: {
+          type: "string",
+          description:
+            'Required short descriptive plan title, a non-empty string such as "Fix login redirect". Never omit it or send an empty string.',
+        },
         objective: {
           type: "string",
           description: "What the user wants to achieve.",
@@ -36,6 +40,54 @@ export const createPlanTool: Tool = {
             properties: {
               title: { type: "string" },
               description: { type: "string" },
+              execution: {
+                type: "string",
+                enum: ["agent", "research", "write"],
+                description:
+                  'Execution policy: "research" for read-only inspection through the constrained fleet; "write" for implementation dispatched through isolated Phase B worktrees with separate approval and human Apply/Reject; "agent" for the normal fresh Agent-session path. Omit to use "agent".',
+              },
+              write_capabilities: {
+                type: "array",
+                items: {
+                  type: "string",
+                  enum: ["write_file", "edit_file", "delete_file"],
+                },
+                description:
+                  'Required when execution is "write". Use the minimum capabilities needed; the worker allowlist is enforced again in the isolated worktree.',
+              },
+              risk: {
+                type: "string",
+                enum: ["low", "normal", "high"],
+                description: 'Required when execution is "write".',
+              },
+              write_budget: {
+                type: "object",
+                required: ["context_tokens", "tool_calls", "time_seconds"],
+                description:
+                  'Required when execution is "write". Bounded per-task resource budget. Unknown cost does not bypass a configured cost cap.',
+                properties: {
+                  context_tokens: {
+                    type: "integer",
+                    minimum: 1,
+                    maximum: 200000,
+                  },
+                  tool_calls: {
+                    type: "integer",
+                    minimum: 1,
+                    maximum: 100,
+                  },
+                  time_seconds: {
+                    type: "integer",
+                    minimum: 1,
+                    maximum: 3600,
+                  },
+                  cost_usd: {
+                    type: "number",
+                    minimum: 0,
+                    maximum: 1000,
+                  },
+                },
+              },
               files: {
                 type: "array",
                 items: { type: "string" },
@@ -56,7 +108,7 @@ export const createPlanTool: Tool = {
                 type: "object",
                 required: ["command"],
                 description:
-                  "A command that proves the task is done, such as its test. The app runs it when the task is marked completed. Omit it when no command can prove the task.",
+                  "A command that proves the task is done, such as its test. The app runs it when the task is marked completed. Omit check entirely when no command can prove the task. Never send an empty check object or an empty command.",
                 properties: {
                   command: { type: "string" },
                   exit_code: {

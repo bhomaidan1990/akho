@@ -78,7 +78,11 @@ export function registerApplyHandlers(
     streamId: tx.streamId,
     sessionId: tx.sessionId,
     status,
-    numDiffs: status === "done" ? 1 : 0,
+    numDiffs:
+      status === "done" ||
+      (status === "closed" && tx.settleOutcome === "applied")
+        ? 1
+        : 0,
     filepath: tx.filepath,
     fileContent: contentToApply(tx),
     partial: tx.reviewedContent !== undefined,

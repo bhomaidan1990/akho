@@ -9,7 +9,13 @@ import {
 } from "../../../../util/test/mockStore";
 import { BlockSettingsTopToolbar } from "./BlockSettingsTopToolbar";
 
-function setup(configError?: { fatal: boolean; message: string }[]) {
+function setup(
+  configError?: {
+    fatal: boolean;
+    message: string;
+    severity?: "error" | "warning" | "info";
+  }[],
+) {
   const { mockIdeMessenger, ...store } = createMockStore({
     config: { ...getEmptyRootState().config, configError },
   });
@@ -33,6 +39,16 @@ describe("BlockSettingsTopToolbar", () => {
       "workspace2",
     ]);
     expect(screen.queryByText("Configure rules")).toBeNull();
+    expect(
+      screen.queryByTestId("block-settings-toolbar-icon-error"),
+    ).toBeNull();
+  });
+
+  it("does not warn for info migration notices", async () => {
+    setup([
+      { fatal: false, severity: "info", message: "codebase was removed" },
+    ]);
+    expect(await screen.findAllByTestId("workspace-folder-chip")).toBeTruthy();
     expect(
       screen.queryByTestId("block-settings-toolbar-icon-error"),
     ).toBeNull();

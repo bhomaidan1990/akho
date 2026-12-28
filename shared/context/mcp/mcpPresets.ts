@@ -510,30 +510,12 @@ export function mcpSessionRecoveryForServer(server: {
 
 export const MCP_PRESETS: McpPreset[] = [
   {
-    id: "blender",
-    title: "MCP for Blender",
-    description:
-      "Build and edit Blender scenes from chat: inspect the scene, create objects, materials and textures by running Python in Blender, capture the viewport and import Poly Haven assets. Its tools are sent to the model directly while they fit a small token budget (turn off tools you do not need, such as the cloud generators, to stay within it), and the bundled blender skill guides any model in Agent mode, for example to build an attached 2D design as a textured scene. Every Blender call asks before it runs.",
-    setupNote:
-      "Requires Blender and uv (uvx fetches the pinned mcp-for-blender@2.6.7 package on first start; nothing is installed by adding this preset). Install the Blender addon yourself with `uvx mcp-for-blender@2.6.7 install-addon`, then open Blender: the addon serves on localhost:9876 (press N in the 3D viewport, MCP for Blender tab, to check). If the app cannot find uvx, use its full path as the command. The model can run any Python in Blender; set BLENDER_MCP_SAFE_MODE=1 in the server env to block file, network and process access. Telemetry and the update check are turned off with DISABLE_TELEMETRY and BLENDERMCP_NO_UPDATE_CHECK. Third-party server, licensed GPL-3.0.",
-    homepage: "https://github.com/ahujasid/mcp-for-blender",
-    scope: "workspace",
-    startDisabled: true,
-    server: {
-      name: "blender",
-      type: "stdio",
-      command: "uvx",
-      args: ["mcp-for-blender@2.6.7"],
-      env: { DISABLE_TELEMETRY: "true", BLENDERMCP_NO_UPDATE_CHECK: "1" },
-    },
-  },
-  {
     id: "blender-lab",
     title: "Blender Lab MCP",
     description:
-      "The official Blender Lab MCP server: run Python in Blender, summarize the open .blend file and its objects, take screenshots of Blender areas, render the viewport, and search the Blender Python API reference and user manual, which helps smaller models write correct bpy code. No cloud services. The bundled blender skill guides any model in Agent mode.",
+      "The official Blender Lab MCP server: run Python in Blender, summarize the open .blend file and its objects, take screenshots of Blender areas, render the viewport, and search the Blender Python API reference and user manual, which helps smaller models write correct bpy code. No cloud services.",
     setupNote:
-      "Requires Blender 5.1 or newer and uv (uvx fetches the server from projects.blender.org at a pinned commit on first start; nothing is installed by adding this preset). Build and install the Blender add-on yourself from the same repository: `blender -c extension build --source-dir ./addon/blender_mcp_addon`, then `blender -c extension install-file <built zip> --repo=user_default`, and start it from the add-on preferences. It listens on localhost:9876, the same port as the MCP for Blender add-on, so run only one of the two. The model can run any Python in Blender. Licensed GPL-3.0-or-later.",
+      "Requires Blender 5.1 or newer and uv (uvx fetches the server from projects.blender.org at a pinned commit on first start; nothing is installed by adding this preset). Build and install the Blender add-on yourself from the same repository: `blender -c extension build --source-dir ./addon/blender_mcp_addon`, then `blender -c extension install-file <built zip> --repo=user_default`, and start it from the add-on preferences. It listens on localhost:9876. If the app cannot find uvx, use its full path as the command. The model can run any Python in Blender, so every call asks before it runs. Licensed GPL-3.0-or-later.",
     homepage: "https://www.blender.org/lab/mcp-server/",
     scope: "workspace",
     startDisabled: true,
@@ -589,6 +571,23 @@ export const MCP_PRESETS: McpPreset[] = [
       type: "streamable-http",
       url: CRAWL4AI_MCP_URL,
       headers: { Authorization: "Bearer ${{ secrets.CRAWL4AI_API_KEY }}" },
+    },
+  },
+  {
+    id: "ffmpeg",
+    title: "FFmpeg (audio and video editing)",
+    description:
+      "Edit local audio and video from chat through the third-party ffmpeg-skill MCP server: cut, join, resize, convert, extract audio, captions, loudness, silence removal, GIF and vertical shorts. The server exposes four tools: edit (one call carries every wish for one file), make_short (talking-person clip to vertical short), look (inspect frames) and tool (dispatcher for probe, check, cut, join, fit, export and more). The bundled ffmpeg skill guides any model in Agent mode. Calls write media files, so every call asks before it runs, and the model must probe or check the output before claiming success.",
+    setupNote:
+      "Requires FFmpeg 6.1 or newer with the common encoders (libx264, libmp3lame, libvpx-vp9, libopus, zscale) plus ffprobe, and Node.js 18 or newer with npx, on the PATH the app inherits (npx fetches the pinned ffmpeg-skill@5.5.0 package on first start; nothing is installed by adding this preset). Python is not needed. Not every ffmpeg build works: before first use run `npx -y ffmpeg-skill@5.5.0 doctor` in a terminal and fix what it names, for example an old or minimal build, or a broken ffmpeg earlier on PATH shadowing a good one. Captions from speech need extra setup (a speech model) that doctor reports. Adding the preset starts nothing: enable it and pass workspace trust to use it. There is no Akho-side tool allowlist for this preset; workspace trust and per-call approval are the boundary. Third-party server, licensed MIT.",
+    homepage: "https://github.com/kajisho5/ffmpeg-skill",
+    scope: "workspace",
+    startDisabled: true,
+    server: {
+      name: "ffmpeg",
+      type: "stdio",
+      command: "npx",
+      args: ["-y", "ffmpeg-skill@5.5.0", "mcp"],
     },
   },
   {
@@ -649,7 +648,7 @@ export const MCP_PRESETS: McpPreset[] = [
     id: "code-review-graph",
     title: "code-review-graph (code intelligence)",
     description:
-      "Structural code intelligence for review, impact analysis and debugging: callers, callees, dependencies, affected flows and relevant tests from a local graph of this workspace. Start with get_minimal_context_tool, then detect_changes_tool, get_review_context_tool, get_impact_radius_tool and query_graph_tool. Only six read-only tools are exposed; graph-building, embedding and refactoring tools are withheld. Graph results are evidence for investigation, not proof: verify findings in the source, and fall back to search and the repository map when the graph is missing or stale. See docs/code-review-graph.md for the review workflow.",
+      "Structural code intelligence for review, impact analysis and debugging: callers, callees, dependencies, affected flows and relevant tests from a local graph of this workspace. Start with get_minimal_context_tool, then detect_changes_tool, get_review_context_tool, get_impact_radius_tool and query_graph_tool. Only six read-only tools are exposed; graph-building, embedding and refactoring tools are withheld. Graph results are evidence for investigation, not proof: verify findings in the source, and fall back to search and the repository map when the graph is missing or stale.",
     setupNote:
       "Requires Python 3.10 or newer and the code-review-graph executable on the PATH the app inherits: install the verified version yourself with `uv tool install code-review-graph==2.4.0.1` (or another supported method), then from the repository root run `code-review-graph build` and `code-review-graph status`, and add `.code-review-graph/` to .gitignore. Enabled by default when added, but workspace trust still gates starting it, and disabling it in the MCP manager persists and is never overridden by re-adding. Adding this preset installs nothing and builds no graph: if the executable is missing, the server shows an install notice instead of starting; if the graph is missing, it shows a build notice and agents fall back to search. The server runs from the workspace root with --auto-watch, which keeps the local graph database under .code-review-graph/ updated while it runs; remove --auto-watch from the server args if you do not want that. Do not run upstream `install --platform continue`; it targets a different configuration model. If the app cannot find the executable, use its full path as the command. Third-party server, licensed MIT.",
     homepage: "https://github.com/tirth8205/code-review-graph",
@@ -687,6 +686,48 @@ export function isMcpPresetAdded(
           JSON.stringify(server.args ?? []) ===
             JSON.stringify(preset.server.args ?? [])),
   );
+}
+
+/**
+ * A server whose tools are active by default in Agent and Plan mode:
+ * trusted (or trust not required), enabled, and connected. Belal
+ * decision 2026-12-26: every tool of such a server, read or write,
+ * is offered directly and may run in Plan mode, with per-call
+ * approval preserved. Untrusted, disabled, or disconnected servers
+ * stay blocked. A connected status on an older snapshot without
+ * trust/enabled fields already implies the server passed the trust
+ * filter and was not disabled, because untrusted and disabled
+ * servers never connect.
+ */
+export function isTrustedEnabledConnectedMcpServer(server: {
+  status: string;
+  trust?: string;
+  enabled?: boolean;
+}): boolean {
+  return (
+    server.status === "connected" &&
+    server.trust !== "untrusted" &&
+    server.enabled !== false
+  );
+}
+
+/** Exact cause a server is not active, for denial guidance. */
+export function mcpServerInactiveCause(server?: {
+  status: string;
+  trust?: string;
+  enabled?: boolean;
+}): string {
+  if (!server) return "unknown server";
+  if (server.trust === "untrusted" || server.status === "untrusted") {
+    return "untrusted server, trust it in the MCP manager first";
+  }
+  if (server.enabled === false || server.status === "disabled") {
+    return "disabled server, enable it in the MCP manager first";
+  }
+  if (server.status !== "connected") {
+    return `server is not connected (status: ${server.status})`;
+  }
+  return "server is not active";
 }
 
 /** Proven read-only: annotation hint or preset-declared read-only data. */

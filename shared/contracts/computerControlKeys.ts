@@ -1,5 +1,6 @@
 import type {
   ComputerControlAction,
+  ComputerControlActionClass,
   ComputerControlRawStep,
 } from "./computerControl";
 
@@ -10,6 +11,57 @@ export const KEY_ALIASES: Record<string, string> = {
   cmd: "super",
   command: "super",
   meta: "super",
+  arrowup: "up",
+  arrowdown: "down",
+  arrowleft: "left",
+  arrowright: "right",
+  pgup: "pageup",
+  pgdn: "pagedown",
+  del: "delete",
+  ins: "insert",
+  caps_lock: "capslock",
+  print_screen: "printscreen",
+  prtsc: "printscreen",
+  ctrl: "ctrl",
+  alt: "alt",
+  shift: "shift",
+  super: "super",
+  enter: "enter",
+  tab: "tab",
+  escape: "escape",
+  space: "space",
+  spacebar: "space",
+  backspace: "backspace",
+  delete: "delete",
+  insert: "insert",
+  home: "home",
+  end: "end",
+  pageup: "pageup",
+  pagedown: "pagedown",
+  up: "up",
+  down: "down",
+  left: "left",
+  right: "right",
+  capslock: "capslock",
+  numlock: "numlock",
+  scrolllock: "scrolllock",
+  printscreen: "printscreen",
+  pause: "pause",
+  menu: "menu",
+  minus: "minus",
+  equal: "equal",
+  bracketleft: "bracketleft",
+  bracketright: "bracketright",
+  semicolon: "semicolon",
+  apostrophe: "apostrophe",
+  comma: "comma",
+  period: "period",
+  slash: "slash",
+  backslash: "backslash",
+  grave: "grave",
+  win: "super",
+  windows: "super",
+  option: "alt",
 };
 
 const FORBIDDEN_CHORDS: readonly (readonly string[])[] = [
@@ -105,4 +157,42 @@ export function pressesEnter(action: ComputerControlAction): boolean {
     chordsOf(action).some((keys) => keys.includes("enter")) ||
     textsOf(action).some((text) => /[\r\n]/.test(text))
   );
+}
+
+export function actionClassFor(
+  action: ComputerControlAction,
+): ComputerControlActionClass {
+  switch (action.action) {
+    case "screenshot":
+      return "observe";
+    case "move":
+      return "pointer-move";
+    case "click":
+      return action.targetSensitivity === "destructive"
+        ? "destructive"
+        : action.targetSensitivity === "submit" ||
+            action.targetSensitivity === "unknown"
+          ? "submit-confirm"
+          : "click";
+    case "drag":
+      return "drag";
+    case "scroll":
+      return "scroll";
+    case "type":
+      return "type-text";
+    case "key":
+      return "key-chord";
+    case "raw":
+      return "raw-event";
+    case "sequence":
+      return (action.sequence ?? []).some((x) => x.step === "type")
+        ? "type-text"
+        : (action.sequence ?? []).some((x) => x.step === "key")
+          ? "key-chord"
+          : "observe";
+    case "wait":
+      return "observe";
+    case "focus":
+      return "focus-window";
+  }
 }

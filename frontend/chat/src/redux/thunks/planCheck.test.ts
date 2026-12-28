@@ -139,7 +139,7 @@ function setup({
               { type: "paragraph", content: [{ type: "text", text: "Go" }] },
             ],
           },
-          modifiers: { useCodebase: false, noContext: true },
+          modifiers: {},
         }) as any,
       ),
     session: () => get().session,

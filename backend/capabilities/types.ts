@@ -3,7 +3,7 @@
  *
  * This module is metadata only. It deliberately has no execution,
  * authorization, loading, or transport surface: Skills, rules,
- * MCP servers, tools, and context providers keep their existing loaders,
+ * MCP servers and tools keep their existing loaders,
  * executors, and security paths, and merely *project* a descriptor here
  * (see adapters.ts) so discovery, collision reporting, and invalidation
  * behave consistently across subsystems.
@@ -25,7 +25,6 @@ export const CAPABILITY_KINDS = [
   "rule",
   "mcp-server",
   "tool",
-  "context-provider",
 ] as const;
 export type CapabilityKind = (typeof CAPABILITY_KINDS)[number];
 

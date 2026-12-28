@@ -13,7 +13,7 @@ import { AnimatedEllipsis } from "../../AnimatedEllipsis";
 import FileIcon from "../../FileIcon";
 import SafeImg from "../../SafeImg";
 import ToggleDiv from "../../ToggleDiv";
-import { getIconFromDropdownItem } from "../AtMentionDropdown";
+import { getIconFromDropdownItem } from "../SlashCommandDropdown";
 import { NAMED_ICONS } from "../icons";
 
 interface ContextItemsPeekProps {
@@ -106,10 +106,9 @@ export function ContextItemsPeekItem({
       );
     }
 
-    const ProviderIcon = getIconFromDropdownItem(
-      contextItem.id.providerTitle,
-      "contextProvider",
-    );
+    // Old session items carry a legacy providerTitle; it only
+    // selects an icon here.
+    const ProviderIcon = getIconFromDropdownItem(contextItem.id.providerTitle);
 
     return (
       <ProviderIcon

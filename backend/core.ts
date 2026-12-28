@@ -17,7 +17,6 @@ import { addModel, assertNoPlaintextApiKey, deleteModel } from "./config/util";
 import { DevDataSqliteDb } from "./data/devdataSqlite";
 import { DataLogger } from "./data/log";
 import { CodebaseIndexer } from "./indexing/CodebaseIndexer";
-import DocsService from "./indexing/docs/DocsService";
 import { countTokens } from "./llm/countTokens";
 import Lemonade from "./llm/llms/Lemonade";
 import { fetchModels } from "./llm/fetchModels";
@@ -32,7 +31,11 @@ import { SchedulerStore } from "./scheduler/store";
 import { callTool } from "./tools/callTool";
 import { toolAbortRegistry } from "./tools/toolAbortRegistry";
 import { reconcileJournal, WorkerJournal } from "./subagents/journal";
-import { cancelWorkerById } from "./subagents/orchestrator";
+import {
+  cancelAllSubagents,
+  cancelSubagentsForSession,
+  cancelWorkerById,
+} from "./subagents/orchestrator";
 import { asyncRunRegistry } from "./subagents/registry";
 import {
   abandonPendingDiff,
@@ -41,6 +44,7 @@ import {
   rejectPendingDiff,
 } from "./subagents/worktree";
 import { classifyOperation } from "@continuedev/shared/tools/operations";
+import type { InternalToolCallOptions } from "@continuedev/shared";
 import { resolveWorkingDirectory } from "./tools/implementations/runTerminalCommand";
 import { describeAttachedImages } from "./tools/implementations/readImage";
 import {
@@ -103,6 +107,7 @@ import { getSymbolsForManyFiles } from "./util/treeSitter";
 import { TTS } from "./util/tts";
 import {
   refreshWebReader,
+  setWebReaderMode,
   resetWebReader,
   noteWebReaderKeySaved,
   webReaderEvents,
@@ -151,6 +156,8 @@ import {
   setMcpServerTrust,
   updateMcpServer,
 } from "./context/mcp/mcpManager";
+import { getWebSearchStatus, validateWebSearchEngine } from "./tools/webSearch";
+import { webSearchOptions } from "./tools/webSearchOptions";
 import { MCPManagerSingleton } from "./context/mcp/MCPManagerSingleton";
 import { performAuth, removeMCPAuth } from "./context/mcp/MCPOauth";
 import { ApplyAbortManager } from "./edit/applyAbortManager";
@@ -159,11 +166,18 @@ import { shouldIgnore } from "./indexing/shouldIgnore";
 import { walkDirCache } from "./indexing/walkDir";
 import { LLMLogger } from "./llm/logger";
 import { withChatModel } from "./config/selectedModels";
+import {
+  cloudApprovalPrompt,
+  reportRoutingSelection,
+  routingRequirementsForChat,
+  selectRoutedChatConfigWithApproval,
+} from "./config/chatModelRouting";
 import { llmStreamChat } from "./llm/streamChat";
 import { BeforeAfterDiff } from "./nextEdit/context/diffFormatting";
 import { processSmallEdit } from "./nextEdit/context/processSmallEdit";
 import { PrefetchQueue } from "./nextEdit/NextEditPrefetchQueue";
 import { NextEditProvider } from "./nextEdit/NextEditProvider";
+import { buildOrchestrationRuntimeState } from "./subagents/orchestrationRuntime";
 import type { FromCoreProtocol, ToCoreProtocol } from "./protocol";
 import { OnboardingModes } from "./protocol/core";
 import type { IMessenger, Message } from "./protocol/messenger";
@@ -176,6 +190,7 @@ import {
   errorLogLine,
   errorNotice,
 } from "@continuedev/shared/util/errorReport";
+import { SessionTransfers } from "@continuedev/shared/util/sessionChunks";
 import { Logger } from "./util/Logger.js";
 
 function unavailableTool(name: string) {
@@ -190,7 +205,6 @@ export class Core {
   codeBaseIndexer: CodebaseIndexer;
   completionProvider: CompletionProvider;
   nextEditProvider: NextEditProvider;
-  private docsService: DocsService;
   // Scheduler (PR-G): off by default; only fires while this core/engine
   // process is running. See shared/scheduler/types.ts for safety defaults.
   readonly schedulerStore = new SchedulerStore();
@@ -250,12 +264,6 @@ export class Core {
       // (the default); it also applies the missed-run policy.
       void this.scheduler.start().catch((err) => Logger.error(err));
 
-      this.docsService = DocsService.createSingleton(
-        this.configHandler,
-        this.ide,
-        this.messenger,
-      );
-
       MCPManagerSingleton.getInstance().onConnectionsRefreshed = () => {
         void this.configHandler.reloadConfig("MCP Connections refreshed");
       };
@@ -282,23 +290,6 @@ export class Core {
             await this.codeBaseIndexer.refreshCodebaseIndex(
               await this.ide.getWorkspaceDirs(),
             );
-          }
-
-          // update additional submenu context providers registered via VSCode API
-          const additionalProviders =
-            this.configHandler.getAdditionalSubmenuContextProviders();
-          const providers = [
-            ...additionalProviders,
-            ...(result.config?.contextProviders
-              .map((provider) => provider.description.title)
-              .filter(
-                (title) => title === "capabilities" || title.startsWith("mcp-"),
-              ) ?? []),
-          ];
-          if (providers.length > 0) {
-            this.messenger.send("refreshSubmenuItems", {
-              providers,
-            });
           }
         })();
       });
@@ -391,20 +382,23 @@ export class Core {
   private async autocompleteUsesNextEdit(): Promise<boolean> {
     const { config } = await this.configHandler.loadConfig();
     const llm = config?.selectedModelByRole.autocomplete;
-    return (
-      !!llm && modelSupportsNextEdit(llm.capabilities, llm.model, llm.title)
-    );
+    return !!llm && modelSupportsNextEdit(llm.capabilities);
   }
 
   /* eslint-disable max-lines-per-function */
   private registerMessageHandlers(ideSettingsPromise: Promise<IdeSettings>) {
     const on = this.messenger.on.bind(this.messenger);
 
+    const recentNotices = new Map<string, number>();
     this.messenger.onError((message, err) => {
       const report = describeError(message.messageType, err);
-      if (report.popup) {
-        void this.ide.showToast("error", errorNotice(report));
-      }
+      if (!report.popup) return;
+      const key = `${report.source}|${report.message}`;
+      const now = Date.now();
+      if (now - (recentNotices.get(key) ?? 0) < 30_000) return;
+      recentNotices.set(key, now);
+      if (recentNotices.size > 256) recentNotices.clear();
+      void this.ide.showToast("error", errorNotice(report));
     });
 
     on("abort", (msg) => {
@@ -451,6 +445,10 @@ export class Core {
     });
 
     on("history/delete", (msg) => {
+      // Session disposal: async workers of a deleted session are
+      // cancelled and release resources; siblings in other
+      // sessions are untouched.
+      cancelSubagentsForSession(msg.data.id);
       historyManager.delete(msg.data.id);
       mcpDuplicateGuard.clearSession(msg.data.id);
       deleteToolJournal(msg.data.id);
@@ -461,17 +459,48 @@ export class Core {
       return historyManager.load(msg.data.id);
     });
 
-    on("history/save", async (msg) => {
+    const sessionTransfers = new SessionTransfers();
+    on("history/loadChunk", (msg) => {
+      return sessionTransfers.loadChunk(
+        msg.data.transferId,
+        msg.data.id,
+        msg.data.index,
+        () => JSON.stringify(historyManager.load(msg.data.id)),
+      );
+    });
+
+    const saveSession = async (session: any) => {
       const store = await getMemoryStore(this.ide).catch(() => undefined);
-      historyManager.save({ ...msg.data, workspaceKey: store?.workspaceKey });
+      historyManager.save({ ...session, workspaceKey: store?.workspaceKey });
       try {
-        settleToolJournal(msg.data);
+        settleToolJournal(session);
       } catch (error) {
         console.warn("Failed to settle the tool journal", error);
+      }
+    };
+    on("history/save", async (msg) => {
+      await saveSession(msg.data);
+    });
+
+    on("history/saveChunk", async (msg) => {
+      const assembled = sessionTransfers.addChunk(
+        msg.data.sessionId,
+        msg.data.transferId,
+        msg.data,
+      );
+      if (assembled !== undefined) {
+        const session = JSON.parse(assembled.serialized);
+        if (session?.sessionId !== assembled.sessionId) {
+          throw new Error(
+            "Assembled session does not match its transfer session",
+          );
+        }
+        await saveSession(session);
       }
     });
 
     on("history/clear", (msg) => {
+      cancelAllSubagents();
       historyManager.clearAll();
       mcpDuplicateGuard.clearAll();
       deleteToolJournal();
@@ -830,13 +859,15 @@ export class Core {
       }
       // An empty value is a deletion broadcast from main: drop the
       // variable so lookups cannot fall back to a stale .env entry.
+      const changed =
+        value === "" ? name in process.env : process.env[name] !== value;
       if (value === "") {
         delete process.env[name];
       } else {
         process.env[name] = value;
       }
       void MCPManagerSingleton.getInstance()
-        .refreshConnectionsForSecret(name)
+        .refreshConnectionsForSecret(name, changed)
         .catch(() => {
           // Connection status carries the user-visible error; never
           // log the secret value or a transport error containing it.
@@ -1077,39 +1108,6 @@ export class Core {
       }
     });
 
-    // Context providers
-    on("context/addDocs", async (msg) => {
-      void this.docsService.indexAndAdd(msg.data);
-    });
-
-    on("context/removeDocs", async (msg) => {
-      await this.docsService.delete(msg.data.startUrl);
-    });
-
-    on("context/loadSubmenuItems", async (msg) => {
-      const { config } = await this.configHandler.loadConfig();
-      if (!config) {
-        return [];
-      }
-
-      try {
-        const items = await config.contextProviders
-          ?.find((provider) => provider.description.title === msg.data.title)
-          ?.loadSubmenuItems({
-            config,
-            ide: this.ide,
-            fetch: (url, init) =>
-              fetchwithRequestOptions(url, init, config.requestOptions),
-          });
-        return items || [];
-      } catch (e) {
-        Logger.error(e);
-        return [];
-      }
-    });
-
-    on("context/getContextItems", this.getContextItems.bind(this));
-
     on("context/getSymbolsForFiles", async (msg) => {
       const { uris } = msg.data;
       return await getSymbolsForManyFiles(uris, this.ide);
@@ -1154,7 +1152,28 @@ export class Core {
     on("llm/compileChat", async (msg) => {
       const { messages, options, modelKey } = msg.data;
       const { config } = await this.configHandler.loadConfig();
-      const routedConfig = config && withChatModel(config, modelKey);
+      const routedSelection =
+        config &&
+        (await selectRoutedChatConfigWithApproval(
+          config,
+          modelKey,
+          routingRequirementsForChat({
+            messages,
+            tools: options.tools,
+            maxTokens: options.maxTokens,
+          }),
+          async (request) =>
+            (await this.ide.showToast(
+              "warning",
+              cloudApprovalPrompt(request),
+              "Allow",
+              "Deny",
+            )) === "Allow",
+        ));
+      if (routedSelection) {
+        reportRoutingSelection(routedSelection, this.ide);
+      }
+      const routedConfig = routedSelection && routedSelection.config;
       const model = routedConfig?.selectedModelByRole.chat;
 
       if (!model) {
@@ -1420,10 +1439,47 @@ export class Core {
     });
     const refreshReader = async () => {
       const { config } = await this.configHandler.loadConfig();
+      setWebReaderMode(config?.experimental?.webReaderMode);
       return refreshWebReader((url, init) =>
         fetchwithRequestOptions(url, init, config?.requestOptions),
       );
     };
+    const webSearchFetch = async () => {
+      const { config } = await this.configHandler.loadConfig();
+      return {
+        config,
+        fetchFn: (url: any, init: any) =>
+          fetchwithRequestOptions(url, init, config?.requestOptions),
+      };
+    };
+    on("webSearch/getStatus", async () => {
+      const { config, fetchFn } = await webSearchFetch();
+      setWebReaderMode(config?.experimental?.webReaderMode);
+      return getWebSearchStatus(fetchFn, webSearchOptions(config!));
+    });
+    on("webSearch/connect", async (msg) => {
+      const { config, fetchFn } = await webSearchFetch();
+      return validateWebSearchEngine(
+        msg.data.engine,
+        fetchFn,
+        webSearchOptions(config!),
+      );
+    });
+    on("webSearch/setKey", async (msg) => {
+      const { config, fetchFn } = await webSearchFetch();
+      if (!msg.data.apiKey) {
+        const secretName =
+          msg.data.engine === "exa" ? "EXA_API_KEY" : "CRAWL4AI_API_KEY";
+        delete process.env[secretName];
+        await MCPManagerSingleton.getInstance()
+          .refreshConnectionsForSecret(secretName)
+          .catch(() => {});
+        if (msg.data.engine === "crawl4ai") {
+          resetWebReader();
+        }
+      }
+      return getWebSearchStatus(fetchFn, webSearchOptions(config!));
+    });
     on("webReader/getStatus", refreshReader);
     on("webReader/setKey", async (msg) => {
       // A non-empty apiKey here is a secret reference minted by main
@@ -1479,9 +1535,6 @@ export class Core {
         }
       }
       if (toRefresh.length > 0) {
-        this.messenger.send("refreshSubmenuItems", {
-          providers: ["file"],
-        });
         const { config } = await this.configHandler.loadConfig();
         if (config && !config.disableIndexing) {
           await this.codeBaseIndexer.refreshCodebaseIndexFiles(toRefresh);
@@ -1648,28 +1701,6 @@ export class Core {
       });
     });
 
-    // Docs, etc. indexing
-    on("indexing/reindex", async (msg) => {
-      if (msg.data.type === "docs") {
-        void this.docsService.reindexDoc(msg.data.id);
-      }
-    });
-    on("indexing/abort", async (msg) => {
-      if (msg.data.type === "docs") {
-        this.docsService.abort(msg.data.id);
-      }
-    });
-    on("docs/initStatuses", async (msg) => {
-      void this.docsService.initStatuses();
-    });
-    on("docs/getDetails", async (msg) => {
-      return await this.docsService.getDetails(msg.data.startUrl);
-    });
-    on("docs/getIndexedPages", async (msg) => {
-      const pages = await this.docsService.getIndexedPages(msg.data.startUrl);
-      return Array.from(pages);
-    });
-
     on("didChangeSelectedProfile", async (msg) => {
       if (msg.data.id) {
         await this.configHandler.setSelectedProfileId(msg.data.id);
@@ -1685,6 +1716,8 @@ export class Core {
         data.taskId,
         data.mcpSessionRecoveryApproved,
         data.mcpSessionRecoveryApprovalBinding,
+        data.internalOptions,
+        data.autonomousOptedIn,
       ),
     );
 
@@ -1733,14 +1766,20 @@ export class Core {
       cancelled: cancelWorkerById(data.runId, data.workerId),
     }));
     on("subagents/applyWorkerDiff", async ({ data }) =>
-      applyPendingDiff(data.runId),
+      applyPendingDiff(data.runId, undefined, {
+        journal: new WorkerJournal(),
+      }),
     );
     on("subagents/rejectWorkerDiff", async ({ data }) =>
-      rejectPendingDiff(data.runId),
+      rejectPendingDiff(data.runId, undefined, new WorkerJournal()),
     );
     on("subagents/abandonWorkerRun", async ({ data }) =>
-      abandonPendingDiff(data.runId),
+      abandonPendingDiff(data.runId, undefined, new WorkerJournal()),
     );
+    on("subagents/getOrchestrationState", async () => {
+      const { config } = await this.configHandler.loadConfig();
+      return buildOrchestrationRuntimeState(config);
+    });
     on("subagents/recoveredWriteRuns", async () => ({
       runs: await listRecoveredWriteRuns(),
     }));
@@ -1751,15 +1790,40 @@ export class Core {
       const replay = journal.replay(data.afterSeq);
       return {
         events: replay.events.map((event) => ({
+          eventId: event.eventId,
           seq: event.seq,
           runId: event.runId,
           workerId: event.workerId,
           attempt: event.attempt,
           type: event.type,
           ts: event.ts,
+          payload: event.payload,
         })),
         headSeq: replay.headSeq,
         snapshotNeeded: replay.snapshotNeeded,
+        snapshot: replay.snapshot
+          ? {
+              headSeq: replay.snapshot.headSeq,
+              runs: replay.snapshot.runs.map((run) => ({
+                runId: run.runId,
+                runRef: run.runRef,
+                attempt: run.attempt,
+                createdAt: run.createdAt,
+                workers: run.workers,
+                settled: run.settled,
+                classification: run.classification,
+                reason: run.reason,
+                pendingApproval: run.pendingApproval,
+                unresolvedDiffIds: run.unresolvedDiffIds,
+                planVersions: run.planVersions,
+                checkProvenanceRefs: run.checkProvenanceRefs,
+                checkRecords: run.checkRecords,
+                repairHistory: run.repairHistory,
+                approvalState: run.approvalState,
+                replanCount: run.replanCount,
+              })),
+            }
+          : undefined,
         journalHealth: journal.health(),
       };
     });
@@ -1861,6 +1925,8 @@ export class Core {
     taskId?: string,
     mcpSessionRecoveryApproved?: boolean,
     mcpSessionRecoveryApprovalBinding?: string,
+    internalOptions?: InternalToolCallOptions,
+    autonomousOptedIn?: boolean,
   ) {
     const loaded = await this.configHandler.loadConfig();
     if (!loaded.config) {
@@ -1903,12 +1969,15 @@ export class Core {
           fetchwithRequestOptions(url, init, config.requestOptions),
         tool,
         toolCallId: toolCall.id,
+        modelKey,
         abortSignal: registration.signal,
         onPartialOutput,
         codeBaseIndexer: this.codeBaseIndexer,
         sessionId,
+        autonomousOptedIn: autonomousOptedIn === true,
         mcpSessionRecoveryApproved,
         mcpSessionRecoveryApprovalBinding,
+        internalOptions,
       });
 
     try {
@@ -2085,13 +2154,14 @@ export class Core {
   private async handleCompleteOnboarding(
     msg: Message<CompleteOnboardingPayload>,
   ) {
-    const { mode, provider, apiKey } = msg.data;
+    const { mode, provider, apiKey, localModels } = msg.data;
 
     let editConfigYamlCallback: (config: ConfigYaml) => ConfigYaml;
 
     switch (mode) {
       case OnboardingModes.LOCAL:
-        editConfigYamlCallback = setupLocalConfig;
+        editConfigYamlCallback = (config: ConfigYaml) =>
+          setupLocalConfig(config, localModels);
         break;
 
       case OnboardingModes.API_KEY:
@@ -2112,95 +2182,4 @@ export class Core {
 
     void this.configHandler.reloadConfig("Onboarding completed");
   }
-
-  private getContextItems = async (
-    msg: Message<{
-      name: string;
-      query: string;
-      fullInput: string;
-      selectedCode: RangeInFile[];
-      isInAgentMode: boolean;
-    }>,
-  ) => {
-    const { config } = await this.configHandler.loadConfig();
-    if (!config) {
-      return [];
-    }
-
-    const { name, query, fullInput, selectedCode } = msg.data;
-
-    const llm = (await this.configHandler.loadConfig()).config
-      ?.selectedModelByRole.chat;
-
-    if (!llm) {
-      throw new Error("No chat model selected");
-    }
-
-    const provider = config.contextProviders?.find(
-      (provider) => provider.description.title === name,
-    );
-    if (!provider) {
-      return [];
-    }
-
-    try {
-      const items = await provider.getContextItems(query, {
-        config,
-        llm,
-        embeddingsProvider: config.selectedModelByRole.embed,
-        fullInput,
-        ide: this.ide,
-        selectedCode,
-        reranker: config.selectedModelByRole.rerank,
-        fetch: (url, init) =>
-          // Important note: context providers fetch uses global request options not LLM request options
-          // Because LLM calls are handled separately
-          fetchwithRequestOptions(url, init, config.requestOptions),
-        isInAgentMode: msg.data.isInAgentMode,
-      });
-
-      return items.map((item) => {
-        const id: ContextItemId = {
-          providerTitle: provider.description.title,
-          itemId: uuidv4(),
-        };
-
-        return { ...item, id };
-      });
-    } catch (e) {
-      let knownError = false;
-
-      if (e instanceof Error) {
-        // After removing transformers JS embeddings provider from jetbrains
-        // Should no longer see this error
-        // if (e.message.toLowerCase().includes("embeddings provider")) {
-        //   knownError = true;
-        //   const toastOption = "See Docs";
-        //   void this.ide
-        //     .showToast(
-        //       "error",
-        //       `Set up an embeddings model to use @${name}`,
-        //       toastOption,
-        //     )
-        //     .then((userSelection) => {
-        //       if (userSelection === toastOption) {
-        //         void this.ide.openUrl(
-        //           "https://docs.continue.dev/customize/model-roles/embeddings",
-        //         );
-        //       }
-        //     });
-        // }
-      }
-      if (!knownError) {
-        const report = describeError("context/getContextItems", e);
-        console.warn(errorLogLine(report));
-        recordFailure({ report, recovery: "recovered" });
-        void this.ide.showToast(
-          "error",
-          `Error getting context items from ${name}: ${e}`,
-        );
-      }
-      return [];
-    }
-  };
 }

@@ -39,6 +39,38 @@ const DEFAULT_MOCK_CORE_RESPONSES: MockResponses = {
   "history/list": [],
   "stats/getProviderUsage": [],
   "webReader/getStatus": { hasKey: false, mode: "free" },
+  "webSearch/getStatus": {
+    engines: [
+      {
+        id: "exa",
+        state: "ready",
+        message: "Keyless MCP, rate limited. Optional API key.",
+        hasKey: false,
+        connected: false,
+      },
+      {
+        id: "ddgs",
+        state: "needs-setup",
+        message: "Needs setup: install ddgs.",
+        connected: false,
+      },
+      {
+        id: "ddgs-duckduckgo",
+        state: "needs-setup",
+        message: "Needs setup: install ddgs.",
+        connected: false,
+      },
+      {
+        id: "crawl4ai",
+        state: "needs-setup",
+        message: "Needs setup: add a Crawl4AI API key.",
+        hasKey: false,
+        connected: false,
+      },
+    ],
+    effectiveOrder: ["exa", "ddgs", "ddgs-duckduckgo", "crawl4ai"],
+  },
+  "webSearch/connect": { engine: "exa", message: "Connected." },
   "history/search": [],
   "history/export": { filename: "session.md", content: "# Session\n" },
   "memory/list": [],
@@ -50,7 +82,13 @@ const DEFAULT_MOCK_CORE_RESPONSES: MockResponses = {
     total: 0,
     verification: { ok: true, checked: 0 },
   },
-  "docs/getIndexedPages": [],
+  "subagents/getOrchestrationState": {
+    selectedModel: null,
+    research: null,
+    writes: null,
+    unavailableReason:
+      "No chat model is selected. Select a chat model to inspect its execution capacity.",
+  },
   "history/save": undefined,
   "config/getSerializedProfileInfo": {
     profileId: "local",
@@ -59,7 +97,6 @@ const DEFAULT_MOCK_CORE_RESPONSES: MockResponses = {
       config: {
         tools: [],
         slashCommands: [],
-        contextProviders: [],
         mcpServerStatuses: [],
         modelsByRole: {
           chat: [],
@@ -110,21 +147,6 @@ const DEFAULT_MOCK_CORE_RESPONSES: MockResponses = {
     didPrune: false,
     contextPercentage: 0.5,
   },
-  "context/getContextItems": [
-    {
-      id: {
-        providerTitle: "mock",
-        itemId: "mock",
-      },
-      content: "Mock current file content",
-      name: "Mock File",
-      description: "Mock file for testing",
-      uri: {
-        type: "file",
-        value: "file:///Users/test/mock-file.ts",
-      },
-    },
-  ],
 };
 
 const DEFAULT_MOCK_CORE_RESPONSE_HANDLERS: MockResponseHandlers = {

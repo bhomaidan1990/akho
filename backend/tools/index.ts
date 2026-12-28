@@ -1,5 +1,6 @@
 import { ConfigDependentToolParams, Tool } from "..";
-import { isRecommendedAgentModel } from "@continuedev/shared/llm/toolSupport";
+import { deriveOrchestrationAvailability } from "@continuedev/shared/subagents/orchestrationAvailability";
+import { modelSupportsMultiEdit } from "@continuedev/shared/llm/toolSupport";
 import * as toolDefinitions from "./definitions";
 import { computerControlTool } from "@continuedev/shared/tools/definitions/computerControl";
 import { loadMarkdownSkills } from "../config/markdown/loadMarkdownSkills";
@@ -25,7 +26,7 @@ export const getBaseToolDefinitions = () => [
 export const getConfigDependentToolDefinitions = async (
   params: ConfigDependentToolParams,
 ): Promise<Tool[]> => {
-  const { modelName, enableExperimentalTools, isRemote } = params;
+  const { enableExperimentalTools, isRemote } = params;
   const tools: Tool[] = [];
 
   tools.push(await toolDefinitions.requestRuleTool(params));
@@ -84,22 +85,27 @@ export const getConfigDependentToolDefinitions = async (
     );
   }
 
-  // Phase A subagents (issue #418): advertised only when the flag is
-  // on, so the parent pays zero context for delegation by default.
-  if (params.enableSubagentsPhaseA) {
+  // The same pure capability matrix drives Settings status and the
+  // backend advertisement gates; stale tool lists are checked again by
+  // each implementation before starting work.
+  const orchestration = deriveOrchestrationAvailability({
+    enableSubagentsPhaseA: params.enableSubagentsPhaseA,
+    enableSubagentsPhaseB: params.enableSubagentsPhaseB,
+    enableSubagentsPhaseC: params.enableSubagentsPhaseC,
+  });
+  if (orchestration.researchWorkers.active) {
     tools.push(toolDefinitions.delegateResearchTool);
   }
-  if (params.enableSubagentsPhaseB) {
+  if (orchestration.writeWorkers.active) {
     tools.push(toolDefinitions.delegateWriteTool);
   }
-  if (
-    params.enableSubagentsPhaseC &&
-    (params.enableSubagentsPhaseA || params.enableSubagentsPhaseB)
-  ) {
+  if (orchestration.runTrackingAndControl.active) {
     tools.push(toolDefinitions.delegateStatusTool);
   }
 
-  if (modelName && isRecommendedAgentModel(modelName)) {
+  if (
+    modelSupportsMultiEdit({ capabilities: params.modelCapabilities } as any)
+  ) {
     tools.push(toolDefinitions.multiEditTool);
   } else {
     tools.push(toolDefinitions.editFileTool);

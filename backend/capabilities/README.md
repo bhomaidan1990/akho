@@ -1,21 +1,20 @@
 # Capability metadata/discovery contract (P0.2)
 
 Minimal shared contract so Skills (#60), rules/AGENTS.md (#61), MCP
-servers (#62), and tools/context (#64) can be discovered, listed,
-filtered, validated, collision-checked, and invalidated consistently —
+servers (#62), and tools (#64) can be discovered, listed,
+filtered, validated, collision-checked, and invalidated consistently
 without a universal execution abstraction and without a second tool
 registry.
 
 Existing subsystems remain the source of truth and keep their loaders,
 executors, and security paths:
 
-| Kind               | Source of truth today                                             |
-| ------------------ | ----------------------------------------------------------------- |
-| `skill`            | `backend/config/markdown/loadMarkdownSkills.ts` (`Skill`)         |
-| `rule`             | `backend/config/markdown/loadMarkdownRules.ts` (`RuleWithSource`) |
-| `mcp-server`       | `backend/context/mcp/` (`ManagedMcpServer`, trust/fingerprint)    |
-| `tool`             | `backend/tools/` (`Tool`, `callTool`, permissions)                |
-| `context-provider` | context providers (`ContextProviderDescription`)                  |
+| Kind         | Source of truth today                                             |
+| ------------ | ----------------------------------------------------------------- |
+| `skill`      | `backend/config/markdown/loadMarkdownSkills.ts` (`Skill`)         |
+| `rule`       | `backend/config/markdown/loadMarkdownRules.ts` (`RuleWithSource`) |
+| `mcp-server` | `backend/context/mcp/` (`ManagedMcpServer`, trust/fingerprint)    |
+| `tool`       | `backend/tools/` (`Tool`, `callTool`, permissions)                |
 
 This module only stores projected `CapabilityDescriptor`s. Registering,
 listing, or winning a collision grants nothing: no trust, no permission,
@@ -33,7 +32,6 @@ import {
   ruleCapability,
   mcpServerCapability,
   toolCapability,
-  contextProviderCapability,
 } from "../capabilities"; // adjust relative path
 
 const registry = new CapabilityRegistry();

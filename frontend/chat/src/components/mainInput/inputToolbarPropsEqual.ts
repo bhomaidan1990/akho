@@ -9,7 +9,6 @@ import type { ToolbarOptions } from "./InputToolbar";
  */
 export interface InputToolbarComparableProps {
   onEnter?: unknown;
-  onAddContextItem?: unknown;
   onClick?: unknown;
   onImageFilesSelected?: unknown;
   hidden?: boolean;
@@ -17,15 +16,14 @@ export interface InputToolbarComparableProps {
   toolbarOptions?: ToolbarOptions;
   disabled?: boolean;
   isMainInput?: boolean;
+  queuedCount?: number;
 }
 
 function shallowToolbarOptionsEqual(a?: ToolbarOptions, b?: ToolbarOptions) {
   if (a === b) return true;
   if (!a || !b) return false;
   return (
-    a.hideAddContext === b.hideAddContext &&
     a.hideImageUpload === b.hideImageUpload &&
-    a.hideUseCodebase === b.hideUseCodebase &&
     a.hideSelectModel === b.hideSelectModel &&
     a.enterText === b.enterText
   );
@@ -39,9 +37,9 @@ export function inputToolbarPropsEqual(
     prev.hidden === next.hidden &&
     prev.disabled === next.disabled &&
     prev.isMainInput === next.isMainInput &&
+    prev.queuedCount === next.queuedCount &&
     prev.activeKey === next.activeKey &&
     prev.onEnter === next.onEnter &&
-    prev.onAddContextItem === next.onAddContextItem &&
     prev.onClick === next.onClick &&
     prev.onImageFilesSelected === next.onImageFilesSelected &&
     shallowToolbarOptionsEqual(prev.toolbarOptions, next.toolbarOptions)

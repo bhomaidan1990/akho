@@ -9,6 +9,7 @@ import { IdeMessengerContext } from "../../../context/IdeMessenger";
 import { AddModelForm } from "../../../forms/AddModelForm";
 import { useAppDispatch, useAppSelector } from "../../../redux/hooks";
 import { setDialogMessage, setShowDialog } from "../../../redux/slices/uiSlice";
+import { modelSelectionKey } from "@continuedev/shared/llm/modelSelection";
 import { updateSelectedModelByRole } from "../../../redux/thunks/updateSelectedModelByRole";
 import { getMetaKeyLabel } from "../../../util";
 import { ConfigHeader } from "../components/ConfigHeader";
@@ -49,7 +50,7 @@ export function ModelsSection() {
       updateSelectedModelByRole({
         role,
         selectedProfile,
-        modelTitle: model.title,
+        modelTitle: modelSelectionKey(model),
       }),
     );
   }
@@ -188,7 +189,7 @@ export function ModelsSection() {
             <ModelRoleRow
               role="embed"
               displayName="Embed"
-              description="Used to generate and query embeddings for the @codebase and @docs context providers"
+              description="Used to generate and query embeddings for the codebase Agent tool"
               models={config.modelsByRole.embed}
               selectedModel={config.selectedModelByRole.embed ?? undefined}
               onSelect={(model) => handleRoleUpdate("embed", model)}
@@ -201,7 +202,7 @@ export function ModelsSection() {
             <ModelRoleRow
               role="rerank"
               displayName="Rerank"
-              description="Used for reranking results from the @codebase and @docs context providers"
+              description="Used for reranking codebase Agent tool results"
               models={config.modelsByRole.rerank}
               selectedModel={config.selectedModelByRole.rerank ?? undefined}
               onSelect={(model) => handleRoleUpdate("rerank", model)}

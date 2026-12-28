@@ -6,6 +6,7 @@ description: >-
   multi-step tool workflows across Text, VL, Audio, and Omni models.
 license: MIT
 metadata:
+  preload: "true"
   source: >-
     Liquid AI LFM3 documentation: Tool Use, Chat Template, Vision
     Capabilities, Audio Capabilities, and Speech Generation.

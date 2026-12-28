@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { filterSettings } from "./searchSettings.ts";
+import {
+  collectWorkspaceFiles,
+  filterSettings,
+  filterWorkspaceFiles,
+} from "./searchSettings.ts";
 
 const item = (text: string) => {
   const hidden = new Set<string>();
@@ -61,4 +65,56 @@ test("keeps a block whose match is outside its rows", () => {
   assert.equal(filterSettings([servers], "ollama"), "1 result");
   assert.equal(servers.hidden.size, 0);
   assert.equal(row.hidden.size, 1);
+});
+
+test("collects workspace files without walking generated dependencies", async () => {
+  const calls: string[] = [];
+  const files = await collectWorkspaceFiles(async (dir) => {
+    calls.push(dir);
+    if (dir === ".") {
+      return [
+        { name: "src", isDir: true },
+        { name: "README.md", isDir: false },
+        { name: "node_modules", isDir: true },
+        { name: ".git", isDir: true },
+      ];
+    }
+    if (dir === "src") {
+      return [
+        { name: "index.ts", isDir: false },
+        { name: "components", isDir: true },
+      ];
+    }
+    if (dir === "src/components") {
+      return [{ name: "Editor.tsx", isDir: false }];
+    }
+    return [];
+  });
+
+  assert.deepEqual(files, [
+    "README.md",
+    "src/components/Editor.tsx",
+    "src/index.ts",
+  ]);
+  assert.equal(calls.includes("node_modules"), false);
+  assert.equal(calls.includes(".git"), false);
+});
+
+test("limits the indexed file count and filters by every query term", async () => {
+  const files = await collectWorkspaceFiles(
+    async () => [
+      { name: "Alpha.ts", isDir: false },
+      { name: "Beta.ts", isDir: false },
+      { name: "src", isDir: true },
+    ],
+    2,
+  );
+  assert.equal(files.length, 2);
+  assert.deepEqual(
+    filterWorkspaceFiles(
+      ["src/components/Editor.tsx", "src/editor.test.ts", "README.md"],
+      "src editor",
+    ),
+    ["src/components/Editor.tsx", "src/editor.test.ts"],
+  );
 });

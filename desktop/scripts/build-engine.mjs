@@ -5,10 +5,47 @@ import { fileURLToPath } from "node:url";
 
 import esbuild from "esbuild";
 
+import { assertInstalledVersion } from "./installedVersion.mjs";
+
 const appDir = join(dirname(fileURLToPath(import.meta.url)), "..");
 const repoDir = join(appDir, "..");
 const backendDir = join(repoDir, "backend");
 const outDir = join(appDir, "out");
+
+// Fail before bundling a stale asset install; it would only fail during indexing on the user machine.
+const backendDeps = JSON.parse(
+  readFileSync(join(backendDir, "package.json"), "utf8"),
+).dependencies;
+for (const [name, fromDir] of [
+  ["web-tree-sitter", backendDir],
+  ["tree-sitter-wasms", backendDir],
+  ["pdfjs-dist", backendDir],
+  ["jsdom", appDir],
+]) {
+  const requireFrom = createRequire(join(fromDir, "package.json"));
+  let resolved;
+  for (const specifier of [name, `${name}/package.json`]) {
+    try {
+      resolved = requireFrom.resolve(specifier);
+      break;
+    } catch {}
+  }
+  if (!resolved) {
+    throw new Error(
+      `${name} is not installed; the install is stale, run npm ci and rebuild`,
+    );
+  }
+  let dir = dirname(resolved);
+  let installed;
+  for (let depth = 0; depth < 6 && !installed; depth++) {
+    try {
+      const pkg = JSON.parse(readFileSync(join(dir, "package.json"), "utf8"));
+      if (pkg.name === name) installed = pkg.version;
+    } catch {}
+    dir = dirname(dir);
+  }
+  assertInstalledVersion(name, installed ?? "missing", backendDeps[name]);
+}
 
 mkdirSync(outDir, { recursive: true });
 // Drop stale worker copies from pre-bundle builds; they would ship
@@ -60,8 +97,18 @@ await esbuild.build({
   logLevel: "warning",
 });
 
+// Runtime wasm must match the bundled web-tree-sitter JS version:
+// a stale vendored copy fails instantiation (missing env.abort import)
+// and crashes the engine during indexing.
 cpSync(
-  join(backendDir, "vendor", "tree-sitter.wasm"),
+  join(
+    dirname(
+      createRequire(join(backendDir, "package.json")).resolve(
+        "web-tree-sitter",
+      ),
+    ),
+    "tree-sitter.wasm",
+  ),
   join(outDir, "tree-sitter.wasm"),
 );
 cpSync(
@@ -99,11 +146,15 @@ for (const assets of ["cmaps", "standard_fonts", "wasm"]) {
     recursive: true,
   });
 }
-cpSync(
-  join(backendDir, "models", "all-MiniLM-L6-v2"),
-  join(appDir, "models", "all-MiniLM-L6-v2"),
-  { recursive: true },
-);
+// Copy the complete bundled models directory, manifest included.
+// Copying only a named model folder left bundled-embedder.json behind,
+// so the packaged and dev engines could not resolve the embedder and
+// crashed during startup. Cleaning first also drops stale model files
+// from an earlier bundle.
+rmSync(join(appDir, "models"), { recursive: true, force: true });
+cpSync(join(backendDir, "models"), join(appDir, "models"), {
+  recursive: true,
+});
 
 // The packaged app has no node_modules for these: a bare import in a
 // bundled worker is exactly the startup failure this bundling fixes.

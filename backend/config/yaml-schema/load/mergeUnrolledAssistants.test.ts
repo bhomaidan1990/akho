@@ -233,7 +233,7 @@ describe("mergeUnrolledAssistants", () => {
     ]);
   });
 
-  it("should keep multiple context providers of the same type with different params.title", () => {
+  it("should keep multiple legacy context entries of the same type with different params.title", () => {
     const base: AssistantUnrolled = {
       name: "Base Assistant",
       version: "1.0.0",
@@ -271,7 +271,7 @@ describe("mergeUnrolledAssistants", () => {
 
     const result = mergeUnrolledAssistants(base, incoming);
 
-    // All three HTTP providers should be kept since they have different params.title
+    // All three legacy HTTP entries should be kept since they have different params.title
     expect(result.context).toHaveLength(3);
     expect(result.context?.map((c) => c?.params?.title)).toEqual([
       "http-provider-5000",

@@ -74,6 +74,7 @@ export class NextEditProvider {
 
   // Model-specific provider instance.
   private modelProvider: BaseNextEditModelProvider | null = null;
+  private currentLlm: ILLM | undefined;
 
   private constructor(
     private readonly configHandler: ConfigHandler,
@@ -280,9 +281,8 @@ export class NextEditProvider {
       } = await this._initializeCompletionRequest(input, token);
       if (!helper) return undefined;
 
-      // Create model-specific provider based on the model name.
       this.modelProvider = NextEditProviderFactory.createProvider(
-        helper.modelName,
+        this.currentLlm?.capabilities?.nextEditTemplate,
       );
 
       const { editableRegionStartLine, editableRegionEndLine, prompts } =
@@ -335,6 +335,7 @@ export class NextEditProvider {
     if (!llm) {
       return { token, startTime, helper: undefined };
     }
+    this.currentLlm = llm;
 
     // Update pending completion with model info.
     this.loggingService.updatePendingCompletion(input.completionId, {
@@ -344,7 +345,7 @@ export class NextEditProvider {
     });
 
     // Check model capabilities
-    if (!modelSupportsNextEdit(llm.capabilities, llm.model, llm.title)) {
+    if (!modelSupportsNextEdit(llm.capabilities)) {
       console.error(`${llm.model} is not capable of next edit.`);
       return { token, startTime, helper: undefined };
     }
@@ -352,6 +353,7 @@ export class NextEditProvider {
     if (llm.promptTemplates?.autocomplete) {
       options.template = llm.promptTemplates.autocomplete as string;
     }
+    options.templateId = llm.capabilities?.autocompleteTemplate;
 
     const helper = await HelperVars.create(input, options, llm.model, this.ide);
 

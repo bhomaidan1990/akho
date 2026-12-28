@@ -56,3 +56,18 @@ describe("Phase 5 composition patterns in agent system message (#433)", () => {
     }
   });
 });
+
+describe("Narration rule in agent system message (#148)", () => {
+  it("requires one intent sentence before the first tool batch and on direction changes", () => {
+    expect(DEFAULT_AGENT_SYSTEM_MESSAGE).toMatch(/Narration:/);
+    expect(DEFAULT_AGENT_SYSTEM_MESSAGE).toMatch(
+      /one short sentence of intent before the first tool batch/i,
+    );
+    expect(DEFAULT_AGENT_SYSTEM_MESSAGE).toMatch(/not before every call/i);
+  });
+
+  it("keeps the narration rule out of the chat and plan system messages", () => {
+    expect(DEFAULT_CHAT_SYSTEM_MESSAGE).not.toContain("Narration:");
+    expect(DEFAULT_PLAN_SYSTEM_MESSAGE).not.toContain("Narration:");
+  });
+});

@@ -221,7 +221,7 @@ describe("call_mcp_tool", () => {
         function: {
           name: "call_mcp_tool",
           arguments: JSON.stringify({
-            server_id: "blender",
+            server_id: "blender-lab",
             tool_name: "create_object",
             arguments: {},
           }),

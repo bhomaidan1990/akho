@@ -4,6 +4,11 @@ import type {
   PlanTaskContextBudget,
   PlanTaskStatus,
 } from "../index";
+import {
+  DECOMPOSITION_CAPS,
+  WRITE_CAPABILITIES,
+} from "../subagents/decompositionPlan";
+import { RESULT_CAPS, workerResultSchema } from "../subagents/workerResult";
 
 /**
  * PLAN.md is the handoff artifact between Plan and Act.
@@ -89,12 +94,31 @@ export function renderPlanMarkdown(plan: PlanDocument): string {
       id: task.id,
       status: task.status,
       files: task.files,
+      ...(task.execution && task.execution !== "agent"
+        ? { execution: task.execution }
+        : {}),
+      ...(task.writeCapabilities?.length
+        ? { writeCapabilities: task.writeCapabilities }
+        : {}),
+      ...(task.writeBudget ? { writeBudget: task.writeBudget } : {}),
+      ...(task.risk ? { risk: task.risk } : {}),
+      ...(task.writeDispatchId
+        ? { writeDispatchId: task.writeDispatchId }
+        : {}),
+      ...(task.writeWorkerRunId
+        ? { writeWorkerRunId: task.writeWorkerRunId }
+        : {}),
+      ...(task.writeApplyState
+        ? { writeApplyState: task.writeApplyState }
+        : {}),
       ...(task.dependencies?.length ? { dependencies: task.dependencies } : {}),
       ...(task.acceptanceCriteria?.length
         ? { acceptanceCriteria: task.acceptanceCriteria }
         : {}),
       ...(task.contextBudget ? { contextBudget: task.contextBudget } : {}),
       ...(task.result ? { result: task.result } : {}),
+      ...(task.context ? { context: task.context } : {}),
+      ...(task.researchResult ? { researchResult: task.researchResult } : {}),
       ...(task.attempts ? { attempts: task.attempts } : {}),
       ...(task.check
         ? { check: task.check.command, exitCode: task.check.exitCode }
@@ -302,6 +326,7 @@ function metaContextBudget(meta: any): PlanTaskContextBudget | undefined {
   if (meta.contextBudget === undefined) return undefined;
   const budget = meta.contextBudget;
   const sources = budget?.sources;
+  const truncatedSections = budget?.truncatedSections;
   const valid =
     budget &&
     typeof budget.sessionId === "string" &&
@@ -311,6 +336,15 @@ function metaContextBudget(meta: any): PlanTaskContextBudget | undefined {
       budget.estimatedTokens,
       budget.dependencyResults,
     ].every((value) => Number.isInteger(value) && value >= 0) &&
+    (truncatedSections === undefined ||
+      (Array.isArray(truncatedSections) &&
+        truncatedSections.length <= 8 &&
+        truncatedSections.every(
+          (section: unknown) =>
+            typeof section === "string" &&
+            section.length > 0 &&
+            section.length <= 100,
+        ))) &&
     sources &&
     ["objective", "decisions", "dependencies", "task"].every(
       (key) => Number.isInteger(sources[key]) && sources[key] >= 0,
@@ -327,6 +361,93 @@ function metaContextBudget(meta: any): PlanTaskContextBudget | undefined {
     ...budget,
     sources: { originalRequest: 0, ...budget.sources },
   };
+}
+
+function metaTaskContext(meta: any): PlanTask["context"] {
+  if (meta.context === undefined) return undefined;
+  if (
+    typeof meta.context !== "string" ||
+    meta.context.length > DECOMPOSITION_CAPS.maxTaskContextChars
+  ) {
+    throw new Error(
+      'PLAN.md task metadata field "context" is malformed or too large.',
+    );
+  }
+  return meta.context;
+}
+
+function metaResearchResult(meta: any): PlanTask["researchResult"] {
+  if (meta.researchResult === undefined) return undefined;
+  const parsed = workerResultSchema.safeParse(meta.researchResult);
+  if (!parsed.success) {
+    throw new Error(
+      'PLAN.md task metadata field "researchResult" is malformed.',
+    );
+  }
+  const historicalEvidenceNotice =
+    "Evidence was loaded from editable PLAN.md and is historical; reopen the source before treating it as verified.";
+  return {
+    ...parsed.data,
+    findings: parsed.data.findings.map((finding) => ({
+      ...finding,
+      evidence: finding.evidence.map((evidence) => ({
+        ...evidence,
+        verified: false,
+      })),
+    })),
+    blockers: [
+      ...parsed.data.blockers.slice(0, RESULT_CAPS.maxBlockers - 1),
+      historicalEvidenceNotice,
+    ],
+  };
+}
+
+function metaWriteBudget(meta: any): PlanTask["writeBudget"] {
+  if (meta.writeBudget === undefined) return undefined;
+  const budget = meta.writeBudget;
+  const valid =
+    budget &&
+    typeof budget === "object" &&
+    Number.isInteger(budget.contextTokens) &&
+    budget.contextTokens >= 1 &&
+    budget.contextTokens <= 200000 &&
+    Number.isInteger(budget.toolCalls) &&
+    budget.toolCalls >= 1 &&
+    budget.toolCalls <= 100 &&
+    Number.isInteger(budget.timeSeconds) &&
+    budget.timeSeconds >= 1 &&
+    budget.timeSeconds <= 3600 &&
+    (budget.costUsd === undefined ||
+      (typeof budget.costUsd === "number" &&
+        Number.isFinite(budget.costUsd) &&
+        budget.costUsd >= 0 &&
+        budget.costUsd <= 1000));
+  if (!valid) {
+    throw new Error('PLAN.md task metadata field "writeBudget" is malformed.');
+  }
+  return {
+    contextTokens: budget.contextTokens,
+    toolCalls: budget.toolCalls,
+    timeSeconds: budget.timeSeconds,
+    ...(budget.costUsd !== undefined ? { costUsd: budget.costUsd } : {}),
+  };
+}
+
+function metaWriteApplyState(meta: any): PlanTask["writeApplyState"] {
+  const value = meta.writeApplyState;
+  if (value === undefined) return undefined;
+  if (
+    value !== "pending" &&
+    value !== "applied" &&
+    value !== "rejected" &&
+    value !== "abandoned" &&
+    value !== "conflict"
+  ) {
+    throw new Error(
+      'PLAN.md task metadata field "writeApplyState" is malformed.',
+    );
+  }
+  return value;
 }
 
 /**
@@ -370,6 +491,26 @@ export function parsePlanMarkdown(
   const flush = () => {
     if (!current) return;
     current.description = descriptionLines.join("\n").trim();
+    if (
+      current.execution === "write" &&
+      (!current.writeCapabilities?.length || !current.writeBudget)
+    ) {
+      throw new Error(
+        `PLAN.md write task "${current.title}" needs non-empty writeCapabilities and a bounded writeBudget. No write worker will start.`,
+      );
+    }
+    if (
+      current.execution !== "write" &&
+      (current.writeCapabilities !== undefined ||
+        current.writeBudget !== undefined ||
+        current.writeDispatchId !== undefined ||
+        current.writeWorkerRunId !== undefined ||
+        current.writeApplyState !== undefined)
+    ) {
+      throw new Error(
+        `PLAN.md task "${current.title}" contains write metadata without execution "write".`,
+      );
+    }
     if (visibleAcceptance.length) {
       current.acceptanceCriteria = visibleAcceptance;
     }
@@ -423,6 +564,16 @@ export function parsePlanMarkdown(
       ) {
         throw new Error(`PLAN.md task "${text}" has malformed metadata id.`);
       }
+      if (
+        meta.execution !== undefined &&
+        meta.execution !== "agent" &&
+        meta.execution !== "research" &&
+        meta.execution !== "write"
+      ) {
+        throw new Error(
+          `PLAN.md task "${text}" has malformed metadata execution.`,
+        );
+      }
       if (meta.result !== undefined && typeof meta.result !== "string") {
         throw new Error(
           `PLAN.md task "${text}" has malformed metadata result.`,
@@ -445,6 +596,73 @@ export function parsePlanMarkdown(
       if (meta.exitCode !== undefined && !Number.isInteger(meta.exitCode)) {
         throw new Error(
           `PLAN.md task "${text}" has malformed metadata exitCode.`,
+        );
+      }
+      const metaWriteCapabilities = metaStringArray(
+        meta,
+        "writeCapabilities",
+        "task",
+      );
+      if (
+        metaWriteCapabilities?.some(
+          (capability) => !WRITE_CAPABILITIES.includes(capability as never),
+        ) ||
+        (metaWriteCapabilities &&
+          new Set(metaWriteCapabilities).size !== metaWriteCapabilities.length)
+      ) {
+        throw new Error(
+          `PLAN.md task "${text}" has invalid writeCapabilities metadata.`,
+        );
+      }
+      const metaWriteBudgetValue = metaWriteBudget(meta);
+      const metaRisk = meta.risk as PlanTask["risk"];
+      if (
+        metaRisk !== undefined &&
+        metaRisk !== "low" &&
+        metaRisk !== "normal" &&
+        metaRisk !== "high"
+      ) {
+        throw new Error(`PLAN.md task "${text}" has malformed risk metadata.`);
+      }
+      if (
+        meta.writeDispatchId !== undefined &&
+        (typeof meta.writeDispatchId !== "string" ||
+          !/^plan-write-[A-Za-z0-9._:-]{1,112}$/.test(meta.writeDispatchId))
+      ) {
+        throw new Error(
+          `PLAN.md task "${text}" has malformed writeDispatchId metadata.`,
+        );
+      }
+      if (
+        meta.writeWorkerRunId !== undefined &&
+        (typeof meta.writeWorkerRunId !== "string" ||
+          !meta.writeWorkerRunId.trim() ||
+          meta.writeWorkerRunId.length > 128 ||
+          !/^[A-Za-z0-9._:-]+$/.test(meta.writeWorkerRunId))
+      ) {
+        throw new Error(
+          `PLAN.md task "${text}" has malformed writeWorkerRunId metadata.`,
+        );
+      }
+      const metaWriteApplyStateValue = metaWriteApplyState(meta);
+      if (
+        meta.execution === "write" &&
+        (!metaWriteCapabilities?.length || !metaWriteBudgetValue)
+      ) {
+        throw new Error(
+          `PLAN.md write task "${text}" needs non-empty writeCapabilities and a bounded writeBudget. No write worker will start.`,
+        );
+      }
+      if (
+        meta.execution !== "write" &&
+        (metaWriteCapabilities !== undefined ||
+          metaWriteBudgetValue !== undefined ||
+          meta.writeDispatchId !== undefined ||
+          meta.writeWorkerRunId !== undefined ||
+          metaWriteApplyStateValue !== undefined)
+      ) {
+        throw new Error(
+          `PLAN.md task "${text}" contains write metadata without execution "write".`,
         );
       }
       const metaFiles = metaStringArray(meta, "files", "task");
@@ -479,10 +697,32 @@ export function parsePlanMarkdown(
         title: text,
         description: "",
         files: metaFiles ?? known?.files ?? [],
+        execution:
+          meta.execution === "research" ||
+          meta.execution === "agent" ||
+          meta.execution === "write"
+            ? meta.execution
+            : known?.execution,
+        writeCapabilities:
+          (metaWriteCapabilities as PlanTask["writeCapabilities"]) ??
+          known?.writeCapabilities,
+        writeBudget: metaWriteBudgetValue ?? known?.writeBudget,
+        risk: metaRisk ?? known?.risk,
+        writeDispatchId:
+          typeof meta.writeDispatchId === "string"
+            ? meta.writeDispatchId
+            : known?.writeDispatchId,
+        writeWorkerRunId:
+          typeof meta.writeWorkerRunId === "string"
+            ? meta.writeWorkerRunId
+            : known?.writeWorkerRunId,
+        writeApplyState: metaWriteApplyStateValue ?? known?.writeApplyState,
         dependencies: metaDependencies ?? known?.dependencies,
         acceptanceCriteria: metaAcceptance ?? known?.acceptanceCriteria,
         contextBudget: metaContextBudget(meta) ?? known?.contextBudget,
         result: typeof meta.result === "string" ? meta.result : known?.result,
+        context: metaTaskContext(meta) ?? known?.context,
+        researchResult: metaResearchResult(meta) ?? known?.researchResult,
         attempts: Number.isInteger(meta.attempts)
           ? meta.attempts
           : known?.attempts,
@@ -557,6 +797,13 @@ export function parsePlanMarkdown(
   const reattach = (task: PlanTask, known: PlanTask, how: string) => {
     task.id = known.id;
     if (!task.files.length) task.files = known.files;
+    task.execution ??= known.execution;
+    task.writeCapabilities ??= known.writeCapabilities;
+    task.writeBudget ??= known.writeBudget;
+    task.risk ??= known.risk;
+    task.writeDispatchId ??= known.writeDispatchId;
+    task.writeWorkerRunId ??= known.writeWorkerRunId;
+    task.writeApplyState ??= known.writeApplyState;
     task.dependencies ??= known.dependencies;
     task.acceptanceCriteria ??= known.acceptanceCriteria;
     task.contextBudget ??= known.contextBudget;
