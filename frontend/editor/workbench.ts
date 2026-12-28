@@ -14,7 +14,12 @@ import type {
 } from "@continuedev/shared/editor";
 import * as monaco from "monaco-editor/editor";
 import "monaco-editor/features/register.all";
-import { css, html, json, typescript } from "monaco-editor/languages/features/register.all";
+import {
+  css,
+  html,
+  json,
+  typescript,
+} from "monaco-editor/languages/features/register.all";
 import "monaco-editor/languages/definitions/css/register";
 import "monaco-editor/languages/definitions/html/register";
 import "monaco-editor/languages/definitions/javascript/register";
