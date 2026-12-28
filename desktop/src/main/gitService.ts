@@ -512,7 +512,10 @@ export async function handleGitRequest(
     }
     if (request.action === "diff") {
       const path = authorizeGitPath(fsPolicy, request.path, "read");
-      return { ok: true, diff: await fileDiff(cwd, path, !!request.staged, fsPolicy) };
+      return {
+        ok: true,
+        diff: await fileDiff(cwd, path, !!request.staged, fsPolicy),
+      };
     }
     if (request.action === "commitDiff") {
       if (!/^[0-9a-f]{4,64}$/i.test(request.hash)) {
