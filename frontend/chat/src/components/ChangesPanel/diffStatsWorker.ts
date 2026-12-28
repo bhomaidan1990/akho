@@ -52,10 +52,6 @@ export function contentRevision(original: string, modified: string): string {
   ].join(":");
 }
 
-/**
- * Owns one reusable module worker and a small transaction-scoped LRU cache.
- * Slow or over-budget inputs degrade to counts-only metadata in the navigator.
- */
 export class DiffStatsWorkerClient {
   private worker: DiffWorkerLike | undefined;
   private nextRequestId = 0;

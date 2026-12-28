@@ -27,11 +27,6 @@ export function isWithinDiffBudget(original: string, modified: string) {
   );
 }
 
-/**
- * Calculates line counts with the existing diff package's Myers-based
- * implementation. The renderer only receives the bounded summary, never
- * the complete diff or syntax-highlighted source.
- */
 export function computeDiffSummary(
   original: string,
   modified: string,
