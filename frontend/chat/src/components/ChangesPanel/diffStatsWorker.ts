@@ -1,7 +1,4 @@
-import {
-  isWithinDiffBudget,
-  type DiffSummary,
-} from "./diffStats";
+import { isWithinDiffBudget, type DiffSummary } from "./diffStats";
 
 interface DiffRequest {
   requestId: number;
@@ -72,10 +69,9 @@ export class DiffStatsWorkerClient {
 
   constructor(
     private readonly createWorker: WorkerFactory = () =>
-      new Worker(
-        new URL("./diffStats.worker.ts", import.meta.url),
-        { type: "module" },
-      ),
+      new Worker(new URL("./diffStats.worker.ts", import.meta.url), {
+        type: "module",
+      }),
     private readonly timeoutMs = DEFAULT_TIMEOUT_MS,
   ) {}
 

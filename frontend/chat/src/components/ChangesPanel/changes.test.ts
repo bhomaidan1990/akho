@@ -97,7 +97,9 @@ describe("Changes panel grouping", () => {
       groupConversationFileChanges(states, []).map((file) => file.filepath),
     ).toEqual(["/w/b.ts"]);
     expect(
-      groupConversationFileChanges(states, [], true).map((file) => file.filepath),
+      groupConversationFileChanges(states, [], true).map(
+        (file) => file.filepath,
+      ),
     ).toEqual(["/w/a.ts", "/w/b.ts"]);
   });
 
@@ -150,8 +152,9 @@ describe("bounded diff summaries", () => {
   });
 
   it("falls back when the combined line budget is exceeded", () => {
-    const large = Array.from({ length: DIFF_INPUT_BUDGET.maxLines + 1 }, (_, index) =>
-      `line ${index}`,
+    const large = Array.from(
+      { length: DIFF_INPUT_BUDGET.maxLines + 1 },
+      (_, index) => `line ${index}`,
     ).join("\n");
     expect(computeDiffSummary("", large)).toBeNull();
   });

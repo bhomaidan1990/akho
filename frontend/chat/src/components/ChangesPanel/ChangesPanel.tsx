@@ -186,9 +186,9 @@ export function ChangesPanel({
 
   const active =
     variant === "aside"
-      ? files.find((file) => file.filepath === activeFile) ??
+      ? (files.find((file) => file.filepath === activeFile) ??
         files.find((file) => file.filepath === reviewableStates[0]?.filepath) ??
-        files[0]
+        files[0])
       : undefined;
   const [activeDiffStats, setActiveDiffStats] = useState<{
     filepath: string;
