@@ -540,8 +540,7 @@ export function Chat() {
   const composerDraft = useAppSelector((state) => state.session.composerDraft);
   const pending = useAppSelector(selectDoneApplyStates);
   const pendingFiles = new Set(pending.map((state) => state.filepath)).size;
-  // Agent proposals update the review navigator, but never change the
-  // user's selected Task/Review panel. Review is opened explicitly.
+  // Agent proposals never change the selected Task/Review panel.
 
   // Save incrementally while a response is streaming. The short debounce keeps
   // disk writes bounded while preserving recent messages/context on reload.
