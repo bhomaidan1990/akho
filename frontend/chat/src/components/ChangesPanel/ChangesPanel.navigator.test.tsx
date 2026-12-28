@@ -90,34 +90,33 @@ describe("ChangesPanel navigator", () => {
   it(
     "keeps applying files visible and opens them without a review transaction",
     async () => {
-    const { store, ideMessenger } = await setup();
-    const post = vi.spyOn(ideMessenger, "post");
-    act(() => {
-      store.dispatch(
-        updateApplyState({
-          streamId: "streaming",
-          filepath: "file:///w/b.ts",
-          status: "streaming",
-        }),
+      const { store, ideMessenger } = await setup();
+      const post = vi.spyOn(ideMessenger, "post");
+      act(() => {
+        store.dispatch(
+          updateApplyState({
+            streamId: "streaming",
+            filepath: "file:///w/b.ts",
+            status: "streaming",
+          }),
+        );
+      });
+
+      expect(screen.getByRole("tab", { name: /b.ts/ })).toBeVisible();
+      fireEvent.click(
+        screen.getByRole("button", { name: "Open b.ts in editor" }),
       );
-    });
+      expect(post).toHaveBeenCalledWith("showFile", {
+        filepath: "file:///w/b.ts",
+        txId: undefined,
+      });
+      expect(
+        screen.getByRole("button", { name: "Open review tx-1 in editor" }),
+      ).toBeVisible();
+    },
+  );
 
-    expect(screen.getByRole("tab", { name: /b.ts/ })).toBeVisible();
-    fireEvent.click(
-      screen.getByRole("button", { name: "Open b.ts in editor" }),
-    );
-    expect(post).toHaveBeenCalledWith("showFile", {
-      filepath: "file:///w/b.ts",
-      txId: undefined,
-    });
-    expect(
-      screen.getByRole("button", { name: "Open review tx-1 in editor" }),
-    ).toBeVisible();
-  });
-
-  it(
-    "uses the Changes panel as a navigator instead of rendering a duplicate full diff",
-    async () => {
+  it("uses Changes as a navigator, not a second full diff", async () => {
       await setup();
 
       expect(screen.getByTestId("changes-panel")).toBeVisible();
@@ -128,6 +127,5 @@ describe("ChangesPanel navigator", () => {
       expect(
         screen.queryByRole("group", { name: "Change 1 of 2" }),
       ).toBeNull();
-    },
-  );
+  });
 });
