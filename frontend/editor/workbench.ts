@@ -617,6 +617,7 @@ function reportEdits(model: monaco.editor.ITextModel) {
 
 function activate(tab: Tab) {
   if (
+    editorHost.checkVisibility() &&
     activeTab &&
     activeTab !== tab &&
     editor?.getModel() === activeTab.model
@@ -972,6 +973,7 @@ function renderReview(selected?: ApplyState) {
   }
   if (
     selected &&
+    editorHost.checkVisibility() &&
     activeTab &&
     editor?.getModel() === activeTab.model
   ) {
