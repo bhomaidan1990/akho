@@ -1040,9 +1040,7 @@ function renderReview(selected?: ApplyState) {
   } else {
     const viewState = diffEditor.saveViewState();
     const position = diffEditor.getModifiedEditor().getPosition();
-    if (
-      models.original.getValue() !== (state.originalFileContent ?? "")
-    ) {
+    if (models.original.getValue() !== (state.originalFileContent ?? "")) {
       models.original.setValue(state.originalFileContent ?? "");
     }
     if (models.modified.getValue() !== (state.fileContent ?? "")) {
