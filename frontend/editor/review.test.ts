@@ -46,7 +46,6 @@ test("New chat hides the previous diff and only its owner can reopen a replay", 
   );
 });
 
-
 test("a newly pending transaction is not selected until the user opens it", () => {
   const edit = { ...first, sessionId: "original" };
   const scope = { sessionId: "original", txIds: [edit.txId] };
@@ -64,20 +63,39 @@ test("settling one of two same-file transactions preserves the other transaction
   assert.deepEqual(queue, [second]);
 });
 
-test("closing, hiding, and closing all review tabs preserve pending transactions", () => {
-  const queue = [first, second];
-  let tabs = openReviewTab({ txIds: [] }, first.txId);
-  tabs = openReviewTab(tabs, second.txId);
-  assert.deepEqual(tabs, { txIds: [first.txId, second.txId], activeTxId: second.txId });
+test(
+  "closing, hiding, and closing all review tabs preserve pending transactions",
+  () => {
+    const queue = [first, second];
+    const firstTab = openReviewTab({ txIds: [] }, first.txId);
+    const bothTabs = openReviewTab(firstTab, second.txId);
+    assert.deepEqual(bothTabs, {
+      txIds: [first.txId, second.txId],
+      activeTxId: second.txId,
+    });
 
-  const hidden = hideReview(tabs);
-  assert.deepEqual(hidden, { txIds: [first.txId, second.txId], activeTxId: undefined });
-
-  const oneClosed = closeReviewTabState(hidden, first.txId);
-  assert.deepEqual(oneClosed, { txIds: [second.txId], activeTxId: undefined });
-  assert.deepEqual(closeAllReviewTabState(), { txIds: [], activeTxId: undefined });
-  assert.deepEqual(queue, [first, second]);
-});
+    const oneClosed = closeReviewTabState(bothTabs, first.txId);
+    assert.deepEqual(oneClosed, {
+      txIds: [second.txId],
+      activeTxId: second.txId,
+    });
+    const hidden = hideReview(oneClosed);
+    assert.deepEqual(hidden, {
+      txIds: [second.txId],
+      activeTxId: undefined,
+    });
+    const reopened = openReviewTab(hidden, first.txId);
+    assert.deepEqual(reopened, {
+      txIds: [second.txId, first.txId],
+      activeTxId: first.txId,
+    });
+    assert.deepEqual(closeAllReviewTabState(), {
+      txIds: [],
+      activeTxId: undefined,
+    });
+    assert.deepEqual(queue, [first, second]);
+  },
+);
 
 const change = (
   originalStartLineNumber: number,
