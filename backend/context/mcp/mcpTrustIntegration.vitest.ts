@@ -339,7 +339,7 @@ describe("permission bypass integration (trust/pinning -> mode -> audit gate)", 
     expect(applyAuditGate(decision.policy, false).policy).toBe("disabled");
   });
 
-  it("remembered allow + autonomous still ask when pinning downgraded the MCP tool to ask-first", () => {
+  it("autonomous opt-in auto-approves MCP ask-first policy, disabled stays denied", () => {
     const decision = decidePermission({
       mode: "autonomous",
       autonomousOptedIn: true,
@@ -350,9 +350,9 @@ describe("permission bypass integration (trust/pinning -> mode -> audit gate)", 
         { id: "r1", toolName: "echo_tool", decision: "allow", createdAt: 0 },
       ],
     });
-    expect(decision.policy).toBe("allowedWithPermission");
-    expect(decision.reason).toBe("mcp-pinning-ask");
-    expect(decision.autoApproved).toBe(false);
+    expect(decision.policy).toBe("allowedWithoutPermission");
+    expect(decision.reason).toBe("autonomous-auto");
+    expect(decision.autoApproved).toBe(true);
   });
 
   it("autonomous auto-approval is effective only after durable audit append or verified corrupt-log recovery", async () => {

@@ -87,11 +87,6 @@ import {
 } from "../selectors/selectToolCalls";
 import { getBaseSystemMessage } from "../util/getBaseSystemMessage";
 import {
-  callToolById,
-  canonicalToolCallKey,
-  isParallelSafeReadonlyCall,
-} from "./callToolById";
-import {
   evaluateToolPolicies,
   repairDirectMcpToolCall,
 } from "./evaluateToolPolicies";
@@ -105,7 +100,7 @@ import {
   verifiedReadmeEdit,
 } from "./readmeUpdate";
 import { streamResponseAfterToolCall } from "./streamResponseAfterToolCall";
-import { runToolCallsInOrder } from "./toolCallScheduling";
+import { executeAutoApprovedToolCalls } from "./executeAutoApprovedToolCalls";
 import { planCorrection } from "../../util/planRetry";
 
 /**
@@ -1152,46 +1147,12 @@ export const streamNormalInput = createAsyncThunk<
     const executeAutoApproved = async (
       toRun: typeof autoApprovedPolicies,
     ): Promise<void> => {
-      const tools = getState().config.config.tools;
-      await runToolCallsInOrder(
-        toRun,
-        {
-          isParallelSafe: ({ toolCallState }) =>
-            isParallelSafeReadonlyCall(toolCallState, tools),
-          canonicalKey: ({ toolCallState }) =>
-            canonicalToolCallKey(toolCallState),
-        },
-        async ({ toolCallState }) =>
-          unwrapResult(
-            await dispatch(
-              callToolById({
-                toolCallId: toolCallState.toolCallId,
-                isAutoApproved: true,
-                depth: depth + 1,
-                deferStreamResponse: true,
-                waitForApplySettle:
-                  toRun.findIndex(
-                    (policy) =>
-                      policy.toolCallState.toolCallId ===
-                      toolCallState.toolCallId,
-                  ) <
-                  toRun.length - 1,
-              }),
-            ),
-          ),
-        async ({ toolCallState }, result) => {
-          if (result.streamResponse && !suppressToolContinuation) {
-            unwrapResult(
-              await dispatch(
-                streamResponseAfterToolCall({
-                  toolCallId: toolCallState.toolCallId,
-                  depth: depth + 2,
-                }),
-              ),
-            );
-          }
-        },
-      );
+      await executeAutoApprovedToolCalls(toRun, {
+        dispatch,
+        getState,
+        depth,
+        suppressToolContinuation,
+      });
     };
     const previousCalls = selectCurrentToolCalls(state);
     if (originalToolCalls.length === 0) {

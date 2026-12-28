@@ -1225,6 +1225,7 @@ describe("streamResponseThunk", () => {
         },
       },
       sessionId: "session-123",
+      autonomousOptedIn: false,
       mcpSessionRecoveryApproved: false,
     });
 

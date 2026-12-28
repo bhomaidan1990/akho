@@ -894,7 +894,7 @@ describe("pre-approval MCP argument validation (issue 438)", () => {
       {},
       "agent",
       { draw_create_new_diagram: toolDefinition(tools[1] as any) },
-      { mode: "autonomous", rules: [], autonomousOptedIn: true },
+      { mode: "smart", rules: [], autonomousOptedIn: false },
     );
     expect(always.policy).toBe("allowedWithoutPermission");
     const otherTool = await evaluateToolPolicy(
@@ -909,7 +909,7 @@ describe("pre-approval MCP argument validation (issue 438)", () => {
       {},
       "agent",
       { draw_create_new_diagram: toolDefinition(tools[1] as any) },
-      { mode: "autonomous", rules: [], autonomousOptedIn: true },
+      { mode: "smart", rules: [], autonomousOptedIn: false },
     );
     expect(otherTool.policy).toBe("allowedWithPermission");
     const invalidAlways = await evaluateToolPolicy(
@@ -924,7 +924,7 @@ describe("pre-approval MCP argument validation (issue 438)", () => {
       {},
       "agent",
       { draw_create_new_diagram: toolDefinition(tools[1] as any) },
-      { mode: "autonomous", rules: [], autonomousOptedIn: true },
+      { mode: "smart", rules: [], autonomousOptedIn: false },
     );
     expect(invalidAlways.policy).toBe("disabled");
   });
@@ -1060,7 +1060,7 @@ describe("pre-approval MCP argument validation (issue 438)", () => {
       {},
       "agent",
       { draw_start_session: toolDefinition(tools[0] as any) },
-      { mode: "autonomous", rules: [], autonomousOptedIn: true },
+      { mode: "smart", rules: [], autonomousOptedIn: false },
     );
     expect(result.policy).toBe("allowedWithPermission");
     expect(result.toolCallState.awaitingApproval).toBe(true);
@@ -2126,7 +2126,7 @@ describe("session recovery approval (issue 440)", () => {
       {},
       "agent",
       { draw_create_new_diagram: toolDefinition(all[1] as any) },
-      { mode: "autonomous", rules: [], autonomousOptedIn: true },
+      { mode: "smart", rules: [], autonomousOptedIn: false },
     );
     // Init tool still asks, so the combined call asks and the
     // approval card disclosure covers the re-init.
@@ -2671,7 +2671,7 @@ describe("tool-call repair gaps (issue 427)", () => {
       {},
       "agent",
       { "workspace-tools_read_file": toolDefinition(targetTool()) },
-      { mode: "autonomous", rules: [], autonomousOptedIn: true },
+      { mode: "smart", rules: [], autonomousOptedIn: false },
     );
     expect(wrapperOnly.policy).toBe("allowedWithPermission");
   });

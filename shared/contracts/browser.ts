@@ -168,6 +168,7 @@ export const browserRequestSchema = z
   .object({
     requestId: z.string().uuid(),
     continueSessionId: z.string().min(1).max(256),
+    autonomousOptedIn: z.boolean().optional(),
     operation: browserOperationSchema,
   })
   .strict();

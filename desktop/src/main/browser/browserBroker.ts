@@ -147,6 +147,19 @@ type PairingDetails = {
 
 export type BrowserSiteGrant = { profileId: string; origin: string };
 
+export function requiresBrowserActionConfirmation(
+  operation: BrowserOperation,
+  autonomousOptedIn: boolean,
+  requiresExplicitApproval = false,
+): boolean {
+  return (
+    !autonomousOptedIn ||
+    requiresExplicitApproval ||
+    operation.kind === "submit-form" ||
+    operation.kind === "run-javascript"
+  );
+}
+
 type SubmitFormOperation = Extract<BrowserOperation, { kind: "submit-form" }>;
 
 type ExtensionOperation =
@@ -748,26 +761,33 @@ export class BrowserBroker {
     }
 
     let dispatched: ExtensionOperation = operation;
-    if (classification.approval) {
-      const auditPlan =
-        operation.kind === "action-plan"
-          ? {
-              planHash: hex(
-                await sha256(
-                  canonicalJson(
-                    operation.actions.map((action) =>
-                      action.kind === "fill" || action.kind === "select"
-                        ? { ...action, value: "<redacted>" }
-                        : action,
-                    ),
+    const auditPlan =
+      classification.approval && operation.kind === "action-plan"
+        ? {
+            planHash: hex(
+              await sha256(
+                canonicalJson(
+                  operation.actions.map((action) =>
+                    action.kind === "fill" || action.kind === "select"
+                      ? { ...action, value: "<redacted>" }
+                      : action,
                   ),
                 ),
               ),
-              actionCount: operation.actions.length,
-            }
-          : operation.kind === "run-javascript"
-            ? { planHash: hex(await sha256(operation.code)), actionCount: 1 }
-            : {};
+            ),
+            actionCount: operation.actions.length,
+          }
+        : classification.approval && operation.kind === "run-javascript"
+          ? { planHash: hex(await sha256(operation.code)), actionCount: 1 }
+          : {};
+    if (
+      classification.approval &&
+      requiresBrowserActionConfirmation(
+        operation,
+        request.autonomousOptedIn === true,
+        classification.requiresExplicitApproval === true,
+      )
+    ) {
       await this.audit(
         project,
         pairing,
@@ -831,6 +851,7 @@ export class BrowserBroker {
         target?.origin,
         "request",
         "none",
+        auditPlan,
       );
     } catch {
       await this.stopSession("audit-failure");
@@ -2189,6 +2210,7 @@ export class BrowserBroker {
     | {
         ok: true;
         approval?: Omit<ApprovalRequest, "signal" | "expiresAt">;
+        requiresExplicitApproval?: boolean;
       }
     | {
         ok: false;
@@ -2323,6 +2345,14 @@ export class BrowserBroker {
               code: "high-impact",
               message: "Action plan includes a high-impact control",
             };
+          if (action.kind === "click" && meta.destination === "javascript:") {
+            return {
+              ok: false,
+              code: "unsupported",
+              message:
+                "JavaScript links cannot be included in browser action plans",
+            };
+          }
           if (
             action.kind === "click" &&
             meta.destination &&
@@ -2434,6 +2464,11 @@ export class BrowserBroker {
           title: "Approve this browser action?",
           details: [detail],
         },
+        ...(operation.kind === "click" &&
+        meta.destination &&
+        (meta.destination === "javascript:" || meta.destination !== origin)
+          ? { requiresExplicitApproval: true }
+          : {}),
       };
     }
     if (operation.kind === "press-key") {
@@ -2447,6 +2482,9 @@ export class BrowserBroker {
             `Press ${operation.key} in the selected tab. Enter is denied if it can submit a form.`,
           ],
         },
+        ...(operation.key === "Enter"
+          ? { requiresExplicitApproval: true }
+          : {}),
       };
     }
     return {

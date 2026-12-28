@@ -22,6 +22,7 @@ export interface ToolExtras {
   modelKey?: string;
   abortSignal?: AbortSignal;
   sessionId?: string;
+  autonomousOptedIn?: boolean;
   /**
    * Approval covered one declared session re-init plus one retry
    * (issue 440). Absent means guidance-only recovery.

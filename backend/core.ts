@@ -1717,6 +1717,7 @@ export class Core {
         data.mcpSessionRecoveryApproved,
         data.mcpSessionRecoveryApprovalBinding,
         data.internalOptions,
+        data.autonomousOptedIn,
       ),
     );
 
@@ -1925,6 +1926,7 @@ export class Core {
     mcpSessionRecoveryApproved?: boolean,
     mcpSessionRecoveryApprovalBinding?: string,
     internalOptions?: InternalToolCallOptions,
+    autonomousOptedIn?: boolean,
   ) {
     const loaded = await this.configHandler.loadConfig();
     if (!loaded.config) {
@@ -1972,6 +1974,7 @@ export class Core {
         onPartialOutput,
         codeBaseIndexer: this.codeBaseIndexer,
         sessionId,
+        autonomousOptedIn: autonomousOptedIn === true,
         mcpSessionRecoveryApproved,
         mcpSessionRecoveryApprovalBinding,
         internalOptions,

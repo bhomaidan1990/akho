@@ -110,6 +110,7 @@ export async function browserToolImpl(
   const request = browserRequestSchema.parse({
     requestId: randomUUID(),
     continueSessionId: extras.sessionId,
+    autonomousOptedIn: extras.autonomousOptedIn === true,
     operation,
   });
 

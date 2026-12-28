@@ -6,23 +6,22 @@ import { renderWithProviders } from "../../../util/test/render";
 import { PermissionsSection } from "./PermissionsSection";
 
 describe("PermissionsSection", () => {
-  it("moves between modes with the keyboard and requires a separate session opt-in", async () => {
+  it("selecting Autonomous opts in this session, revoke returns to Smart", async () => {
     const { user, store } = await renderWithProviders(<PermissionsSection />);
     await user.tab();
     expect(screen.getByRole("radio", { name: "Smart" })).toHaveFocus();
     await user.keyboard("{ArrowRight}");
     expect(screen.getByRole("radio", { name: "Autonomous" })).toBeChecked();
-    expect(store.getState().ui.autonomousOptInSessionId).toBeNull();
-    await user.tab();
-    await user.keyboard("{Enter}");
     expect(store.getState().ui.autonomousOptInSessionId).toBe(
       store.getState().session.id,
     );
+    expect(screen.getByText(/Autonomous is active/)).toBeVisible();
     await user.click(
       screen.getByRole("button", { name: "Revoke session access" }),
     );
     expect(store.getState().ui.autonomousOptInSessionId).toBeNull();
-    expect(screen.getByText(/Smart rules apply/)).toBeVisible();
+    expect(store.getState().ui.permissionMode).toBe("smart");
+    expect(screen.getByRole("radio", { name: "Smart" })).toBeChecked();
   });
 
   it("validates, adds and removes a shell deny rule", async () => {
