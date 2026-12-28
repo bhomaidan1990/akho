@@ -2984,10 +2984,12 @@ function renderProblems() {
   const list = byId("problems-list");
   const summary = byId("problems-summary");
   const markers = tabs.flatMap((tab) =>
-    monaco.editor.getModelMarkers({ resource: tab.model.uri }).map((marker) => ({
-      path: tab.path,
-      marker,
-    })),
+    monaco.editor
+      .getModelMarkers({ resource: tab.model.uri })
+      .map((marker) => ({
+        path: tab.path,
+        marker,
+      })),
   );
   const severityRank = (severity: monaco.MarkerSeverity) =>
     severity === monaco.MarkerSeverity.Error
