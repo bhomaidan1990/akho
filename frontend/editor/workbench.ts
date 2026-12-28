@@ -4269,9 +4269,14 @@ function wirePalette() {
 
 function focusNextPane() {
   if (!activeProjectId || overlays.some((overlay) => !overlay.hidden)) return;
+  const activeGroupTabs =
+    editorGroupViews.get(editorGroupsState.activeGroupId)?.tabsEl ?? tabsEl;
   const panes = [
     { host: tree, target: tree.querySelector<HTMLElement>(".node") },
-    { host: tabsEl, target: tabsEl.querySelector<HTMLElement>(".tab.active") },
+    {
+      host: activeGroupTabs,
+      target: activeGroupTabs.querySelector<HTMLElement>(".tab.active"),
+    },
     {
       host: byId("editor-pane"),
       target: diffHost.checkVisibility()
