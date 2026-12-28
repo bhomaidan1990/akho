@@ -102,7 +102,7 @@ describe("MCP echo server (manager acceptance)", () => {
       "echo",
     );
     const result = await manager
-      .getConnection("echo")!
+      .getConnection(reviewed.id)!
       .callTool("echo", { text: "hello" });
     expect(JSON.stringify(result)).toContain("echo: hello");
     await manager.shutdown();

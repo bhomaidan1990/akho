@@ -221,23 +221,29 @@ describe("adding a preset disabled", () => {
     fs.rmSync(workspaceDir, { recursive: true, force: true });
   });
 
-  it("writes the workspace definition and persists it disabled", async () => {
+  it("writes a standard Agent Plugin package and persists its server disabled", async () => {
     const blender = findMcpPreset("blender-lab")!;
     const disabledStorePath = path.join(workspaceDir, "disabled.json");
     await addMcpServers(ide, [blender.server], blender.scope, {
       disabled: blender.startDisabled,
       disabledStorePath,
     });
-    const content = JSON.parse(
-      fs.readFileSync(
-        path.join(workspaceDir, ".continue", "mcpServers", "blender-lab.json"),
-        "utf8",
-      ),
-    );
+    const pluginDir = path.join(workspaceDir, ".continue", "plugins", "blender-lab");
+    const manifest = JSON.parse(fs.readFileSync(path.join(pluginDir, "plugin.json"), "utf8"));
+    const content = JSON.parse(fs.readFileSync(path.join(pluginDir, "mcp.json"), "utf8"));
+    expect(manifest).toMatchObject({
+      $schema: "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
+      name: "blender-lab",
+    });
     expect(content).toEqual({
-      type: "stdio",
-      command: "uvx",
-      args: blender.server.args,
+      $schema: "https://agent-plugins.org/schemas/1.1.0/mcp.schema.json",
+      mcpServers: {
+        "blender-lab": {
+          type: "stdio",
+          command: "uvx",
+          args: blender.server.args,
+        },
+      },
     });
     expect(isMcpServerDisabled("blender-lab", disabledStorePath)).toBe(true);
   });
@@ -282,7 +288,7 @@ describe("adding a preset disabled", () => {
     ).rejects.toThrow();
     expect(
       fs.existsSync(
-        path.join(workspaceDir, ".continue", "mcpServers", "blender-lab.json"),
+        path.join(workspaceDir, ".continue", "plugins", "blender-lab", "mcp.json"),
       ),
     ).toBe(false);
   });
@@ -626,16 +632,22 @@ describe("code-review-graph preset", () => {
           path.join(
             workspaceDir,
             ".continue",
-            "mcpServers",
-            "code-review-graph.json",
+            "plugins",
+            "code-review-graph",
+            "mcp.json",
           ),
           "utf8",
         ),
       );
       expect(content).toEqual({
-        type: "stdio",
-        command: "code-review-graph",
-        args: preset.server.args,
+        $schema: "https://agent-plugins.org/schemas/1.1.0/mcp.schema.json",
+        mcpServers: {
+          "code-review-graph": {
+            type: "stdio",
+            command: "code-review-graph",
+            args: preset.server.args,
+          },
+        },
       });
       // Enabled by default: no persisted disable is written on add.
       // Starting still goes through workspace trust on config load;

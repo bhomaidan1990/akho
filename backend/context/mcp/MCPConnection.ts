@@ -13,8 +13,8 @@ import {
 import type { JsonSchemaValidator } from "@modelcontextprotocol/sdk/validation";
 import { AjvJsonSchemaValidator } from "@modelcontextprotocol/sdk/validation/ajv";
 import { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
-import { accessSync, constants as fsConstants, existsSync } from "fs";
-import { delimiter, join } from "path";
+import { accessSync, constants as fsConstants, existsSync, mkdirSync, realpathSync, statSync } from "fs";
+import { delimiter, isAbsolute, join, relative, resolve } from "path";
 import { homedir } from "os";
 import { fileURLToPath } from "url";
 
@@ -52,6 +52,7 @@ import {
   type McpPresetToolPolicy,
 } from "@continuedev/shared/context/mcp/mcpPresets";
 import { getEnvPathFromUserShell } from "../../util/shellPath";
+import { getContinueGlobalPath } from "../../util/paths";
 import { maskMcpSessionRecoveryForDisplay } from "@continuedev/shared/context/mcp/mcpSessionRecovery";
 import { getOauthToken } from "./MCPOauth";
 import {
@@ -110,6 +111,64 @@ export function resolveMcpCommand(
     }
   }
   return command;
+}
+
+function isWithin(root: string, target: string): boolean {
+  const relativePath = relative(root, target);
+  return relativePath === "" ||
+    (!relativePath.startsWith("..") && !isAbsolute(relativePath));
+}
+
+function resolvePluginPackagePath(root: string, value: string): string {
+  const resolvedRoot = realpathSync(root);
+  const target = realpathSync(resolve(resolvedRoot, value.slice(2)));
+  const relativePath = relative(resolvedRoot, target);
+  if (relativePath.startsWith("..") || isAbsolute(relativePath)) {
+    throw new Error("Agent Plugin path escapes its package root");
+  }
+  return target;
+}
+
+function resolvePluginWorkingDirectory(root: string, data: string, configured?: string): string {
+  const rootPath = realpathSync(root);
+  const dataPath = realpathSync(data);
+  let target: string;
+  let boundary: string;
+  if (!configured || configured === "${PLUGIN_ROOT}") {
+    target = rootPath;
+    boundary = rootPath;
+  } else if (configured === "${PLUGIN_DATA}") {
+    target = dataPath;
+    boundary = dataPath;
+  } else if (configured.startsWith("${PLUGIN_ROOT}/")) {
+    target = resolvePluginPackagePath(rootPath, `./${configured.slice("${PLUGIN_ROOT}/".length)}`);
+    boundary = rootPath;
+  } else if (configured.startsWith("${PLUGIN_DATA}/")) {
+    const candidate = resolve(dataPath, configured.slice("${PLUGIN_DATA}/".length));
+    if (!isWithin(dataPath, candidate)) {
+      throw new Error("Agent Plugin working directory escapes PLUGIN_DATA");
+    }
+    let existingAncestor = candidate;
+    while (!existsSync(existingAncestor) && existingAncestor !== dataPath) {
+      existingAncestor = resolve(existingAncestor, "..");
+    }
+    if (!isWithin(dataPath, realpathSync(existingAncestor))) {
+      throw new Error("Agent Plugin working directory traverses a symlink outside PLUGIN_DATA");
+    }
+    mkdirSync(candidate, { recursive: true, mode: 0o700 });
+    target = realpathSync(candidate);
+    boundary = dataPath;
+  } else if (configured.startsWith("./")) {
+    target = resolvePluginPackagePath(rootPath, configured);
+    boundary = rootPath;
+  } else {
+    throw new Error("Invalid Agent Plugin working directory");
+  }
+  const relativePath = relative(boundary, target);
+  if (relativePath.startsWith("..") || isAbsolute(relativePath) || !statSync(target).isDirectory()) {
+    throw new Error("Agent Plugin working directory escapes its allowed root or is not a directory");
+  }
+  return target;
 }
 
 // Preset-specific setup guidance belongs here rather than growing
@@ -243,8 +302,9 @@ class MCPConnection implements McpServerAdapter {
   }
 
   getStatus(): MCPServerStatus {
+    const { agentPlugin: _agentPlugin, ...statusOptions } = this.options;
     return {
-      ...this.options,
+      ...statusOptions,
       // Init argument values never reach the GUI in status.
       sessionRecovery: maskMcpSessionRecoveryForDisplay(
         this.options.sessionRecovery,
@@ -726,11 +786,13 @@ Alternatively set them in ~/.continue/.env or the process environment.`,
                 ...init?.headers,
                 ...headers,
               },
+              ...(options.agentPlugin && { redirect: "error" as const }),
               ...(sseAgent && { agent: sseAgent }),
             }),
         },
         requestInit: {
           headers,
+          ...(options.agentPlugin && { redirect: "error" as const }),
           ...(sseAgent && { agent: sseAgent }),
         },
       },
@@ -754,6 +816,7 @@ Alternatively set them in ~/.continue/.env or the process environment.`,
       {
         requestInit: {
           headers,
+          ...(options.agentPlugin && { redirect: "error" as const }),
           ...(streamableAgent && { agent: streamableAgent }),
         },
       },
@@ -770,10 +833,36 @@ Alternatively set them in ~/.continue/.env or the process environment.`,
     );
 
     const lookup = mcpSecretLookup();
+    const plugin = options.agentPlugin;
+    let expandPluginValues = (value: string) => value;
+    let pluginRoot: string | undefined;
+    let pluginData: string | undefined;
+    if (plugin) {
+      pluginRoot = realpathSync(plugin.root);
+      const dataRoot = join(getContinueGlobalPath(), "plugin-data");
+      mkdirSync(dataRoot, { recursive: true, mode: 0o700 });
+      const realDataRoot = realpathSync(dataRoot);
+      const dataDirectory = resolve(realDataRoot, plugin.pluginName);
+      mkdirSync(dataDirectory, { recursive: true, mode: 0o700 });
+      pluginData = realpathSync(dataDirectory);
+      if (!isWithin(realDataRoot, pluginData)) {
+        throw new Error("Agent Plugin data directory escapes the managed plugin-data root");
+      }
+      expandPluginValues = (value) => value.replace(/\$\{(PLUGIN_ROOT|PLUGIN_DATA)\}/g, (_match, variable: string) =>
+        variable === "PLUGIN_ROOT" ? pluginRoot! : pluginData!,
+      );
+    }
+    const expandedEnv = plugin
+      ? Object.fromEntries(Object.entries(options.env ?? {}).map(([key, value]) => [key, expandPluginValues(value)]))
+      : options.env;
     const env = {
       ...commonEnvVars,
-      ...(resolveMcpSecretRecord(options.env, lookup).record ?? {}),
+      ...(resolveMcpSecretRecord(expandedEnv, lookup).record ?? {}),
     };
+    if (plugin && pluginRoot && pluginData) {
+      env.PLUGIN_ROOT = pluginRoot;
+      env.PLUGIN_DATA = pluginData;
+    }
 
     if (process.env.PATH !== undefined) {
       // Set the initial PATH from process.env
@@ -797,14 +886,22 @@ Alternatively set them in ~/.continue/.env or the process environment.`,
       }
     }
 
+    const configuredCommand =
+      plugin && options.command.startsWith("./")
+        ? resolvePluginPackagePath(pluginRoot!, options.command)
+        : options.command;
     const { command, args } = await this.resolveCommandForPlatform(
-      resolveMcpCommand(options.command, env.PATH),
+      resolveMcpCommand(configuredCommand, env.PATH),
       (options.args || []).map(
-        (arg) => resolveMcpSecretRefs(arg, lookup).value,
+        (arg) => resolveMcpSecretRefs(expandPluginValues(arg), lookup).value,
       ),
     );
 
-    const cwd = await this.resolveCwd(options.cwd);
+    const cwd = plugin
+      ? plugin.workingDirectory
+        ? await this.resolveCwd(plugin.workingDirectory)
+        : resolvePluginWorkingDirectory(pluginRoot!, pluginData!, options.cwd)
+      : await this.resolveCwd(options.cwd);
 
     return new StdioClientTransport({
       command,

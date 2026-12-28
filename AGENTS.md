@@ -2,6 +2,10 @@
 
 Instructions for any agent working on Akho. This file lives in git so the rules survive machine and VM restarts.
 
+## Plugin packages
+
+Use [Agent Plugins 1.1.0](https://agent-plugins.org/specification) for MCP integrations: root `plugin.json` and `mcp.json`, with standard `skills/<name>/SKILL.md` when included. Keep Akho-only settings under `com.akho.desktop` and credentials in the secret store; validate against the 1.1.0 schemas locally, never by fetching them at runtime.
+
 ## Skill gate
 
 - Failure that created this gate, 2026-12-27: a computer-control task acted on an assumed model, machine, app path and proof format. Skills existed but no trigger fired before delegation, worker briefs omitted skill paths, and vague completion criteria accepted a screenshot slideshow as a recording.

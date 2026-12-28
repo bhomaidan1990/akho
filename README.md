@@ -1,5 +1,9 @@
 # Akho
 
+## Plugins
+
+MCP integrations use [Agent Plugins 1.1.0](https://agent-plugins.org/specification): root `plugin.json`, root `mcp.json`, and `skills/<name>/SKILL.md` where applicable. Akho-specific settings belong under `com.akho.desktop`; credentials stay in the secret store.
+
 ## Dependencies
 
 ```bash

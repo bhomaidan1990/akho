@@ -291,6 +291,12 @@ export function mcpFingerprintFields(
     raw.env && typeof raw.env === "object" && !Array.isArray(raw.env)
       ? (raw.env as Record<string, unknown>)
       : {};
+  const agentPlugin =
+    raw.agentPlugin && typeof raw.agentPlugin === "object" && !Array.isArray(raw.agentPlugin)
+      ? (raw.agentPlugin as Record<string, unknown>)
+      : {};
+  const configuredWorkingDirectory =
+    stringOrNull(raw.cwd) ?? stringOrNull(agentPlugin.workingDirectory);
   const explicitType =
     typeof raw.type === "string" && KNOWN_TRANSPORTS.has(raw.type)
       ? raw.type
@@ -311,7 +317,7 @@ export function mcpFingerprintFields(
         )
       : [],
     command,
-    cwd: normalizePath(stringOrNull(raw.cwd)),
+    cwd: normalizePath(configuredWorkingDirectory),
     // Code-unit sort, never localeCompare: fingerprints must not depend
     // on the host locale.
     envKeys: Object.keys(env).sort(),

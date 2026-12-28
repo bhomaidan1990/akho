@@ -1467,6 +1467,13 @@ export interface MCPTool {
   };
 }
 
+export interface AgentPluginRuntime {
+  root: string;
+  pluginName: string;
+  serverKey: string;
+  workingDirectory?: string;
+}
+
 type BaseInternalMCPOptions = {
   id: string;
   name: string;
@@ -1476,6 +1483,7 @@ type BaseInternalMCPOptions = {
   timeout?: number;
   requestOptions?: RequestOptions;
   sourceFile?: string;
+  agentPlugin?: AgentPluginRuntime;
 };
 
 export type InternalStdioMcpOptions = BaseInternalMCPOptions & {
