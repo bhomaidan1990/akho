@@ -6,8 +6,8 @@ export interface DiffSummary {
 }
 
 export const DIFF_INPUT_BUDGET = {
-  maxCharacters: 1_000_000,
-  maxLines: 30_000,
+  maxCharacters: 512_000,
+  maxLines: 8_000,
   maxParts: 20_000,
 } as const;
 
