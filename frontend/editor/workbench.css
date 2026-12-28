@@ -1109,8 +1109,52 @@ code {
   border-color: var(--border-strong);
 }
 
+#editor-groups {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+}
+
 #editor,
 #diff-editor {
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+}
+
+#split-editor-wrap {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  border-left: 1px solid var(--border);
+}
+
+#split-editor-wrap[hidden] {
+  display: none;
+}
+
+#split-editor-head {
+  flex: none;
+  height: 42px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 10px 0 14px;
+  border-bottom: 1px solid var(--border-soft);
+  background: var(--surface);
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+}
+
+#split-editor-title {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+#split-editor {
   flex: 1;
   min-height: 0;
 }

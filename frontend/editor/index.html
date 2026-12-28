@@ -274,7 +274,24 @@
               Accept
             </button>
           </div>
-          <div id="editor"></div>
+          <div id="editor-groups">
+            <div id="editor"></div>
+            <div id="split-editor-wrap" hidden>
+              <div id="split-editor-head">
+                <span id="split-editor-title"></span>
+                <button
+                  id="split-editor-close"
+                  type="button"
+                  class="button secondary small"
+                  aria-label="Close split editor"
+                  title="Close split editor (Ctrl \)"
+                >
+                  Close split
+                </button>
+              </div>
+              <div id="split-editor"></div>
+            </div>
+          </div>
           <div id="diff-editor" hidden></div>
           <div id="image-preview" hidden>
             <img id="image-preview-img" alt="" />
