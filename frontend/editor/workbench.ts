@@ -34,6 +34,11 @@ import { isManagedPlanPath, renderPlanPreview } from "./planPreview";
 import { renderPlanPanel } from "./planPanel";
 import {
   changeAt,
+  closeAllReviewTabs as closeAllReviewTabState,
+  closeReviewTab as closeReviewTabState,
+  hideReview as hideReviewTabState,
+  openReviewTab as openReviewTabState,
+  type ReviewTabState,
   reconcileReview,
   rejectChange,
   removeReview,
@@ -153,7 +158,31 @@ let reviewQueue: ApplyState[] = [];
 let reviewScope: ReviewState | undefined;
 let review: ApplyState | undefined;
 let reviewChanges: monaco.editor.ILineChange[] | undefined;
+let reviewTabState: ReviewTabState = { txIds: [] };
+const reviewTabsByScope = new Map<string, ReviewTabState>();
 const reviewUndo = new Map<string, string[]>();
+
+function reviewTabScopeKey(
+  projectId: string | null = activeProjectId,
+  scope: ReviewState | undefined = reviewScope,
+) {
+  return projectId && scope?.sessionId
+    ? `${projectId}::${scope.sessionId}`
+    : undefined;
+}
+
+function rememberReviewTabs() {
+  const key = reviewTabScopeKey();
+  if (key) reviewTabsByScope.set(key, reviewTabState);
+}
+
+function restoreReviewTabs(
+  projectId: string | null,
+  scope: ReviewState | undefined,
+): ReviewTabState {
+  const key = reviewTabScopeKey(projectId, scope);
+  return key ? (reviewTabsByScope.get(key) ?? { txIds: [] }) : { txIds: [] };
+}
 let editor: monaco.editor.IStandaloneCodeEditor | undefined;
 let diffEditor: monaco.editor.IStandaloneDiffEditor | undefined;
 
@@ -339,56 +368,105 @@ function showEditor() {
 
 function renderTabs() {
   const focused = tabsEl.contains(document.activeElement);
-  tabsEl.replaceChildren(
-    ...tabs.map((tab) => {
-      const el = document.createElement("div");
-      const dirty =
-        !tab.planPreview &&
-        tab.model.getAlternativeVersionId() !== tab.savedVersion;
-      el.className = `tab${tab === activeTab ? " active" : ""}${dirty ? " dirty" : ""}`;
-      el.title = tab.path;
-      el.setAttribute("role", "tab");
-      el.setAttribute("aria-selected", String(tab === activeTab));
-      el.tabIndex = tab === activeTab ? 0 : -1;
-      const name = document.createElement("span");
-      name.className = "name";
-      name.textContent = tab.path.split("/").pop()!;
-      const icon = element("span", "icon");
-      icon.innerHTML = fileIcon(name.textContent);
-      if (tab.savedVersion === null) {
-        name.textContent = `Conflict: ${name.textContent}`;
-        el.title = `${tab.path} changed on disk. Saving will ask before overwriting.`;
-      }
-      const close = document.createElement("button");
-      close.className = "close";
-      close.tabIndex = -1;
-      close.setAttribute("aria-label", `Close ${name.textContent}`);
-      close.textContent = "×";
-      close.onclick = (event) => {
-        event.stopPropagation();
+  const fileTabs = tabs.map((tab) => {
+    const dirty =
+      !tab.planPreview &&
+      tab.model.getAlternativeVersionId() !== tab.savedVersion;
+    const el = document.createElement("div");
+    el.className = `tab${tab === activeTab && !review ? " active" : ""}${dirty ? " dirty" : ""}`;
+    el.title = tab.path;
+    el.setAttribute("role", "tab");
+    el.setAttribute("aria-selected", String(tab === activeTab && !review));
+    el.tabIndex = tab === activeTab && !review ? 0 : -1;
+    const name = document.createElement("span");
+    name.className = "name";
+    name.textContent = tab.path.split("/").pop()!;
+    const icon = element("span", "icon");
+    icon.innerHTML = fileIcon(name.textContent);
+    if (tab.savedVersion === null) {
+      name.textContent = `Conflict: ${name.textContent}`;
+      el.title = `${tab.path} changed on disk. Saving will ask before overwriting.`;
+    }
+    const close = document.createElement("button");
+    close.className = "close";
+    close.tabIndex = -1;
+    close.setAttribute("aria-label", `Close ${name.textContent}`);
+    close.textContent = "×";
+    close.onclick = (event) => {
+      event.stopPropagation();
+      closeTab(tab);
+    };
+    el.append(icon, name, close);
+    el.onclick = () => activate(tab);
+    el.onauxclick = (event) => {
+      if (event.button === 1) {
+        event.preventDefault();
         closeTab(tab);
-      };
-      el.append(icon, name, close);
-      el.onclick = () => activate(tab);
-      el.onauxclick = (event) => {
-        if (event.button === 1) {
-          event.preventDefault();
-          closeTab(tab);
-        }
-      };
-      return el;
-    }),
+      }
+    };
+    return el;
+  });
+  const pending = sessionReviews(reviewQueue, reviewScope);
+  const reviewTabEls = reviewTabState.txIds.flatMap((txId, index) => {
+    const state = pending.find((item) => reviewKey(item) === txId);
+    if (!state) return [];
+    const selected = review?.txId === txId;
+    const path = toRelative(state.filepath ?? "");
+    const el = document.createElement("div");
+    el.className = `tab review-tab${selected ? " active" : ""}`;
+    el.title = `${path} · transaction ${txId}`;
+    el.setAttribute("role", "tab");
+    el.setAttribute("aria-selected", String(selected));
+    el.tabIndex = selected ? 0 : -1;
+    const name = document.createElement("span");
+    name.className = "name";
+    name.textContent = `${path.split("/").pop() ?? path} · ${txId.slice(0, 6)}`;
+    const close = document.createElement("button");
+    close.className = "close";
+    close.tabIndex = -1;
+    close.setAttribute("aria-label", `Close review ${path} ${index + 1}`);
+    close.textContent = "×";
+    close.onclick = (event) => {
+      event.stopPropagation();
+      closeReviewTab(txId);
+    };
+    el.append(name, close);
+    el.onclick = () => openReviewTab(state);
+    el.onauxclick = (event) => {
+      if (event.button === 1) {
+        event.preventDefault();
+        closeReviewTab(txId);
+      }
+    };
+    return [el];
+  });
+  const closeAll = document.createElement("button");
+  closeAll.className = "review-close-all";
+  closeAll.type = "button";
+  closeAll.tabIndex = -1;
+  closeAll.setAttribute("aria-label", "Close all review tabs");
+  closeAll.title = "Close all review tabs without accepting or rejecting changes";
+  closeAll.textContent = "Close all";
+  closeAll.onclick = closeAllReviewTabs;
+  tabsEl.replaceChildren(
+    ...fileTabs,
+    ...reviewTabEls,
+    ...(reviewTabEls.length ? [closeAll] : []),
   );
   if (focused) tabsEl.querySelector<HTMLElement>(".tab.active")?.focus();
-  app.classList.toggle("has-file", tabs.length > 0 || !!review);
-  document
-    .querySelectorAll(".node[data-path]")
-    .forEach((node) =>
-      node.classList.toggle(
-        "active",
-        (node as HTMLElement).dataset.path === activeTab?.path,
-      ),
-    );
+  app.classList.toggle(
+    "has-file",
+    tabs.length > 0 || reviewTabState.txIds.length > 0,
+  );
+  const selectedPath = review?.filepath
+    ? toRelative(review.filepath)
+    : activeTab?.path;
+  document.querySelectorAll(".node[data-path]").forEach((node) =>
+    node.classList.toggle(
+      "active",
+      (node as HTMLElement).dataset.path === selectedPath,
+    ),
+  );
 }
 
 const IMAGE_EXTENSIONS = new Set([
@@ -495,6 +573,11 @@ function reportEdits(model: monaco.editor.ITextModel) {
 }
 
 function activate(tab: Tab) {
+  if (review) {
+    activeTab = tab;
+    hideReview();
+    return;
+  }
   activeTab = tab;
   reportTab(tab, "opened");
   if (!review) {
@@ -596,12 +679,12 @@ async function openFile(path: string, txId?: string) {
     ? selectReview(sessionReviews(reviewQueue, reviewScope), txId)
     : undefined;
   if (pending) {
-    renderReview(pending);
+    openReviewTab(pending);
     desktop.sendToChat("desktop/focusSettings", "navigation");
     diffEditor?.focus();
     if (pending.kind === "create") return;
   } else {
-    if (review) renderReview();
+    if (review) hideReview();
     if (txId) {
       noticeGentle("This edit is no longer pending.");
       return;
@@ -889,40 +972,78 @@ function renderReview(selected?: ApplyState) {
   renderTabs();
 }
 
+function openReviewTab(state: ApplyState) {
+  const txId = reviewKey(state);
+  reviewTabState = openReviewTabState(reviewTabState, txId);
+  rememberReviewTabs();
+  renderReview(state);
+}
+
+function hideReview() {
+  if (!review) return;
+  reviewTabState = hideReviewTabState(reviewTabState);
+  rememberReviewTabs();
+  renderReview();
+}
+
+function closeReviewTab(txId: string) {
+  const wasActive = review?.txId === txId;
+  reviewTabState = closeReviewTabState(reviewTabState, txId);
+  rememberReviewTabs();
+  if (wasActive) renderReview();
+  else renderTabs();
+}
+
+function closeAllReviewTabs() {
+  reviewTabState = closeAllReviewTabState();
+  rememberReviewTabs();
+  if (review) renderReview();
+  else renderTabs();
+}
+
 function syncReviews(scope?: ReviewState) {
+  if (reviewScope?.sessionId !== scope?.sessionId) {
+    rememberReviewTabs();
+    reviewScope = scope;
+    reviewTabState = restoreReviewTabs(activeProjectId, scope);
+    renderReview();
+    return;
+  }
   const next = visibleReview(reviewQueue, reviewScope, scope, review);
   reviewScope = scope;
-  if (review || (next && !editor?.hasTextFocus())) renderReview(next);
+  if (review) renderReview(next);
+  else renderTabs();
 }
 
 function showReview(state: ApplyState) {
   // Replay (restore/activate) re-emits pending states; dedupe by tx.
   const key = reviewKey(state);
   const existing = reviewQueue.findIndex((s) => reviewKey(s) === key);
-  if (existing >= 0) {
-    reviewQueue[existing] = state;
-    if (review && reviewKey(review) === key) {
-      renderReview(state);
-    }
-    return;
-  }
-  reviewQueue.push(state);
-}
+  if (existing >= 0) reviewQueue[existing] = state;
+  else reviewQueue.push(state);
 
-function closeReview(state: ApplyState) {
-  reviewUndo.delete(reviewKey(state));
-  const remaining = removeReview(reviewQueue, state, review);
-  if (!remaining) {
-    return;
-  }
-  const path = toRelative(state.filepath ?? "");
-  const open = tabs.find((tab) => tab.path === path);
-  if (open) reconcileReview(open, state);
-  if (review) {
-    renderReview(remaining.visible);
+  // Restore only an explicit selection; new proposals never steal focus.
+  if (review?.txId === key || reviewTabState.activeTxId === key) {
+    renderReview(state);
   } else {
     renderTabs();
   }
+}
+
+function closeReview(state: ApplyState) {
+  const txId = reviewKey(state);
+  reviewUndo.delete(txId);
+  reviewTabState = closeReviewTabState(reviewTabState, txId);
+  for (const [key, state] of reviewTabsByScope) {
+    reviewTabsByScope.set(key, closeReviewTabState(state, txId));
+  }
+  rememberReviewTabs();
+  const remaining = removeReview(reviewQueue, state, review);
+  const path = toRelative(state.filepath ?? "");
+  const open = tabs.find((tab) => tab.path === path);
+  if (open) reconcileReview(open, state);
+  if (review) renderReview(remaining?.visible);
+  else renderTabs();
 }
 
 const chevronIcon =
@@ -1814,6 +1935,7 @@ async function switchProject(state: ProjectState) {
   if (state.activeId !== activeProjectId) {
     if (!settings.hidden) setOverlay(undefined, true);
     if (activeProjectId) {
+      rememberReviewTabs();
       projectTabs.set(activeProjectId, { tabs, activeTab });
     }
   }
@@ -1846,6 +1968,7 @@ async function switchProject(state: ProjectState) {
   // active project's pending transactions on activate (PR-2.1).
   reviewQueue = [];
   reviewScope = state.reviewState;
+  reviewTabState = restoreReviewTabs(activeProjectId, reviewScope);
   syncPlanPanel(state.planState);
   const restored = activeProjectId
     ? projectTabs.get(activeProjectId)
@@ -3062,6 +3185,7 @@ async function init() {
       workspaceId: activeProjectId,
     });
   };
+  byId("hide-review").onclick = hideReview;
   byId("accept").onclick = () => settleReview(true);
   byId("reject").onclick = () => settleReview(false);
   byId("previous-change").onclick = () => goToChange(-1);
