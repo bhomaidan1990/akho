@@ -1109,9 +1109,14 @@ code {
   border-color: var(--border-strong);
 }
 
-#editor {
+#editor,
+#diff-editor {
   flex: 1;
   min-height: 0;
+}
+
+#diff-editor[hidden] {
+  display: none;
 }
 
 #empty-editor {
