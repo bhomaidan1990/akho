@@ -2072,6 +2072,30 @@ test(
 );
 
 test(
+  "editor Back and Forward commands are discoverable",
+  { skip },
+  async () => {
+    for (const label of ["Back", "Forward"]) {
+      await workbench.evaluate(
+        `document.querySelector('[data-command="palette"]').click()`,
+      );
+      await workbench.evaluate(`() => {
+        const input = document.getElementById("palette-input");
+        input.value = ${JSON.stringify(label)};
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+      }`);
+      const visible = await workbench.evaluate(
+        `[...document.querySelectorAll("#palette-list li")].some((item) => item.textContent.includes(${JSON.stringify(label)}))`,
+      );
+      assert.equal(visible, true, label);
+      await workbench.evaluate(
+        `document.querySelector("#palette-list li")?.click()`,
+      );
+    }
+  },
+);
+
+test(
   "a second launch hands its folder to the running window and exits",
   { skip, timeout: 30000 },
   async () => {
