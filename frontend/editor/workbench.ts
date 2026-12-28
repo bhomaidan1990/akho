@@ -893,7 +893,7 @@ function renderReviewTitle(state: ApplyState, path: string) {
   const pendingFiles = new Set(pending.map((item) => item.filepath)).size;
   const pendingLabel =
     pending.length > 1
-      ? ` (${pending.length} edits across ${pendingFiles} ${pendingFiles === 1 ? "file" : "files"})`
+      ? ` (${pending.length} edits, ${pendingFiles} ${pendingFiles === 1 ? "file" : "files"})`
       : "";
   byId("review-file").textContent =
     path + (state.kind === "create" ? " (new file)" : "") + pendingLabel;
