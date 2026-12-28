@@ -3147,17 +3147,20 @@ async function commandsFor(): Promise<Command[]> {
           {
             label: "Go to Definition",
             hint: "F12",
-            run: () => void editor?.getAction("editor.action.revealDefinition")?.run(),
+            run: () =>
+              void editor?.getAction("editor.action.revealDefinition")?.run(),
           },
           {
             label: "Peek Definition",
             hint: "Alt F12",
-            run: () => void editor?.getAction("editor.action.peekDefinition")?.run(),
+            run: () =>
+              void editor?.getAction("editor.action.peekDefinition")?.run(),
           },
           {
             label: "Find References",
             hint: "Shift F12",
-            run: () => void editor?.getAction("editor.action.goToReferences")?.run(),
+            run: () =>
+              void editor?.getAction("editor.action.goToReferences")?.run(),
           },
           {
             label: "Rename Symbol",
@@ -3172,7 +3175,8 @@ async function commandsFor(): Promise<Command[]> {
           {
             label: "Format Document",
             hint: "Shift Alt F",
-            run: () => void editor?.getAction("editor.action.formatDocument")?.run(),
+            run: () =>
+              void editor?.getAction("editor.action.formatDocument")?.run(),
           },
         ]
       : []),
