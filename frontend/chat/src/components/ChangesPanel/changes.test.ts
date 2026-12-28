@@ -123,9 +123,7 @@ describe("Changes panel grouping", () => {
         (file) => file.filepath,
       ),
     ).toEqual(["/w/a.ts", "/w/b.ts"]);
-    expect(
-      groupConversationFileChanges(states, [], true)[0].diffCount,
-    ).toBe(1);
+    expect(groupConversationFileChanges(states, [], true)[0].diffCount).toBe(1);
   });
 
   it("does not count failed or unchanged settled transactions as edits", () => {

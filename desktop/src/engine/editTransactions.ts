@@ -607,7 +607,6 @@ export class EditTransactionService {
   private readonly store: EditTransactionStore;
   private readonly opts: EditTxServiceOptions;
   private readonly now: () => number;
-  /** Serialize read/compare/write/verify for transactions targeting one file. */
   private readonly fileLocks = new Map<string, Promise<void>>();
 
   constructor(store: EditTransactionStore, opts: EditTxServiceOptions) {
@@ -879,11 +878,6 @@ export class EditTransactionService {
     return { outcome: "in-progress", tx };
   }
 
-  /**
-   * Run the complete settlement critical section under a per-file lock.
-   * Different tx_ids for the same filepath must not both validate against
-   * the same pre-image and then overwrite one another.
-   */
   private async withFileLock<T>(
     filepath: string,
     operation: () => Promise<T>,
@@ -905,7 +899,6 @@ export class EditTransactionService {
     }
   }
 
-  /** Conflict-check + write + verify for a tx already in `applying`. */
   private async applyClaimed(tx: EditTransaction): Promise<SettleResult> {
     return this.withFileLock(tx.filepath, async () => {
       const { workspaceId } = this.opts;

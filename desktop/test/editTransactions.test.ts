@@ -217,10 +217,10 @@ test("concurrent accepts for one file cannot overwrite each other", async () => 
     service.settle({ txId: second.txId, decision: "accept" }),
   ]);
 
-  assert.deepEqual(
-    [firstResult.outcome, secondResult.outcome].sort(),
-    ["applied", "conflict"],
-  );
+  assert.deepEqual([firstResult.outcome, secondResult.outcome].sort(), [
+    "applied",
+    "conflict",
+  ]);
   const applied =
     firstResult.outcome === "applied" ? firstResult : secondResult;
   assert.equal(readFileSync(target, "utf8"), applied.tx.proposedContent);
