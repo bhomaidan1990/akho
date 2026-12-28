@@ -275,6 +275,26 @@ describe("diff discipline checker", () => {
     assert.deepEqual(variant("No issue: typo fix"), { ok: true, errors: [] });
   });
 
+  it("exempts only the devel to main release promotion", () => {
+    const release = checkNewFiles({
+      body: "",
+      addedFiles: ["backend/historical.ts"],
+      diff: patch(["+/**", "+ * Historical.", "+ */"]),
+      baseRef: "main",
+      headRef: "devel",
+    });
+    assert.deepEqual(release, { ok: true, errors: [] });
+
+    const feature = checkNewFiles({
+      body: "",
+      addedFiles: ["backend/historical.ts"],
+      diff: patch(["+/**", "+ * Historical.", "+ */"]),
+      baseRef: "main",
+      headRef: "feat/example",
+    });
+    assert.equal(feature.ok, false);
+  });
+
   it("exempts bot authors from discipline and issue link fields", () => {
     const bot = { body: "", addedFiles: [], author: "dependabot[bot]" };
     assert.deepEqual(checkNewFiles(bot), { ok: true, errors: [] });

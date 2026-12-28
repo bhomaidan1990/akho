@@ -154,7 +154,12 @@ export function checkNewFiles({
   addedFiles = [],
   diff = "",
   author = "",
+  baseRef = "",
+  headRef = "",
 } = {}) {
+  if (baseRef === "main" && headRef === "devel") {
+    return { ok: true, errors: [] };
+  }
   const errors = [];
   const added = [...new Set(addedFiles.map(normalize).filter(Boolean))];
   const section = newFilesSection(body);
@@ -242,6 +247,8 @@ function main(argv) {
     addedFiles,
     diff: readFileSync(args["--diff"], "utf8"),
     author: event.pull_request?.user?.login ?? "",
+    baseRef: event.pull_request?.base?.ref ?? "",
+    headRef: event.pull_request?.head?.ref ?? "",
   });
   if (!result.ok) {
     console.error("New files check failed:");
@@ -251,9 +258,12 @@ function main(argv) {
     process.exit(1);
   }
   console.log(
-    addedFiles.length === 0
-      ? "New files check passed: no files added."
-      : "New files check passed: every added file lists its consumer.",
+    event.pull_request?.base?.ref === "main" &&
+      event.pull_request?.head?.ref === "devel"
+      ? "New files check passed: release promotion already gated on devel."
+      : addedFiles.length === 0
+        ? "New files check passed: no files added."
+        : "New files check passed: every added file lists its consumer.",
   );
 }
 
