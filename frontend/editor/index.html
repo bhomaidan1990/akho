@@ -322,6 +322,19 @@
             <button
               type="button"
               role="tab"
+              data-panel="problems"
+              aria-controls="panel-problems"
+              aria-selected="false"
+              title="Show diagnostics for open files (Ctrl Shift M)"
+            >
+              <svg viewBox="0 0 16 16" aria-hidden="true">
+                <path d="M8 1.5 14 13H2zM8 5.5v3.5m0 2v.1" />
+              </svg>
+              Problems
+            </button>
+            <button
+              type="button"
+              role="tab"
               data-panel="logs"
               aria-controls="panel-logs"
               aria-selected="false"
@@ -398,6 +411,17 @@
           </div>
           <p id="shell-hint" class="shell-hint muted"></p>
           <pre id="shell-output" data-testid="shell-output"></pre>
+        </div>
+        <div
+          id="panel-problems"
+          class="panel-body problems-panel"
+          role="tabpanel"
+          hidden
+        >
+          <div class="problem-head">
+            <span id="problems-summary" class="muted">No problems in open files</span>
+          </div>
+          <div id="problems-list" class="problems-list" aria-label="Problems"></div>
         </div>
         <div id="panel-logs" class="panel-body" role="tabpanel" hidden>
           <div class="shell-head">
