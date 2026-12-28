@@ -149,3 +149,37 @@ export async function saveTab(
   await desktop.write(tab.path, tab.model.getValue());
   tab.savedVersion = version;
 }
+
+export interface ReviewTabState {
+  txIds: string[];
+  activeTxId?: string;
+}
+
+/** Opening a review affects only its visual tab state, never the transaction queue. */
+export function openReviewTab(state: ReviewTabState, txId: string): ReviewTabState {
+  return {
+    txIds: state.txIds.includes(txId) ? state.txIds : [...state.txIds, txId],
+    activeTxId: txId,
+  };
+}
+
+/** Hiding a review keeps its tab available for reopening. */
+export function hideReview(state: ReviewTabState): ReviewTabState {
+  return { ...state, activeTxId: undefined };
+}
+
+/** Closing a review tab does not accept, reject, or remove its transaction. */
+export function closeReviewTab(
+  state: ReviewTabState,
+  txId: string,
+): ReviewTabState {
+  return {
+    txIds: state.txIds.filter((id) => id !== txId),
+    activeTxId: state.activeTxId === txId ? undefined : state.activeTxId,
+  };
+}
+
+/** Close All affects only visual tab state. */
+export function closeAllReviewTabs(): ReviewTabState {
+  return { txIds: [], activeTxId: undefined };
+}
