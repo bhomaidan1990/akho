@@ -190,10 +190,7 @@ import {
   errorLogLine,
   errorNotice,
 } from "@continuedev/shared/util/errorReport";
-import {
-  SessionChunkAssembler,
-  sessionChunkAt,
-} from "@continuedev/shared/util/sessionChunks";
+import { SessionTransfers } from "@continuedev/shared/util/sessionChunks";
 import { Logger } from "./util/Logger.js";
 
 function unavailableTool(name: string) {
@@ -462,9 +459,14 @@ export class Core {
       return historyManager.load(msg.data.id);
     });
 
+    const sessionTransfers = new SessionTransfers();
     on("history/loadChunk", (msg) => {
-      const session = historyManager.load(msg.data.id);
-      return sessionChunkAt(JSON.stringify(session), msg.data.index);
+      return sessionTransfers.loadChunk(
+        msg.data.transferId,
+        msg.data.id,
+        msg.data.index,
+        () => JSON.stringify(historyManager.load(msg.data.id)),
+      );
     });
 
     const saveSession = async (session: any) => {
@@ -480,11 +482,20 @@ export class Core {
       await saveSession(msg.data);
     });
 
-    const sessionChunks = new SessionChunkAssembler();
     on("history/saveChunk", async (msg) => {
-      const assembled = sessionChunks.add(msg.data.sessionId, msg.data);
+      const assembled = sessionTransfers.addChunk(
+        msg.data.sessionId,
+        msg.data.transferId,
+        msg.data,
+      );
       if (assembled !== undefined) {
-        await saveSession(JSON.parse(assembled));
+        const session = JSON.parse(assembled.serialized);
+        if (session?.sessionId !== assembled.sessionId) {
+          throw new Error(
+            "Assembled session does not match its transfer session",
+          );
+        }
+        await saveSession(session);
       }
     });
 

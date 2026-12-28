@@ -124,11 +124,14 @@ export type ToCoreFromIdeOrWebviewProtocol = {
   "history/delete": [{ id: string }, void];
   "history/load": [{ id: string }, Session];
   "history/loadChunk": [
-    { id: string; index: number },
+    { id: string; index: number; transferId: string },
     SessionChunk & { total: number },
   ];
   "history/save": [Session, void];
-  "history/saveChunk": [{ sessionId: string } & SessionChunk, void];
+  "history/saveChunk": [
+    { sessionId: string; transferId: string } & SessionChunk,
+    void,
+  ];
   "history/clear": [undefined, void];
   "history/search": [{ query: string; limit?: number }, SessionSearchResult[]];
   "history/export": [

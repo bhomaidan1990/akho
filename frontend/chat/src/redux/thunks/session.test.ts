@@ -311,6 +311,7 @@ describe("large session IPC chunking", () => {
       },
     ] as Session["history"];
     const chunks: any[] = [];
+    const loadRequests: any[] = [];
     const serialized = JSON.stringify(big);
     const messenger: any = {
       request: async (type: string, data: any) => {
@@ -326,11 +327,13 @@ describe("large session IPC chunking", () => {
           };
         }
         if (type === "history/loadChunk") {
+          loadRequests.push(data);
           const size = 1_000_000;
           const count = Math.ceil(serialized.length / size);
           return {
             status: "success",
             content: {
+              index: data.index,
               count,
               total: serialized.length,
               data: serialized.slice(
@@ -350,7 +353,12 @@ describe("large session IPC chunking", () => {
       expect(chunk.sessionId).toBe(big.sessionId);
     }
     expect(chunks.map((c) => c.data).join("")).toBe(serialized);
+    expect(new Set(chunks.map((c) => c.transferId)).size).toBe(1);
+    expect(chunks[0].transferId).toBeTruthy();
     const loaded = await getSession(messenger, big.sessionId);
+    expect(loadRequests.length).toBe(chunks.length);
+    expect(new Set(loadRequests.map((r) => r.transferId)).size).toBe(1);
+    expect(loadRequests[0].transferId).not.toBe(chunks[0].transferId);
     expect(loaded.history[0].message.content).toHaveLength(9_000_000);
   });
 });

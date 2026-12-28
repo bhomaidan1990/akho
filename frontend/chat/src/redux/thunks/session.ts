@@ -69,9 +69,11 @@ export async function persistSession(
         }
         return;
       }
+      const transferId = uuidv4();
       for (const chunk of splitSessionJson(serialized)) {
         const result = await ideMessenger.request("history/saveChunk", {
           sessionId: session.sessionId,
+          transferId,
           ...chunk,
         });
         if (result.status === "error") {
@@ -98,21 +100,30 @@ export async function getSession(
     throw new Error(result.error);
   }
   const parts: string[] = [];
+  const transferId = uuidv4();
   let total = -1;
-  for (let index = 0; total < 0 || parts.join("").length < total; index++) {
+  let received = 0;
+  for (let index = 0; total < 0 || received < total; index++) {
     const chunk = await ideMessenger.request("history/loadChunk", {
       id,
       index,
+      transferId,
     });
     if (chunk.status === "error") {
       throw new Error(chunk.error);
     }
+    if (chunk.content.index !== index) {
+      throw new Error(
+        "Saved chat changed while loading; try opening it again.",
+      );
+    }
     total = chunk.content.total;
     parts.push(chunk.content.data);
-    if (index >= chunk.content.count) break;
+    received += chunk.content.data.length;
+    if (received < total && index + 1 >= chunk.content.count) break;
   }
   const serialized = parts.join("");
-  if (serialized.length !== total) {
+  if (received !== total || serialized.length !== total) {
     throw new Error("Saved chat changed while loading; try opening it again.");
   }
   return JSON.parse(serialized) as Session;
