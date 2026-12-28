@@ -360,7 +360,11 @@ export function renderGitPanel(
             "Stage hunk",
             "Stage this hunk",
             () =>
-              void handlers.action({ action: "stageHunk", path: hunk.path, patch: hunk.patch }),
+              void handlers.action({
+                action: "stageHunk",
+                path: hunk.path,
+                patch: hunk.patch,
+              }),
             busy,
           ),
           button(
