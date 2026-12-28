@@ -1,4 +1,6 @@
 import { spawn } from "node:child_process";
+import { rgPath } from "@vscode/ripgrep";
+import { defaultIgnoresGlob } from "core/engine";
 import { randomUUID } from "node:crypto";
 import {
   chmodSync,
@@ -80,6 +82,10 @@ import {
   readAuthorizedText,
   writeAuthorizedText,
 } from "../security/safeFs.ts";
+import {
+  executeArgv,
+  PROCESS_EXECUTION_LIMITS,
+} from "../security/processExecution";
 import { createWorkspaceFsPolicy } from "../security/workspaceFsPolicy";
 import {
   createContextApprovals,
@@ -2843,6 +2849,68 @@ function createWindow() {
       .sort((a, b) =>
         a.isDir === b.isDir ? a.name.localeCompare(b.name) : a.isDir ? -1 : 1,
       );
+  });
+  handleWorkbench("fs:search", async (_event, query: string, maxResults?: number) => {
+    if (typeof query !== "string" || query.length > 256 || /[\0\r\n]/.test(query)) {
+      throw new Error("Search query must be a single line of at most 256 characters");
+    }
+    const text = query.trim();
+    if (!text) return [];
+
+    const workspace = requireActive();
+    const cwd = workspaceFsPolicy(workspace).authorize(workspace, "list");
+    const result = await executeArgv({
+      executable: rgPath,
+      args: [
+        "--color",
+        "never",
+        "--line-number",
+        "--no-heading",
+        "--path-separator",
+        "/",
+        "--ignore-file",
+        ".continueignore",
+        "--ignore-file",
+        ".gitignore",
+        "--glob",
+        defaultIgnoresGlob,
+        "--fixed-strings",
+        "--ignore-case",
+        "--max-count",
+        "50",
+        "-e",
+        text,
+        ".",
+      ],
+      cwd,
+      workspaceRoots: [workspace],
+      timeoutMs: 15_000,
+      maxOutputBytesPerStream: Math.min(
+        PROCESS_EXECUTION_LIMITS.defaultMaxOutputBytesPerStream,
+        512 * 1024,
+      ),
+      allowWorkspaceExecutable: true,
+      context: { permissionMode: "argv", approver: "internal" },
+    });
+
+    if (result.exitCode === 1) return [];
+    if (result.exitCode !== 0) {
+      throw new Error(result.stderr || `Workspace search exited with code ${result.exitCode}`);
+    }
+
+    const limit = Math.max(1, Math.min(200, Math.trunc(maxResults ?? 200)));
+    return result.stdout
+      .split(/\r?\n/)
+      .flatMap((line) => {
+        const match = /^(.+?):(\d+):(.*)$/.exec(line);
+        if (!match) return [];
+        return [{
+          filepath: match[1].replace(/^\.\//, ""),
+          lineNumber: Number(match[2]),
+          text: match[3].trimEnd(),
+        }];
+      })
+      .slice(0, limit);
   });
   // safeFs: O_NOFOLLOW/fd-pinned reads and atomic verified writes;
   // narrows the authorize-then-open TOCTOU window, does not close it.
