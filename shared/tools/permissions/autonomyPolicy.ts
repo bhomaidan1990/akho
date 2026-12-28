@@ -1,19 +1,4 @@
-// Autonomy policy (Phase 3 slice 3D): ties permission modes to the durable
-// audit log. Pure module (no fs) so GUI and core share the exact rules.
-//
-// Fail-closed contract:
-// - Every permission decision (auto-approved, ask, denied) is audit-logged
-//   to the durable store, not just auto-approvals.
-// - An auto-approval (allowedWithoutPermission) is only effective after
-//   its audit entry has been durably appended. If the audit store is
-//   unavailable/corrupt, non-Autonomous decisions degrade to ask-first.
-//   Autonomous hard-denies instead of prompting: the user already granted
-//   the session, so an approval dialog would contradict the mode.
-// - A denial never depends on the audit store: audit failure must not turn
-//   a deny into an ask or an allow. Ask-first likewise stays ask-first.
-// - Autonomous additionally still requires explicit per-session opt-in
-//   (enforced in decidePermission) and never bypasses a disabled base
-//   policy or a remembered deny.
+// Autonomy policy: permission modes tied to durable audit log.
 
 import type { ToolPolicy } from "../terminalSecurity";
 import type { PermissionAuditOutcome, PermissionMode } from "./permissionModes";
@@ -43,9 +28,7 @@ export function resolveAutonomySettings(
     return { ...FAIL_CLOSED_AUTONOMY_SETTINGS };
   }
   return {
-    // Present-but-invalid mode -> Manual (see sanitizePermissionMode);
-    // a missing mode in an otherwise-present settings object is also
-    // treated as Manual here, since the caller meant to specify policy.
+    // Present-but-invalid mode -> Manual (see sanitizePermissionMode); a missing mode in an otherwise-present settin
     mode:
       settings.mode === undefined
         ? "manual"

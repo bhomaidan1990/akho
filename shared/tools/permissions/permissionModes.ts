@@ -1,18 +1,4 @@
-// Design adapted from aaif-goose/goose (Apache-2.0) permission modes
-// (crates/goose/src/permission/*, docs/guides/managing-tools/goose-permissions.md).
-// Clean-room reimplementation in TypeScript; no goose code or branding copied.
-//
-// Fail-closed rules:
-// - A Chat-mode restriction or "disabled" base policy (per-tool setting,
-//   workspace trust, MCP pinning downgrade) is never overridden by permissions.
-// - A remembered deny rule wins over allow rules and over Autonomous mode.
-// - Smart never auto-approves MCP / unknown tools. Autonomous with
-//   session opt-in is the user approval for the session scope, including
-//   MCP and unknown tools from trusted, enabled servers. A disabled base
-//   policy (untrusted, disabled, disconnected) is never bypassed.
-// - Autonomous only auto-approves after an explicit opt-in for the current
-//   session; without it, it degrades to Smart behaviour.
-// - Audit entries carry only a redacted summary, never raw arguments/tokens.
+// Permission modes: Manual, Smart, Autonomous session opt-in.
 
 import type { ToolPolicy } from "../terminalSecurity";
 import { BuiltInToolNames } from "../builtIn";
@@ -271,19 +257,13 @@ const NETWORK_TOOLS = new Set<string>([
   BuiltInToolNames.FetchUrlContent,
 ]);
 
-// Capturing the user's screen or loading a photo sends image contents to
-// the selected model (possibly a cloud provider). That is never a silent
-// "read": Smart mode must ask, matching these tools' allowedWithPermission
-// default, even though they are readonly.
+// Capturing the user's screen or loading a photo sends image contents to the selected model (possibly a cloud pr
 const SENSITIVE_TOOLS = new Set<string>([
   BuiltInToolNames.TakeScreenshot,
   BuiltInToolNames.ReadImage,
   BuiltInToolNames.BrowserSubmitForm,
   BuiltInToolNames.BrowserRunJavaScript,
-  // Mouse/keyboard takeover (issue #216) is at least as sensitive as a
-  // screenshot, and decidePermission carves it out of every auto-approval
-  // path below. The lease and per-action-class policy live in
-  // computerControlPolicy.ts.
+  // Mouse/keyboard takeover (issue #216) is at least as sensitive as a screenshot, and decidePermission carves it
   BuiltInToolNames.ComputerControl,
 ]);
 
@@ -506,10 +486,7 @@ export function decidePermission(input: PermissionInput): PermissionDecision {
     return decide("disabled", "base-disabled");
   }
 
-  // Computer control carve-out (issue #216): remembered allow, explicit
-  // tool auto-approval, Smart, and Autonomous must never auto-approve
-  // mouse/keyboard takeover. A remembered deny still wins. Everything
-  // else asks, and the lease plus action-class policy decide from there.
+  // Computer control carve-out (issue #216): remembered allow, explicit tool auto-approval, Smart, and Autonomous
   if (input.toolName === BuiltInToolNames.ComputerControl) {
     const computerRules = rules.filter(
       (rule) => rule.toolName === input.toolName,
@@ -529,10 +506,7 @@ export function decidePermission(input: PermissionInput): PermissionDecision {
   if (matching.some((rule) => rule.decision === "deny")) {
     return decide("disabled", "remembered-deny");
   }
-  // Browser mutations and interactive terminal ask outside Autonomous.
-  // Session opt-in is the approval; remembered denies remain hard denial.
-  // Desktop exact-action confirmation for form submit and JavaScript and
-  // the computer-control lease remain separate explicit gates.
+  // Browser mutations and interactive terminal ask outside Autonomous. Session opt-in is the approval; remembered
   const alwaysAsk = new Set<string>([
     BuiltInToolNames.InteractiveTerminal,
     BuiltInToolNames.InstallSkill,
@@ -559,10 +533,7 @@ export function decidePermission(input: PermissionInput): PermissionDecision {
     return decide("allowedWithPermission", "dynamic-policy-ask");
   }
   if (matching.some((rule) => rule.decision === "allow")) {
-    // A remembered allow must not bypass MCP pinning: if the pinned
-    // definition check downgraded this tool to ask-first, keep asking.
-    // An args-scoped MCP rule carries its own pinned definition
-    // fingerprint, already matched above, so it is the pinning check.
+    // Remembered allow must not bypass MCP pinning downgrade.
     const scopedMcpAllow = matching.some(
       (rule) => rule.decision === "allow" && rule.mcpScope,
     );
