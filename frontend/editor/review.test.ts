@@ -2,6 +2,10 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   changeAt,
+  closeAllReviewTabs as closeAllReviewTabState,
+  closeReviewTab as closeReviewTabState,
+  hideReview,
+  openReviewTab,
   reconcileReview,
   rejectChange,
   removeReview,
@@ -58,6 +62,21 @@ test("settling one of two same-file transactions preserves the other transaction
     { visible: undefined },
   );
   assert.deepEqual(queue, [second]);
+});
+
+test("closing, hiding, and closing all review tabs preserve pending transactions", () => {
+  const queue = [first, second];
+  let tabs = openReviewTab({ txIds: [] }, first.txId);
+  tabs = openReviewTab(tabs, second.txId);
+  assert.deepEqual(tabs, { txIds: [first.txId, second.txId], activeTxId: second.txId });
+
+  const hidden = hideReview(tabs);
+  assert.deepEqual(hidden, { txIds: [first.txId, second.txId], activeTxId: undefined });
+
+  const oneClosed = closeReviewTabState(hidden, first.txId);
+  assert.deepEqual(oneClosed, { txIds: [second.txId], activeTxId: undefined });
+  assert.deepEqual(closeAllReviewTabState(), { txIds: [], activeTxId: undefined });
+  assert.deepEqual(queue, [first, second]);
 });
 
 const change = (
