@@ -1,4 +1,40 @@
 import winston from "winston";
+import { colorsEnabled } from "@continuedev/shared/util/colorEnv";
+
+function stderrColorsEnabled(): boolean {
+  return colorsEnabled(process.env, Boolean(process.stderr?.isTTY));
+}
+
+function stripAnsi(text: string): string {
+  return text.replace(/\u001b\[[0-9;]*m/g, "");
+}
+
+function formatLogLine(
+  level: string,
+  message: string,
+  meta: Record<string, unknown>,
+): string {
+  const key = stripAnsi(level).toLowerCase();
+  const labels: Record<string, string> = {
+    error: "ERROR",
+    warn: "WARN",
+    info: "INFO",
+  };
+  const label = labels[key] ?? key.toUpperCase();
+  const metaStr = Object.keys(meta).length ? ` ${JSON.stringify(meta)}` : "";
+  const prefix = "[@continuedev]";
+  if (!stderrColorsEnabled()) {
+    return `${prefix} ${label}: ${message}${metaStr}`;
+  }
+  const colors: Record<string, string> = {
+    error: "\x1b[31m\x1b[1m",
+    warn: "\x1b[33m",
+    info: "\x1b[36m",
+  };
+  const reset = "\x1b[0m";
+  const open = colors[key] ?? "";
+  return `${open}${prefix} ${label}${reset}: ${message}${metaStr}`;
+}
 
 class LoggerClass {
   private static instance: LoggerClass;
@@ -8,17 +44,15 @@ class LoggerClass {
     this.winston = winston.createLogger({
       level: "info",
       format: winston.format.combine(
-        winston.format.colorize(),
-        winston.format.timestamp(),
-        winston.format.printf(({ level, message, timestamp, ...meta }) => {
-          const metaStr = Object.keys(meta).length
-            ? ` ${JSON.stringify(meta)}`
-            : "";
-          return `[@continuedev] ${level}: ${message}${metaStr}`;
-        }),
+        winston.format.printf(({ level, message, ...meta }) =>
+          formatLogLine(
+            String(level),
+            String(message),
+            meta as Record<string, unknown>,
+          ),
+        ),
       ),
       transports: [
-        // Write all logs with importance level of `info` or higher to `info.log`
         ...(process.env.NODE_ENV === "test"
           ? [
               new winston.transports.File({
@@ -27,7 +61,6 @@ class LoggerClass {
               }),
             ]
           : []),
-        // Use stderr to avoid corrupting IPC stdout stream in the binary
         new winston.transports.Console({
           stderrLevels: ["error", "warn", "info", "debug"],
         }),

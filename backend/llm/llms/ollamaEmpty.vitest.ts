@@ -325,6 +325,64 @@ describe("Ollama empty length retry", () => {
     expect(message).toContain("16384 token context");
     expect(message).toContain("thinking off");
   });
+
+  it("falls back to client-parsed tools when empty-length retry hits tool not found", async () => {
+    const ollama = makeOllama([]);
+    ollama._getModelFileParams = (options: any, window: any) => ({
+      num_predict: options.maxTokens,
+      num_ctx: window?.numCtx,
+    });
+    let call = 0;
+    ollama.fetch = vi.fn(async () => {
+      call += 1;
+      const chunk =
+        call === 1
+          ? JSON.stringify({
+              message: { role: "assistant", content: "" },
+              done: true,
+              done_reason: "length",
+            }) + "\n"
+          : call === 2
+            ? JSON.stringify({
+                error: "tool 'run_terminal_command' not found",
+              }) + "\n"
+            : JSON.stringify({
+                message: {
+                  role: "assistant",
+                  content:
+                    "<tool_call><function=run_terminal_command><parameter=command>pwd</parameter></function></tool_call>",
+                },
+                done: true,
+                done_reason: "stop",
+              }) + "\n";
+      return {
+        status: 200,
+        body: (async function* () {
+          yield new TextEncoder().encode(chunk);
+        })(),
+      };
+    });
+    const msgs = await collect(
+      ollama._streamChat(
+        [{ role: "user", content: "where am I" }],
+        new AbortController().signal,
+        {
+          stream: true,
+          tools: [
+            {
+              type: "function",
+              function: { name: "run_terminal_command", parameters: {} },
+            },
+          ],
+        },
+      ),
+    );
+    expect(ollama.fetch).toHaveBeenCalledTimes(3);
+    const withCalls = msgs.find((m: any) => m.toolCalls?.length);
+    expect(withCalls?.toolCalls?.[0].function.name).toBe(
+      "run_terminal_command",
+    );
+  });
 });
 
 describe("Ollama learned empty length", () => {

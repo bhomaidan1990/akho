@@ -4,6 +4,78 @@ export interface APIError extends Error {
 
 export const RETRY_AFTER_HEADER = "Retry-After";
 
+export function isOllamaLlamaServerStartTimeout(error: unknown): boolean {
+  if (error && typeof error === "object") {
+    if (
+      (error as { ollamaLlamaServerStart?: boolean }).ollamaLlamaServerStart ===
+      true
+    ) {
+      return true;
+    }
+  }
+  const msg = error instanceof Error ? error.message : String(error ?? "");
+  return /timed out waiting for llama-server/i.test(msg);
+}
+
+export const OLLAMA_RUNTIME_WAIT_MS = 5 * 60_000;
+
+async function sleepMs(ms: number, signal?: AbortSignal | null): Promise<void> {
+  if (signal?.aborted) {
+    throw signal.reason ?? new Error("Aborted");
+  }
+  if (!signal) {
+    await new Promise((resolve) => setTimeout(resolve, ms));
+    return;
+  }
+  await new Promise<void>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      signal.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    const onAbort = () => {
+      clearTimeout(timer);
+      signal.removeEventListener("abort", onAbort);
+      reject(signal.reason ?? new Error("Aborted"));
+    };
+    signal.addEventListener("abort", onAbort);
+  });
+}
+
+export async function waitForOllamaLlamaServer<T>(
+  apiCall: () => Promise<T>,
+  options: {
+    deadlineMs?: number;
+    signal?: AbortSignal | null;
+    onWaiting?: (info: { attempt: number; delaySec: number }) => void;
+    sleep?: (ms: number, signal?: AbortSignal | null) => Promise<void>;
+  } = {},
+): Promise<T> {
+  const deadline = Date.now() + (options.deadlineMs ?? OLLAMA_RUNTIME_WAIT_MS);
+  const sleep = options.sleep ?? sleepMs;
+  let attempt = 0;
+  while (true) {
+    if (options.signal?.aborted) {
+      throw options.signal.reason ?? new Error("Aborted");
+    }
+    try {
+      return await apiCall();
+    } catch (error) {
+      const remainingMs = deadline - Date.now();
+      if (!isOllamaLlamaServerStartTimeout(error) || remainingMs <= 0) {
+        throw error;
+      }
+      const delaySec = Math.min(5 + attempt, 15);
+      options.onWaiting?.({ attempt, delaySec });
+      attempt += 1;
+      if (delaySec * 1000 >= remainingMs) {
+        await sleep(remainingMs, options.signal);
+        throw error;
+      }
+      await sleep(delaySec * 1000, options.signal);
+    }
+  }
+}
+
 const withExponentialBackoff = async <T>(
   apiCall: () => Promise<T>,
   maxTries = 5,
@@ -43,7 +115,7 @@ const withExponentialBackoff = async <T>(
         );
         await new Promise((resolve) => setTimeout(resolve, delay * 1000));
       } else {
-        throw error; // Re-throw other errors
+        throw error;
       }
     }
   }

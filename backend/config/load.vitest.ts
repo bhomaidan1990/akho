@@ -7,7 +7,6 @@ import { LLMLogger } from "../llm/logger";
 import { testIde } from "../test/fixtures";
 import { DEFAULT_CONFIG_TS_CONTENTS, getConfigTsPath } from "../util/paths";
 import { loadContinueConfigFromJson } from "./load";
-import { resetLegacyContextEntryWarnings } from "./legacyContextEntries";
 
 async function loadWithConfigTs(contents: string) {
   fs.writeFileSync(getConfigTsPath(), contents);
@@ -54,38 +53,26 @@ test("the config.ts that older versions generated is ignored quietly", async () 
   expect(errors).toEqual([]);
 });
 
-test("legacy contextProviders and docs entries warn once and are ignored", async () => {
-  resetLegacyContextEntryWarnings();
+test("legacy contextProviders and docs entries are ignored without warnings", async () => {
   fs.rmSync(getConfigTsPath(), { force: true });
-  const load = () =>
-    loadContinueConfigFromJson(
-      testIde,
-      { remoteConfigServerUrl: undefined, userToken: undefined } as any,
-      "test",
-      new LLMLogger(),
-      {
-        models: [{ title: "Local", provider: "ollama", model: "lfm" }],
-        slashCommands: [],
-        contextProviders: [{ name: "codebase" }, { name: "web" }],
-        docs: [{ name: "Docs", startUrl: "https://example.com" }],
-      } as unknown as SerializedContinueConfig,
-    );
-  const first = await load();
-  expect(first.config?.modelsByRole.chat.map((m) => m.title)).toEqual([
-    "Local",
-  ]);
-  expect(first.config).not.toHaveProperty("contextProviders");
-  expect(first.config).not.toHaveProperty("docs");
-  const warnings = (first.errors ?? []).filter((e) =>
-    e.message.includes("was removed and is ignored"),
+  const { config, errors } = await loadContinueConfigFromJson(
+    testIde,
+    { remoteConfigServerUrl: undefined, userToken: undefined } as any,
+    "test",
+    new LLMLogger(),
+    {
+      models: [{ title: "Local", provider: "ollama", model: "lfm" }],
+      slashCommands: [],
+      contextProviders: [{ name: "codebase" }, { name: "web" }],
+      docs: [{ name: "Docs", startUrl: "https://example.com" }],
+    } as unknown as SerializedContinueConfig,
   );
-  expect(warnings).toHaveLength(3);
-  expect(warnings.every((e) => !e.fatal)).toBe(true);
-  const second = await load();
+  expect(config?.modelsByRole.chat.map((m) => m.title)).toEqual(["Local"]);
+  expect(config).not.toHaveProperty("contextProviders");
+  expect(config).not.toHaveProperty("docs");
   expect(
-    (second.errors ?? []).filter((e) =>
+    (errors ?? []).filter((e) =>
       e.message.includes("was removed and is ignored"),
     ),
   ).toEqual([]);
-  expect(second.config?.modelsByRole.chat).toHaveLength(1);
 });

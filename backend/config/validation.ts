@@ -89,9 +89,6 @@ export function validateConfig(config: SerializedContinueConfig) {
     }
   }
 
-  // Legacy contextProviders entries are ignored with a migration
-  // warning during load; malformed legacy entries never block startup.
-
   // Validate embeddingsProvider
   if (
     config.embeddingsProvider &&
