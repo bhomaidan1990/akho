@@ -1865,7 +1865,9 @@ test(
     await click('[aria-label="Review 2"]');
     assert.deepEqual((await projects()).reviewState, reviewState);
     await click(`[role="tab"][title$="/${second}"]`);
-    await click(`aside [data-testid$="/${second}-reject-button"]`);
+    await click(
+      'aside [data-testid^="changes-panel-transaction-"][data-testid$="-reject-button"]',
+    );
     await check(`!!document.querySelector('[aria-label="Review 1"]')`);
     await openFirst();
     await workbench.evaluate(`document.getElementById("accept").click()`);
