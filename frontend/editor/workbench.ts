@@ -747,7 +747,12 @@ async function openFile(path: string, txId?: string) {
     if (!tab.planPreview) reportEdits(model);
     tabs.push(tab);
   }
-  activate(tab);
+  if (pending) {
+    activeTab = tab;
+    renderTabs();
+  } else {
+    activate(tab);
+  }
 }
 
 function insertText(text: string) {
