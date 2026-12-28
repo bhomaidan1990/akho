@@ -125,5 +125,5 @@ describe("ChangesPanel navigator", () => {
     expect(
       screen.queryByRole("group", { name: "Change 1 of 2" }),
     ).toBeNull();
-   });
+  });
 });
