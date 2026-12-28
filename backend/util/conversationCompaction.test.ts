@@ -58,16 +58,32 @@ describe("compactConversation", () => {
     expect(hm.saved).toBeUndefined();
   });
 
-  it("rejects out-of-range index", async () => {
+  it("clamps a stale index past the persisted history instead of throwing", async () => {
     const hm = fakeHistoryManager(structuredClone(history));
+    const model = {
+      chat: async () => ({ content: "Summary: BANANA-7741" }),
+    } as any;
+    const summary = await compactConversation({
+      sessionId: "s1",
+      index: 450,
+      historyManager: hm,
+      currentModel: model,
+    });
+    expect(summary).toContain("BANANA-7741");
+    expect(hm.saved.history[1].conversationSummary).toContain("BANANA-7741");
+    expect(hm.saved.history[1].compaction.coveredMessageCount).toBe(2);
+  });
+
+  it("rejects compaction of an empty history", async () => {
+    const hm = fakeHistoryManager([]);
     const model = { chat: async () => ({ content: "x" }) } as any;
     await expect(
       compactConversation({
         sessionId: "s1",
-        index: 5,
+        index: 0,
         historyManager: hm,
         currentModel: model,
       }),
-    ).rejects.toThrow("Cannot compact");
+    ).rejects.toThrow("empty");
   });
 });

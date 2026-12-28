@@ -34,7 +34,7 @@ export const useCompactConversation = () => {
           dispatch(setCompactionLoading({ index, loading: true }));
 
           // Core compacts the persisted session; make sure it is current.
-          await dispatch(autosaveCurrentSession());
+          await dispatch(autosaveCurrentSession()).unwrap();
 
           const result = await ideMessenger.request("conversation/compact", {
             index,
