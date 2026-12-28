@@ -23,7 +23,6 @@ import {
 import "monaco-editor/languages/definitions/css/register";
 import "monaco-editor/languages/definitions/html/register";
 import "monaco-editor/languages/definitions/javascript/register";
-import "monaco-editor/languages/definitions/json/register";
 import "monaco-editor/languages/definitions/less/register";
 import "monaco-editor/languages/definitions/scss/register";
 import "monaco-editor/languages/definitions/typescript/register";
