@@ -1022,8 +1022,7 @@ function showReview(state: ApplyState) {
   if (existing >= 0) reviewQueue[existing] = state;
   else reviewQueue.push(state);
 
-  // Restore only the tab the user had explicitly left active in this
-  // project/session. A newly proposed transaction never steals focus.
+  // Restore only an explicit selection; new proposals never steal focus.
   if (review?.txId === key || reviewTabState.activeTxId === key) {
     renderReview(state);
   } else {
