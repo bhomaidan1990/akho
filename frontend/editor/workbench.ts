@@ -575,7 +575,7 @@ function reportEdits(model: monaco.editor.ITextModel) {
 function activate(tab: Tab) {
   if (review) {
     activeTab = tab;
-    renderReview();
+    hideReview();
     return;
   }
   activeTab = tab;
