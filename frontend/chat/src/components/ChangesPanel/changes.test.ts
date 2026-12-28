@@ -149,41 +149,38 @@ describe("diffApplyState", () => {
     expect(lines?.find((l) => l.kind === "added")?.newLine).toBe(2);
   });
 
-  it(
-    "records synchronous diff cost for representative files and transaction batches",
-    async () => {
-      const { diffApplyState } = await import("./changes");
-      const measure = (lineCount: number) => {
-        const before = Array.from(
-          { length: lineCount },
-          (_, index) => `const value${index} = ${index};`,
-        ).join("\n");
-        const after = before.replace("value0 = 0", "value0 = -1");
-        const started = performance.now();
-        const lines = diffApplyState({
-          streamId: `benchmark-${lineCount}`,
-          originalFileContent: before,
-          fileContent: after,
-        });
-        const elapsedMs = performance.now() - started;
-        expect(lines).not.toBeNull();
-        return { lineCount, elapsedMs: Number(elapsedMs.toFixed(2)) };
-      };
+  it("records synchronous diff cost for representative files and transaction batches", async () => {
+    const { diffApplyState } = await import("./changes");
+    const measure = (lineCount: number) => {
+      const before = Array.from(
+        { length: lineCount },
+        (_, index) => `const value${index} = ${index};`,
+      ).join("\n");
+      const after = before.replace("value0 = 0", "value0 = -1");
+      const started = performance.now();
+      const lines = diffApplyState({
+        streamId: `benchmark-${lineCount}`,
+        originalFileContent: before,
+        fileContent: after,
+      });
+      const elapsedMs = performance.now() - started;
+      expect(lines).not.toBeNull();
+      return { lineCount, elapsedMs: Number(elapsedMs.toFixed(2)) };
+    };
 
-      const singleTransaction = [128, 512, 1024].map(measure);
-      const batchStarted = performance.now();
-      const batch = [1, 2, 3].map(() => measure(512));
-      const batchElapsedMs = Number(
-        (performance.now() - batchStarted).toFixed(2),
-      );
+    const singleTransaction = [128, 512, 1024].map(measure);
+    const batchStarted = performance.now();
+    const batch = [1, 2, 3].map(() => measure(512));
+    const batchElapsedMs = Number(
+      (performance.now() - batchStarted).toFixed(2),
+    );
 
-      // Record timings without machine-specific CI thresholds.
-      console.info(
-        "[diff-performance-baseline]",
-        JSON.stringify({ singleTransaction, batch, batchElapsedMs }),
-      );
-    },
-  );
+    // Record timings without machine-specific CI thresholds.
+    console.info(
+      "[diff-performance-baseline]",
+      JSON.stringify({ singleTransaction, batch, batchElapsedMs }),
+    );
+  });
 
   it("returns null without both contents", async () => {
     const { diffApplyState } = await import("./changes");
