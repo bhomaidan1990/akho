@@ -173,14 +173,12 @@ export function ChangesPanel({
   );
   const files = useMemo(
     () =>
-      variant === "aside" && reviewableStates.length
-        ? groupPendingFileChanges(reviewableStates)
-        : groupConversationFileChanges(
-            applyStates,
-            historyToolCalls,
-            variant === "aside",
-          ),
-    [applyStates, historyToolCalls, reviewableStates, variant],
+      groupConversationFileChanges(
+        applyStates,
+        historyToolCalls,
+        variant === "aside",
+      ),
+    [applyStates, historyToolCalls, variant],
   );
 
   if (files.length === 0 && variant === "inline") {
