@@ -229,6 +229,8 @@ async function restoreNavigation(location: NavigationLocation | undefined) {
       column: location.column,
     });
     editor.focus();
+  } catch (error) {
+    console.error("Failed to restore editor navigation", error);
   } finally {
     restoringNavigation = false;
   }
