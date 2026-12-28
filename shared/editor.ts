@@ -193,6 +193,9 @@ export interface Desktop {
   readImage(path: string): Promise<{ dataUrl: string; size: number }>;
   readPdf(path: string): Promise<Uint8Array>;
   write(path: string, content: string): Promise<void>;
+  createFile(path: string, content: string): Promise<void>;
+  renameFile(oldPath: string, newPath: string): Promise<void>;
+  deleteFile(path: string): Promise<void>;
   complete(
     projectId: string,
     input: AutocompleteInput,
