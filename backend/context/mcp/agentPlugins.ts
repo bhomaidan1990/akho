@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -24,7 +25,7 @@ const DIRECTORY = 2;
 const SYMBOLIC_LINK = 64;
 const SECRET_REFERENCE = /\$\{\{\s*secrets\.[^}\s]+\s*\}\}/;
 const SENSITIVE_NAME =
-  /(authorization|cookie|password|passwd|secret|token|api[-_]?key|credential|private[-_]?key|access[-_]?key|client[-_]?secret|dsn|connection[-_]?string|(?:database|db)[-_]?(?:url|uri|dsn|password))/i;
+  /(authorization|auth|bearer|jwt|cookie|password|passwd|secret|token|api[-_]?key|credential|private[-_]?key|access[-_]?key|client[-_]?secret|(?:^|[-_])key|dsn|connection[-_]?string|(?:database|db)[-_]?(?:url|uri|dsn|password))/i;
 
 type RecordValue = Record<string, unknown>;
 type PluginManifest = {
@@ -234,6 +235,12 @@ export function validateServer(
         value.args.some((item) => typeof item !== "string"))
     ) {
       errors.push("stdio args must be an array of strings");
+    } else if (Array.isArray(value.args)) {
+      try {
+        assertNoPlaintextCredentialArgs(value.args as string[]);
+      } catch (error) {
+        errors.push(error instanceof Error ? error.message : String(error));
+      }
     }
     if (value.env !== undefined && !isStringRecord(value.env))
       errors.push("stdio env must be an object of strings");
@@ -513,6 +520,23 @@ export function agentPluginServerDisplayName(
     : `${pluginName}.${serverName}`;
 }
 
+export function getAgentPluginInstanceId(
+  pluginRoot: string,
+  scope: "workspace" | "user",
+): string {
+  return createHash("sha256")
+    .update(scope)
+    .update("\0")
+    .update(path.resolve(pluginRoot))
+    .digest("hex");
+}
+
+export function isAkhoManagedAgentPluginManifest(value: unknown): boolean {
+  if (!isRecord(value) || !isRecord(value.extensions)) return false;
+  const extension = value.extensions[AKHO_EXTENSION];
+  return isRecord(extension) && extension.managedBy === "mcp-manager";
+}
+
 export async function loadAgentPluginMcpServers(
   ide: IDE,
   globalRequestOptions?: RequestOptions,
@@ -523,17 +547,20 @@ export async function loadAgentPluginMcpServers(
 }> {
   const errors: ConfigValidationError[] = [];
   const workspaceDirs = await ide.getWorkspaceDirs();
-  const pluginDirs = workspaceDirs.map((dir) =>
-    joinPathsToUri(dir, ".continue", "plugins"),
-  );
+  const pluginDirs: { uri: string; scope: "workspace" | "user" }[] =
+    workspaceDirs.map((dir) => ({
+      uri: joinPathsToUri(dir, ".continue", "plugins"),
+      scope: "workspace",
+    }));
   if (includeGlobal) {
-    pluginDirs.push(
-      localPathToUri(path.join(getContinueGlobalPath(), "plugins")),
-    );
+    pluginDirs.push({
+      uri: localPathToUri(path.join(getContinueGlobalPath(), "plugins")),
+      scope: "user",
+    });
   }
   const mcpServers: InternalMcpOptions[] = [];
   const seenServerIds = new Set<string>();
-  for (const pluginsDir of pluginDirs) {
+  for (const { uri: pluginsDir, scope } of pluginDirs) {
     if (!(await ide.fileExists(pluginsDir))) continue;
     let entries: [string, FileType][];
     try {
@@ -680,11 +707,8 @@ export async function loadAgentPluginMcpServers(
         seenServerIds.add(serverId);
         const pluginRuntime = {
           root: rootPath ?? "",
-          dataDir: path.join(
-            getContinueGlobalPath(),
-            "plugin-data",
-            manifest.name,
-          ),
+          instanceId: rootPath ? getAgentPluginInstanceId(rootPath, scope) : "",
+          scope,
           pluginName: manifest.name,
           serverKey: serverName,
           workingDirectory:
@@ -727,8 +751,8 @@ export async function loadAgentPluginMcpServers(
             ...(extension.secretHeaders as Record<string, string> | undefined),
           };
           mcpServers.push({
-            id: agentPluginServerId(manifest.name, serverName),
-            name: `${manifest.name}.${serverName}`,
+            id: serverId,
+            name: agentPluginServerDisplayName(manifest.name, serverName),
             sourceFile: mcpUri,
             type: server.type as "streamable-http" | "sse",
             url:
@@ -819,6 +843,52 @@ function portableUrl(value: string): { url: string; secretUrl?: string } {
   return { url: url.toString(), secretUrl };
 }
 
+function assertNoPlaintextCredentialArgs(args: string[]): void {
+  const requireSecretReference = (value: string, label: string) => {
+    if (!isSecretRef(value)) {
+      throw new Error(
+        `${label} contains a plaintext credential; use a secret reference instead`,
+      );
+    }
+  };
+  const validateHeader = (value: string | undefined, label: string) => {
+    if (!value) return;
+    const separator = value.indexOf(":");
+    if (separator <= 0) return;
+    const headerName = value.slice(0, separator).trim();
+    if (SENSITIVE_NAME.test(headerName)) {
+      requireSecretReference(value.slice(separator + 1).trim(), label);
+    }
+  };
+
+  for (let index = 0; index < args.length; index += 1) {
+    const argument = args[index];
+    const separator = argument.indexOf("=");
+    if (separator > 0) {
+      const key = argument.slice(0, separator).replace(/^-+/, "");
+      const value = argument.slice(separator + 1);
+      if (SENSITIVE_NAME.test(key)) {
+        requireSecretReference(value, `Argument ${key}`);
+      } else if (/^(?:header|H)$/i.test(key)) {
+        validateHeader(value, `Argument ${key}`);
+      }
+      continue;
+    }
+
+    const flag = argument.replace(/^-+/, "");
+    const value = args[index + 1];
+    if (/^(?:header|H)$/i.test(flag)) {
+      validateHeader(value, `Argument ${argument}`);
+    } else if (
+      SENSITIVE_NAME.test(flag) &&
+      argument.startsWith("-") &&
+      value !== undefined
+    ) {
+      requireSecretReference(value, `Argument ${argument}`);
+    }
+  }
+}
+
 export function createAgentPluginServerConfig(
   input: McpServerInput,
   options: { workingDirectory?: string; timeout?: number } = {},
@@ -851,7 +921,10 @@ export function createAgentPluginServerConfig(
     } else {
       config.command = normalized.command;
     }
-    if (normalized.args?.length) config.args = normalized.args;
+    if (normalized.args?.length) {
+      assertNoPlaintextCredentialArgs(normalized.args);
+      config.args = normalized.args;
+    }
     const env: Record<string, string> = {};
     const secretEnv: Record<string, string> = {};
     for (const [key, value] of Object.entries(normalized.env ?? {})) {
@@ -938,6 +1011,9 @@ export function createAgentPluginPackage(
     name: pluginName,
     displayName: normalized.name,
     version: "1.0.0",
+    extensions: {
+      [AKHO_EXTENSION]: { managedBy: "mcp-manager" },
+    },
   };
   return {
     pluginName,

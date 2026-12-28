@@ -297,8 +297,10 @@ export function mcpFingerprintFields(
     !Array.isArray(raw.agentPlugin)
       ? (raw.agentPlugin as Record<string, unknown>)
       : {};
+  // Match MCPConnection: the Akho workingDirectory extension overrides
+  // portable mcp.json cwd when both are present.
   const configuredWorkingDirectory =
-    stringOrNull(raw.cwd) ?? stringOrNull(agentPlugin.workingDirectory);
+    stringOrNull(agentPlugin.workingDirectory) ?? stringOrNull(raw.cwd);
   const explicitType =
     typeof raw.type === "string" && KNOWN_TRANSPORTS.has(raw.type)
       ? raw.type

@@ -15,11 +15,13 @@ import { getContinueGlobalPath } from "../../util/paths";
 import { localPathToUri } from "../../util/pathToUri";
 import { joinPathsToUri } from "@continuedev/shared/util/uri";
 import { MCPManagerSingleton } from "./MCPManagerSingleton";
+import { loadJsonMcpConfigs } from "./json/loadJsonMcpConfigs";
 import {
   agentPluginServerDisplayName,
   agentPluginServerId,
   createAgentPluginPackage,
   createAgentPluginServerConfig,
+  isAkhoManagedAgentPluginManifest,
 } from "./agentPlugins";
 import {
   isMcpServerDisabled,
@@ -211,6 +213,41 @@ export async function listManagedMcpServers(
   return managed.sort((a, b) => a.name.localeCompare(b.name));
 }
 
+function canonicalMcpServerIdentity(value: string): string {
+  return value
+    .normalize("NFKC")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+}
+
+async function removeAgentPluginPackageFiles(
+  ide: IDE,
+  pluginRootUri: string,
+): Promise<void> {
+  const manifestUri = joinPathsToUri(pluginRootUri, "plugin.json");
+  // Remove the manifest first. Skill discovery requires it, so a partial
+  // cleanup cannot leave bundled instructions active.
+  if (await ide.fileExists(manifestUri)) {
+    await ide.removeFile(manifestUri);
+  }
+
+  const removeContents = async (directoryUri: string): Promise<void> => {
+    const entries = await ide.listDir(directoryUri);
+    for (const [name, type] of entries) {
+      const childUri = joinPathsToUri(directoryUri, name);
+      const isDirectory = (Number(type) & 2) !== 0;
+      const isSymlink = (Number(type) & 64) !== 0;
+      if (isDirectory && !isSymlink) {
+        await removeContents(childUri);
+      } else {
+        await ide.removeFile(childUri);
+      }
+    }
+  };
+  await removeContents(pluginRootUri);
+}
+
 function findServerOptions(id: string): InternalMcpOptions | undefined {
   const connection = MCPManagerSingleton.getInstance().getConnection(id);
   if (connection) {
@@ -243,6 +280,9 @@ export async function addMcpServers(
   options?: { disabled?: boolean; disabledStorePath?: string },
 ): Promise<string[]> {
   if (inputs.length === 0) throw new Error("No MCP servers to add");
+  const existingConfig = await loadJsonMcpConfigs(ide, true);
+  const existingServers = existingConfig.mcpServers;
+
   let dirUri: string;
   let workspaceCwd: string | undefined;
   if (scope === "global") {
@@ -263,6 +303,21 @@ export async function addMcpServers(
     const plugin = createAgentPluginPackage(input, {
       workingDirectory: input.cwd ? undefined : workspaceCwd,
     });
+    const candidateIdentities = new Set(
+      [input.name, plugin.pluginName, plugin.serverId]
+        .map(canonicalMcpServerIdentity)
+        .filter(Boolean),
+    );
+    const legacyCollision = existingServers.find((server) =>
+      [server.id, server.name, server.agentPlugin?.serverKey, server.agentPlugin?.pluginName]
+        .filter((name): name is string => typeof name === "string")
+        .some((name) => candidateIdentities.has(canonicalMcpServerIdentity(name))),
+    );
+    if (legacyCollision) {
+      throw new Error(
+        `MCP server "${input.name}" conflicts with existing "${legacyCollision.name}" from ${legacyCollision.sourceFile ?? "another MCP configuration"}; rename or remove the existing definition first`,
+      );
+    }
     const pluginRoot = joinPathsToUri(dirUri, plugin.pluginName);
     const pluginJson = joinPathsToUri(pluginRoot, "plugin.json");
     const mcpJson = joinPathsToUri(pluginRoot, "mcp.json");
@@ -474,6 +529,7 @@ function optionsFromInput(
   input: McpServerInput,
   actualName: string,
   sourceFile: string,
+  pluginWorkingDirectory?: string,
 ): InternalMcpOptions {
   const plugin = base.agentPlugin;
   const shared = {
@@ -487,7 +543,15 @@ function optionsFromInput(
     timeout: base.timeout,
     faviconUrl: base.faviconUrl,
     sourceFile,
-    ...(plugin ? { agentPlugin: { ...plugin, serverKey: actualName } } : {}),
+    ...(plugin
+      ? {
+          agentPlugin: {
+            ...plugin,
+            serverKey: actualName,
+            workingDirectory: pluginWorkingDirectory,
+          },
+        }
+      : {}),
   };
   if (input.command) {
     return {
@@ -544,6 +608,9 @@ export async function updateMcpServer(
     );
   }
   const sourceFile = options.sourceFile!;
+  // Omit cwd to keep the current Akho workingDirectory extension; pass
+  // cwd: "" to explicitly clear it.
+  const cwdWasProvided = Object.prototype.hasOwnProperty.call(input, "cwd");
   const normalized = dedupeMcpAuth(normalizeMcpServerInput(input));
   const plugin = options.agentPlugin;
   const oldServerKey = plugin?.serverKey ?? options.name;
@@ -555,6 +622,11 @@ export async function updateMcpServer(
         : normalized.name
     : normalized.name;
   const renaming = actualName !== oldServerKey;
+  if (plugin && renaming) {
+    throw new Error(
+      "Renaming an Agent Plugin MCP server is not supported by the manager because the package folder and manifest identity must move together. Remove it and add a new package instead.",
+    );
+  }
   const targetId = plugin
     ? agentPluginServerId(plugin.pluginName, actualName)
     : actualName;
@@ -569,6 +641,7 @@ export async function updateMcpServer(
 
   let newSourceFile = sourceFile;
   let withSecrets: McpServerInput;
+  let nextPluginWorkingDirectory: string | undefined;
 
   if (isYamlSourceFile(sourceFile)) {
     const located = locateYamlEntry(content, options, sourceFile);
@@ -700,38 +773,30 @@ export async function updateMcpServer(
     };
     if (plugin) {
       const nextConfig = createAgentPluginServerConfig(withSecrets, {
-        workingDirectory:
-          typeof withSecrets.cwd === "string"
-            ? withSecrets.cwd
-            : typeof previousAkho.workingDirectory === "string"
-              ? previousAkho.workingDirectory
-              : undefined,
+        workingDirectory: cwdWasProvided
+          ? undefined
+          : typeof previousAkho.workingDirectory === "string"
+            ? previousAkho.workingDirectory
+            : undefined,
         timeout: options.timeout,
       });
       const nextEntry: Record<string, unknown> = { ...nextConfig };
+      const nextAkhoExtension =
+        isRecord(nextConfig.extensions) &&
+        isRecord(nextConfig.extensions["com.akho.desktop"])
+          ? nextConfig.extensions["com.akho.desktop"]
+          : {};
+      nextPluginWorkingDirectory =
+        typeof nextAkhoExtension.workingDirectory === "string"
+          ? nextAkhoExtension.workingDirectory
+          : undefined;
       const nextExtensions = { ...existingExtensions };
       delete nextExtensions["com.akho.desktop"];
       if (isRecord(nextConfig.extensions))
         Object.assign(nextExtensions, nextConfig.extensions);
       if (Object.keys(nextExtensions).length)
         nextEntry.extensions = nextExtensions;
-      if (renaming) {
-        const record = located.root.mcpServers as Record<string, unknown>;
-        if (actualName in record)
-          throw new Error(
-            `${sourceFile} already contains MCP server "${actualName}"`,
-          );
-        const renamed: Record<string, unknown> = {};
-        for (const key of Object.keys(record)) {
-          renamed[key === oldServerKey ? actualName : key] =
-            key === oldServerKey ? nextEntry : record[key];
-        }
-        for (const symbol of Object.getOwnPropertySymbols(record))
-          (renamed as any)[symbol] = (record as any)[symbol];
-        located.root.mcpServers = renamed;
-      } else {
-        located.replace(nextEntry);
-      }
+      located.replace(nextEntry);
       await ide.writeFile(
         sourceFile,
         JSONC.stringify(located.root, null, 2) + "\n",
@@ -814,6 +879,7 @@ export async function updateMcpServer(
     withSecrets,
     actualName,
     newSourceFile,
+    plugin ? nextPluginWorkingDirectory : undefined,
   );
   const fingerprintChanged =
     mcpServerFingerprint(options) !== mcpServerFingerprint(renamedOptions);
@@ -879,7 +945,42 @@ export async function removeMcpServer(
       options.agentPlugin?.serverKey ?? options.name,
       sourceFile,
     );
-    if (located.entry === located.root) {
+    if (options.agentPlugin) {
+      located.remove();
+      const remainingServers =
+        located.root.mcpServers && typeof located.root.mcpServers === "object"
+          ? Object.keys(located.root.mcpServers as Record<string, unknown>)
+          : [];
+      if (remainingServers.length === 0) {
+        const pluginRootUri = sourceFile.slice(0, sourceFile.lastIndexOf("/"));
+        const manifestUri = joinPathsToUri(pluginRootUri, "plugin.json");
+        let managerOwned = false;
+        if (await ide.fileExists(manifestUri)) {
+          try {
+            managerOwned = isAkhoManagedAgentPluginManifest(
+              JSON.parse(await ide.readFile(manifestUri)),
+            );
+          } catch {
+            // An unreadable or malformed manifest is never assumed to be ours.
+          }
+        }
+        if (managerOwned) {
+          await removeAgentPluginPackageFiles(ide, pluginRootUri);
+        } else {
+          // Third-party packages retain their manifest and Skills. Removing
+          // an MCP component must not delete user-authored plugin content.
+          await ide.writeFile(
+            sourceFile,
+            JSONC.stringify(located.root, null, 2) + "\n",
+          );
+        }
+      } else {
+        await ide.writeFile(
+          sourceFile,
+          JSONC.stringify(located.root, null, 2) + "\n",
+        );
+      }
+    } else if (located.entry === located.root) {
       await ide.removeFile(sourceFile);
     } else {
       located.remove();

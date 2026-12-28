@@ -869,13 +869,24 @@ Alternatively set them in ~/.continue/.env or the process environment.`,
       const dataRoot = join(getContinueGlobalPath(), "plugin-data");
       mkdirSync(dataRoot, { recursive: true, mode: 0o700 });
       const realDataRoot = realpathSync(dataRoot);
-      const dataDirectory = resolve(realDataRoot, plugin.pluginName);
+      if (!/^[a-f0-9]{64}$/.test(plugin.instanceId)) {
+        throw new Error("Agent Plugin instance identity is invalid");
+      }
+      const dataDirectory = resolve(realDataRoot, plugin.instanceId);
+      if (!isWithin(realDataRoot, dataDirectory)) {
+        throw new Error("Agent Plugin data directory escapes the managed plugin-data root");
+      }
+      let existingAncestor = dataDirectory;
+      while (!existsSync(existingAncestor) && existingAncestor !== realDataRoot) {
+        existingAncestor = resolve(existingAncestor, "..");
+      }
+      if (!isWithin(realDataRoot, realpathSync(existingAncestor))) {
+        throw new Error("Agent Plugin data directory traverses a symlink outside plugin-data");
+      }
       mkdirSync(dataDirectory, { recursive: true, mode: 0o700 });
       pluginData = realpathSync(dataDirectory);
       if (!isWithin(realDataRoot, pluginData)) {
-        throw new Error(
-          "Agent Plugin data directory escapes the managed plugin-data root",
-        );
+        throw new Error("Agent Plugin data directory escapes the managed plugin-data root");
       }
       expandPluginValues = (value) =>
         value.replace(

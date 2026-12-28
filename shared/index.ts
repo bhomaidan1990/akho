@@ -1469,6 +1469,9 @@ export interface MCPTool {
 
 export interface AgentPluginRuntime {
   root: string;
+  /** Stable hash of the resolved package root, unique per installed instance. */
+  instanceId: string;
+  scope: "workspace" | "user";
   pluginName: string;
   serverKey: string;
   workingDirectory?: string;

@@ -6,6 +6,7 @@ import {
   AGENT_PLUGIN_MCP_SCHEMA,
   createAgentPluginPackage,
   createAgentPluginServerConfig,
+  getAgentPluginInstanceId,
   loadAgentPluginMcpServers,
   validateManifest,
   validateServer,
@@ -256,6 +257,125 @@ describe("Agent Plugins 1.1.0 packaging", () => {
     ).toThrow(/Invalid header/);
   });
 
+  it("rejects plaintext credential arguments but accepts secret references", () => {
+    const rejectedArgs = [
+      ["--token", "plaintext-secret-value"],
+      ["--auth", "plaintext-secret-value"],
+      ["--key", "plaintext-secret-value"],
+      ["--jwt", "plaintext-secret-value"],
+      ["--api-key=plaintext-secret-value"],
+      ["GITHUB_TOKEN=plaintext-secret-value"],
+      ["--header", "Authorization: Bearer plaintext-secret-value"],
+      ["--header=Authorization: Bearer plaintext-secret-value"],
+      ["-H=Authorization: Bearer plaintext-secret-value"],
+    ];
+    for (const args of rejectedArgs) {
+      expect(() =>
+        createAgentPluginServerConfig({
+          name: "argument-secret",
+          command: "node",
+          args,
+        }),
+      ).toThrow(/plaintext credential/);
+    }
+
+    expect(
+      createAgentPluginServerConfig({
+        name: "argument-secret",
+        command: "node",
+        args: [
+          "--token",
+          "${{ secrets.API_TOKEN }}",
+          "--api-key=${{ secrets.API_KEY }}",
+          "--header",
+          "Authorization: Bearer ${{ secrets.HEADER_TOKEN }}",
+        ],
+      }).args,
+    ).toEqual([
+      "--token",
+      "${{ secrets.API_TOKEN }}",
+      "--api-key=${{ secrets.API_KEY }}",
+      "--header",
+      "Authorization: Bearer ${{ secrets.HEADER_TOKEN }}",
+    ]);
+  });
+
+  it("gives same-name plugin packages distinct stable instance identities", () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "akho-plugin-instance-"));
+    try {
+      const workspaceRoot = path.join(
+        root,
+        "workspace",
+        ".continue",
+        "plugins",
+        "same-name",
+      );
+      const globalRoot = path.join(root, "global", "plugins", "same-name");
+      const workspaceId = getAgentPluginInstanceId(
+        workspaceRoot,
+        "workspace",
+      );
+      const globalId = getAgentPluginInstanceId(globalRoot, "user");
+      expect(workspaceId).not.toBe(globalId);
+      expect(
+        getAgentPluginInstanceId(workspaceRoot, "user"),
+      ).not.toBe(workspaceId);
+      expect(
+        getAgentPluginInstanceId(workspaceRoot, "workspace"),
+      ).toBe(workspaceId);
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("preserves the single-server HTTP identity when loading a plugin package", async () => {
+    const workspace = fs.mkdtempSync(
+      path.join(os.tmpdir(), "akho-agent-plugin-http-identity-"),
+    );
+    const pluginRoot = path.join(
+      workspace,
+      ".continue",
+      "plugins",
+      "github",
+    );
+    fs.mkdirSync(pluginRoot, { recursive: true });
+    fs.writeFileSync(
+      path.join(pluginRoot, "plugin.json"),
+      JSON.stringify({
+        $schema: AGENT_PLUGIN_MANIFEST_SCHEMA,
+        name: "github",
+      }),
+    );
+    fs.writeFileSync(
+      path.join(pluginRoot, "mcp.json"),
+      JSON.stringify({
+        $schema: AGENT_PLUGIN_MCP_SCHEMA,
+        mcpServers: {
+          github: {
+            type: "streamable-http",
+            url: "https://example.com/mcp",
+          },
+        },
+      }),
+    );
+    try {
+      const result = await loadAgentPluginMcpServers(
+        makePluginIde(workspace),
+        undefined,
+        false,
+      );
+      expect(result.errors).toEqual([]);
+      expect(result.mcpServers).toHaveLength(1);
+      expect(result.mcpServers[0]).toMatchObject({
+        id: "github",
+        name: "github",
+        type: "streamable-http",
+      });
+    } finally {
+      fs.rmSync(workspace, { recursive: true, force: true });
+    }
+  });
+
   it("does not package plaintext credentials", () => {
     expect(() =>
       createAgentPluginPackage({
@@ -303,6 +423,36 @@ describe("Agent Plugins 1.1.0 packaging", () => {
         name: "bad--name",
       }).manifest,
     ).toBeUndefined();
+  });
+
+  it("rejects credential-bearing arguments in third-party MCP packages", () => {
+    const root = fs.mkdtempSync(
+      path.join(os.tmpdir(), "akho-plugin-args-"),
+    );
+    try {
+      expect(
+        validateServer(
+          {
+            type: "stdio",
+            command: "node",
+            args: ["--token", "plaintext-secret-value"],
+          },
+          root,
+        ).server,
+      ).toBeUndefined();
+      expect(
+        validateServer(
+          {
+            type: "stdio",
+            command: "node",
+            args: ["--token", "${{ secrets.API_TOKEN }}"],
+          },
+          root,
+        ).server,
+      ).toBeDefined();
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
   });
 
   it("rejects escaping package commands and closed-schema violations", () => {
