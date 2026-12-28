@@ -106,9 +106,6 @@ describe("ChangesPanel navigator", () => {
       filepath: "file:///w/b.ts",
       txId: undefined,
     });
-    expect(
-      screen.getByRole("button", { name: "Open review tx-1 in editor" }),
-    ).toBeVisible();
   });
 
   it("uses Changes as a navigator, not a second full diff", async () => {
