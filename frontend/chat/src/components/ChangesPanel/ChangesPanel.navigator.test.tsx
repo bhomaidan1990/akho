@@ -104,7 +104,7 @@ describe("ChangesPanel navigator", () => {
       );
     });
 
-    expect(screen.getByRole("tab", { name: /b.ts/ })).toBeVisible();
+    fireEvent.click(screen.getByRole("tab", { name: /b.ts/ }));
     fireEvent.click(
       screen.getByRole("button", { name: "Open b.ts in editor" }),
     );

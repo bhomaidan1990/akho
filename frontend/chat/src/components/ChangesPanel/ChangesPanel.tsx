@@ -257,7 +257,7 @@ export function ChangesPanel({
   }, [variant, active?.filepath, active?.applyStates]);
 
   const activeSummary =
-    activeDiffStats?.filepath === active?.filepath
+    activeDiffStats && activeDiffStats.filepath === active?.filepath
       ? activeDiffStats.summary
       : undefined;
 
