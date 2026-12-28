@@ -195,6 +195,7 @@ export interface GitState {
   detached: boolean;
   head?: string;
   upstream?: string;
+  protectedBranch?: boolean;
   ahead: number;
   behind: number;
   files: GitFileChange[];
