@@ -1,6 +1,4 @@
 import { spawn } from "node:child_process";
-import { rgPath } from "@vscode/ripgrep";
-import { defaultIgnoresGlob } from "core/engine";
 import { randomUUID } from "node:crypto";
 import {
   chmodSync,
@@ -22,7 +20,12 @@ import {
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-import type { PlanPanelState, ReviewState } from "@continuedev/shared/editor";
+import { rgPath } from "@vscode/ripgrep";
+import { defaultIgnoresGlob } from "core/engine";
+import type {
+  PlanPanelState,
+  ReviewState,
+} from "@continuedev/shared/editor";
 import type { ToIdeFromWebviewOrCoreProtocol } from "@continuedev/shared/protocol/ide";
 import type { ToIdeFromWebviewProtocol } from "@continuedev/shared/protocol/ideWebview";
 import {
@@ -2864,8 +2867,7 @@ function createWindow() {
       args: [
         "--color",
         "never",
-        "--line-number",
-        "--no-heading",
+        "--json",
         "--path-separator",
         "/",
         "--ignore-file",
@@ -2898,17 +2900,33 @@ function createWindow() {
       throw new Error(result.stderr || `Workspace search exited with code ${result.exitCode}`);
     }
 
-    const limit = Math.max(1, Math.min(200, Math.trunc(maxResults ?? 200)));
+    const requestedLimit =
+      typeof maxResults === "number" && Number.isFinite(maxResults)
+        ? Math.trunc(maxResults)
+        : 200;
+    const limit = Math.max(1, Math.min(200, requestedLimit));
     return result.stdout
       .split(/\r?\n/)
       .flatMap((line) => {
-        const match = /^(.+?):(\d+):(.*)$/.exec(line);
-        if (!match) return [];
-        return [{
-          filepath: match[1].replace(/^\.\//, ""),
-          lineNumber: Number(match[2]),
-          text: match[3].trimEnd(),
-        }];
+        try {
+          const event = JSON.parse(line);
+          const data = event.data;
+          if (
+            event.type !== "match" ||
+            typeof data?.path?.text !== "string" ||
+            typeof data?.line_number !== "number" ||
+            typeof data?.lines?.text !== "string"
+          ) {
+            return [];
+          }
+          return [{
+            filepath: data.path.text.replace(/^\.\//, ""),
+            lineNumber: data.line_number,
+            text: data.lines.text.trimEnd(),
+          }];
+        } catch {
+          return [];
+        }
       })
       .slice(0, limit);
   });
