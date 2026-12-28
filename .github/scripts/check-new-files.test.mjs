@@ -282,8 +282,19 @@ describe("diff discipline checker", () => {
       diff: patch(["+/**", "+ * Historical.", "+ */"]),
       baseRef: "main",
       headRef: "devel",
+      sameRepository: true,
     });
     assert.deepEqual(release, { ok: true, errors: [] });
+
+    const fork = checkNewFiles({
+      body: "",
+      addedFiles: ["backend/historical.ts"],
+      diff: patch(["+/**", "+ * Historical.", "+ */"]),
+      baseRef: "main",
+      headRef: "devel",
+      sameRepository: false,
+    });
+    assert.equal(fork.ok, false);
 
     const feature = checkNewFiles({
       body: "",

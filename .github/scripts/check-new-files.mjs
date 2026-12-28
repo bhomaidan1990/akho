@@ -156,8 +156,9 @@ export function checkNewFiles({
   author = "",
   baseRef = "",
   headRef = "",
+  sameRepository = false,
 } = {}) {
-  if (baseRef === "main" && headRef === "devel") {
+  if (sameRepository && baseRef === "main" && headRef === "devel") {
     return { ok: true, errors: [] };
   }
   const errors = [];
@@ -249,6 +250,9 @@ function main(argv) {
     author: event.pull_request?.user?.login ?? "",
     baseRef: event.pull_request?.base?.ref ?? "",
     headRef: event.pull_request?.head?.ref ?? "",
+    sameRepository:
+      event.pull_request?.head?.repo?.full_name ===
+      event.pull_request?.base?.repo?.full_name,
   });
   if (!result.ok) {
     console.error("New files check failed:");
@@ -258,7 +262,9 @@ function main(argv) {
     process.exit(1);
   }
   console.log(
-    event.pull_request?.base?.ref === "main" &&
+    event.pull_request?.head?.repo?.full_name ===
+      event.pull_request?.base?.repo?.full_name &&
+      event.pull_request?.base?.ref === "main" &&
       event.pull_request?.head?.ref === "devel"
       ? "New files check passed: release promotion already gated on devel."
       : addedFiles.length === 0
