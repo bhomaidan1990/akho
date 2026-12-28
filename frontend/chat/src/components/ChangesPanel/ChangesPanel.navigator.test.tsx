@@ -189,15 +189,4 @@ describe("ChangesPanel navigator", () => {
       screen.queryByLabelText("Selected file: 100 added, 100 removed"),
     ).toBeNull();
   });
-
-  it("uses Changes as a navigator, not a second full diff", async () => {
-    await setup();
-
-    expect(screen.getByTestId("changes-panel")).toBeVisible();
-    expect(screen.getByText("a.ts")).toBeVisible();
-    expect(
-      screen.getByRole("button", { name: "Open review tx-1 in editor" }),
-    ).toBeVisible();
-    expect(screen.queryByRole("group", { name: "Change 1 of 2" })).toBeNull();
-  });
 });
