@@ -309,7 +309,12 @@ export async function addMcpServers(
         .filter(Boolean),
     );
     const legacyCollision = existingServers.find((server) =>
-      [server.id, server.name, server.agentPlugin?.serverKey, server.agentPlugin?.pluginName]
+      [
+        server.id,
+        server.name,
+        server.agentPlugin?.serverKey,
+        server.agentPlugin?.pluginName,
+      ]
         .filter((name): name is string => typeof name === "string")
         .some((name) => candidateIdentities.has(canonicalMcpServerIdentity(name))),
     );
