@@ -20,6 +20,8 @@ import {
   devBundles,
   ensureFreshBundles,
   staleBundles,
+  missingDependencies,
+  ensureDependencies,
 } from "../scripts/startPreflight.mjs";
 
 test("sandbox helper ok only when root-owned mode 4755", () => {
@@ -398,4 +400,40 @@ test("ensureFreshBundles fails fast with exact rebuild command", () => {
     () => ensureFreshBundles(bundles, io, () => 1, {}),
     /npm run build -w frontend\/chat/,
   );
+});
+
+
+test("missing desktop dependencies are detected and installed once", () => {
+  const pkg = { dependencies: { a: "1", "typescript-language-server": "6.1.0" } };
+  const exists = (path) => path.endsWith("node_modules/a/package.json");
+  assert.deepEqual(missingDependencies(pkg, exists, "/desktop"), [
+    "typescript-language-server",
+  ]);
+  let runs = 0;
+  const installed = ensureDependencies(
+    "/desktop",
+    { exists, readFile: () => JSON.stringify(pkg) },
+    () => { runs += 1; return 0; },
+  );
+  assert.deepEqual(installed, ["typescript-language-server"]);
+  assert.equal(runs, 1);
+  assert.deepEqual(
+    ensureDependencies("/desktop", { exists: () => true, readFile: () => JSON.stringify(pkg) }, () => { runs += 1; return 0; }),
+    [],
+  );
+  assert.equal(runs, 1);
+});
+
+test("desktop entry: stale entry pointing at another checkout is refreshed", () => {
+  const { deps, calls } = entryDeps();
+  deps.exists = () => true;
+  deps.desktopDir = "/home/user/workspace/akho/desktop";
+  deps.readFile = () =>
+    "Exec=/old/continue/desktop/out/main.cjs --class=continue-desktop";
+  assert.equal(ensureDesktopEntry(deps), "installed");
+  assert.equal(calls.installer, 1);
+  deps.readFile = () =>
+    "Exec=/home/user/workspace/akho/desktop/out/main.cjs --class=continue-desktop";
+  assert.equal(ensureDesktopEntry(deps), "exists");
+  assert.equal(calls.installer, 1);
 });

@@ -15,6 +15,7 @@ import {
   sandboxMissingMessage,
   devBundles,
   ensureFreshBundles,
+  ensureDependencies,
 } from "./startPreflight.mjs";
 import { isKnownChromiumNoise } from "./stderrFilters.mjs";
 
@@ -38,6 +39,19 @@ const walk = (path, root = true) => {
   });
 };
 try {
+  ensureDependencies(
+    desktopDir,
+    {
+      exists: existsSync,
+      readFile: (path) => readFileSync(path, "utf8"),
+    },
+    () =>
+      spawnSync("npm", ["install", "--no-audit", "--no-fund"], {
+        cwd: desktopDir,
+        stdio: "inherit",
+      }).status ?? 1,
+    (message) => console.error(message),
+  );
   ensureFreshBundles(
     devBundles(join(desktopDir, ".."), desktopDir),
     {
@@ -107,6 +121,8 @@ ensureDesktopEntry({
   env: process.env,
   home: homedir(),
   exists: existsSync,
+  readFile: (path) => readFileSync(path, "utf8"),
+  desktopDir,
   runInstaller: () => {
     const installer = join(scriptDir, "install-desktop-entry.mjs");
     if (!existsSync(installer)) return 1;
