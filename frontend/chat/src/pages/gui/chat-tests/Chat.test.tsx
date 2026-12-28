@@ -282,12 +282,12 @@ describe("desktop task views", () => {
         status: "done",
       });
     });
-    const review = within(screen.getByTestId("changes-panel"));
+    const reviewButton = screen.getByRole("button", { name: "Review 2" });
+    expect(reviewButton).toHaveAttribute("aria-pressed", "false");
     expect(editor.view.dom).toHaveFocus();
-    expect(screen.getByRole("button", { name: "Review 2" })).toHaveAttribute(
-      "aria-pressed",
-      "true",
-    );
+    fireEvent.click(reviewButton);
+    expect(reviewButton).toHaveAttribute("aria-pressed", "true");
+    const review = within(screen.getByTestId("changes-panel"));
     expect(review.getByText("after")).toBeVisible();
     fireEvent.click(review.getByRole("button", { name: "Open in editor" }));
     expect(post).toHaveBeenCalledWith("showFile", {
@@ -329,10 +329,6 @@ describe("desktop task views", () => {
     );
   });
 
-
-  test.todo(
-    "incoming completed edits leave the Task panel selected and preserve editor focus",
-  );
 
   test("shows run details at the end of each turn, including one that ends on a tool result", async () => {
     const { store } = await renderWithProviders(<Chat />);
