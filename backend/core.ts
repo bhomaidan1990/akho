@@ -1184,7 +1184,7 @@ export class Core {
       try {
         const window =
           model instanceof Ollama
-            ? await model.resolveChatWindow(messages, options, signal)
+            ? await model.resolveChatWindow(messages, options, signal, this.ide)
             : undefined;
         // One context-assembly API: capped, secret-screened memory is
         // injected before pruning/accounting, so X-Ray counts it.

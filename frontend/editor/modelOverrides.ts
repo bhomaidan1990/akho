@@ -15,11 +15,9 @@ export interface OverrideRowValues {
   maxTokens: string;
 }
 
-function bounded(value: string, max?: number): number | undefined {
+function bounded(value: string, max: number): number | undefined {
   const parsed = Number(value.trim());
-  return Number.isSafeInteger(parsed) &&
-    parsed >= 256 &&
-    (max === undefined || parsed <= max)
+  return Number.isInteger(parsed) && parsed >= 256 && parsed <= max
     ? parsed
     : undefined;
 }
@@ -46,7 +44,7 @@ export function collectModelOverrides(
 ): Record<string, ModelOverride> | undefined {
   const out: Record<string, ModelOverride> = {};
   for (const [model, row] of Object.entries(rows)) {
-    const contextLength = bounded(row.contextLength);
+    const contextLength = bounded(row.contextLength, 1048576);
     const maxTokens = bounded(row.maxTokens, 262144);
     if (contextLength || maxTokens) {
       out[model] = {

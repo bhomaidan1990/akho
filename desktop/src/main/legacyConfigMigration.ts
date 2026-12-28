@@ -71,11 +71,11 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === "object" && !Array.isArray(value);
 }
 
-function boundedInt(value: unknown, max?: number): number | undefined {
+function boundedInt(value: unknown, max: number): number | undefined {
   return typeof value === "number" &&
-    Number.isSafeInteger(value) &&
+    Number.isInteger(value) &&
     value >= 1 &&
-    (max === undefined || value <= max)
+    value <= max
     ? value
     : undefined;
 }
@@ -137,10 +137,11 @@ function modelDetail(
     ...(typeof entry.name === "string" ? { name: entry.name } : {}),
     ...(roles?.length ? { roles } : {}),
     ...(capabilities?.length ? { capabilities } : {}),
-    ...(boundedInt(entry.contextLength ?? completion?.contextLength)
+    ...(boundedInt(entry.contextLength ?? completion?.contextLength, 1048576)
       ? {
           contextLength: boundedInt(
             entry.contextLength ?? completion?.contextLength,
+            1048576,
           ),
         }
       : {}),

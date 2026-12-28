@@ -1,3 +1,4 @@
+import type { IDE } from "@continuedev/shared";
 import type { IProtocol } from "@continuedev/shared/protocol";
 import type {
   IMessenger,
@@ -9,6 +10,7 @@ import {
   redactSecrets,
 } from "@continuedev/shared/util/errorReport";
 import { recordFailure } from "../../../backend/diagnostics/failureLedger.ts";
+import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
 
 import {
@@ -19,6 +21,10 @@ import {
   stampEnvelope,
   validateEnvelope,
 } from "../ipc/envelope.ts";
+
+export function isContextGrowthSource({ messageType }: Message) {
+  return messageType === "llm/compileChat" || messageType === "llm/streamChat";
+}
 
 export class IPCMessengerBase<
   ToProtocol extends IProtocol,
@@ -38,6 +44,7 @@ export class IPCMessengerBase<
   /** Workspace assigned by main via env; absent = headless/CLI mode. */
   readonly workspaceId = process.env.CONTINUE_WORKSPACE_ID || undefined;
   readonly pending = new PendingRequests<any>();
+  private readonly requestId = new AsyncLocalStorage<string>();
 
   private _handleLine(line: string) {
     try {
@@ -52,6 +59,12 @@ export class IPCMessengerBase<
         return;
       }
       const msg = checked.message;
+      if (
+        msg.messageType === "desktop/requestContextGrowth" &&
+        (msg.engineGeneration !== this.engineGeneration ||
+          msg.workspaceId !== this.workspaceId)
+      )
+        return;
       const reply = this.idListeners.get(msg.messageId);
       if (reply) {
         reply(msg);
@@ -141,7 +154,11 @@ export class IPCMessengerBase<
           });
         }
       };
-      listeners?.forEach(invoke);
+      if (isContextGrowthSource(msg)) {
+        this.requestId.run(msg.messageId, () => listeners?.forEach(invoke));
+      } else {
+        listeners?.forEach(invoke);
+      }
     } catch (e) {
       let truncatedLine = line;
       if (line.length > 200) {
@@ -193,6 +210,11 @@ export class IPCMessengerBase<
   ): Promise<FromProtocol[T][1]> {
     const promise = this.pending.register(messageId, this.engineGeneration);
     const handler = (msg: Message) => {
+      if (
+        messageType === "desktop/requestContextGrowth" &&
+        msg.messageType !== messageType
+      )
+        return;
       this.pending.settle(messageId, msg.data, (msg as any).engineGeneration);
       this.idListeners.delete(messageId);
     };
@@ -202,6 +224,39 @@ export class IPCMessengerBase<
     this.send(messageType, data, messageId);
     return promise;
   }
+
+  requestContextGrowth: NonNullable<IDE["requestContextGrowth"]> = async (
+    request,
+    signal,
+  ) => {
+    const chatId = this.requestId.getStore();
+    if (
+      !chatId ||
+      !this.engineGeneration ||
+      !this.workspaceId ||
+      signal?.aborted
+    )
+      return false;
+    const id = randomUUID();
+    const cancel = () => {
+      this.idListeners.delete(id);
+      this.pending.settle(id, false, this.engineGeneration);
+      this.send("desktop/cancelContextGrowth", undefined, id);
+    };
+    signal?.addEventListener("abort", cancel, { once: true });
+    try {
+      const approved = await this.requestWithId(
+        "desktop/requestContextGrowth",
+        { chatId, request, expiresAt: Date.now() + DEFAULT_REQUEST_TIMEOUT_MS },
+        id,
+      );
+      return approved === true && !signal?.aborted;
+    } catch {
+      return false;
+    } finally {
+      signal?.removeEventListener("abort", cancel);
+    }
+  };
 
   /** Reject every in-flight request; called on stdin close / SIGTERM. */
   shutdown(reason = "Engine shutting down") {

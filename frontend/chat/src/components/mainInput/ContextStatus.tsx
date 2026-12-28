@@ -294,7 +294,7 @@ const ContextMeter = ({ showLabel }: { showLabel: boolean }) => {
       ? "bg-warning"
       : "bg-description";
 
-  const windowTokens = breakdown?.contextLength;
+  const windowTokens = currentWindow ?? breakdown?.contextLength;
   const requiredTokens = breakdown
     ? (breakdown.demandTokens ?? breakdown.totalTokens) +
       (breakdown.outputReserve ?? 0)

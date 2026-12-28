@@ -92,6 +92,10 @@ import {
   PROCESS_EXECUTION_LIMITS,
 } from "../security/processExecution";
 import { createWorkspaceFsPolicy } from "../security/workspaceFsPolicy";
+import {
+  createContextApprovals,
+  forgetContextApprovals,
+} from "./contextApprovals";
 import { contextMenuTemplate } from "./contextMenu";
 import {
   buildEngineEnv,
@@ -197,6 +201,7 @@ interface Settings {
   ollamaUrl: string;
   recent: string[];
   providers: Provider[];
+  contextApprovals?: Record<string, number>;
   theme?: "dark" | "light";
   /** Migrated non-provider config blocks; app settings are truth. */
   appConfig?: AppConfigSettings;
@@ -206,6 +211,7 @@ interface Settings {
 
 interface Project {
   id: string;
+  consent: ReturnType<typeof createContextApprovals>;
   reviewState?: ReviewState;
   planState?: PlanPanelState;
   mode?: string;
@@ -249,10 +255,7 @@ function loadSettings(): Settings {
     recent: [],
     providers: [],
   };
-  const loaded = readSettingsFile(settingsPath(), defaults);
-  // Obsolete remembered context-growth approvals are dropped on save.
-  delete (loaded as { contextApprovals?: unknown }).contextApprovals;
-  return loaded;
+  return readSettingsFile(settingsPath(), defaults);
 }
 
 let settings: Settings;
@@ -568,6 +571,9 @@ function requestPendingEdits(project: Project) {
  * request/stream thunks terminate instead of hanging (PR-2.2).
  */
 function forwardToEngine(project: Project, msg: Message) {
+  if (msg.messageType === "abort") {
+    project.consent.cancel(msg.data ?? msg.messageId);
+  }
   if (!sendEngine(project, msg)) {
     // A settings update can be in flight while an engine is stopping or
     // restarting. There is no live engine to accept this transient update;
@@ -588,6 +594,9 @@ function forwardToEngine(project: Project, msg: Message) {
     return;
   }
   const pending = project.manager.trackRequest(msg);
+  if (pending && project === active && chatVisible) {
+    project.consent.track(msg, pending);
+  }
   pending?.catch((error: Error) => {
     const report = describeError(msg.messageType, error);
     recordDesktopFailure(app.getPath("userData"), report);
@@ -944,6 +953,40 @@ function handleEngineMessage(
         });
       }
     })();
+    return;
+  }
+  if (msg.messageType === "desktop/cancelContextGrowth") {
+    project.consent.cancel(msg.messageId);
+    return;
+  }
+  if (msg.messageType === "desktop/requestContextGrowth") {
+    const currentEngine = () =>
+      msg.engineGeneration === project.manager.engineGeneration &&
+      msg.workspaceId === project.id &&
+      (project.manager.state === "busy" || project.manager.state === "ready");
+    const interactive = () =>
+      currentEngine() &&
+      project === active &&
+      projects.includes(project) &&
+      chatVisible &&
+      !window.isDestroyed() &&
+      window.isVisible() &&
+      !window.isMinimized() &&
+      !window.webContents.isDestroyed() &&
+      !window.webContents.isCrashed() &&
+      !project.view.webContents.isDestroyed() &&
+      !project.view.webContents.isCrashed();
+    void project.consent
+      .request(
+        msg.messageId,
+        msg.data,
+        interactive,
+        !window.isDestroyed() && window.isFocused(),
+      )
+      .then((approved) => {
+        if (currentEngine())
+          sendEngine(project, { ...msg, data: approved && interactive() });
+      });
     return;
   }
   if (msg.messageType === "desktop/context") {
@@ -1609,6 +1652,7 @@ function createWindow() {
   const activate = (project: Project | undefined) => {
     if (active !== project) {
       revokeComputerControl("workspace-switch");
+      active?.consent.cancel();
       closeDirWatchers();
     }
     active = project;
@@ -1662,7 +1706,13 @@ function createWindow() {
       ),
     );
     const id = manager.workspaceId;
-    project = { id, path, view, manager };
+    const consent = createContextApprovals(
+      settings,
+      currentProviders,
+      (options) => showInAppMessageBox({ ...options, scope: id }),
+      saveSettings,
+    );
+    project = { id, path, view, manager, consent };
     projects.push(project);
     void manager.start().catch((error: Error) => {
       // Crash dialog is onCrash's job (final crash only); a start
@@ -1676,6 +1726,7 @@ function createWindow() {
     // GUI (re)loaded: replay pending edit reviews it may have missed.
     view.webContents.on("did-start-navigation", (event) => {
       if (!event.isMainFrame || event.isSameDocument) return;
+      project.consent.cancel();
       noticeManager.settleScopeSafe(project.id);
       project.reviewState = undefined;
       if (project === active) publish();
@@ -1691,6 +1742,7 @@ function createWindow() {
     }
     const [project] = projects.splice(index, 1);
     revokeComputerControl("session-close");
+    project.consent.cancel();
     noticeManager.settleScopeSafe(project.id);
     window.contentView.removeChildView(project.view);
     project.view.webContents.close();
@@ -1924,6 +1976,19 @@ function createWindow() {
           label: "Settings and config...",
           accelerator: "CmdOrCtrl+,",
           click: sendCommand("settings"),
+        },
+        {
+          label: "Forget context approvals",
+          click: () => {
+            try {
+              forgetContextApprovals(settings, projects, saveSettings);
+            } catch {
+              notifyErrorCard(
+                "Continue",
+                "Could not save the change to context approvals.",
+              );
+            }
+          },
         },
         { type: "separator" },
         {
@@ -2436,6 +2501,7 @@ function createWindow() {
     applyChatLayout();
   });
   onWorkbench("chat:visible", (_event, visible: boolean) => {
+    if (!visible) active?.consent.cancel();
     chatVisible = visible;
     applyChatLayout();
   });
