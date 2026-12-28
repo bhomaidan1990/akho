@@ -30,7 +30,7 @@
     "test:stderr-filters": "node --test test/stderrFilters.test.mjs",
     "test:start-preflight": "node --test test/startPreflight.test.mjs test/chromiumFeatures.test.ts",
     "install:desktop-entry": "node scripts/install-desktop-entry.mjs",
-    "test:all": "npm run test:engine && npm run test:shell && npm run test:resume && npm run test:model-selection && npm run test:security && npm run test:main-helpers && npm run test:secrets && npm run test:ipc && npm run test:engine-lifecycle && npm run test:edit-transactions && npm run test:providers && npm run test:shell-service && npm run test:installation-id && npm run test:bundled-skills && npm run test:packaging && npm run test:stderr-filters && npm run test:start-preflight && npm run test:native-host-protocol && npm run test:browser-bridge && npm run test:browser-broker && npm run test:native-host-registration",
+    "test:all": "npm run test:engine && npm run test:shell && npm run test:resume && npm run test:model-selection && npm run test:security && npm run test:main-helpers && npm run test:secrets && npm run test:ipc && npm run test:engine-lifecycle && npm run test:edit-transactions && npm run test:providers && npm run test:shell-service && npm run test:installation-id && npm run test:bundled-skills && npm run test:packaging && npm run test:stderr-filters && npm run test:start-preflight && npm run test:native-host-protocol && npm run test:browser-bridge && npm run test:browser-broker && npm run test:native-host-registration && npm run test:git",
     "test:native-host-protocol": "node --test test/nativeHostProtocol.test.mjs",
     "test:browser-bridge": "node --test test/browserBridge.test.ts",
     "build:browser-extension": "npm run build --workspace @continuedev/browser-extension --prefix ..",
@@ -100,7 +100,8 @@
     },
     "parse5": "^8.1.1",
     "plist": "^5.2.2",
-    "domutils": "^4.1.2"
+    "domutils": "^4.1.2",
+    "node-forge": "^1.5.0"
   },
   "main": "out/main.cjs",
   "description": "Continue desktop editor for local and bring-your-own-key LLMs",

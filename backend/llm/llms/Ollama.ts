@@ -526,9 +526,7 @@ class Ollama extends BaseLLM implements ModelInstaller {
     }
     const { current, loaded } = await this.currentContext(signal);
     signal.throwIfAborted();
-    // Explicit override wins, capped by the trained maximum. Without
-    // one, the window is the trained maximum read live from the model
-    // metadata, never the smaller loaded allocation.
+    // Explicit override wins, capped by trained maximum, else model max.
     const target = this.configuredLimit
       ? Math.min(
           this.configuredLimit,
@@ -653,8 +651,7 @@ class Ollama extends BaseLLM implements ModelInstaller {
     return this.configuredLimit;
   }
 
-  // Effective window: override, else trained maximum, else loaded or
-  // Modelfile default. Unknown stays unknown.
+  // Effective window: override, else trained maximum, else loaded default.
   get knownContextLength(): number | undefined {
     return (
       (this.configuredLimit
