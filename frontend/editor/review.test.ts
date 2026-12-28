@@ -41,6 +41,13 @@ test("New chat hides the previous diff and only its owner can reopen a replay", 
   );
 });
 
+
+test.todo("a newly pending transaction is not selected until the user opens it", () => {
+  const edit = { ...first, sessionId: "original" };
+  const scope = { sessionId: "original", txIds: [edit.txId] };
+  assert.equal(visibleReview([edit], scope, scope, undefined), undefined);
+});
+
 test("settling one of two same-file transactions preserves the other transaction", () => {
   const queue = [first, second];
   const visible = selectReview(queue, first.txId);
