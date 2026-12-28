@@ -87,6 +87,24 @@ describe("ChangesPanel navigator", () => {
     },
   );
 
+  it("keeps applying files visible alongside pending reviews", async () => {
+    const { store } = await setup();
+    act(() => {
+      store.dispatch(
+        updateApplyState({
+          streamId: "streaming",
+          filepath: "file:///w/b.ts",
+          status: "streaming",
+        }),
+      );
+    });
+
+    expect(screen.getByRole("tab", { name: /b.ts/ })).toBeVisible();
+    expect(
+      screen.getByRole("button", { name: "Open review tx-1 in editor" }),
+    ).toBeVisible();
+  });
+
   it(
     "uses the Changes panel as a navigator instead of rendering a duplicate full diff",
     async () => {
