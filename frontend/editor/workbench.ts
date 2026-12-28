@@ -373,11 +373,12 @@ function renderTabs() {
       !tab.planPreview &&
       tab.model.getAlternativeVersionId() !== tab.savedVersion;
     const el = document.createElement("div");
-    el.className = `tab${tab === activeTab && !review ? " active" : ""}${dirty ? " dirty" : ""}`;
+    const selected = tab === activeTab && !review;
+    el.className = `tab${selected ? " active" : ""}${dirty ? " dirty" : ""}`;
     el.title = tab.path;
     el.setAttribute("role", "tab");
-    el.setAttribute("aria-selected", String(tab === activeTab && !review));
-    el.tabIndex = tab === activeTab && !review ? 0 : -1;
+    el.setAttribute("aria-selected", String(selected));
+    el.tabIndex = selected ? 0 : -1;
     const name = document.createElement("span");
     name.className = "name";
     name.textContent = tab.path.split("/").pop()!;
@@ -385,7 +386,8 @@ function renderTabs() {
     icon.innerHTML = fileIcon(name.textContent);
     if (tab.savedVersion === null) {
       name.textContent = `Conflict: ${name.textContent}`;
-      el.title = `${tab.path} changed on disk. Saving will ask before overwriting.`;
+      el.title =
+        `${tab.path} changed on disk. Saving will ask before overwriting.`;
     }
     const close = document.createElement("button");
     close.className = "close";
@@ -445,7 +447,7 @@ function renderTabs() {
   closeAll.type = "button";
   closeAll.tabIndex = -1;
   closeAll.setAttribute("aria-label", "Close all review tabs");
-  closeAll.title = "Close all review tabs without accepting or rejecting changes";
+  closeAll.title = "Close all review tabs; pending edits stay open";
   closeAll.textContent = "Close all";
   closeAll.onclick = closeAllReviewTabs;
   tabsEl.replaceChildren(
@@ -889,12 +891,12 @@ function renderReviewTitle(state: ApplyState, path: string) {
   byId("review-file").title = path;
   const pending = sessionReviews(reviewQueue, reviewScope);
   const pendingFiles = new Set(pending.map((item) => item.filepath)).size;
+  const pendingLabel =
+    pending.length > 1
+      ? ` (${pending.length} edits across ${pendingFiles} ${pendingFiles === 1 ? "file" : "files"})`
+      : "";
   byId("review-file").textContent =
-    path +
-    (state.kind === "create" ? " (new file)" : "") +
-    (pending.length > 1
-      ? ` (${pending.length} edits in ${pendingFiles} pending ${pendingFiles === 1 ? "file" : "files"})`
-      : "");
+    path + (state.kind === "create" ? " (new file)" : "") + pendingLabel;
 }
 
 function renderReview(selected?: ApplyState) {
