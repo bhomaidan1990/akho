@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import Ollama from "./Ollama";
+import Ollama, { isOllamaToolNotFoundError } from "./Ollama";
 
 // Ollama parses some models' tool calls server side as XML. When the
 // model emits a truncated or malformed XML tool call, the server ends
@@ -144,6 +144,70 @@ describe("Ollama XML tool-call parse error", () => {
       ),
     ).rejects.toThrow(/^model not found$/);
     expect(ollama.fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("retries with client-parsed tools when Ollama rejects a native tool name", async () => {
+    const toolError =
+      JSON.stringify({ error: "tool 'run_terminal_command' not found" }) + "\n";
+    const xmlChunk =
+      JSON.stringify({
+        message: {
+          role: "assistant",
+          content:
+            "<tool_call><function=run_terminal_command><parameter=command>ls</parameter></function></tool_call>",
+        },
+        done: true,
+        done_reason: "stop",
+      }) + "\n";
+    const ollama = makeOllama([[toolError], [xmlChunk]]);
+    const msgs = await collect(
+      ollama._streamChat(history, new AbortController().signal, {
+        stream: true,
+        tools: [
+          {
+            type: "function",
+            function: { name: "run_terminal_command", parameters: {} },
+          },
+        ],
+      }),
+    );
+    expect(ollama.fetch).toHaveBeenCalledTimes(2);
+    expect(
+      JSON.parse(ollama.fetch.mock.calls[1][1].body).tools,
+    ).toBeUndefined();
+    expect(msgs[0].toolCalls[0].function.name).toBe("run_terminal_command");
+    expect(JSON.parse(msgs[0].toolCalls[0].function.arguments)).toEqual({
+      command: "ls",
+    });
+  });
+
+  it("chains XML repair into client-parsed retry on a wrapped tool error", async () => {
+    const toolError =
+      JSON.stringify({
+        error: 'HTTP 400: {"error":"tool \'terminal_session\' not found"}',
+      }) + "\n";
+    const ollama = makeOllama([[errorChunk], [toolError], [okChunk]]);
+    const msgs = await collect(
+      ollama._streamChat(history, new AbortController().signal, {
+        stream: true,
+        tools: [
+          {
+            type: "function",
+            function: { name: "terminal_session", parameters: {} },
+          },
+        ],
+      }),
+    );
+    expect(ollama.fetch).toHaveBeenCalledTimes(3);
+    expect(msgs[0].toolCalls[0].function.name).toBe("terminal_session");
+  });
+
+  it("matches tool-not-found errors with status prefixes", () => {
+    expect(isOllamaToolNotFoundError("tool 'x' not found")).toBe(true);
+    expect(
+      isOllamaToolNotFoundError('HTTP 400 {"error":"tool \'x\' not found"}'),
+    ).toBe(true);
+    expect(isOllamaToolNotFoundError("model 'x' not found")).toBe(false);
   });
 
   it("does not retry after assistant content was already yielded", async () => {

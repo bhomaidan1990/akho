@@ -43,6 +43,8 @@ import { isOllamaInstalled } from "../util/ollamaHelper.js";
 import {
   type APIError,
   withExponentialBackoff,
+  isOllamaLlamaServerStartTimeout,
+  waitForOllamaLlamaServer,
 } from "../util/withExponentialBackoff.js";
 
 import {
@@ -481,6 +483,24 @@ export abstract class BaseLLM implements ILLM {
       text =
         "You may need to add pre-paid credits before using the OpenAI API.";
     } else if (
+      this.providerName === "ollama" &&
+      /timed out waiting for llama-server/i.test(text)
+    ) {
+      const where = this.originName ? ` (${this.originName})` : "";
+      const model = this.model;
+      const warm =
+        model && model !== "AUTODETECT" && /^[A-Za-z0-9._:\/-]+$/.test(model)
+          ? ` On the Ollama host, run \`ollama run ${model}\` once to warm the model, then retry.`
+          : " On the Ollama host, run the model once to warm it up, then retry.";
+      const err = new LLMError(
+        `Ollama${where} timed out while starting the model runtime.${warm}`,
+        this,
+      );
+      (
+        err as Error & { ollamaLlamaServerStart?: boolean }
+      ).ollamaLlamaServerStart = true;
+      return err;
+    } else if (
       resp.status === 401 &&
       (resp.url.includes("api.mistral.ai") ||
         resp.url.includes("codestral.mistral.ai"))
@@ -542,7 +562,7 @@ export abstract class BaseLLM implements ILLM {
           String(input).includes("/api/show") ||
           String(input).includes("/api/tags") ||
           String(input).includes("/api/ps");
-        if (!isProbe) {
+        if (!isProbe && !isOllamaLlamaServerStartTimeout(e)) {
           Logger.error(e, {
             context: "llm_fetch",
             url: String(input),
@@ -556,12 +576,6 @@ export abstract class BaseLLM implements ILLM {
         if (e.message.includes("/api/tags")) {
           throw new Error(`Error fetching tags: ${e.message}`);
         } else {
-          if (!isAbortError(e)) {
-            // Don't pollute console with abort errors. Check on name instead of instanceof, to avoid importing node-fetch here
-            console.debug(
-              `${e.message}\n\nCode: ${e.code}\nError number: ${e.errno}\nSyscall: ${e.erroredSysCall}\nType: ${e.type}\n\n${e.stack}`,
-            );
-          }
           if (
             e.code === "ECONNREFUSED" &&
             e.message.includes("http://127.0.0.1:11434")
@@ -603,11 +617,28 @@ export abstract class BaseLLM implements ILLM {
     if (isProbe) {
       return customFetch(url, init) as unknown as Promise<Response>;
     }
-    return withExponentialBackoff<Response>(
-      () => customFetch(url, init) as any,
-      5,
-      0.5,
-    );
+    const signal = init?.signal ?? undefined;
+    const call = () =>
+      withExponentialBackoff<Response>(
+        () => customFetch(url, init) as any,
+        5,
+        0.5,
+      );
+    if (this.providerName !== "ollama") {
+      return call();
+    }
+    return waitForOllamaLlamaServer(call, {
+      signal,
+      onWaiting: ({ attempt }) => {
+        if (attempt !== 0) {
+          return;
+        }
+        const where = this.originName ? ` on ${this.originName}` : "";
+        Logger.info(
+          `Waiting for Ollama${where} to finish starting the model runtime (may take a few minutes on first load)...`,
+        );
+      },
+    });
   }
 
   private _parseCompletionOptions(options: LLMFullCompletionOptions) {

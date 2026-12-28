@@ -276,6 +276,10 @@ export function emptyOllamaResponseError(
   );
 }
 
+export function isOllamaToolNotFoundError(message: string): boolean {
+  return /(?:^|[\s:{"'])tool '[^']+' not found/i.test(message.trim());
+}
+
 type OllamaLoadedModel = {
   context_length?: number;
   digest?: string;
@@ -1009,71 +1013,167 @@ class Ollama extends BaseLLM implements ModelInstaller {
         yield msg;
       }
     } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      const emptyLength =
-        (error as { code?: string }).code === "ollama_empty_length";
-      if (
-        yieldedAssistant ||
-        signal.aborted ||
-        (!emptyLength && !/XML syntax error/i.test(message))
-      ) {
+      if (yieldedAssistant || signal.aborted) {
         throw error;
       }
-      if (emptyLength) {
-        // No content and no tool call was yielded, so nothing was
-        // executed: one retry is safe. Thinking-capable models can
-        // burn the whole reserve internally even with Think off;
-        // double the budget (capped), force think off, and ask for
-        // a direct concise reply instead of failing the turn.
-        const retryMaxTokens = Math.min(
-          Math.max((options.maxTokens ?? window?.maxTokens ?? 4096) * 2, 8192),
-          16384,
-        );
-        if (!learnedThinkOff && options.reasoning !== false) {
-          Ollama.emptyLengthThinkOffUntil.set(
-            emptyKey,
-            Date.now() + Ollama.EMPTY_LENGTH_THINK_OFF_MS,
-          );
-          console.warn(
-            `Ollama model ${this._getModel()}${this.originName ? ` on ${this.originName}` : ""} hit its output limit with no reply; retrying once with maxTokens ${retryMaxTokens} and thinking off; thinking is being skipped for this model for the next 30 minutes because it burned the budget with no reply.`,
-          );
-        } else if (!learnedThinkOff) {
-          console.warn(
-            `Ollama model ${this._getModel()}${this.originName ? ` on ${this.originName}` : ""} hit its output limit with no reply; retrying once with maxTokens ${retryMaxTokens} and thinking off.`,
-          );
+      const tried = new Set<string>();
+      let current: unknown = error;
+      while (true) {
+        const message =
+          current instanceof Error ? current.message : String(current);
+        const kind =
+          (current as { code?: string }).code === "ollama_empty_length"
+            ? "empty"
+            : /XML syntax error/i.test(message)
+              ? "xml"
+              : isOllamaToolNotFoundError(message)
+                ? "tool"
+                : null;
+        if (!kind || tried.has(kind) || signal.aborted) {
+          throw current;
         }
-        yield* this._streamChatOnce(
-          [
-            ...messages,
-            {
-              role: "user",
-              content:
-                "Your previous reply hit the output limit before producing any answer. Reply now directly and concisely, without thinking or repetition, or make one complete tool call if a tool is needed.",
-            },
-          ],
-          signal,
-          { ...options, maxTokens: retryMaxTokens, reasoning: false },
-          window ? { ...window, maxTokens: retryMaxTokens } : window,
-        );
-        return;
+        tried.add(kind);
+        try {
+          const retry =
+            kind === "empty"
+              ? this._emptyLengthRetry(
+                  messages,
+                  signal,
+                  options,
+                  window,
+                  emptyKey,
+                  learnedThinkOff,
+                )
+              : kind === "xml"
+                ? this._xmlRepairRetry(
+                    messages,
+                    signal,
+                    options,
+                    window,
+                    message,
+                  )
+                : this._clientParsedToolRetry(
+                    messages,
+                    signal,
+                    options,
+                    window,
+                  );
+          for await (const msg of retry) {
+            if (
+              msg.role === "assistant" &&
+              ((typeof msg.content === "string" && msg.content.trim()) ||
+                msg.toolCalls?.length)
+            ) {
+              yieldedAssistant = true;
+            }
+            yield msg;
+          }
+          return;
+        } catch (retryError) {
+          if (yieldedAssistant) {
+            throw retryError;
+          }
+          current = retryError;
+        }
       }
-      console.warn(
-        `Ollama could not parse the model reply (${message}); retrying once with a repair note.`,
+    }
+  }
+
+  private async *_emptyLengthRetry(
+    messages: ChatMessage[],
+    signal: AbortSignal,
+    options: CompletionOptions,
+    window: ChatContextWindow | undefined,
+    emptyKey: string,
+    learnedThinkOff: boolean,
+  ): AsyncGenerator<ChatMessage> {
+    const retryMaxTokens = Math.min(
+      Math.max((options.maxTokens ?? window?.maxTokens ?? 4096) * 2, 8192),
+      16384,
+    );
+    if (!learnedThinkOff && options.reasoning !== false) {
+      Ollama.emptyLengthThinkOffUntil.set(
+        emptyKey,
+        Date.now() + Ollama.EMPTY_LENGTH_THINK_OFF_MS,
       );
-      yield* this._streamChatOnce(
-        [
-          ...messages,
-          {
-            role: "user",
-            content:
-              "Your previous reply could not be parsed because its tool call markup was incomplete or malformed, so nothing was executed. Reply again with one complete, well-formed tool call, or plain text if no tool is needed. Keep argument values free of unescaped angle brackets and placeholder text.",
-          },
-        ],
-        signal,
-        options,
-        window,
+      console.warn(
+        `Ollama model ${this._getModel()}${this.originName ? ` on ${this.originName}` : ""} hit its output limit with no reply; retrying once with maxTokens ${retryMaxTokens} and thinking off; thinking is being skipped for this model for the next 30 minutes because it burned the budget with no reply.`,
+      );
+    } else if (!learnedThinkOff) {
+      console.warn(
+        `Ollama model ${this._getModel()}${this.originName ? ` on ${this.originName}` : ""} hit its output limit with no reply; retrying once with maxTokens ${retryMaxTokens} and thinking off.`,
       );
     }
+    yield* this._streamChatOnce(
+      [
+        ...messages,
+        {
+          role: "user",
+          content:
+            "Your previous reply hit the output limit before producing any answer. Reply now directly and concisely, without thinking or repetition, or make one complete tool call if a tool is needed.",
+        },
+      ],
+      signal,
+      { ...options, maxTokens: retryMaxTokens, reasoning: false },
+      window ? { ...window, maxTokens: retryMaxTokens } : window,
+    );
+  }
+
+  private async *_xmlRepairRetry(
+    messages: ChatMessage[],
+    signal: AbortSignal,
+    options: CompletionOptions,
+    window: ChatContextWindow | undefined,
+    message: string,
+  ): AsyncGenerator<ChatMessage> {
+    console.warn(
+      `Ollama could not parse the model reply (${message}); retrying once with a repair note.`,
+    );
+    yield* this._streamChatOnce(
+      [
+        ...messages,
+        {
+          role: "user",
+          content:
+            "Your previous reply could not be parsed because its tool call markup was incomplete or malformed, so nothing was executed. Reply again with one complete, well-formed tool call, or plain text if no tool is needed. Keep argument values free of unescaped angle brackets and placeholder text.",
+        },
+      ],
+      signal,
+      options,
+      window,
+    );
+  }
+
+  private async *_clientParsedToolRetry(
+    messages: ChatMessage[],
+    signal: AbortSignal,
+    options: CompletionOptions,
+    window?: ChatContextWindow,
+  ): AsyncGenerator<ChatMessage> {
+    console.warn(
+      "Ollama rejected a native tool call; retrying once with client-parsed tool markup.",
+    );
+    const names = (options.tools ?? [])
+      .map((tool) => tool.function.name)
+      .filter(Boolean);
+    const catalog = names.length
+      ? ` Use only these exact tool names: ${names.join(", ")}.`
+      : "";
+    yield* this._streamChatOnce(
+      [
+        ...messages,
+        {
+          role: "user",
+          content:
+            "Ollama rejected the native tool call, so nothing was executed. Reply with one complete tool call as assistant text using a <tool_call> block (or [TOOL_CALLS] if that is your format), or plain text if no tool is needed." +
+            catalog,
+        },
+      ],
+      signal,
+      options,
+      window,
+      true,
+    );
   }
 
   private async *_streamChatOnce(
@@ -1081,6 +1181,7 @@ class Ollama extends BaseLLM implements ModelInstaller {
     signal: AbortSignal,
     options: CompletionOptions,
     window?: ChatContextWindow,
+    omitNativeTools = false,
   ): AsyncGenerator<ChatMessage> {
     await this.ensureModelInfo();
     const ollamaMessages = this._reorderMessagesForToolCompat(
@@ -1111,7 +1212,7 @@ class Ollama extends BaseLLM implements ModelInstaller {
       stream: options.stream,
       format: options.responseSchema,
     };
-    if (options.tools?.length) {
+    if (options.tools?.length && !omitNativeTools) {
       chatOptions.tools = options.tools.map((tool) => ({
         type: "function",
         function: {
