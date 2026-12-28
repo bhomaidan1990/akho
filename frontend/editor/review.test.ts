@@ -128,13 +128,22 @@ test("disposing a review model pair does not dispose other transaction tabs", ()
   const store = new ReviewModelStore<ReturnType<typeof model>>();
   const first = { original: model("first-original"), modified: model("first-modified") };
   const second = { original: model("second-original"), modified: model("second-modified") };
+  const sameIdOtherSession = {
+    original: model("other-session-original"),
+    modified: model("other-session-modified"),
+  };
 
   store.set("project-a::session-a::tx-1", first);
   store.set("project-a::session-a::tx-2", second);
+  store.set("project-a::session-b::tx-1", sameIdOtherSession);
   assert.equal(store.dispose("project-a::session-a::tx-1"), true);
   assert.deepEqual(disposed, ["first-original", "first-modified"]);
   assert.equal(store.get("project-a::session-a::tx-1"), undefined);
   assert.equal(store.get("project-a::session-a::tx-2"), second);
+  assert.equal(
+    store.get("project-a::session-b::tx-1"),
+    sameIdOtherSession,
+  );
 
   store.clear();
   assert.deepEqual(disposed, [
@@ -142,6 +151,8 @@ test("disposing a review model pair does not dispose other transaction tabs", ()
     "first-modified",
     "second-original",
     "second-modified",
+    "other-session-original",
+    "other-session-modified",
   ]);
   assert.deepEqual([...store.keys()], []);
 });
