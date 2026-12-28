@@ -137,7 +137,7 @@ export function EditedFilesCard({ onReview }: { onReview: () => void }) {
             >
               {getUriPathBasename(file.filepath)}
             </span>
-            <Stats file={file} summary={file.filepath === active?.filepath ? activeSummary : undefined} />
+            <Stats file={file} />
             <span className="text-xs text-description">{fileStatus(file)}</span>
             {reviewable.length > 0 && (
               <AcceptRejectDiffButtons
@@ -395,7 +395,7 @@ export function ChangesPanel({
                     width="16px"
                   />
                   {getUriPathBasename(file.filepath)}
-                  <Stats file={file} />
+                  <Stats file={file} summary={file.filepath === active?.filepath ? activeSummary : undefined} />
                 </button>
               ))}
             </div>
