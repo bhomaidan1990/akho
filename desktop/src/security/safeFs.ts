@@ -347,3 +347,20 @@ export async function renameAuthorized(
     throw error;
   }
 }
+
+/** Create a new text file without replacing an existing destination. */
+export async function createAuthorizedText(
+  policy: WorkspaceFsPolicy,
+  target: string,
+  contents: string,
+): Promise<void> {
+  policy.authorize(target, "write");
+  const temporary = `${target}.continue-create-${randomUUID()}`;
+  try {
+    await writeAuthorizedText(policy, temporary, contents);
+    await renameAuthorized(policy, temporary, target);
+  } catch (error) {
+    await deleteAuthorized(policy, temporary).catch(() => undefined);
+    throw error;
+  }
+}
