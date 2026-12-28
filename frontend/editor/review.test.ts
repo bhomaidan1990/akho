@@ -102,72 +102,70 @@ test("closing, hiding, and closing all review tabs preserve pending transactions
 test(
   "normal editor view state is retained independently on each file tab",
   () => {
-  const firstTab = setup().tab;
-  const secondTab = setup().tab;
-  const firstViewState = {
-    cursorState: [{ position: 7 }],
-  } as unknown as NonNullable<Tab["viewState"]>;
-  const secondViewState = {
-    cursorState: [{ position: 19 }],
-  } as unknown as NonNullable<Tab["viewState"]>;
+    const firstTab = setup().tab;
+    const secondTab = setup().tab;
+    const firstViewState = {
+      cursorState: [{ position: 7 }],
+    } as unknown as NonNullable<Tab["viewState"]>;
+    const secondViewState = {
+      cursorState: [{ position: 19 }],
+    } as unknown as NonNullable<Tab["viewState"]>;
 
-  storeTabViewState(firstTab, firstViewState);
-  storeTabViewState(secondTab, secondViewState);
-  assert.equal(tabViewState(firstTab), firstViewState);
-  assert.equal(tabViewState(secondTab), secondViewState);
-  storeTabViewState(firstTab, null);
-  assert.equal(tabViewState(firstTab), null);
-  assert.equal(tabViewState(secondTab), secondViewState);
+    storeTabViewState(firstTab, firstViewState);
+    storeTabViewState(secondTab, secondViewState);
+    assert.equal(tabViewState(firstTab), firstViewState);
+    assert.equal(tabViewState(secondTab), secondViewState);
+    storeTabViewState(firstTab, null);
+    assert.equal(tabViewState(firstTab), null);
+    assert.equal(tabViewState(secondTab), secondViewState);
   },
 );
 
 test(
   "disposing a review model pair does not dispose other transaction tabs",
   () => {
-  const disposed: string[] = [];
-  const model = (name: string) => ({
-    dispose() {
-      disposed.push(name);
-    },
-  });
-  const store = new ReviewModelStore<ReturnType<typeof model>>();
-  const first = {
-    original: model("first-original"),
-    modified: model("first-modified"),
-  };
-  const second = {
-    original: model("second-original"),
-    modified: model("second-modified"),
-  };
-  const sameIdOtherSession = {
-    original: model("other-session-original"),
-    modified: model("other-session-modified"),
-  };
+    const disposed: string[] = [];
+    const model = (name: string) => ({
+      dispose() {
+        disposed.push(name);
+      },
+    });
+    const store = new ReviewModelStore<ReturnType<typeof model>>();
+    const first = {
+      original: model("first-original"),
+      modified: model("first-modified"),
+    };
+    const second = {
+      original: model("second-original"),
+      modified: model("second-modified"),
+    };
+    const sameIdOtherSession = {
+      original: model("other-session-original"),
+      modified: model("other-session-modified"),
+    };
 
-  store.set("project-a::session-a::tx-1", first);
-  store.set("project-a::session-a::tx-2", second);
-  store.set("project-a::session-b::tx-1", sameIdOtherSession);
-  assert.equal(store.dispose("project-a::session-a::tx-1"), true);
-  assert.deepEqual(disposed, ["first-original", "first-modified"]);
-  assert.equal(store.get("project-a::session-a::tx-1"), undefined);
-  assert.equal(store.get("project-a::session-a::tx-2"), second);
-  assert.equal(
-    store.get("project-a::session-b::tx-1"),
-    sameIdOtherSession,
-  );
+    store.set("project-a::session-a::tx-1", first);
+    store.set("project-a::session-a::tx-2", second);
+    store.set("project-a::session-b::tx-1", sameIdOtherSession);
+    assert.equal(store.dispose("project-a::session-a::tx-1"), true);
+    assert.deepEqual(disposed, ["first-original", "first-modified"]);
+    assert.equal(store.get("project-a::session-a::tx-1"), undefined);
+    assert.equal(store.get("project-a::session-a::tx-2"), second);
+    assert.equal(store.get("project-a::session-b::tx-1"), sameIdOtherSession);
 
-  store.clear();
-  assert.deepEqual(disposed, [
-    "first-original",
-    "first-modified",
-    "second-original",
-    "second-modified",
-    "other-session-original",
-    "other-session-modified",
-  ]);
-  assert.deepEqual([...store.keys()], []);
+    store.clear();
+    assert.deepEqual(disposed, [
+      "first-original",
+      "first-modified",
+      "second-original",
+      "second-modified",
+      "other-session-original",
+      "other-session-modified",
+    ]);
+    assert.deepEqual([...store.keys()], []);
   },
 );
+
 
 const change = (
   originalStartLineNumber: number,
