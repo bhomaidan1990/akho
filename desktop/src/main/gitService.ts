@@ -546,7 +546,7 @@ export async function handleGitRequest(
         // On an unborn branch, restore --staged cannot resolve HEAD. In
         if (
           result.code !== 0 &&
-          /could not resolve HEAD/i.test(result.stderr)
+          /could not resolve ['"]?HEAD['"]?/i.test(result.stderr)
         ) {
           result = await runGit(cwd, [
             "rm",
