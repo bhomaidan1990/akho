@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import { test } from "node:test";
+import * as prettier from "prettier";
 import {
   changeAt,
   closeAllReviewTabs as closeAllReviewTabState,
@@ -239,5 +241,22 @@ test("saving an image, pdf, binary or protected plan tab never writes", async ()
     tab.savedVersion = null;
     await saveTab(tab, desktop, () => true);
     assert.deepEqual(writes, []);
+  }
+});
+
+test("temporary navigator Prettier diagnostic", async () => {
+  const filepath = new URL(
+    "../chat/src/components/ChangesPanel/ChangesPanel.navigator.test.tsx",
+    import.meta.url,
+  );
+  const source = await readFile(filepath, "utf8");
+  const options = await prettier.resolveConfig(filepath.pathname);
+  const formatted = await prettier.format(source, {
+    ...options,
+    filepath: filepath.pathname,
+  });
+  if (source !== formatted) {
+    console.info("[NAVIGATOR_PRETTIER_BEFORE]", source);
+    console.info("[NAVIGATOR_PRETTIER_AFTER]", formatted);
   }
 });
