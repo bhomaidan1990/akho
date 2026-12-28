@@ -39,8 +39,7 @@ export function visibleReview(
   if (!scope || previous?.sessionId !== scope.sessionId) return;
   const pending = sessionReviews(queue, scope);
   if (visible?.txId) return selectReview(pending, visible.txId);
-  // Pending proposals are data, not a navigation command. Only retain an
-  // explicitly selected transaction; opening a review is always user-driven.
+  // New proposals must not become navigation commands.
 }
 
 export const reviewKey = (state: ApplyState) => state.txId ?? state.streamId;
@@ -155,7 +154,6 @@ export interface ReviewTabState {
   activeTxId?: string;
 }
 
-/** Opening a review affects only its visual tab state, never the transaction queue. */
 export function openReviewTab(state: ReviewTabState, txId: string): ReviewTabState {
   return {
     txIds: state.txIds.includes(txId) ? state.txIds : [...state.txIds, txId],
@@ -163,12 +161,10 @@ export function openReviewTab(state: ReviewTabState, txId: string): ReviewTabSta
   };
 }
 
-/** Hiding a review keeps its tab available for reopening. */
 export function hideReview(state: ReviewTabState): ReviewTabState {
   return { ...state, activeTxId: undefined };
 }
 
-/** Closing a review tab does not accept, reject, or remove its transaction. */
 export function closeReviewTab(
   state: ReviewTabState,
   txId: string,
@@ -179,7 +175,6 @@ export function closeReviewTab(
   };
 }
 
-/** Close All affects only visual tab state. */
 export function closeAllReviewTabs(): ReviewTabState {
   return { txIds: [], activeTxId: undefined };
 }
