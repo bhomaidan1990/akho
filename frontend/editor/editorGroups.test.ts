@@ -82,6 +82,18 @@ test("allows the same file to be open in more than one group", () => {
   ]);
 });
 
+test("closing one shared membership keeps the model reachable from other groups", () => {
+  let state = addEditorTab(createEditorGroupsState(), "group-1", "shared.ts");
+  state = splitActiveEditorGroup(state, "vertical");
+  state = addEditorTab(state, "group-2", "shared.ts");
+
+  state = closeEditorTab(state, "group-1", "shared.ts");
+
+  assert.deepEqual(groupsContainingTab(state, "shared.ts"), ["group-2"]);
+  assert.equal(getEditorGroup(state, "group-1")?.activePath, undefined);
+  assert.equal(getEditorGroup(state, "group-2")?.activePath, "shared.ts");
+});
+
 test("closing the active tab selects a neighboring tab", () => {
   let state = addEditorTab(createEditorGroupsState(), "group-1", "a.ts");
   state = addEditorTab(state, "group-1", "b.ts");

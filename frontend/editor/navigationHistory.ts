@@ -1,5 +1,6 @@
 export interface NavigationLocation {
   path: string;
+  groupId?: string;
   line: number;
   column: number;
 }
@@ -22,6 +23,7 @@ export class NavigationHistory {
     const current = this.locations[this.index];
     if (
       current?.path === location.path &&
+      current.groupId === location.groupId &&
       current.line === location.line &&
       current.column === location.column
     ) {

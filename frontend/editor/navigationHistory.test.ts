@@ -42,3 +42,11 @@ test("keeps the most recent 100 locations", () => {
   });
   assert.equal(history.canGoBack, false);
 });
+
+test("keeps same location in different groups distinct", () => {
+  const history = new NavigationHistory();
+  history.record({ path: "a.ts", groupId: "group-1", line: 1, column: 1 });
+  history.record({ path: "a.ts", groupId: "group-2", line: 1, column: 1 });
+  assert.equal(history.back()?.groupId, "group-1");
+  assert.equal(history.forward()?.groupId, "group-2");
+});

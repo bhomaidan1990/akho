@@ -39,13 +39,21 @@ import {
 import { isLspLanguage, workerFileForLabel } from "./monacoWorkers";
 import { registerLsp } from "./lsp";
 import {
+  activateEditorGroup,
   addEditorTab,
   closeEditorGroup,
+  closeEditorTab,
   createEditorGroupsState,
+  focusNextEditorGroup,
   getEditorGroup,
+  groupsContainingTab,
+  listEditorGroups,
+  moveEditorTab,
+  resizeEditorSplit,
   splitActiveEditorGroup,
   type EditorGroupsState,
 } from "./editorGroups";
+import { EditorGroupViewStateStore } from "./editorGroupViewState";
 import {
   NavigationHistory,
   type NavigationLocation,
@@ -73,8 +81,6 @@ import {
   hideReview as hideReviewTabState,
   openReviewTab as openReviewTabState,
   ReviewModelStore,
-  storeTabViewState,
-  tabViewState,
   type ReviewTabState,
   reconcileReview,
   rejectChange,
@@ -92,7 +98,12 @@ import {
   filterWorkspaceFiles,
 } from "./searchSettings";
 import { parseArgvInput } from "./shellPanelInput";
-import { mountWorkspaceSplit, type WorkspaceSplit } from "./workspaceSplit";
+import {
+  mountEditorGroupLayout,
+  mountWorkspaceSplit,
+  type EditorGroupLayout,
+  type WorkspaceSplit,
+} from "./workspaceSplit";
 import { savedLine } from "./settingsStatus";
 import {
   explorerAncestorDirectories,
@@ -220,6 +231,8 @@ function persistEditorPreferences(update: Partial<EditorPreferences>) {
     wordWrap: editorPreferences.wordWrap,
     tabSize: editorPreferences.tabSize,
   };
+  for (const view of editorGroupViews.values())
+    view.editor?.updateOptions(options);
   editor?.updateOptions(options);
   diffEditor?.updateOptions(options);
   monaco.editor.remeasureFonts();
@@ -251,7 +264,38 @@ let workspacePath = "";
 let activeTab: Tab | undefined;
 let split: WorkspaceSplit;
 let activeProjectId: string | null = null;
-const projectTabs = new Map<string, { tabs: Tab[]; activeTab?: Tab }>();
+interface EditorGroupView {
+  pane: HTMLElement;
+  tabsEl: HTMLDivElement;
+  editorHost: HTMLDivElement;
+  imagePreview: HTMLDivElement;
+  image: HTMLImageElement;
+  imageMeta: HTMLElement;
+  pdfPreview: HTMLDivElement;
+  planPreview: HTMLDivElement;
+  emptyEditor: HTMLDivElement;
+  editor?: monaco.editor.IStandaloneCodeEditor;
+  currentPath?: string;
+  pdfTab?: Tab;
+  pdfDispose?: () => void;
+}
+const editorGroupViews = new Map<string, EditorGroupView>();
+const editorGroupViewStates =
+  new EditorGroupViewStateStore<monaco.editor.ICodeEditorViewState>();
+let editorGroupHost: HTMLDivElement;
+let reviewTabsEl: HTMLDivElement;
+let editorGroupLayout: EditorGroupLayout | undefined;
+let editorGroupTemplates:
+  | Record<
+      "tabs" | "editor" | "image" | "pdf" | "plan" | "empty",
+      HTMLDivElement
+    >
+  | undefined;
+let editorGroupOriginalsUsed = false;
+const projectTabs = new Map<
+  string,
+  { tabs: Tab[]; activeTab?: Tab; groups: EditorGroupsState }
+>();
 const navigationHistories = new Map<string, NavigationHistory>();
 let navigationTimer: ReturnType<typeof setTimeout> | undefined;
 let restoringNavigation = false;
@@ -281,6 +325,7 @@ function recordCurrentNavigation() {
   if (!position) return;
   navigationHistory()?.record({
     path: activeTab.path,
+    groupId: editorGroupsState.activeGroupId,
     line: position.lineNumber,
     column: position.column,
   });
@@ -292,7 +337,14 @@ async function restoreNavigation(location: NavigationLocation | undefined) {
   if (navigationTimer) clearTimeout(navigationTimer);
   restoringNavigation = true;
   try {
-    await openFile(location.path);
+    const groupId =
+      location.groupId &&
+      getEditorGroup(editorGroupsState, location.groupId)?.tabs.includes(
+        location.path,
+      )
+        ? location.groupId
+        : undefined;
+    await openFile(location.path, undefined, groupId);
     if (projectId !== activeProjectId) return;
     const tab = tabs.find((candidate) => candidate.path === location.path);
     if (!tab || !editor || editor.getModel() !== tab.model) return;
@@ -355,9 +407,7 @@ function restoreReviewTabs(
   return key ? (reviewTabsByScope.get(key) ?? { txIds: [] }) : { txIds: [] };
 }
 let editor: monaco.editor.IStandaloneCodeEditor | undefined;
-let splitEditor: monaco.editor.IStandaloneCodeEditor | undefined;
-let editorGroups: EditorGroupsState = createEditorGroupsState();
-let splitGroupId: string | undefined;
+let editorGroupsState: EditorGroupsState = createEditorGroupsState();
 let diffEditor: monaco.editor.IStandaloneDiffEditor | undefined;
 type DiffViewState = ReturnType<
   monaco.editor.IStandaloneDiffEditor["saveViewState"]
@@ -405,13 +455,14 @@ function disposeReviewModels(txId: string) {
 desktop.onContextRequest((projectId, query) => {
   const state =
     projectId === activeProjectId
-      ? { tabs, activeTab }
+      ? { tabs, activeTab, groups: editorGroupsState }
       : projectTabs.get(projectId);
   if (!state) return {};
   if (query.kind === "open") {
     return { open: state.tabs.map((tab) => tab.model.uri.toString()) };
   }
-  const model = state.activeTab?.model;
+  const group = getEditorGroup(state.groups, state.groups.activeGroupId);
+  const model = state.tabs.find((tab) => tab.path === group?.activePath)?.model;
   if (query.kind === "current" && model) {
     return {
       current: {
@@ -558,168 +609,685 @@ function toRelative(path: string) {
     : plain;
 }
 
-function showEditor() {
-  if (!editor) {
-    editor = monaco.editor.create(editorHost, editorOptions);
-    editor.addCommand(
-      monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS,
-      () => void saveActive(),
-    );
-    editor.addAction({
-      id: "continue.editSelection",
-      label: "Edit Selection with AI",
-      keybindings: [monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyI],
-      contextMenuGroupId: "1_modification",
-      run: editSelection,
-    });
-    // Monaco finishes restoring its alternative version after notifying
-    // the editor of undo/redo. Read the dirty state once the edit settles.
-    editor.onDidChangeModelContent(() => queueMicrotask(renderTabs));
-    editor.onDidChangeCursorPosition(() => {
-      if (restoringNavigation || review || !activeTab) return;
-      if (navigationTimer) clearTimeout(navigationTimer);
-      navigationTimer = setTimeout(recordCurrentNavigation, 350);
-    });
-  }
-  return editor;
+function cloneWithoutIds<T extends HTMLElement>(node: T): T {
+  const clone = node.cloneNode(true) as T;
+  clone.removeAttribute("id");
+  clone.querySelectorAll("[id]").forEach((item) => item.removeAttribute("id"));
+  return clone;
 }
 
-function closeSplitEditor() {
-  if (!splitGroupId) return;
-  editorGroups = closeEditorGroup(editorGroups, splitGroupId);
-  splitGroupId = undefined;
-  splitEditor?.dispose();
-  splitEditor = undefined;
-  byId("split-editor-wrap").hidden = true;
-  editor?.layout();
+function groupTab(path: string | undefined) {
+  return path ? tabs.find((tab) => tab.path === path) : undefined;
 }
 
-function toggleSplitEditor() {
-  if (splitGroupId) {
-    closeSplitEditor();
-    editor?.focus();
-    return;
-  }
-  if (
-    !activeTab ||
-    activeTab.imageDataUrl ||
-    activeTab.pdfData ||
-    activeTab.planPreview
-  ) {
-    return;
-  }
-  editorGroups = createEditorGroupsState();
-  for (const tab of tabs) {
-    editorGroups = addEditorTab(editorGroups, "group-1", tab.path);
-  }
-  editorGroups = addEditorTab(editorGroups, "group-1", activeTab.path);
-  editorGroups = splitActiveEditorGroup(editorGroups, "vertical");
-  splitGroupId = editorGroups.activeGroupId;
-  const seeded = getEditorGroup(editorGroups, splitGroupId)?.activePath;
-  const tab = tabs.find((candidate) => candidate.path === seeded) ?? activeTab;
-  byId("split-editor-title").textContent = tab.path;
-  byId("split-editor-wrap").hidden = false;
-  splitEditor = monaco.editor.create(byId("split-editor"), editorOptions);
-  splitEditor.setModel(tab.model);
-  splitEditor.updateOptions({ readOnly: Boolean(tab.binary) });
-  splitEditor.addCommand(
-    monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS,
-    () => void saveActive(),
+function saveGroupViewState(groupId: string) {
+  if (!activeProjectId) return;
+  const group = getEditorGroup(editorGroupsState, groupId);
+  const view = editorGroupViews.get(groupId);
+  if (!group?.activePath || !view?.editor) return;
+  const tab = groupTab(group.activePath);
+  if (!tab || view.editor.getModel() !== tab.model) return;
+  editorGroupViewStates.set(
+    activeProjectId,
+    groupId,
+    tab.path,
+    view.editor.saveViewState() ?? undefined,
   );
-  editor?.layout();
-  splitEditor.layout();
-  splitEditor.focus();
+}
+
+function setActiveEditorGroup(groupId: string, render = true) {
+  if (groupId === editorGroupsState.activeGroupId) return;
+  recordCurrentNavigation();
+  saveGroupViewState(editorGroupsState.activeGroupId);
+  editorGroupsState = activateEditorGroup(editorGroupsState, groupId);
+  const group = getEditorGroup(editorGroupsState, groupId);
+  const view = editorGroupViews.get(groupId);
+  if (!group || !view?.editor) return;
+  activeTab = groupTab(group.activePath);
+  editor = view.editor;
+  for (const [id, item] of editorGroupViews) {
+    item.pane.classList.toggle("active-group", id === groupId);
+  }
+  if (render) renderTabs();
+  if (activeTab) reportTab(activeTab, "opened");
+  if (openPanel === "problems") renderProblems();
+}
+
+function showGroupPreview(view: EditorGroupView, tab: Tab | undefined) {
+  const showImage = Boolean(tab?.imageDataUrl) && !review;
+  const pdf = !review && tab?.pdfData ? tab : undefined;
+  if (view.pdfTab !== pdf) {
+    view.pdfDispose?.();
+    view.pdfTab = pdf;
+    view.pdfDispose = pdf
+      ? renderPdf(view.pdfPreview, pdf.pdfData!, pdf.path)
+      : undefined;
+  }
+  view.imagePreview.hidden = !showImage;
+  view.pdfPreview.hidden = !pdf;
+  const plan = !review && tab?.planPreview ? tab : undefined;
+  view.planPreview.hidden = !plan;
+  if (plan && view.planPreview.dataset.path !== plan.path) {
+    view.planPreview.dataset.path = plan.path;
+    view.planPreview.innerHTML = renderPlanPreview(plan.model.getValue());
+  }
+  if (!plan) {
+    delete view.planPreview.dataset.path;
+    view.planPreview.replaceChildren();
+  }
+  view.editorHost.style.display = showImage || pdf || plan ? "none" : "";
+  view.emptyEditor.hidden = Boolean(tab);
+  if (!showImage) {
+    view.image.removeAttribute("src");
+    view.imagePreview.classList.remove("zoomed");
+  }
+  if (showImage && tab && view.image.dataset.path !== tab.path) {
+    view.image.dataset.path = tab.path;
+    view.imagePreview.classList.remove("zoomed");
+    view.image.src = tab.imageDataUrl!;
+    view.image.alt = tab.path;
+    view.image.onclick = () => view.imagePreview.classList.toggle("zoomed");
+    view.image.onload = () => {
+      view.imageMeta.textContent =
+        tab.path +
+        " · " +
+        view.image.naturalWidth +
+        "×" +
+        view.image.naturalHeight +
+        " · click to zoom";
+    };
+  }
+}
+
+function syncGroupView(groupId: string) {
+  const group = getEditorGroup(editorGroupsState, groupId);
+  const view = editorGroupViews.get(groupId);
+  if (!group || !view?.editor) return;
+  if (
+    view.currentPath &&
+    view.editor.getModel() &&
+    view.editor.getModel() === groupTab(view.currentPath)?.model &&
+    activeProjectId
+  ) {
+    editorGroupViewStates.set(
+      activeProjectId,
+      groupId,
+      view.currentPath,
+      view.editor.saveViewState() ?? undefined,
+    );
+  }
+  const tab = groupTab(group.activePath);
+  if (!tab || tab.imageDataUrl || tab.pdfData || tab.planPreview) {
+    if (view.editor.getModel()) view.editor.setModel(null);
+  } else if (view.editor.getModel() !== tab.model) {
+    view.editor.setModel(tab.model);
+    view.editor.restoreViewState(
+      activeProjectId
+        ? (editorGroupViewStates.get(activeProjectId, groupId, tab.path) ??
+            null)
+        : null,
+    );
+  }
+  view.currentPath = tab?.path;
+  view.editor.updateOptions({ readOnly: Boolean(tab?.binary) });
+  showGroupPreview(view, tab);
+  if (groupId === editorGroupsState.activeGroupId) {
+    activeTab = tab;
+    editor = view.editor;
+  }
+}
+
+function syncAllGroupViews() {
+  for (const group of listEditorGroups(editorGroupsState)) {
+    syncGroupView(group.id);
+  }
+  const group = getEditorGroup(
+    editorGroupsState,
+    editorGroupsState.activeGroupId,
+  );
+  const view = editorGroupViews.get(editorGroupsState.activeGroupId);
+  activeTab = groupTab(group?.activePath);
+  editor = view?.editor;
+  renderTabs();
+}
+
+function createEditorGroupView(groupId: string): EditorGroupView {
+  const isFirst = groupId === "group-1" && !editorGroupOriginalsUsed;
+  if (!isFirst && !editorGroupTemplates) {
+    throw new Error("The initial editor group is not mounted");
+  }
+  if (isFirst) editorGroupOriginalsUsed = true;
+  const pane = document.createElement("section");
+  pane.className = "editor-group-pane";
+  pane.dataset.groupId = groupId;
+  const header = element("div", "editor-group-header");
+  const content = element("div", "editor-group-content");
+  const templates = editorGroupTemplates!;
+  const groupTabs = isFirst ? tabsEl : cloneWithoutIds(templates.tabs);
+  const groupEditor = isFirst ? editorHost : cloneWithoutIds(templates.editor);
+  const imagePreview = isFirst
+    ? byId<HTMLDivElement>("image-preview")
+    : cloneWithoutIds(templates.image);
+  const pdfPreview = isFirst
+    ? byId<HTMLDivElement>("pdf-preview")
+    : cloneWithoutIds(templates.pdf);
+  const planPreview = isFirst
+    ? byId<HTMLDivElement>("plan-preview")
+    : cloneWithoutIds(templates.plan);
+  const emptyEditor = isFirst
+    ? byId<HTMLDivElement>("empty-editor")
+    : cloneWithoutIds(templates.empty);
+  if (!isFirst) {
+    groupTabs.replaceChildren();
+    groupEditor.replaceChildren();
+    pdfPreview.replaceChildren();
+    planPreview.replaceChildren();
+    imagePreview.classList.remove("zoomed");
+  }
+  groupTabs.classList.add("editor-group-tabs");
+  groupEditor.classList.add("editor-group-monaco");
+  imagePreview.classList.add("editor-group-image-preview");
+  pdfPreview.classList.add("editor-group-pdf-preview");
+  planPreview.classList.add("editor-group-plan-preview");
+  emptyEditor.classList.add("editor-group-empty");
+  const image = imagePreview.querySelector("img");
+  const imageMeta = imagePreview.querySelector("p");
+  if (
+    !(image instanceof HTMLImageElement) ||
+    !(imageMeta instanceof HTMLElement)
+  ) {
+    throw new Error("Editor preview template is missing its image elements");
+  }
+  const toolbar = element("div", "editor-group-toolbar");
+  const addAction = (label: string, title: string, action: () => void) => {
+    const button = document.createElement("button");
+    button.className = "editor-group-action";
+    button.type = "button";
+    button.textContent = label;
+    button.title = title;
+    button.setAttribute("aria-label", title);
+    button.onclick = (event) => {
+      event.stopPropagation();
+      action();
+    };
+    toolbar.append(button);
+  };
+  addAction("↔", "Split Editor Right", () =>
+    splitEditorGroup("horizontal", groupId),
+  );
+  addAction("↕", "Split Editor Down", () =>
+    splitEditorGroup("vertical", groupId),
+  );
+  addAction("⇥", "Move Tab to Next Group", () =>
+    moveActiveTabToNextGroup(groupId),
+  );
+  addAction("⇢", "Focus Next Group", () =>
+    focusEditorGroupRelative(1, groupId),
+  );
+  addAction("⇠", "Focus Previous Group", () =>
+    focusEditorGroupRelative(-1, groupId),
+  );
+  addAction(
+    "×",
+    "Close Editor Group",
+    () => void closeEditorGroupById(groupId),
+  );
+  header.append(groupTabs, toolbar);
+  content.append(
+    groupEditor,
+    imagePreview,
+    pdfPreview,
+    planPreview,
+    emptyEditor,
+  );
+  pane.append(header, content);
+
+  const view: EditorGroupView = {
+    pane,
+    tabsEl: groupTabs,
+    editorHost: groupEditor,
+    imagePreview,
+    image,
+    imageMeta,
+    pdfPreview,
+    planPreview,
+    emptyEditor,
+  };
+  view.editor = monaco.editor.create(groupEditor, editorOptions);
+  view.editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS, () => {
+    setActiveEditorGroup(groupId, false);
+    void saveActive();
+  });
+  view.editor.addAction({
+    id: "continue.editSelection." + groupId,
+    label: "Edit Selection with AI",
+    keybindings: [monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyI],
+    contextMenuGroupId: "1_modification",
+    run: () => {
+      setActiveEditorGroup(groupId, false);
+      editSelection();
+    },
+  });
+  view.editor.onDidChangeModelContent(() => queueMicrotask(renderTabs));
+  view.editor.onDidChangeCursorPosition(() => {
+    if (
+      groupId !== editorGroupsState.activeGroupId ||
+      restoringNavigation ||
+      review ||
+      !activeTab
+    )
+      return;
+    if (navigationTimer) clearTimeout(navigationTimer);
+    navigationTimer = setTimeout(recordCurrentNavigation, 350);
+  });
+  view.editor.onDidFocusEditorWidget(() =>
+    setActiveEditorGroup(groupId, false),
+  );
+  pane.addEventListener("focusin", () => setActiveEditorGroup(groupId, false));
+  pane.addEventListener("pointerdown", () =>
+    setActiveEditorGroup(groupId, false),
+  );
+  groupTabs.onkeydown = (event) => {
+    const group = getEditorGroup(editorGroupsState, groupId);
+    if (!group?.tabs.length) return;
+    const focusedPath = (event.target as HTMLElement).closest<HTMLElement>(
+      ".tab",
+    )?.dataset.path;
+    const index = Math.max(
+      0,
+      group.tabs.indexOf(focusedPath ?? group.activePath ?? ""),
+    );
+    const targets: Record<string, number> = {
+      ArrowLeft: index - 1,
+      ArrowRight: index + 1,
+      Home: 0,
+      End: group.tabs.length - 1,
+    };
+    if (event.key in targets) {
+      event.preventDefault();
+      const path =
+        group.tabs[
+          (targets[event.key] + group.tabs.length) % group.tabs.length
+        ];
+      const tab = groupTab(path);
+      if (tab) activate(tab, groupId);
+    } else if (event.key === "Delete") {
+      event.preventDefault();
+      const tab = groupTab(focusedPath ?? group.activePath);
+      if (tab) void closeTab(tab, groupId);
+    }
+  };
+  if (!isFirst) {
+    image.removeAttribute("src");
+    imageMeta.textContent = "";
+    for (const button of emptyEditor.querySelectorAll<HTMLButtonElement>(
+      "[data-command]",
+    )) {
+      button.onclick = () => runShortcut(button.dataset.command!);
+    }
+  }
+  editorGroupViews.set(groupId, view);
+  return view;
+}
+
+function syncEditorGroupLayout() {
+  const groups = listEditorGroups(editorGroupsState);
+  const live = new Set(groups.map((group) => group.id));
+  for (const [id, view] of editorGroupViews) {
+    if (live.has(id)) continue;
+    view.pdfDispose?.();
+    view.editor?.setModel(null);
+    view.editor?.dispose();
+    editorGroupViews.delete(id);
+  }
+  for (const group of groups) {
+    if (!editorGroupViews.has(group.id)) createEditorGroupView(group.id);
+  }
+  const projectKeyForLayout = activeProjectId ?? "home";
+  editorGroupLayout?.update(
+    editorGroupsState,
+    new Map([...editorGroupViews].map(([id, view]) => [id, view.pane])),
+    projectKeyForLayout,
+    (splitId, sizes) => {
+      if ((activeProjectId ?? "home") !== projectKeyForLayout) return;
+      if (sizes.length < 2) return;
+      const total = sizes[0] + sizes[1];
+      if (!Number.isFinite(total) || total <= 0) return;
+      editorGroupsState = resizeEditorSplit(editorGroupsState, splitId, [
+        sizes[0] / total,
+        sizes[1] / total,
+      ]);
+    },
+  );
+  for (const [id, view] of editorGroupViews) {
+    view.pane.classList.toggle(
+      "active-group",
+      id === editorGroupsState.activeGroupId,
+    );
+  }
+}
+
+function initializeEditorGroupWorkbench() {
+  if (editorGroupLayout) return;
+  editorGroupHost = byId<HTMLDivElement>("editor-groups");
+  editorGroupHost.classList.add("editor-group-layout");
+  byId("split-editor-wrap").remove();
+
+  reviewTabsEl = element("div", "review-tabs");
+  reviewTabsEl.id = "review-tabs";
+  byId("editor-pane").insertBefore(reviewTabsEl, editorGroupHost);
+
+  editorGroupTemplates = {
+    tabs: cloneWithoutIds(tabsEl),
+    editor: cloneWithoutIds(editorHost),
+    image: cloneWithoutIds(byId<HTMLDivElement>("image-preview")),
+    pdf: cloneWithoutIds(byId<HTMLDivElement>("pdf-preview")),
+    plan: cloneWithoutIds(byId<HTMLDivElement>("plan-preview")),
+    empty: cloneWithoutIds(byId<HTMLDivElement>("empty-editor")),
+  };
+  createEditorGroupView("group-1");
+  editorGroupLayout = mountEditorGroupLayout(editorGroupHost);
+  syncEditorGroupLayout();
+}
+
+function focusGroupEditor(groupId: string) {
+  const group = getEditorGroup(editorGroupsState, groupId);
+  const tab = groupTab(group?.activePath);
+  if (!tab || tab.imageDataUrl || tab.pdfData || tab.planPreview) return;
+  editorGroupViews.get(groupId)?.editor?.focus();
+}
+
+function splitEditorGroup(
+  orientation: "horizontal" | "vertical",
+  groupId = editorGroupsState.activeGroupId,
+) {
+  if (!activeProjectId) return;
+  saveGroupViewState(editorGroupsState.activeGroupId);
+  editorGroupsState = activateEditorGroup(editorGroupsState, groupId);
+  const next = splitActiveEditorGroup(editorGroupsState, orientation);
+  if (next === editorGroupsState) {
+    syncAllGroupViews();
+    return;
+  }
+  editorGroupsState = next;
+  const seeded = getEditorGroup(next, next.activeGroupId)?.activePath;
+  if (activeProjectId && seeded) {
+    editorGroupViewStates.set(
+      activeProjectId,
+      next.activeGroupId,
+      seeded,
+      editorGroupViewStates.get(activeProjectId, groupId, seeded),
+    );
+  }
+  syncEditorGroupLayout();
+  syncAllGroupViews();
+  const seededTab = groupTab(seeded);
+  if (seededTab) reportTab(seededTab, "opened");
+  focusGroupEditor(editorGroupsState.activeGroupId);
+}
+
+function focusEditorGroupRelative(
+  direction: 1 | -1,
+  fromGroupId = editorGroupsState.activeGroupId,
+) {
+  if (fromGroupId !== editorGroupsState.activeGroupId)
+    setActiveEditorGroup(fromGroupId);
+  const next = focusNextEditorGroup(editorGroupsState, direction);
+  if (next === editorGroupsState) {
+    focusGroupEditor(editorGroupsState.activeGroupId);
+    return;
+  }
+  saveGroupViewState(editorGroupsState.activeGroupId);
+  editorGroupsState = next;
+  const group = getEditorGroup(editorGroupsState, next.activeGroupId);
+  const view = editorGroupViews.get(next.activeGroupId);
+  activeTab = groupTab(group?.activePath);
+  editor = view?.editor;
+  renderTabs();
+  if (activeTab) reportTab(activeTab, "opened");
+  if (openPanel === "problems") renderProblems();
+  focusGroupEditor(next.activeGroupId);
+}
+
+function moveActiveTabToNextGroup(
+  sourceGroupId = editorGroupsState.activeGroupId,
+) {
+  if (sourceGroupId !== editorGroupsState.activeGroupId)
+    setActiveEditorGroup(sourceGroupId);
+  const source = getEditorGroup(editorGroupsState, sourceGroupId);
+  const path = source?.activePath;
+  if (!path) {
+    noticeGentle("Open a file in this group before moving a tab.");
+    return;
+  }
+  if (listEditorGroups(editorGroupsState).length < 2) {
+    noticeGentle("Split the editor before moving a tab to another group.");
+    return;
+  }
+  saveGroupViewState(sourceGroupId);
+  const targetGroupId = focusNextEditorGroup(
+    editorGroupsState,
+    1,
+  ).activeGroupId;
+  if (activeProjectId) {
+    editorGroupViewStates.set(
+      activeProjectId,
+      targetGroupId,
+      path,
+      editorGroupViewStates.get(activeProjectId, sourceGroupId, path),
+    );
+  }
+  const tab = groupTab(path);
+  if (!tab) return;
+  editorGroupsState = moveEditorTab(
+    editorGroupsState,
+    sourceGroupId,
+    targetGroupId,
+    path,
+  );
+  syncGroupView(sourceGroupId);
+  syncGroupView(targetGroupId);
+  setActiveEditorGroup(targetGroupId);
+  focusGroupEditor(targetGroupId);
+  reportTab(tab, "opened");
+  renderTabs();
+}
+
+async function closeEditorGroupById(groupId: string) {
+  if (!activeProjectId) return;
+  const group = getEditorGroup(editorGroupsState, groupId);
+  if (!group) return;
+  if (listEditorGroups(editorGroupsState).length <= 1) {
+    noticeGentle("The last editor group cannot be closed.");
+    return;
+  }
+  const finalMemberships = group.tabs
+    .filter((path) => groupsContainingTab(editorGroupsState, path).length === 1)
+    .map((path) => groupTab(path))
+    .filter((tab): tab is Tab => Boolean(tab));
+  const dirty = finalMemberships.filter(
+    (tab) =>
+      !tab.planPreview &&
+      tab.model.getAlternativeVersionId() !== tab.savedVersion,
+  );
+  if (dirty.length) {
+    const choice = await askGentle(
+      "Close editor group",
+      "Closing this group will discard unsaved changes in: " +
+        dirty.map((tab) => tab.path).join(", ") +
+        ". Continue?",
+      [
+        { id: "keep", label: "Keep group open" },
+        { id: "close", label: "Close group", primary: true },
+      ],
+    );
+    if (choice !== "close") return;
+    const current = getEditorGroup(editorGroupsState, groupId);
+    if (
+      !current ||
+      finalMemberships.some(
+        (tab) =>
+          groupsContainingTab(editorGroupsState, tab.path).length > 1 ||
+          !current.tabs.includes(tab.path),
+      )
+    ) {
+      return;
+    }
+  }
+  const wasActive = groupId === editorGroupsState.activeGroupId;
+  saveGroupViewState(groupId);
+  const next = closeEditorGroup(editorGroupsState, groupId);
+  if (next === editorGroupsState) return;
+  editorGroupsState = next;
+  if (activeProjectId)
+    editorGroupViewStates.deleteGroup(activeProjectId, groupId);
+  syncEditorGroupLayout();
+  syncAllGroupViews();
+  for (const tab of finalMemberships) {
+    tabs = tabs.filter((candidate) => candidate !== tab);
+    reportTab(tab, "closed");
+    editorGroupViewStates.deleteFile(activeProjectId ?? "", tab.path);
+    tab.model.dispose();
+  }
+  renderTabs();
+  if (wasActive && activeTab) reportTab(activeTab, "opened");
+  if (wasActive) focusGroupEditor(editorGroupsState.activeGroupId);
+}
+
+function showEditor() {
+  const view = editorGroupViews.get(editorGroupsState.activeGroupId);
+  if (!view?.editor) throw new Error("The active editor group is not mounted");
+  editor = view.editor;
+  return view.editor;
 }
 
 function renderTabs() {
-  const focused = tabsEl.contains(document.activeElement);
-  const fileTabs = tabs.map((tab) => {
-    const dirty =
-      !tab.planPreview &&
-      tab.model.getAlternativeVersionId() !== tab.savedVersion;
-    const el = document.createElement("div");
-    const selected = tab === activeTab && !review;
-    el.className = `tab${selected ? " active" : ""}${dirty ? " dirty" : ""}`;
-    el.title = tab.path;
-    el.setAttribute("role", "tab");
-    el.setAttribute("aria-selected", String(selected));
-    el.tabIndex = selected ? 0 : -1;
-    const name = document.createElement("span");
-    name.className = "name";
-    name.textContent = tab.path.split("/").pop()!;
-    const icon = element("span", "icon");
-    icon.innerHTML = fileIcon(name.textContent);
-    if (tab.savedVersion === null) {
-      name.textContent = `Conflict: ${name.textContent}`;
-      el.title = `${tab.path} changed on disk. Saving will ask before overwriting.`;
-    }
-    const close = document.createElement("button");
-    close.className = "close";
-    close.tabIndex = -1;
-    close.setAttribute("aria-label", `Close ${name.textContent}`);
-    close.textContent = "×";
-    close.onclick = (event) => {
-      event.stopPropagation();
-      closeTab(tab);
-    };
-    el.append(icon, name, close);
-    el.onclick = () => activate(tab);
-    el.onauxclick = (event) => {
-      if (event.button === 1) {
-        event.preventDefault();
-        closeTab(tab);
+  let focusedTabs: HTMLDivElement | undefined;
+  for (const group of listEditorGroups(editorGroupsState)) {
+    const view = editorGroupViews.get(group.id);
+    if (!view) continue;
+    view.pane.classList.toggle(
+      "active-group",
+      group.id === editorGroupsState.activeGroupId,
+    );
+    if (view.tabsEl.contains(document.activeElement)) focusedTabs = view.tabsEl;
+    const fileTabs = group.tabs.flatMap((path) => {
+      const tab = groupTab(path);
+      if (!tab) return [];
+      const dirty =
+        !tab.planPreview &&
+        tab.model.getAlternativeVersionId() !== tab.savedVersion;
+      const selected = group.activePath === tab.path && !review;
+      const item = document.createElement("div");
+      item.className =
+        "tab" + (selected ? " active" : "") + (dirty ? " dirty" : "");
+      item.title = tab.path;
+      item.dataset.path = tab.path;
+      item.setAttribute("role", "tab");
+      item.setAttribute("aria-selected", String(selected));
+      item.tabIndex = selected ? 0 : -1;
+      const name = element("span", "name", tab.path.split("/").pop()!);
+      const icon = element("span", "icon");
+      icon.innerHTML = fileIcon(name.textContent ?? "");
+      if (tab.savedVersion === null) {
+        name.textContent = "Conflict: " + name.textContent;
+        item.title =
+          tab.path + " changed on disk. Saving will ask before overwriting.";
       }
-    };
-    return el;
-  });
+      const close = element("button", "close", "×");
+      close.type = "button";
+      close.tabIndex = -1;
+      close.setAttribute("aria-label", "Close " + name.textContent);
+      close.onclick = (event) => {
+        event.stopPropagation();
+        void closeTab(tab, group.id);
+      };
+      item.append(icon, name, close);
+      item.onclick = () => activate(tab, group.id);
+      item.onauxclick = (event) => {
+        if (event.button === 1) {
+          event.preventDefault();
+          void closeTab(tab, group.id);
+        }
+      };
+      return [item];
+    });
+    view.tabsEl.replaceChildren(...fileTabs);
+  }
+
   const pending = sessionReviews(reviewQueue, reviewScope);
   const reviewTabEls = reviewTabState.txIds.flatMap((txId, index) => {
     const state = pending.find((item) => reviewKey(item) === txId);
     if (!state) return [];
     const selected = review?.txId === txId;
     const path = toRelative(state.filepath ?? "");
-    const el = document.createElement("div");
-    el.className = `tab review-tab${selected ? " active" : ""}`;
-    el.title = `${path} · transaction ${txId}`;
-    el.setAttribute("role", "tab");
-    el.setAttribute("aria-selected", String(selected));
-    el.tabIndex = selected ? 0 : -1;
-    const name = document.createElement("span");
-    name.className = "name";
-    name.textContent = `${path.split("/").pop() ?? path} · ${txId.slice(0, 6)}`;
-    const close = document.createElement("button");
-    close.className = "close";
+    const item = document.createElement("div");
+    item.className = "tab review-tab" + (selected ? " active" : "");
+    item.title = path + " · transaction " + txId;
+    item.setAttribute("role", "tab");
+    item.setAttribute("aria-selected", String(selected));
+    item.tabIndex = selected ? 0 : -1;
+    const name = element(
+      "span",
+      "name",
+      (path.split("/").pop() ?? path) + " · " + txId.slice(0, 6),
+    );
+    const close = element("button", "close", "×");
+    close.type = "button";
     close.tabIndex = -1;
-    close.setAttribute("aria-label", `Close review ${path} ${index + 1}`);
-    close.textContent = "×";
+    close.setAttribute(
+      "aria-label",
+      "Close review " + path + " " + (index + 1),
+    );
     close.onclick = (event) => {
       event.stopPropagation();
       closeReviewTab(txId);
     };
-    el.append(name, close);
-    el.onclick = () => openReviewTab(state);
-    el.onauxclick = (event) => {
+    item.append(name, close);
+    item.onclick = () => openReviewTab(state);
+    item.onauxclick = (event) => {
       if (event.button === 1) {
         event.preventDefault();
         closeReviewTab(txId);
       }
     };
-    return [el];
+    return [item];
   });
-  const closeAll = document.createElement("button");
-  closeAll.className = "review-close-all";
+  const closeAll = element("button", "review-close-all", "Close all");
   closeAll.type = "button";
   closeAll.tabIndex = -1;
   closeAll.setAttribute("aria-label", "Close all review tabs");
   closeAll.title = "Close all review tabs; pending edits stay open";
-  closeAll.textContent = "Close all";
   closeAll.onclick = closeAllReviewTabs;
-  tabsEl.replaceChildren(
-    ...fileTabs,
+  if (reviewTabsEl) {
+    reviewTabsEl.onkeydown = (event) => {
+      const items = [...reviewTabsEl.querySelectorAll<HTMLElement>(".tab")];
+      const index = items.indexOf(
+        (event.target as HTMLElement).closest(".tab") as HTMLElement,
+      );
+      if (index < 0) return;
+      const targets: Record<string, number> = {
+        ArrowLeft: index - 1,
+        ArrowRight: index + 1,
+        Home: 0,
+        End: items.length - 1,
+      };
+      if (event.key in targets) {
+        event.preventDefault();
+        items[(targets[event.key] + items.length) % items.length]?.focus();
+      } else if (event.key === "Delete") {
+        event.preventDefault();
+        const txId = reviewTabState.txIds[index];
+        if (txId) closeReviewTab(txId);
+      }
+    };
+  }
+  reviewTabsEl?.replaceChildren(
     ...reviewTabEls,
     ...(reviewTabEls.length ? [closeAll] : []),
   );
-  if (focused) tabsEl.querySelector<HTMLElement>(".tab.active")?.focus();
+  if (focusedTabs)
+    focusedTabs.querySelector<HTMLElement>(".tab.active")?.focus();
   app.classList.toggle(
     "has-file",
     tabs.length > 0 || reviewTabState.txIds.length > 0,
@@ -770,38 +1338,9 @@ const BINARY_EXTENSIONS = new Set([
 const extensionOf = (path: string) =>
   path.split(".").pop()?.toLowerCase() ?? "";
 
-let pdfShown: { tab: Tab; dispose: () => void } | undefined;
-
 function showPreview(tab: Tab | undefined) {
-  const host = byId("image-preview");
-  const show = Boolean(tab?.imageDataUrl) && !review;
-  const pdf = !review && tab?.pdfData ? tab : undefined;
-  if (pdfShown?.tab !== pdf) {
-    pdfShown?.dispose();
-    pdfShown = pdf && {
-      tab: pdf,
-      dispose: renderPdf(byId("pdf-preview"), pdf.pdfData!, pdf.path),
-    };
-  }
-  byId("pdf-preview").hidden = !pdf;
-  host.hidden = !show;
-  const plan = !review && tab?.planPreview ? tab : undefined;
-  const planHost = byId("plan-preview");
-  planHost.hidden = !plan;
-  if (plan) {
-    planHost.innerHTML = renderPlanPreview(plan.model.getValue());
-  }
-  editorHost.style.display = show || pdf || plan ? "none" : "";
-  if (show && tab) {
-    const img = byId<HTMLImageElement>("image-preview-img");
-    img.src = tab.imageDataUrl!;
-    img.alt = tab.path;
-    img.onclick = () => host.classList.toggle("zoomed");
-    img.onload = () => {
-      byId("image-preview-meta").textContent =
-        `${tab.path} · ${img.naturalWidth}×${img.naturalHeight} · click to zoom`;
-    };
-  }
+  const view = editorGroupViews.get(editorGroupsState.activeGroupId);
+  if (view) showGroupPreview(view, tab);
 }
 
 function reportTab(tab: Tab, change: "opened" | "closed") {
@@ -840,33 +1379,19 @@ function reportEdits(model: monaco.editor.ITextModel) {
   });
 }
 
-function activate(tab: Tab) {
+function activate(tab: Tab, groupId = editorGroupsState.activeGroupId) {
   if (!review) recordCurrentNavigation();
-  if (
-    editorHost.checkVisibility() &&
-    activeTab &&
-    activeTab !== tab &&
-    editor?.getModel() === activeTab.model
-  ) {
-    storeTabViewState(activeTab, editor.saveViewState());
-  }
+  saveGroupViewState(editorGroupsState.activeGroupId);
+  editorGroupsState = addEditorTab(editorGroupsState, groupId, tab.path);
+  activeTab = tab;
+  const view = editorGroupViews.get(groupId);
+  if (view?.editor) editor = view.editor;
+  reportTab(tab, "opened");
+  syncGroupView(groupId);
   if (review) {
-    activeTab = tab;
+    renderTabs();
     hideReview();
     return;
-  }
-  activeTab = tab;
-  reportTab(tab, "opened");
-  if (tab.imageDataUrl || tab.pdfData || tab.planPreview) {
-    showPreview(tab);
-  } else {
-    showPreview(undefined);
-    const view = showEditor();
-    if (view.getModel() !== tab.model) {
-      view.setModel(tab.model);
-      view.restoreViewState(tabViewState(tab));
-    }
-    view.updateOptions({ readOnly: Boolean(tab.binary) });
   }
   renderTabs();
   if (openPanel === "problems") renderProblems();
@@ -974,45 +1499,61 @@ function noticeGentle(message: string) {
   ]);
 }
 
-async function closeTab(tab: Tab) {
+async function closeTab(tab: Tab, groupId = editorGroupsState.activeGroupId) {
+  const group = getEditorGroup(editorGroupsState, groupId);
+  if (!group?.tabs.includes(tab.path)) return;
+  const remaining = groupsContainingTab(editorGroupsState, tab.path).filter(
+    (id) => id !== groupId,
+  );
   if (
+    remaining.length === 0 &&
     !tab.planPreview &&
     tab.model.getAlternativeVersionId() !== tab.savedVersion
   ) {
     const choice = await askGentle(
       "Unsaved changes",
-      `${tab.path} has unsaved changes. Close it anyway? History is preserved.`,
+      tab.path + " has unsaved changes. Close it anyway? History is preserved.",
       [
         { id: "keep", label: "Keep open" },
         { id: "close", label: "Close anyway", primary: true },
       ],
     );
-    if (choice !== "close") {
+    if (choice !== "close") return;
+    if (
+      !getEditorGroup(editorGroupsState, groupId)?.tabs.includes(tab.path) ||
+      groupsContainingTab(editorGroupsState, tab.path).length > 1
+    ) {
       return;
     }
   }
-  if (
-    splitGroupId &&
-    getEditorGroup(editorGroups, splitGroupId)?.activePath === tab.path
-  ) {
-    closeSplitEditor();
+  editorGroupsState = closeEditorTab(editorGroupsState, groupId, tab.path);
+  if (activeProjectId) {
+    editorGroupViewStates.set(activeProjectId, groupId, tab.path, undefined);
   }
-  tabs.splice(tabs.indexOf(tab), 1);
-  reportTab(tab, "closed");
-  tab.model.dispose();
-  if (activeTab === tab) {
-    activeTab = tabs[tabs.length - 1];
-    if (activeTab) {
-      activate(activeTab);
-    } else if (!review) {
-      showPreview(undefined);
-      editor?.setModel(null);
-    }
+  syncGroupView(groupId);
+  if (remaining.length === 0) {
+    tabs = tabs.filter((candidate) => candidate !== tab);
+    reportTab(tab, "closed");
+    editorGroupViewStates.deleteFile(activeProjectId ?? "", tab.path);
+    tab.model.dispose();
+  }
+  if (groupId === editorGroupsState.activeGroupId) {
+    const activeGroup = getEditorGroup(editorGroupsState, groupId);
+    activeTab = groupTab(activeGroup?.activePath);
+    editor = editorGroupViews.get(groupId)?.editor;
+    if (!activeTab) editor?.setModel(null);
   }
   renderTabs();
+  if (groupId === editorGroupsState.activeGroupId && activeTab) {
+    reportTab(activeTab, "opened");
+    const view = editorGroupViews.get(groupId);
+    if (!view?.tabsEl.contains(document.activeElement)) {
+      focusGroupEditor(groupId);
+    }
+  }
 }
 
-async function openFile(path: string, txId?: string) {
+async function openFile(path: string, txId?: string, targetGroupId?: string) {
   const pending = txId
     ? (selectReview(sessionReviews(reviewQueue, reviewScope), txId) ??
       reviewQueue.find(
@@ -1034,7 +1575,8 @@ async function openFile(path: string, txId?: string) {
   }
   const relative = toRelative(pending?.filepath ?? path);
   const projectId = activeProjectId;
-  let tab = tabs.find((t) => t.path === relative);
+  let groupId = targetGroupId ?? editorGroupsState.activeGroupId;
+  let tab = groupTab(relative);
   if (tab?.planPreview && !pending) {
     const content = await desktop.read(relative);
     if (projectId !== activeProjectId) return;
@@ -1042,7 +1584,7 @@ async function openFile(path: string, txId?: string) {
       tab.model.setValue(content);
       tab.savedVersion = tab.model.getAlternativeVersionId();
     }
-    activate(tab);
+    activate(tab, groupId);
     return;
   }
   if (!tab) {
@@ -1052,45 +1594,48 @@ async function openFile(path: string, txId?: string) {
     let content: string;
     const binary = !pending && BINARY_EXTENSIONS.has(ext);
     if (!pending && IMAGE_EXTENSIONS.has(ext)) {
-      // Images render as a preview tab, never as Monaco binary text.
       imageDataUrl = (await desktop.readImage(relative)).dataUrl;
       content = "";
     } else if (!pending && ext === "pdf") {
       pdfData = await desktop.readPdf(relative);
       content = "";
     } else if (binary) {
-      content = `${relative} is a binary file and cannot be shown as text.`;
+      content = relative + " is a binary file and cannot be shown as text.";
     } else {
       content = pending?.originalFileContent ?? (await desktop.read(relative));
     }
     if (projectId !== activeProjectId) return;
-    tab = tabs.find((t) => t.path === relative);
-    if (tab) {
-      activate(tab);
-      return;
+    if (!getEditorGroup(editorGroupsState, groupId)) {
+      groupId = editorGroupsState.activeGroupId;
     }
-    const model = monaco.editor.createModel(
-      content,
-      imageDataUrl || pdfData ? undefined : languageFor(relative),
-      monaco.Uri.file(`${workspacePath}/${relative}`),
-    );
-    tab = {
-      path: relative,
-      model,
-      savedVersion: model.getAlternativeVersionId(),
-      imageDataUrl,
-      pdfData,
-      binary,
-      planPreview: !pending && isManagedPlanPath(relative),
-    };
-    if (!tab.planPreview) reportEdits(model);
-    tabs.push(tab);
+    tab = groupTab(relative);
+    if (!tab) {
+      const model = monaco.editor.createModel(
+        content,
+        imageDataUrl || pdfData ? undefined : languageFor(relative),
+        monaco.Uri.file(workspacePath + "/" + relative),
+      );
+      tab = {
+        path: relative,
+        model,
+        savedVersion: model.getAlternativeVersionId(),
+        imageDataUrl,
+        pdfData,
+        binary,
+        planPreview: !pending && isManagedPlanPath(relative),
+      };
+      if (!tab.planPreview) reportEdits(model);
+      tabs.push(tab);
+    }
   }
   if (pending) {
+    editorGroupsState = addEditorTab(editorGroupsState, groupId, tab.path);
     activeTab = tab;
+    editor = editorGroupViews.get(groupId)?.editor;
+    syncGroupView(groupId);
     renderTabs();
   } else {
-    activate(tab);
+    activate(tab, groupId);
   }
 }
 
@@ -1252,7 +1797,7 @@ function renderReviewTitle(state: ApplyState, path: string) {
 function renderReview(selected?: ApplyState) {
   const previous = review;
   const focused =
-    editorHost.contains(document.activeElement) ||
+    editorGroupHost.contains(document.activeElement) ||
     diffHost.contains(document.activeElement) ||
     reviewBar.contains(document.activeElement);
   if (
@@ -1262,28 +1807,16 @@ function renderReview(selected?: ApplyState) {
   ) {
     saveReviewViewState();
   }
-  if (
-    selected &&
-    editorHost.checkVisibility() &&
-    activeTab &&
-    editor?.getModel() === activeTab.model
-  ) {
-    storeTabViewState(activeTab, editor.saveViewState());
-  }
+  if (selected) saveGroupViewState(editorGroupsState.activeGroupId);
   review = selected;
 
   if (!review) {
     activeReviewModelKey = undefined;
     diffHost.hidden = true;
     reviewBar.hidden = true;
-    editorHost.style.display = "";
-    if (activeTab) {
-      activate(activeTab);
-      if (focused) editor?.focus();
-    } else {
-      showPreview(undefined);
-      editor?.setModel(null);
-    }
+    editorGroupHost.hidden = false;
+    syncAllGroupViews();
+    if (focused) editor?.focus();
     renderTabs();
     return;
   }
@@ -1294,8 +1827,7 @@ function renderReview(selected?: ApplyState) {
   activeReviewModelKey = modelKey;
   const path = toRelative(state.filepath ?? "");
   renderReviewTitle(state, path);
-  showPreview(undefined);
-  editorHost.style.display = "none";
+  editorGroupHost.hidden = true;
   diffHost.hidden = false;
 
   if (!diffEditor) {
@@ -1334,9 +1866,7 @@ function renderReview(selected?: ApplyState) {
       models.modified.setValue(state.fileContent ?? "");
     }
     diffEditor.restoreViewState(viewState);
-    if (position) {
-      diffEditor.getModifiedEditor().setPosition(position);
-    }
+    if (position) diffEditor.getModifiedEditor().setPosition(position);
   }
 
   const current = diffEditor.getModel();
@@ -1469,6 +1999,12 @@ function openTabForPath(path: string) {
   return tabs.find((tab) => tab.path === path);
 }
 
+async function closeTabEverywhere(tab: Tab) {
+  for (const groupId of groupsContainingTab(editorGroupsState, tab.path)) {
+    await closeTab(tab, groupId);
+  }
+}
+
 async function renameExplorerFile(path: string) {
   const name = await askGentleInput(
     "Rename file",
@@ -1491,7 +2027,7 @@ async function renameExplorerFile(path: string) {
 
   try {
     await desktop.renameFile(path, nextPath);
-    if (tab) await closeTab(tab);
+    if (tab) await closeTabEverywhere(tab);
     await openFile(nextPath);
     await renderDir(".", tree, 0);
     watchOpenDirs();
@@ -1520,7 +2056,7 @@ async function deleteExplorerFile(path: string) {
 
   try {
     await desktop.deleteFile(path);
-    if (tab) await closeTab(tab);
+    if (tab) await closeTabEverywhere(tab);
     await renderDir(".", tree, 0);
     watchOpenDirs();
   } catch (error) {
@@ -2478,30 +3014,33 @@ async function switchProject(state: ProjectState) {
     if (navigationTimer) clearTimeout(navigationTimer);
     recordCurrentNavigation();
     saveReviewViewState();
-    if (
-      activeTab &&
-      editorHost.checkVisibility() &&
-      editor?.getModel() === activeTab.model
-    ) {
-      storeTabViewState(activeTab, editor.saveViewState());
+    for (const group of listEditorGroups(editorGroupsState)) {
+      saveGroupViewState(group.id);
     }
     if (!settings.hidden) setOverlay(undefined, true);
     if (activeProjectId) {
       rememberReviewTabs();
-      closeSplitEditor();
-      projectTabs.set(activeProjectId, { tabs, activeTab });
+      projectTabs.set(activeProjectId, {
+        tabs,
+        activeTab,
+        groups: editorGroupsState,
+      });
+    }
+    for (const view of editorGroupViews.values()) {
+      view.editor?.setModel(null);
+      view.currentPath = undefined;
     }
   }
-  // Closing a background folder changes the live set, not the active ID.
   const live = new Set(state.projects.map((p) => p.id));
   for (const [id, saved] of projectTabs) {
     if (!live.has(id)) {
       saved.tabs.forEach((tab) => tab.model.dispose());
-      const prefix = `${id}::`;
+      editorGroupViewStates.deleteProject(id);
+      const prefix = id + "::";
       for (const key of [...reviewModels.keys()]) {
         if (key.startsWith(prefix)) disposeReviewModelKey(key);
       }
-      for (const [key, state] of reviewTabsByScope) {
+      for (const [key] of reviewTabsByScope) {
         if (key.startsWith(prefix)) reviewTabsByScope.delete(key);
       }
       projectTabs.delete(id);
@@ -2525,8 +3064,6 @@ async function switchProject(state: ProjectState) {
   mcpNoticeChannel = activeProjectId
     ? connectMcpNotices(activeProjectId)
     : undefined;
-  // Reviews belong to the previous project; main replays the new
-  // active project's pending transactions on activate (PR-2.1).
   reviewQueue = [];
   reviewScope = state.reviewState;
   reviewTabState = restoreReviewTabs(activeProjectId, reviewScope);
@@ -2535,11 +3072,14 @@ async function switchProject(state: ProjectState) {
     ? projectTabs.get(activeProjectId)
     : undefined;
   tabs = restored?.tabs ?? [];
-  activeTab = restored?.activeTab;
+  editorGroupsState = restored?.groups ?? createEditorGroupsState();
+  activeTab = groupTab(
+    getEditorGroup(editorGroupsState, editorGroupsState.activeGroupId)
+      ?.activePath,
+  );
   app.classList.toggle("home", !activeProjectId);
-  if (!activeTab) {
-    editor?.setModel(null);
-  }
+  syncEditorGroupLayout();
+  syncAllGroupViews();
   renderReview();
   if (!activeProjectId) {
     if (openPanel === "terminal") showPanel(null);
@@ -2553,7 +3093,7 @@ async function switchProject(state: ProjectState) {
   const info = await desktop.info();
   if (state.activeId !== activeProjectId) return;
   workspacePath = info.path;
-  document.title = `${info.name} - Continue`;
+  document.title = info.name + " - Continue";
   byId("workspace-name").textContent = info.name;
   const branch = byId("branch");
   branch.hidden = !info.branch;
@@ -3664,9 +4204,30 @@ async function commandsFor(): Promise<Command[]> {
           },
 
           {
-            label: "Toggle Split Editor",
+            label: "Split Editor Right",
             hint: "Ctrl \\",
-            run: toggleSplitEditor,
+            run: () => splitEditorGroup("horizontal"),
+          },
+          {
+            label: "Split Editor Down",
+            run: () => splitEditorGroup("vertical"),
+          },
+          {
+            label: "Move Tab to Next Group",
+            run: () => moveActiveTabToNextGroup(),
+          },
+          {
+            label: "Focus Next Group",
+            run: () => focusEditorGroupRelative(1),
+          },
+          {
+            label: "Focus Previous Group",
+            run: () => focusEditorGroupRelative(-1),
+          },
+          {
+            label: "Close Editor Group",
+            run: () =>
+              void closeEditorGroupById(editorGroupsState.activeGroupId),
           },
           {
             label: "Quick Open",
@@ -3944,9 +4505,14 @@ function wirePalette() {
 
 function focusNextPane() {
   if (!activeProjectId || overlays.some((overlay) => !overlay.hidden)) return;
+  const activeGroupTabs =
+    editorGroupViews.get(editorGroupsState.activeGroupId)?.tabsEl ?? tabsEl;
   const panes = [
     { host: tree, target: tree.querySelector<HTMLElement>(".node") },
-    { host: tabsEl, target: tabsEl.querySelector<HTMLElement>(".tab.active") },
+    {
+      host: activeGroupTabs,
+      target: activeGroupTabs.querySelector<HTMLElement>(".tab.active"),
+    },
     {
       host: byId("editor-pane"),
       target: diffHost.checkVisibility()
@@ -4020,6 +4586,7 @@ async function init() {
     { explorer: byId("explorer"), editor: byId("editor-pane"), chat: chatSlot },
     showExplorer,
   );
+  initializeEditorGroupWorkbench();
   for (const button of document.querySelectorAll<HTMLButtonElement>(
     "[data-command]",
   )) {
@@ -4077,7 +4644,7 @@ async function init() {
     ) {
       event.preventDefault();
       event.stopPropagation();
-      toggleSplitEditor();
+      splitEditorGroup("horizontal");
       return;
     }
     if (
@@ -4151,10 +4718,7 @@ async function init() {
     });
   };
   byId("hide-review").onclick = hideReview;
-  byId("split-editor-close").onclick = () => {
-    closeSplitEditor();
-    editor?.focus();
-  };
+
   byId("accept").onclick = () => settleReview(true);
   byId("reject").onclick = () => settleReview(false);
   byId("previous-change").onclick = () => goToChange(-1);
@@ -4191,23 +4755,6 @@ async function init() {
     },
     true,
   );
-  tabsEl.onkeydown = (event) => {
-    if (!activeTab) return;
-    const index = tabs.indexOf(activeTab);
-    const targets: Record<string, number> = {
-      ArrowLeft: index - 1,
-      ArrowRight: index + 1,
-      Home: 0,
-      End: tabs.length - 1,
-    };
-    if (event.key in targets) {
-      event.preventDefault();
-      activate(tabs.at(targets[event.key] % tabs.length)!);
-    } else if (event.key === "Delete") {
-      event.preventDefault();
-      closeTab(activeTab);
-    }
-  };
 
   desktop.onOpenFile(({ filepath, txId }) => void openFile(filepath, txId));
   setInterval(() => {
