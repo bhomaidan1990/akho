@@ -1318,7 +1318,7 @@ async function renameExplorerFile(path: string) {
   const name = window.prompt("Rename file", path.split("/").pop() ?? path);
   if (name === null) return;
   const nextName = name.trim();
-  if (!nextName || nextName === "." || nextName === ".." || /[\\/\\0]/.test(nextName)) {
+  if (!nextName || nextName === "." || nextName === ".." || (nextName.includes("/") || nextName.includes("\\") || nextName.includes("\0"))) {
     noticeGentle("Enter a valid file name without path separators.");
     return;
   }
@@ -1363,7 +1363,7 @@ function wireExplorerOperations() {
     const name = window.prompt("New file name");
     if (name === null) return;
     const filename = name.trim();
-    if (!filename || filename === "." || filename === ".." || /[\\/\\0]/.test(filename)) {
+    if (!filename || filename === "." || filename === ".." || (filename.includes("/") || filename.includes("\\") || filename.includes("\0"))) {
       noticeGentle("Enter a valid file name without path separators.");
       return;
     }
