@@ -31,6 +31,10 @@ import "monaco-editor/languages/definitions/typescript/register";
 import "./workbench.css";
 import { completionEndColumn } from "./autocomplete";
 import { workerFileForLabel } from "./monacoWorkers";
+import {
+  NavigationHistory,
+  type NavigationLocation,
+} from "./navigationHistory";
 import { fileIcon, folderIcon } from "./icons";
 import { sidebarModelLocation } from "./modelLocation";
 import {
@@ -175,6 +179,73 @@ let activeTab: Tab | undefined;
 let split: WorkspaceSplit;
 let activeProjectId: string | null = null;
 const projectTabs = new Map<string, { tabs: Tab[]; activeTab?: Tab }>();
+const navigationHistories = new Map<string, NavigationHistory>();
+let navigationTimer: ReturnType<typeof setTimeout> | undefined;
+let restoringNavigation = false;
+
+function navigationHistory() {
+  if (!activeProjectId) return undefined;
+  let history = navigationHistories.get(activeProjectId);
+  if (!history) {
+    history = new NavigationHistory();
+    navigationHistories.set(activeProjectId, history);
+  }
+  return history;
+}
+
+function recordCurrentNavigation() {
+  if (
+    restoringNavigation ||
+    review ||
+    !activeProjectId ||
+    !activeTab ||
+    !editor ||
+    editor.getModel() !== activeTab.model
+  ) {
+    return;
+  }
+  const position = editor.getPosition();
+  if (!position) return;
+  navigationHistory()?.record({
+    path: activeTab.path,
+    line: position.lineNumber,
+    column: position.column,
+  });
+}
+
+async function restoreNavigation(location: NavigationLocation | undefined) {
+  const projectId = activeProjectId;
+  if (!location || !projectId) return;
+  if (navigationTimer) clearTimeout(navigationTimer);
+  restoringNavigation = true;
+  try {
+    await openFile(location.path);
+    if (projectId !== activeProjectId) return;
+    const tab = tabs.find((candidate) => candidate.path === location.path);
+    if (!tab || !editor || editor.getModel() !== tab.model) return;
+    editor.setPosition({
+      lineNumber: location.line,
+      column: location.column,
+    });
+    editor.revealPositionInCenter({
+      lineNumber: location.line,
+      column: location.column,
+    });
+    editor.focus();
+  } catch (error) {
+    console.error("Failed to restore editor navigation", error);
+  } finally {
+    restoringNavigation = false;
+  }
+}
+
+function navigateHistory(direction: "back" | "forward") {
+  recordCurrentNavigation();
+  const history = navigationHistory();
+  if (!history) return;
+  const location = direction === "back" ? history.back() : history.forward();
+  void restoreNavigation(location);
+}
 /**
  * Pending edit reviews for the active project (PR-2.1): a queue, not
  * a single slot — a second proposed edit must not replace the first
@@ -428,6 +499,11 @@ function showEditor() {
     // Monaco finishes restoring its alternative version after notifying
     // the editor of undo/redo. Read the dirty state once the edit settles.
     editor.onDidChangeModelContent(() => queueMicrotask(renderTabs));
+    editor.onDidChangeCursorPosition(() => {
+      if (restoringNavigation || review || !activeTab) return;
+      if (navigationTimer) clearTimeout(navigationTimer);
+      navigationTimer = setTimeout(recordCurrentNavigation, 350);
+    });
   }
   return editor;
 }
@@ -642,6 +718,7 @@ function reportEdits(model: monaco.editor.ITextModel) {
 }
 
 function activate(tab: Tab) {
+  if (!review) recordCurrentNavigation();
   if (
     editorHost.checkVisibility() &&
     activeTab &&
@@ -670,6 +747,7 @@ function activate(tab: Tab) {
   }
   renderTabs();
   if (openPanel === "problems") renderProblems();
+  recordCurrentNavigation();
 }
 
 type GentleChoice = { id: string; label: string; primary?: boolean };
@@ -2069,6 +2147,8 @@ function syncModeSegmented(mode: string | undefined) {
 async function switchProject(state: ProjectState) {
   syncModeSegmented(state.mode);
   if (state.activeId !== activeProjectId) {
+    if (navigationTimer) clearTimeout(navigationTimer);
+    recordCurrentNavigation();
     saveReviewViewState();
     if (
       activeTab &&
@@ -2096,6 +2176,7 @@ async function switchProject(state: ProjectState) {
         if (key.startsWith(prefix)) reviewTabsByScope.delete(key);
       }
       projectTabs.delete(id);
+      navigationHistories.delete(id);
     }
   }
   if (state.activeId === activeProjectId) {
@@ -3205,6 +3286,16 @@ async function commandsFor(): Promise<Command[]> {
             run: () => showPanel("problems"),
           },
           {
+            label: "Back",
+            hint: "Alt Left",
+            run: () => navigateHistory("back"),
+          },
+          {
+            label: "Forward",
+            hint: "Alt Right",
+            run: () => navigateHistory("forward"),
+          },
+          {
             label: "Quick Open",
             hint: "Ctrl P",
             run: openQuickOpen,
@@ -3640,6 +3731,20 @@ async function init() {
       event.preventDefault();
       event.stopPropagation();
       showPanel("problems");
+    }
+    if (
+      activeProjectId &&
+      !overlays.some((overlay) => !overlay.hidden) &&
+      event.altKey &&
+      !event.ctrlKey &&
+      !event.metaKey &&
+      !event.shiftKey &&
+      inEditorNavigation &&
+      (event.key === "ArrowLeft" || event.key === "ArrowRight")
+    ) {
+      event.preventDefault();
+      event.stopPropagation();
+      navigateHistory(event.key === "ArrowLeft" ? "back" : "forward");
     }
   });
 
