@@ -11,6 +11,7 @@ import type {
   ReviewState,
   ShellOutcome,
   SshConnection,
+  WorkspaceSearchResult,
 } from "@continuedev/shared/editor";
 import * as monaco from "monaco-editor/editor";
 import "monaco-editor/features/register.all";
@@ -2838,8 +2839,18 @@ interface Command {
 
 let paletteCommands: Command[] = [];
 let paletteIndex = 0;
-let paletteMode: "commands" | "files" = "commands";
+let paletteMode: "commands" | "files" | "search" = "commands";
 let quickOpenFiles: string[] = [];
+let workspaceSearchResults: WorkspaceSearchResult[] = [];
+let workspaceSearchStatus = "Enter a search term";
+let workspaceSearchRequest = 0;
+let workspaceSearchTimer: ReturnType<typeof setTimeout> | undefined;
+
+function resetWorkspaceSearch() {
+  workspaceSearchRequest++;
+  if (workspaceSearchTimer) clearTimeout(workspaceSearchTimer);
+  workspaceSearchTimer = undefined;
+}
 
 function toggleExplorer() {
   split.setExplorerVisible(!app.classList.toggle("no-explorer"));
@@ -3116,6 +3127,11 @@ async function commandsFor(): Promise<Command[]> {
     ...(inProject
       ? [
           {
+            label: "Search Workspace",
+            hint: "Ctrl Shift F",
+            run: openWorkspaceSearch,
+          },
+          {
             label: "Quick Open",
             hint: "Ctrl P",
             run: openQuickOpen,
@@ -3214,7 +3230,13 @@ function renderPalette() {
             hint: "Open file",
             run: () => openFile(path),
           }))
-      : [...paletteCommands];
+      : paletteMode === "search"
+        ? workspaceSearchResults.map((result) => ({
+            label: `${result.filepath}:${result.lineNumber}`,
+            hint: result.text.trim(),
+            run: () => openSearchResult(result),
+          }))
+        : [...paletteCommands];
   if (paletteMode === "commands" && activeProjectId) {
     commands.push(
       { label: "Widen Chat", run: () => split.resizeChat(32) },
@@ -3230,8 +3252,7 @@ function renderPalette() {
             .includes(query.toLowerCase()),
         );
   paletteIndex = Math.min(paletteIndex, Math.max(0, matches.length - 1));
-  byId("palette-list").replaceChildren(
-    ...matches.map((command, index) => {
+  const items = matches.map((command, index) => {
       const item = element("li", index === paletteIndex ? "selected" : "");
       item.setAttribute("role", "option");
       item.append(
@@ -3246,8 +3267,11 @@ function renderPalette() {
       };
       item.onclick = () => runCommand(command);
       return item;
-    }),
-  );
+    });
+  if (!matches.length && paletteMode === "search") {
+    items.push(element("li", "hint", workspaceSearchStatus));
+  }
+  byId("palette-list").replaceChildren(...items);
   byId("palette-list").children[paletteIndex]?.scrollIntoView({
     block: "nearest",
   });
@@ -3260,6 +3284,7 @@ function runCommand(command: Command) {
 }
 
 async function openPalette() {
+  resetWorkspaceSearch();
   paletteMode = "commands";
   paletteCommands = await commandsFor();
   paletteIndex = 0;
@@ -3271,8 +3296,67 @@ async function openPalette() {
   input.focus();
 }
 
+function updateWorkspaceSearch(query: string) {
+  resetWorkspaceSearch();
+  const request = workspaceSearchRequest;
+  const projectId = activeProjectId;
+  const text = query.trim();
+  workspaceSearchResults = [];
+  workspaceSearchStatus = text ? "Searching workspace..." : "Enter a search term";
+  renderPalette();
+  if (!text || !projectId) return;
+
+  workspaceSearchTimer = setTimeout(async () => {
+    try {
+      const results = await desktop.searchWorkspace(text, 200);
+      if (
+        request !== workspaceSearchRequest ||
+        projectId !== activeProjectId ||
+        paletteMode !== "search" ||
+        byId("palette").hidden
+      ) {
+        return;
+      }
+      workspaceSearchResults = results;
+      workspaceSearchStatus = results.length
+        ? `${results.length} matches`
+        : "No matches";
+    } catch (error) {
+      if (request !== workspaceSearchRequest) return;
+      workspaceSearchStatus =
+        error instanceof Error ? error.message : "Workspace search failed";
+    }
+    renderPalette();
+  }, 180);
+}
+
+function openWorkspaceSearch() {
+  resetWorkspaceSearch();
+  paletteMode = "search";
+  workspaceSearchResults = [];
+  workspaceSearchStatus = "Enter a search term";
+  paletteIndex = 0;
+  const input = byId<HTMLInputElement>("palette-input");
+  input.placeholder = "Search text in workspace files";
+  input.value = "";
+  setOverlay(byId("palette"));
+  renderPalette();
+  input.focus();
+}
+
+async function openSearchResult(result: WorkspaceSearchResult) {
+  await openFile(result.filepath);
+  const position = { lineNumber: result.lineNumber, column: 1 };
+  if (editor?.getModel()) {
+    editor.setPosition(position);
+    editor.revealLineInCenter(result.lineNumber);
+    editor.focus();
+  }
+}
+
 async function openQuickOpen() {
   if (!activeProjectId) return;
+  resetWorkspaceSearch();
   const projectId = activeProjectId;
   paletteMode = "files";
   quickOpenFiles = [];
@@ -3295,7 +3379,8 @@ function wirePalette() {
   const input = byId<HTMLInputElement>("palette-input");
   input.oninput = () => {
     paletteIndex = 0;
-    renderPalette();
+    if (paletteMode === "search") updateWorkspaceSearch(input.value);
+    else renderPalette();
   };
   input.onkeydown = (event) => {
     const matches = renderPalette();
@@ -3443,6 +3528,20 @@ async function init() {
       event.preventDefault();
       event.stopPropagation();
       void openQuickOpen();
+    }
+    if (
+      activeProjectId &&
+      !overlays.some((overlay) => !overlay.hidden) &&
+      (event.ctrlKey || event.metaKey) &&
+      event.shiftKey &&
+      !event.altKey &&
+      event.key.toLowerCase() === "f" &&
+      inEditorNavigation
+    ) {
+      event.preventDefault();
+      event.stopPropagation();
+      openWorkspaceSearch();
+      return;
     }
   });
 
