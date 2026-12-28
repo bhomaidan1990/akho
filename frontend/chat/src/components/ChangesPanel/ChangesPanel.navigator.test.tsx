@@ -87,7 +87,9 @@ describe("ChangesPanel navigator", () => {
     },
   );
 
-  it("keeps applying files visible and opens them without a review transaction", async () => {
+  it(
+    "keeps applying files visible and opens them without a review transaction",
+    async () => {
     const { store, ideMessenger } = await setup();
     const post = vi.spyOn(ideMessenger, "post");
     act(() => {
