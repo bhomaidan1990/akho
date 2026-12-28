@@ -540,23 +540,7 @@ export function Chat() {
   const composerDraft = useAppSelector((state) => state.session.composerDraft);
   const pending = useAppSelector(selectDoneApplyStates);
   const pendingFiles = new Set(pending.map((state) => state.filepath)).size;
-  const previousPending = useRef(0);
-  useEffect(() => {
-    const needsReview = previousPending.current === 0 && pendingFiles > 0;
-    previousPending.current = pendingFiles;
-    if (
-      needsReview &&
-      desktop &&
-      panel === "Task" &&
-      !isInEdit &&
-      !inSettings &&
-      !hasComposerDraft(composerDraft) &&
-      !document.activeElement?.matches("input, textarea") &&
-      !stepsDivRef.current?.contains(document.activeElement)
-    ) {
-      setPanel("Review");
-    }
-  }, [desktop, panel, pendingFiles, isInEdit, inSettings, composerDraft]);
+  // Agent proposals never change the selected Task/Review panel.
 
   // Save incrementally while a response is streaming. The short debounce keeps
   // disk writes bounded while preserving recent messages/context on reload.
