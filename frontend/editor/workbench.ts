@@ -1907,6 +1907,7 @@ function setOverlay(
 }
 
 function closeOverlays() {
+  resetWorkspaceSearch();
   setOverlay(undefined);
 }
 
