@@ -257,9 +257,7 @@ export function ChangesPanel({
     );
     const active =
       files.find((file) => file.filepath === activeFile) ??
-      files.find((file) =>
-        file.applyStates.some((state) => state.status === "done"),
-      ) ??
+      files.find((file) => file.filepath === reviewableStates[0]?.filepath) ??
       files[0];
     return (
       <aside
