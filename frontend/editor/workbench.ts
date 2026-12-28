@@ -4345,6 +4345,7 @@ async function init() {
     { explorer: byId("explorer"), editor: byId("editor-pane"), chat: chatSlot },
     showExplorer,
   );
+  initializeEditorGroupWorkbench();
   for (const button of document.querySelectorAll<HTMLButtonElement>(
     "[data-command]",
   )) {
@@ -4513,15 +4514,7 @@ async function init() {
     },
     true,
   );
-  tabsEl.onkeydown = (event) => {
-    if (!activeTab) return;
-    const index = tabs.indexOf(activeTab);
-    const targets: Record<string, number> = {
-      ArrowLeft: index - 1,
-      ArrowRight: index + 1,
-      Home: 0,
-      End: tabs.length - 1,
-    };
+
     if (event.key in targets) {
       event.preventDefault();
       activate(tabs.at(targets[event.key] % tabs.length)!);
