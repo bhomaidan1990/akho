@@ -3,6 +3,10 @@ import type {
   ChatModel,
   ChatModels,
   Desktop,
+  GitFileChange,
+  GitRequest,
+  GitResult,
+  GitState,
   ModelState,
   PlaintextSecretInfo,
   PlanPanelState,
@@ -98,6 +102,7 @@ import {
   filterWorkspaceFiles,
 } from "./searchSettings";
 import { parseArgvInput } from "./shellPanelInput";
+import { gitBadgeCount, renderGitPanel } from "./gitPanel";
 import {
   mountEditorGroupLayout,
   mountWorkspaceSplit,
@@ -2032,6 +2037,7 @@ async function renameExplorerFile(path: string) {
     if (tab) await closeTabEverywhere(tab);
     await openFile(nextPath);
     await renderDir(".", tree, 0);
+    void refreshGit();
     watchOpenDirs();
   } catch (error) {
     noticeGentle(
@@ -3805,6 +3811,158 @@ function resetWorkspaceSearch() {
   workspaceSearchTimer = undefined;
 }
 
+let gitState: GitState | undefined;
+let gitDiff: GitResult["diff"];
+let gitCommitText: string | undefined;
+let gitBusy = false;
+let gitMessage = "";
+let gitVisible = false;
+let gitModels:
+  | { original: monaco.editor.ITextModel; modified: monaco.editor.ITextModel }
+  | undefined;
+let gitRefreshTimer: ReturnType<typeof setTimeout> | undefined;
+
+function renderGit() {
+  const badge = byId("git-badge");
+  const count = gitBadgeCount(gitState);
+  badge.hidden = count === 0;
+  badge.textContent = String(count);
+  if (gitState?.isRepo) {
+    const branch = byId("branch");
+    branch.hidden = false;
+    branch.textContent = gitState.detached
+      ? `HEAD ${gitState.head ?? ""}`.trim()
+      : gitState.branch;
+    branch.title = "Open source control";
+  }
+  renderGitPanel(
+    byId("git-panel"),
+    gitState,
+    gitDiff,
+    gitCommitText,
+    gitBusy,
+    gitMessage,
+    {
+      action: runGitAction,
+      openDiff: openGitDiff,
+      closeDiff: closeGitDiff,
+      refresh: refreshGit,
+    },
+  );
+  syncChatBounds();
+}
+
+async function refreshGit() {
+  if (!activeProjectId || gitBusy) return;
+  gitBusy = true;
+  renderGit();
+  try {
+    const result = await desktop.git({ action: "state" });
+    gitState = result.state;
+    gitMessage = result.ok ? "" : (result.message ?? "");
+  } catch (error) {
+    gitMessage = error instanceof Error ? error.message : String(error);
+  } finally {
+    gitBusy = false;
+    renderGit();
+  }
+}
+
+function scheduleGitRefresh() {
+  clearTimeout(gitRefreshTimer);
+  gitRefreshTimer = setTimeout(() => void refreshGit(), 400);
+}
+
+async function runGitAction(request: GitRequest) {
+  if (gitBusy) return;
+  gitBusy = true;
+  gitMessage = "Running git...";
+  renderGit();
+  try {
+    const result = await desktop.git(request);
+    if (result.state) gitState = result.state;
+    if (result.commitDiff) gitCommitText = result.commitDiff.text;
+    gitMessage = result.ok
+      ? (result.message ?? "")
+      : (result.message ?? "git command failed");
+    if (result.ok && gitDiff && request.action !== "commitDiff") {
+      const refreshed = await desktop.git({
+        action: "diff",
+        path: gitDiff.path,
+        staged: gitDiff.staged,
+      });
+      gitDiff = refreshed.diff;
+      showGitDiffModels();
+    }
+  } catch (error) {
+    gitMessage = error instanceof Error ? error.message : String(error);
+  } finally {
+    gitBusy = false;
+    renderGit();
+  }
+}
+
+function showGitDiffModels() {
+  if (!gitDiff) return;
+  if (!diffEditor) {
+    diffEditor = monaco.editor.createDiffEditor(diffHost, {
+      ...editorOptions,
+      readOnly: true,
+      ignoreTrimWhitespace: false,
+      renderSideBySide: diffHost.clientWidth > 900,
+    });
+  }
+  gitModels?.original.dispose();
+  gitModels?.modified.dispose();
+  const language = languageFor(gitDiff.path);
+  gitModels = {
+    original: monaco.editor.createModel(gitDiff.original, language),
+    modified: monaco.editor.createModel(gitDiff.modified, language),
+  };
+  editorGroupHost.hidden = true;
+  reviewBar.hidden = true;
+  diffHost.hidden = false;
+  diffEditor.setModel(gitModels);
+  diffEditor.layout();
+}
+
+async function openGitDiff(file: GitFileChange, staged: boolean) {
+  if (gitBusy) return;
+  gitBusy = true;
+  renderGit();
+  try {
+    const result = await desktop.git({
+      action: "diff",
+      path: file.path,
+      staged,
+    });
+    gitDiff = result.diff;
+    gitMessage = result.ok ? "" : (result.message ?? "");
+    showGitDiffModels();
+  } finally {
+    gitBusy = false;
+    renderGit();
+  }
+}
+
+function closeGitDiff() {
+  gitDiff = undefined;
+  gitModels?.original.dispose();
+  gitModels?.modified.dispose();
+  gitModels = undefined;
+  renderReview(review);
+  renderGit();
+}
+
+function toggleGit(force?: boolean) {
+  gitVisible = force ?? !gitVisible;
+  byId("git-panel").hidden = !gitVisible;
+  byId("tree").hidden = gitVisible;
+  if (gitVisible && app.classList.contains("no-explorer")) toggleExplorer();
+  if (gitVisible) void refreshGit();
+  renderGit();
+}
+
 function toggleExplorer() {
   split.setExplorerVisible(!app.classList.toggle("no-explorer"));
   syncChatBounds();
@@ -4572,6 +4730,7 @@ function runShortcut(command: string) {
       inProject &&
       chatCommand("navigateTo", { path: "/history", toggle: true }),
     "toggle-explorer": () => inProject && toggleExplorer(),
+    "toggle-git": () => inProject && toggleGit(),
     "toggle-terminal": () => togglePanel("terminal"),
     "next-pane": focusNextPane,
     "show-logs": showLogs,
@@ -4780,7 +4939,10 @@ async function init() {
       .catch(() => undefined);
   }, 1000);
   desktop.onInsertText(insertText);
+  byId("branch").onclick = () => toggleGit(true);
+  window.addEventListener("focus", scheduleGitRefresh);
   desktop.onFilesChanged((dir) => {
+    scheduleGitRefresh();
     const container =
       dir === "."
         ? tree
