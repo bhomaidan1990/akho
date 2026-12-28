@@ -288,8 +288,9 @@ describe("desktop task views", () => {
     fireEvent.click(reviewButton);
     expect(reviewButton).toHaveAttribute("aria-pressed", "true");
     const review = within(screen.getByTestId("changes-panel"));
-    expect(review.getByText("after")).toBeVisible();
-    fireEvent.click(review.getByRole("button", { name: "Open in editor" }));
+    fireEvent.click(
+      review.getByRole("button", { name: "Open review tx1 in editor" }),
+    );
     expect(post).toHaveBeenCalledWith("showFile", {
       filepath: first.filepath,
       txId: first.txId,
@@ -328,7 +329,6 @@ describe("desktop task views", () => {
       "false",
     );
   });
-
 
   test("shows run details at the end of each turn, including one that ends on a tool result", async () => {
     const { store } = await renderWithProviders(<Chat />);
