@@ -2349,7 +2349,8 @@ export class BrowserBroker {
             return {
               ok: false,
               code: "unsupported",
-              message: "JavaScript links cannot be included in browser action plans",
+              message:
+                "JavaScript links cannot be included in browser action plans",
             };
           }
           if (

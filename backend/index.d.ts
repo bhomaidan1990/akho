@@ -22,7 +22,6 @@ export interface ToolExtras {
   modelKey?: string;
   abortSignal?: AbortSignal;
   sessionId?: string;
-  /** True only when the current UI session explicitly opted into Autonomous. */
   autonomousOptedIn?: boolean;
   /**
    * Approval covered one declared session re-init plus one retry

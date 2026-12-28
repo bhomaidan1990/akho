@@ -8,6 +8,7 @@ import {
   selectToolCallsByStatus,
 } from "../../../../redux/selectors/selectToolCalls";
 import { cancelToolCall } from "../../../../redux/slices/sessionSlice";
+import { callToolById } from "../../../../redux/thunks/callToolById";
 import { resumeAutonomousPendingToolCalls } from "../../../../redux/thunks/resumeAutonomousPendingToolCalls";
 import { cancelStream } from "../../../../redux/thunks/cancelStream";
 import { logToolUsage } from "../../../../redux/util";

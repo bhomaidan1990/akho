@@ -1,8 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import {
-  createMockStore,
-  getEmptyRootState,
-} from "../../util/test/mockStore";
+import { createMockStore, getEmptyRootState } from "../../util/test/mockStore";
 import { evaluateToolPolicies } from "./evaluateToolPolicies";
 import { executeAutoApprovedToolCalls } from "./executeAutoApprovedToolCalls";
 import { resumeAutonomousPendingToolCalls } from "./resumeAutonomousPendingToolCalls";

@@ -37,8 +37,7 @@ export async function executeAutoApprovedToolCalls(
     {
       isParallelSafe: ({ toolCallState }) =>
         isParallelSafeReadonlyCall(toolCallState, tools),
-      canonicalKey: ({ toolCallState }) =>
-        canonicalToolCallKey(toolCallState),
+      canonicalKey: ({ toolCallState }) => canonicalToolCallKey(toolCallState),
     },
     async ({ toolCallState }) =>
       unwrapResult(

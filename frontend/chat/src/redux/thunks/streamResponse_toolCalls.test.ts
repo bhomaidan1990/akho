@@ -1489,6 +1489,7 @@ describe("streamResponseThunk - tool calls", () => {
         },
       },
       sessionId: "session-123",
+      autonomousOptedIn: false,
       mcpSessionRecoveryApproved: false,
     });
 
@@ -2917,6 +2918,7 @@ describe("streamResponseThunk - tool calls", () => {
         },
       },
       sessionId: "session-123",
+      autonomousOptedIn: false,
       mcpSessionRecoveryApproved: false,
     });
 
