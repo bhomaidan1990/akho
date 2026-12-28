@@ -2,13 +2,16 @@ import { resolveAutoCompactSettings } from "@continuedev/shared/util/compactionP
 import { useEffect, useRef, useState } from "react";
 import { useAppSelector } from "../redux/hooks";
 import { RootState } from "../redux/store";
-import { shouldAutoCompactBeforeSend } from "../redux/thunks/compactBeforeSend";
+import {
+  currentContextPercentage,
+  shouldAutoCompactBeforeSend,
+} from "../redux/thunks/compactBeforeSend";
 import { useCompactConversation } from "../util/compactConversation";
 
 type Tone = "info" | "warning" | "success" | "error";
 
 function selectRemainingPercent(state: RootState): number | undefined {
-  const { contextPercentage } = state.session;
+  const contextPercentage = currentContextPercentage(state);
   const settings = resolveAutoCompactSettings(state.config.config.experimental);
   if (!settings.enabled || contextPercentage === undefined) {
     return undefined;

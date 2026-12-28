@@ -6,12 +6,12 @@ import test from "node:test";
 const CONTEXT_CONSTANTS = /\b(4096|8192|32768|131072|262144|1048576)\b/;
 const ALLOWED = [
   /DEFAULT_OLLAMA_CONTEXT_LENGTH = 8192/,
-  /loaded default\s*\n?\s*\/\/ \(8192\)/,
-  /capped at 32768/,
-  /config of 32768 still ran at 8192/,
   /reasoning \? 16384/,
   /old 4096/,
   /maxTokens \?\? 4096/,
+  /maxTokens.*262144/,
+  /max\.max = "262144"/,
+  /placeholder = "(Context|Max output), e\.g\./,
 ];
 
 export function contextConstantViolations(source) {
@@ -32,10 +32,21 @@ test("gate catches a seeded hardcoded Ollama context default", () => {
     contextConstantViolations("const contextLength = loadedLimit;").length,
     0,
   );
+  assert.equal(
+    contextConstantViolations("bounded(row.contextLength, 1048576)").length,
+    1,
+  );
 });
 
-test("Ollama and SSH paths have no hardcoded context defaults", () => {
-  const files = ["backend/llm/llms/Ollama.ts"];
+test("Ollama, SSH, and override paths have no hardcoded context defaults or caps", () => {
+  const files = [
+    "backend/llm/llms/Ollama.ts",
+    "frontend/editor/modelOverrides.ts",
+    "frontend/editor/workbench.ts",
+    "desktop/src/main/providerSettings.ts",
+    "desktop/src/main/legacyConfigMigration.ts",
+    "shared/config/yaml-schema/schemas/models.ts",
+  ];
   for (const name of readdirSync("backend/config")) {
     if (
       /ssh/i.test(name) &&

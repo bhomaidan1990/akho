@@ -1133,7 +1133,6 @@ export abstract class BaseLLM implements ILLM {
     messages: ChatMessage[],
     options: LLMFullCompletionOptions,
     signal: AbortSignal,
-    ide?: Pick<IDE, "requestContextGrowth">,
     planId?: string,
   ): Promise<ChatContextWindow>;
 
@@ -1278,13 +1277,11 @@ export abstract class BaseLLM implements ILLM {
     signal: AbortSignal,
     options: LLMFullCompletionOptions,
     messageOptions?: MessageOption,
-    ide?: Pick<IDE, "requestContextGrowth">,
   ) {
     const window = await this.resolveChatWindow?.(
       _messages,
       options,
       signal,
-      ide,
       messageOptions?.contextPlanId,
     );
     if (messageOptions?.contextPlanId && !window) {
@@ -1346,17 +1343,10 @@ export abstract class BaseLLM implements ILLM {
     signal: AbortSignal,
     options: LLMFullCompletionOptions = {},
     messageOptions?: MessageOption,
-    ide?: Pick<IDE, "requestContextGrowth">,
   ): AsyncGenerator<ChatMessage, PromptLog> {
     this.lastRequestId = undefined;
     const { messages, window, prompt, completionOptions, logEnabled } =
-      await this.prepareChatRequest(
-        _messages,
-        signal,
-        options,
-        messageOptions,
-        ide,
-      );
+      await this.prepareChatRequest(_messages, signal, options, messageOptions);
     const interaction = logEnabled
       ? this.logger?.createInteractionLog()
       : undefined;

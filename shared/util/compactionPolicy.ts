@@ -67,6 +67,41 @@ export function shouldAutoCompact(args: {
   return args.contextPercentage >= args.settings.threshold;
 }
 
+/**
+ * Share of the current effective window the last compiled request
+ * needs, recomputed from its token counts whenever the selected
+ * model, machine, override, or resolved window changed since that
+ * compile. The stored percentage alone goes stale on a model switch:
+ * it was divided by the previous window, so a small loaded window
+ * made auto-compact fire far below the true model maximum.
+ */
+export function effectiveContextPercentage(args: {
+  storedPercentage: number | undefined;
+  breakdown?:
+    | {
+        demandTokens?: number;
+        totalTokens: number;
+        outputReserve?: number;
+        contextLength?: number;
+      }
+    | undefined;
+  currentWindow: number | undefined;
+}): number | undefined {
+  const { breakdown, currentWindow } = args;
+  if (
+    breakdown &&
+    currentWindow !== undefined &&
+    Number.isSafeInteger(currentWindow) &&
+    currentWindow > 0
+  ) {
+    const required =
+      (breakdown.demandTokens ?? breakdown.totalTokens) +
+      (breakdown.outputReserve ?? 0);
+    return required / currentWindow;
+  }
+  return args.storedPercentage;
+}
+
 export function countMessagesSinceSummary(
   history: { conversationSummary?: string }[],
 ): number {

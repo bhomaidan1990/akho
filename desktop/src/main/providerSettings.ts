@@ -198,17 +198,17 @@ export function sanitizeModelOverrides(
   input: Record<string, ModelOverride> | undefined,
 ): Record<string, ModelOverride> | undefined {
   if (!input || typeof input !== "object") return undefined;
-  const bounded = (value: unknown, max: number) =>
+  const bounded = (value: unknown, max?: number) =>
     typeof value === "number" &&
-    Number.isInteger(value) &&
+    Number.isSafeInteger(value) &&
     value >= 256 &&
-    value <= max
+    (max === undefined || value <= max)
       ? value
       : undefined;
   const out: Record<string, ModelOverride> = {};
   for (const [model, override] of Object.entries(input)) {
     if (!model.trim() || !override || typeof override !== "object") continue;
-    const contextLength = bounded(override.contextLength, 1048576);
+    const contextLength = bounded(override.contextLength);
     const maxTokens = bounded(override.maxTokens, 262144);
     if (contextLength || maxTokens) {
       out[model] = {
