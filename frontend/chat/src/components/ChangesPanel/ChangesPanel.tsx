@@ -16,7 +16,6 @@ import {
   diffStats,
   getReviewableApplyStates,
   groupConversationFileChanges,
-  groupPendingFileChanges,
   PendingFileChanges,
 } from "./changes";
 
