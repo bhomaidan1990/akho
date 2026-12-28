@@ -112,6 +112,7 @@ describe("ChangesPanel navigator", () => {
       filepath: "file:///w/b.ts",
       txId: undefined,
     });
+    fireEvent.click(screen.getByRole("tab", { name: /a.ts/ }));
     expect(
       screen.getByRole("button", { name: "Open review tx-1 in editor" }),
     ).toBeVisible();
