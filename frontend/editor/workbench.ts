@@ -3244,7 +3244,7 @@ function renderPalette() {
     );
   }
   const matches =
-    paletteMode === "files"
+    paletteMode === "files" || paletteMode === "search"
       ? commands
       : commands.filter((c) =>
           `${c.label} ${c.hint ?? ""}`
@@ -3253,21 +3253,21 @@ function renderPalette() {
         );
   paletteIndex = Math.min(paletteIndex, Math.max(0, matches.length - 1));
   const items = matches.map((command, index) => {
-      const item = element("li", index === paletteIndex ? "selected" : "");
-      item.setAttribute("role", "option");
-      item.append(
-        element("span", "", command.label),
-        element("span", "hint", command.hint ?? ""),
-      );
-      item.onmousemove = () => {
-        if (paletteIndex !== index) {
-          paletteIndex = index;
-          renderPalette();
-        }
-      };
-      item.onclick = () => runCommand(command);
-      return item;
-    });
+    const item = element("li", index === paletteIndex ? "selected" : "");
+    item.setAttribute("role", "option");
+    item.append(
+      element("span", "", command.label),
+      element("span", "hint", command.hint ?? ""),
+    );
+    item.onmousemove = () => {
+      if (paletteIndex !== index) {
+        paletteIndex = index;
+        renderPalette();
+      }
+    };
+    item.onclick = () => runCommand(command);
+    return item;
+  });
   if (!matches.length && paletteMode === "search") {
     items.push(element("li", "hint", workspaceSearchStatus));
   }
@@ -3322,7 +3322,14 @@ function updateWorkspaceSearch(query: string) {
         ? `${results.length} matches`
         : "No matches";
     } catch (error) {
-      if (request !== workspaceSearchRequest) return;
+      if (
+        request !== workspaceSearchRequest ||
+        projectId !== activeProjectId ||
+        paletteMode !== "search" ||
+        byId("palette").hidden
+      ) {
+        return;
+      }
       workspaceSearchStatus =
         error instanceof Error ? error.message : "Workspace search failed";
     }
