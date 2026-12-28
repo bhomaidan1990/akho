@@ -38,6 +38,9 @@ import {
   closeReviewTab as closeReviewTabState,
   hideReview as hideReviewTabState,
   openReviewTab as openReviewTabState,
+  ReviewModelStore,
+  storeTabViewState,
+  tabViewState,
   type ReviewTabState,
   reconcileReview,
   rejectChange,
@@ -130,6 +133,7 @@ void document.fonts
 const app = byId<HTMLDivElement>("app");
 const chatSlot = byId("chat-slot");
 const editorHost = byId<HTMLDivElement>("editor");
+const diffHost = byId<HTMLDivElement>("diff-editor");
 const tabsEl = byId<HTMLDivElement>("tabs");
 const reviewBar = byId<HTMLDivElement>("review-bar");
 const settings = byId("settings");
@@ -186,6 +190,37 @@ function restoreReviewTabs(
 }
 let editor: monaco.editor.IStandaloneCodeEditor | undefined;
 let diffEditor: monaco.editor.IStandaloneDiffEditor | undefined;
+type DiffViewState = ReturnType<
+  monaco.editor.IStandaloneDiffEditor["saveViewState"]
+>;
+const reviewModels = new ReviewModelStore<
+  monaco.editor.ITextModel,
+  DiffViewState
+>();
+
+function reviewModelKey(txId: string) {
+  return `${activeProjectId ?? "home"}::${reviewScope?.sessionId ?? "unknown"}::${txId}`;
+}
+
+function saveReviewViewState() {
+  if (!review || !diffEditor) return;
+  const models = reviewModels.get(reviewModelKey(reviewKey(review)));
+  if (models) models.viewState = diffEditor.saveViewState() ?? undefined;
+}
+
+function disposeReviewModels(txId: string) {
+  const key = reviewModelKey(txId);
+  const models = reviewModels.get(key);
+  if (!models) return;
+  const active = diffEditor?.getModel();
+  if (
+    active?.original === models.original ||
+    active?.modified === models.modified
+  ) {
+    diffEditor?.setModel(null);
+  }
+  reviewModels.dispose(key);
+}
 
 // Read buffers on demand, including unsaved changes. Never use the foreground
 // workspace's editor when a background engine requests context.
@@ -326,6 +361,7 @@ function syncChatBounds() {
     width: Math.round(rect.width),
     height: Math.round(rect.height),
   });
+  if (!diffHost.hidden) diffEditor?.layout();
 }
 
 function languageFor(path: string) {
@@ -345,8 +381,6 @@ function toRelative(path: string) {
 }
 
 function showEditor() {
-  diffEditor?.dispose();
-  diffEditor = undefined;
   if (!editor) {
     editor = monaco.editor.create(editorHost, editorOptions);
     editor.addCommand(
@@ -577,6 +611,13 @@ function reportEdits(model: monaco.editor.ITextModel) {
 }
 
 function activate(tab: Tab) {
+  if (
+    activeTab &&
+    activeTab !== tab &&
+    editor?.getModel() === activeTab.model
+  ) {
+    storeTabViewState(activeTab, editor.saveViewState());
+  }
   if (review) {
     activeTab = tab;
     hideReview();
@@ -584,15 +625,16 @@ function activate(tab: Tab) {
   }
   activeTab = tab;
   reportTab(tab, "opened");
-  if (!review) {
-    if (tab.imageDataUrl || tab.pdfData || tab.planPreview) {
-      showPreview(tab);
-    } else {
-      showPreview(undefined);
-      const view = showEditor();
+  if (tab.imageDataUrl || tab.pdfData || tab.planPreview) {
+    showPreview(tab);
+  } else {
+    showPreview(undefined);
+    const view = showEditor();
+    if (view.getModel() !== tab.model) {
       view.setModel(tab.model);
-      view.updateOptions({ readOnly: Boolean(tab.binary) });
+      view.restoreViewState(tabViewState(tab));
     }
+    view.updateOptions({ readOnly: Boolean(tab.binary) });
   }
   renderTabs();
 }
@@ -815,7 +857,7 @@ function editSelection() {
 }
 
 async function saveActive() {
-  if (!activeTab || diffEditor) {
+  if (!activeTab || review) {
     return;
   }
   await saveTab(activeTab, desktop, confirm);
@@ -911,77 +953,106 @@ function renderReviewTitle(state: ApplyState, path: string) {
 }
 
 function renderReview(selected?: ApplyState) {
-  const visible =
-    diffEditor &&
-    review &&
+  const previous = review;
+  const focused =
+    editorHost.contains(document.activeElement) ||
+    diffHost.contains(document.activeElement) ||
+    reviewBar.contains(document.activeElement);
+  if (previous && previous.txId !== selected?.txId) {
+    saveReviewViewState();
+  }
+  if (
     selected &&
-    reviewKey(review) === reviewKey(selected)
-      ? diffEditor
-      : undefined;
-  const focused = editorHost.contains(document.activeElement);
-  const previousContent = review?.fileContent;
+    activeTab &&
+    editor?.getModel() === activeTab.model
+  ) {
+    storeTabViewState(activeTab, editor.saveViewState());
+  }
   review = selected;
+
   if (!review) {
-    const models = diffEditor?.getModel();
-    diffEditor?.dispose();
-    models?.original.dispose();
-    models?.modified.dispose();
-    diffEditor = undefined;
+    diffHost.hidden = true;
     reviewBar.hidden = true;
+    editorHost.style.display = "";
     if (activeTab) {
       activate(activeTab);
       if (focused) editor?.focus();
+    } else {
+      showPreview(undefined);
+      editor?.setModel(null);
     }
     renderTabs();
     return;
   }
+
   const state = review;
+  const txId = reviewKey(state);
+  const modelKey = reviewModelKey(txId);
   const path = toRelative(state.filepath ?? "");
   renderReviewTitle(state, path);
-  if (visible) {
-    if (state.fileContent !== previousContent) {
-      const view = visible.getModifiedEditor();
-      const position = view.getPosition();
-      view.setValue(state.fileContent ?? "");
-      if (position) view.setPosition(position);
-    } else {
-      reviewChanges = visible.getLineChanges() ?? undefined;
-    }
-    renderChanges();
-    return;
-  }
-  editor?.dispose();
-  editor = undefined;
   showPreview(undefined);
-  const oldModels = diffEditor?.getModel();
-  diffEditor?.dispose();
-  oldModels?.original.dispose();
-  oldModels?.modified.dispose();
-  diffEditor = monaco.editor.createDiffEditor(editorHost, {
-    ...editorOptions,
-    readOnly: true,
-    ignoreTrimWhitespace: false,
-    renderSideBySide: editorHost.clientWidth > 900,
-  });
-  const language = languageFor(path);
-  diffEditor.setModel({
-    original: monaco.editor.createModel(
-      state.originalFileContent ?? "",
-      language,
-    ),
-    modified: monaco.editor.createModel(state.fileContent ?? "", language),
-  });
+  editorHost.style.display = "none";
+  diffHost.hidden = false;
+
+  if (!diffEditor) {
+    diffEditor = monaco.editor.createDiffEditor(diffHost, {
+      ...editorOptions,
+      readOnly: true,
+      ignoreTrimWhitespace: false,
+      renderSideBySide: diffHost.clientWidth > 900,
+    });
+    diffEditor.onDidUpdateDiff(() => {
+      if (!review || !diffEditor) return;
+      reviewChanges = diffEditor.getLineChanges() ?? undefined;
+      renderChanges();
+    });
+    diffEditor.getModifiedEditor().onDidChangeCursorPosition(renderChanges);
+  }
+
+  let models = reviewModels.get(modelKey);
+  if (!models) {
+    const language = languageFor(path);
+    models = {
+      original: monaco.editor.createModel(
+        state.originalFileContent ?? "",
+        language,
+      ),
+      modified: monaco.editor.createModel(state.fileContent ?? "", language),
+    };
+    reviewModels.set(modelKey, models);
+  } else {
+    const viewState = diffEditor.saveViewState();
+    const position = diffEditor.getModifiedEditor().getPosition();
+    if (
+      models.original.getValue() !== (state.originalFileContent ?? "")
+    ) {
+      models.original.setValue(state.originalFileContent ?? "");
+    }
+    if (models.modified.getValue() !== (state.fileContent ?? "")) {
+      models.modified.setValue(state.fileContent ?? "");
+    }
+    diffEditor.restoreViewState(viewState);
+    if (position) {
+      diffEditor.getModifiedEditor().setPosition(position);
+    }
+  }
+
+  const current = diffEditor.getModel();
+  if (
+    !current ||
+    current.original !== models.original ||
+    current.modified !== models.modified
+  ) {
+    diffEditor.setModel({ original: models.original, modified: models.modified });
+    diffEditor.restoreViewState(models.viewState ?? null);
+  }
   byId("review-stats").replaceChildren();
   byId("review-change").textContent = "";
-  reviewChanges = undefined;
-  diffEditor.onDidUpdateDiff(() => {
-    reviewChanges = diffEditor?.getLineChanges() ?? undefined;
-    renderChanges();
-  });
-  diffEditor.getModifiedEditor().onDidChangeCursorPosition(renderChanges);
+  reviewChanges = diffEditor.getLineChanges() ?? undefined;
   renderChanges();
   if (focused) diffEditor.focus();
   reviewBar.hidden = false;
+  diffEditor.layout();
   renderTabs();
 }
 
@@ -1003,13 +1074,16 @@ function closeReviewTab(txId: string) {
   const wasActive = review?.txId === txId;
   reviewTabState = closeReviewTabState(reviewTabState, txId);
   rememberReviewTabs();
+  disposeReviewModels(txId);
   if (wasActive) renderReview();
   else renderTabs();
 }
 
 function closeAllReviewTabs() {
+  const closed = [...reviewTabState.txIds];
   reviewTabState = closeAllReviewTabState();
   rememberReviewTabs();
+  closed.forEach(disposeReviewModels);
   if (review) renderReview();
   else renderTabs();
 }
@@ -1050,6 +1124,7 @@ function showReview(state: ApplyState) {
 
 function closeReview(state: ApplyState) {
   const txId = reviewKey(state);
+  disposeReviewModels(txId);
   reviewUndo.delete(txId);
   reviewTabState = closeReviewTabState(reviewTabState, txId);
   for (const [key, state] of reviewTabsByScope) {
@@ -1951,6 +2026,13 @@ function syncModeSegmented(mode: string | undefined) {
 async function switchProject(state: ProjectState) {
   syncModeSegmented(state.mode);
   if (state.activeId !== activeProjectId) {
+    if (
+      activeTab &&
+      editorHost.checkVisibility() &&
+      editor?.getModel() === activeTab.model
+    ) {
+      storeTabViewState(activeTab, editor.saveViewState());
+    }
     if (!settings.hidden) setOverlay(undefined, true);
     if (activeProjectId) {
       rememberReviewTabs();
@@ -1962,6 +2044,13 @@ async function switchProject(state: ProjectState) {
   for (const [id, saved] of projectTabs) {
     if (!live.has(id)) {
       saved.tabs.forEach((tab) => tab.model.dispose());
+      const prefix = `${id}::`;
+      for (const key of reviewModels.keys()) {
+        if (key.startsWith(prefix)) reviewModels.dispose(key);
+      }
+      for (const [key, state] of reviewTabsByScope) {
+        if (key.startsWith(prefix)) reviewTabsByScope.delete(key);
+      }
       projectTabs.delete(id);
     }
   }
@@ -3083,9 +3172,11 @@ function focusNextPane() {
     { host: tabsEl, target: tabsEl.querySelector<HTMLElement>(".tab.active") },
     {
       host: byId("editor-pane"),
-      target: editorHost.checkVisibility()
-        ? (diffEditor ?? (activeTab && editor))
-        : undefined,
+      target: diffHost.checkVisibility()
+        ? diffEditor
+        : editorHost.checkVisibility()
+          ? activeTab && editor
+          : undefined,
     },
   ].filter(
     ({ host, target }) =>
