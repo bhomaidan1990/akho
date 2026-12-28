@@ -13,6 +13,8 @@ import {
   groupsContainingTab,
   listEditorGroups,
   moveEditorTab,
+  resizeEditorSplit,
+  restoreEditorGroupsState,
   splitActiveEditorGroup,
 } from "./editorGroups.ts";
 
@@ -65,7 +67,7 @@ test("moves a tab while preserving its single group assignment", () => {
   state = addEditorTab(state, "group-2", "b.ts");
   state = moveEditorTab(state, "group-1", "group-2", "a.ts");
   assert.deepEqual(getEditorGroup(state, "group-1")?.tabs, []);
-  assert.deepEqual(getEditorGroup(state, "group-2")?.tabs, ["b.ts", "a.ts"]);
+  assert.deepEqual(getEditorGroup(state, "group-2")?.tabs, ["a.ts", "b.ts"]);
   assert.deepEqual(groupsContainingTab(state, "a.ts"), ["group-2"]);
   assert.equal(state.activeGroupId, "group-2");
 });
@@ -133,4 +135,62 @@ test("activation ignores unknown groups and tabs", () => {
   assert.equal(activateEditorTab(state, "group-1", "missing.ts"), state);
   assert.equal(addEditorTab(state, "missing", "a.ts"), state);
   assert.equal(moveEditorTab(state, "group-1", "missing", "a.ts"), state);
+});
+
+test("split seeds the new group with the active file", () => {
+  let state = addEditorTab(createEditorGroupsState(), "group-1", "a.ts");
+  state = splitActiveEditorGroup(state, "vertical");
+  assert.deepEqual(getEditorGroup(state, "group-2")?.tabs, ["a.ts"]);
+  assert.equal(getEditorGroup(state, "group-2")?.activePath, "a.ts");
+});
+
+test("resize clamps and normalizes split sizes", () => {
+  let state = splitActiveEditorGroup(createEditorGroupsState(), "vertical");
+  const splitId = (state.root as { id: string }).id;
+  state = resizeEditorSplit(state, splitId, [9, 1]);
+  assert.deepEqual((state.root as { sizes: number[] }).sizes, [0.9, 0.1]);
+  assert.equal(resizeEditorSplit(state, splitId, [Number.NaN, 1]), state);
+  assert.equal(resizeEditorSplit(state, "missing", [1, 1]), state);
+});
+
+test("restore validates ids, active group, and nextId", () => {
+  let state = addEditorTab(createEditorGroupsState(), "group-1", "a.ts");
+  state = splitActiveEditorGroup(state, "vertical");
+  const restored = restoreEditorGroupsState(
+    JSON.parse(JSON.stringify({ ...state, nextId: 2 })),
+  );
+  assert.equal(restored?.nextId, 3);
+  assert.equal(restored?.activeGroupId, "group-2");
+  assert.equal(
+    restoreEditorGroupsState({ ...state, activeGroupId: "missing" }),
+    undefined,
+  );
+  const dup = JSON.parse(JSON.stringify(state));
+  dup.root.children[1].id = "group-1";
+  assert.equal(restoreEditorGroupsState(dup), undefined);
+  const badActive = JSON.parse(JSON.stringify(state));
+  badActive.root.children[0].activePath = "missing.ts";
+  assert.equal(restoreEditorGroupsState(badActive), undefined);
+});
+
+test("closing the active group focuses its sibling subtree", () => {
+  let state = splitActiveEditorGroup(createEditorGroupsState(), "vertical");
+  state = splitActiveEditorGroup(state, "horizontal");
+  state = activateEditorGroup(state, "group-3");
+  state = closeEditorGroup(state, "group-3");
+  assert.equal(state.activeGroupId, "group-2");
+});
+
+test("stale active group recovers on focus and close", () => {
+  let state = splitActiveEditorGroup(createEditorGroupsState(), "vertical");
+  state = { ...state, activeGroupId: "missing" };
+  assert.equal(focusNextEditorGroup(state).activeGroupId, "group-1");
+  assert.equal(focusNextEditorGroup(state, -1).activeGroupId, "group-2");
+  assert.equal(closeEditorGroup(state, "group-1").activeGroupId, "group-2");
+});
+
+test("closing the last tab removes the activePath key", () => {
+  let state = addEditorTab(createEditorGroupsState(), "group-1", "a.ts");
+  state = closeEditorTab(state, "group-1", "a.ts");
+  assert.equal("activePath" in getEditorGroup(state, "group-1")!, false);
 });
