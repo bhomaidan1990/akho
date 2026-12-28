@@ -200,7 +200,11 @@ const reviewModels = new ReviewModelStore<
 let activeReviewModelKey: string | undefined;
 
 function reviewModelKey(txId: string) {
-  return `${activeProjectId ?? "home"}::${reviewScope?.sessionId ?? "unknown"}::${txId}`;
+  return [
+    activeProjectId ?? "home",
+    reviewScope?.sessionId ?? "unknown",
+    txId,
+  ].join("::");
 }
 
 function saveReviewViewState() {
@@ -1056,7 +1060,10 @@ function renderReview(selected?: ApplyState) {
     current.original !== models.original ||
     current.modified !== models.modified
   ) {
-    diffEditor.setModel({ original: models.original, modified: models.modified });
+    diffEditor.setModel({
+      original: models.original,
+      modified: models.modified,
+    });
     diffEditor.restoreViewState(models.viewState ?? null);
   }
   byId("review-stats").replaceChildren();
