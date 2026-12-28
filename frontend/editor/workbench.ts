@@ -2145,6 +2145,7 @@ function syncModeSegmented(mode: string | undefined) {
 async function switchProject(state: ProjectState) {
   syncModeSegmented(state.mode);
   if (state.activeId !== activeProjectId) {
+    recordCurrentNavigation();
     saveReviewViewState();
     if (
       activeTab &&
@@ -2172,6 +2173,7 @@ async function switchProject(state: ProjectState) {
         if (key.startsWith(prefix)) reviewTabsByScope.delete(key);
       }
       projectTabs.delete(id);
+      navigationHistories.delete(id);
     }
   }
   if (state.activeId === activeProjectId) {
