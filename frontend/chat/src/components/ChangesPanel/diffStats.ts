@@ -8,7 +8,7 @@ export interface DiffSummary {
 export const DIFF_INPUT_BUDGET = {
   maxCharacters: 512_000,
   maxLines: 8_000,
-  maxParts: 20_000,
+  maxParts: 8_000,
 } as const;
 
 function lineCount(content: string): number {
