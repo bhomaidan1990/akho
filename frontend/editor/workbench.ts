@@ -31,7 +31,10 @@ import "monaco-editor/languages/definitions/typescript/register";
 import "./workbench.css";
 import { completionEndColumn } from "./autocomplete";
 import { workerFileForLabel } from "./monacoWorkers";
-import { NavigationHistory, type NavigationLocation } from "./navigationHistory";
+import {
+  NavigationHistory,
+  type NavigationLocation,
+} from "./navigationHistory";
 import { fileIcon, folderIcon } from "./icons";
 import { sidebarModelLocation } from "./modelLocation";
 import {
@@ -240,8 +243,7 @@ function navigateHistory(direction: "back" | "forward") {
   recordCurrentNavigation();
   const history = navigationHistory();
   if (!history) return;
-  const location =
-    direction === "back" ? history.back() : history.forward();
+  const location = direction === "back" ? history.back() : history.forward();
   void restoreNavigation(location);
 }
 /**
