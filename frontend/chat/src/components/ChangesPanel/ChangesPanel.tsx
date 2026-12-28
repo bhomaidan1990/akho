@@ -395,7 +395,14 @@ export function ChangesPanel({
                     width="16px"
                   />
                   {getUriPathBasename(file.filepath)}
-                  <Stats file={file} summary={file.filepath === active?.filepath ? activeSummary : undefined} />
+                  <Stats
+                    file={file}
+                    summary={
+                      file.filepath === active?.filepath
+                        ? activeSummary
+                        : undefined
+                    }
+                  />
                 </button>
               ))}
             </div>
