@@ -51,9 +51,7 @@ describe("ChangesPanel navigator", () => {
     });
   });
 
-  it(
-    "keeps same-file transactions independently selectable and settleable",
-    async () => {
+  it("keeps same-file transactions independently selectable and settleable", async () => {
       const { store, ideMessenger } = await setup();
       const post = vi.spyOn(ideMessenger, "post");
       act(() => {
