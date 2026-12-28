@@ -1314,22 +1314,37 @@ function openTabForPath(path: string) {
   return tabs.find((tab) => tab.path === path);
 }
 
+function isSingleFileName(name: string): boolean {
+  return Boolean(
+    name &&
+      name !== "." &&
+      name !== ".." &&
+      !name.includes("/") &&
+      !name.includes("\\") &&
+      !name.includes("\0"),
+  );
+}
+
 async function renameExplorerFile(path: string) {
   const name = window.prompt("Rename file", path.split("/").pop() ?? path);
   if (name === null) return;
   const nextName = name.trim();
-  if (!nextName || nextName === "." || nextName === ".." || (nextName.includes("/") || nextName.includes("\\") || nextName.includes("\0"))) {
+  if (!isSingleFileName(nextName)) {
     noticeGentle("Enter a valid file name without path separators.");
     return;
   }
-  const parent = path.includes("/") ? path.slice(0, path.lastIndexOf("/") + 1) : "";
+  const parent = path.includes("/")
+    ? path.slice(0, path.lastIndexOf("/") + 1)
+    : "";
   const nextPath = parent + nextName;
   if (nextPath === path) return;
+
   const tab = openTabForPath(path);
   if (tab && tab.model.getAlternativeVersionId() !== tab.savedVersion) {
     noticeGentle("Save or close the modified tab before renaming this file.");
     return;
   }
+
   try {
     if (tab) await closeTab(tab);
     await desktop.renameFile(path, nextPath);
@@ -1337,7 +1352,9 @@ async function renameExplorerFile(path: string) {
     await renderDir(".", tree, 0);
     watchOpenDirs();
   } catch (error) {
-    noticeGentle(error instanceof Error ? error.message : "Could not rename file.");
+    noticeGentle(
+      error instanceof Error ? error.message : "Could not rename file.",
+    );
   }
 }
 
@@ -1347,14 +1364,25 @@ async function deleteExplorerFile(path: string) {
     noticeGentle("Save or close the modified tab before deleting this file.");
     return;
   }
-  if (!window.confirm(`Delete ${path}? This cannot be undone.`)) return;
+  const choice = await askGentle(
+    "Delete file?",
+    `Delete ${path}? This cannot be undone.`,
+    [
+      { id: "cancel", label: "Cancel" },
+      { id: "delete", label: "Delete", primary: true },
+    ],
+  );
+  if (choice !== "delete") return;
+
   try {
     if (tab) await closeTab(tab);
     await desktop.deleteFile(path);
     await renderDir(".", tree, 0);
     watchOpenDirs();
   } catch (error) {
-    noticeGentle(error instanceof Error ? error.message : "Could not delete file.");
+    noticeGentle(
+      error instanceof Error ? error.message : "Could not delete file.",
+    );
   }
 }
 
@@ -1363,17 +1391,20 @@ function wireExplorerOperations() {
     const name = window.prompt("New file name");
     if (name === null) return;
     const filename = name.trim();
-    if (!filename || filename === "." || filename === ".." || (filename.includes("/") || filename.includes("\\") || filename.includes("\0"))) {
+    if (!isSingleFileName(filename)) {
       noticeGentle("Enter a valid file name without path separators.");
       return;
     }
+
     try {
       await desktop.createFile(filename, "");
       await renderDir(".", tree, 0);
       watchOpenDirs();
       await openFile(filename);
     } catch (error) {
-      noticeGentle(error instanceof Error ? error.message : "Could not create file.");
+      noticeGentle(
+        error instanceof Error ? error.message : "Could not create file.",
+      );
     }
   };
 }
@@ -1417,12 +1448,14 @@ async function renderDir(dir: string, container: HTMLElement, depth: number) {
       if (!entry.isDir) {
         node.oncontextmenu = (event) => {
           event.preventDefault();
-          const action = window.prompt(
-            `File: ${path}\nType "r" to rename or "d" to delete.`,
-            "r",
-          );
-          if (action?.trim().toLowerCase() === "r") void renameExplorerFile(path);
-          else if (action?.trim().toLowerCase() === "d") void deleteExplorerFile(path);
+          void askGentle("File actions", path, [
+            { id: "rename", label: "Rename" },
+            { id: "delete", label: "Delete", primary: true },
+            { id: "cancel", label: "Cancel" },
+          ]).then((action) => {
+            if (action === "rename") void renameExplorerFile(path);
+            else if (action === "delete") void deleteExplorerFile(path);
+          });
         };
       }
       wrapper.append(node);
