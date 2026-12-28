@@ -1,5 +1,3 @@
-import { readFile } from "node:fs/promises";
-import { fileURLToPath } from "node:url";
 import * as prettier from "prettier";
 import { act, fireEvent, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -137,7 +135,10 @@ describe("ChangesPanel navigator", () => {
 });
 
 it("temporary formatter probe", async () => {
-  const root = fileURLToPath(new URL("../../../../../", import.meta.url));
+  const root = new URL("../../../../../", import.meta.url);
+  const nodeFs = (await new Function("return import('node:fs/promises')")()) as {
+    readFile: (path: URL, encoding: string) => Promise<string>;
+  };
   const files = [
     "frontend/chat/src/components/ChangesPanel/ChangesPanel.navigator.test.tsx",
     "frontend/editor/review.test.ts",
@@ -145,12 +146,12 @@ it("temporary formatter probe", async () => {
   ];
 
   for (const relativePath of files) {
-    const filepath = `${root}/${relativePath}`;
-    const source = await readFile(filepath, "utf8");
-    const options = await prettier.resolveConfig(filepath);
+    const filepath = new URL(relativePath, root);
+    const source = await nodeFs.readFile(filepath, "utf8");
+    const options = await prettier.resolveConfig(filepath.pathname);
     const formatted = await prettier.format(source, {
       ...options,
-      filepath,
+      filepath: filepath.pathname,
     });
     if (source === formatted) continue;
 
