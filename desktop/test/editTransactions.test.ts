@@ -148,6 +148,85 @@ test("new file is proposed for review, not written, until accept", async () => {
   assert.equal(stored?.settleOutcome, "applied");
 });
 
+test("identical modify proposals are rejected before persistence", async () => {
+  const h = harness();
+  setup(h);
+  const target = h.file("unchanged.txt");
+  writeFileSync(target, "same content\n");
+
+  await assert.rejects(
+    h.service.propose({
+      streamId: "noop",
+      filepath: target,
+      kind: "modify",
+      originalContent: "same content\n",
+      proposedContent: "same content\n",
+    }),
+    /modify transaction must change file contents/,
+  );
+
+  assert.equal(readFileSync(target, "utf8"), "same content\n");
+  assert.deepEqual(await h.service.listPending(), []);
+  assert.deepEqual(h.writes, []);
+});
+
+test("concurrent accepts for one file cannot overwrite each other", async () => {
+  const h = harness();
+  setup(h);
+  const target = h.file("shared.txt");
+  writeFileSync(target, "original\n");
+
+  // Delay reads after taking their snapshot. Without per-file serialization,
+  // both settlers can validate against the same original contents.
+  const service = new EditTransactionService(h.store, {
+    workspaceId: h.workspaceId,
+    workspacePath: join(h.dir, "workspace"),
+    engineGeneration: 1,
+    io: {
+      read: async (filepath) => {
+        const snapshot = existsSync(filepath)
+          ? readFileSync(filepath, "utf8")
+          : null;
+        await new Promise((resolve) => setTimeout(resolve, 10));
+        return snapshot;
+      },
+      write: async (filepath, content) => {
+        h.writes.push(filepath);
+        writeFileSync(filepath, content);
+      },
+    },
+  });
+
+  const first = await service.propose({
+    streamId: "first",
+    filepath: target,
+    kind: "modify",
+    originalContent: "original\n",
+    proposedContent: "first edit\n",
+  });
+  const second = await service.propose({
+    streamId: "second",
+    filepath: target,
+    kind: "modify",
+    originalContent: "original\n",
+    proposedContent: "second edit\n",
+  });
+
+  const [firstResult, secondResult] = await Promise.all([
+    service.settle({ txId: first.txId, decision: "accept" }),
+    service.settle({ txId: second.txId, decision: "accept" }),
+  ]);
+
+  assert.deepEqual(
+    [firstResult.outcome, secondResult.outcome].sort(),
+    ["applied", "conflict"],
+  );
+  const applied =
+    firstResult.outcome === "applied" ? firstResult : secondResult;
+  assert.equal(readFileSync(target, "utf8"), applied.tx.proposedContent);
+  assert.equal(h.writes.length, 1);
+});
+
 test("reject never touches disk (create and modify)", async () => {
   const h = harness();
   setup(h);

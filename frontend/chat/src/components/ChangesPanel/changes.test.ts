@@ -2,6 +2,7 @@ import { ApplyState, ToolCallState } from "@continuedev/shared";
 import { BuiltInToolNames } from "@continuedev/shared/tools/builtIn";
 import { describe, expect, it } from "vitest";
 import {
+  getApplyStateDiffCount,
   getReviewableApplyStates,
   groupConversationFileChanges,
   groupPendingFileChanges,
@@ -82,14 +83,35 @@ describe("Changes panel grouping", () => {
     ]);
   });
 
+  it("retains accepted transaction counts in the Changes history", () => {
+    const accepted: ApplyState = {
+      streamId: "accepted",
+      filepath: "/w/a.ts",
+      status: "closed",
+      numDiffs: 0,
+      txOutcome: "applied",
+      originalFileContent: "before\n",
+      fileContent: "after\n",
+    };
+
+    const [file] = groupPendingFileChanges([accepted], true);
+    expect(file).toMatchObject({
+      filepath: "/w/a.ts",
+      diffCount: 1,
+    });
+    expect(getReviewableApplyStates([accepted])).toEqual([]);
+  });
+
   it("can include settled edits for the Edited card history", () => {
     const states: ApplyState[] = [
       {
         streamId: "a",
         filepath: "/w/a.ts",
         status: "closed",
-        numDiffs: 1,
+        numDiffs: 0,
         txOutcome: "applied",
+        originalFileContent: "before\n",
+        fileContent: "after\n",
       },
       { streamId: "b", filepath: "/w/b.ts", status: "done", numDiffs: 1 },
     ];
@@ -101,6 +123,30 @@ describe("Changes panel grouping", () => {
         (file) => file.filepath,
       ),
     ).toEqual(["/w/a.ts", "/w/b.ts"]);
+    expect(
+      groupConversationFileChanges(states, [], true)[0].diffCount,
+    ).toBe(1);
+  });
+
+  it("does not count failed or unchanged settled transactions as edits", () => {
+    expect(
+      getApplyStateDiffCount({
+        streamId: "failed",
+        filepath: "/w/failed.ts",
+        status: "closed",
+        txOutcome: "failed",
+      }),
+    ).toBe(0);
+    expect(
+      getApplyStateDiffCount({
+        streamId: "unchanged",
+        filepath: "/w/unchanged.ts",
+        status: "closed",
+        txOutcome: "applied",
+        originalFileContent: "same\n",
+        fileContent: "same\n",
+      }),
+    ).toBe(0);
   });
 
   it("exposes only completed diffs to accept/reject controls", () => {

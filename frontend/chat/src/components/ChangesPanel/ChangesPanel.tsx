@@ -12,6 +12,7 @@ import { useAppSelector } from "../../redux/hooks";
 import AcceptRejectDiffButtons from "../AcceptRejectDiffButtons";
 import FileIcon from "../FileIcon";
 import {
+  getApplyStateDiffCount,
   getReviewableApplyStates,
   groupConversationFileChanges,
   PendingFileChanges,
@@ -205,7 +206,8 @@ export function ChangesPanel({
     setActiveDiffStats(null);
     const transactions = active.applyStates.filter(
       (state) =>
-        state.status === "done" &&
+        (state.status === "done" ||
+          (state.status === "closed" && state.txOutcome === "applied")) &&
         state.originalFileContent !== undefined &&
         state.fileContent !== undefined,
     );
@@ -441,7 +443,7 @@ export function ChangesPanel({
                   const transaction: PendingFileChanges = {
                     ...active,
                     applyStates: [state],
-                    diffCount: state.numDiffs ?? 1,
+                    diffCount: getApplyStateDiffCount(state),
                     created: state.kind === "create",
                   };
                   const reviewable = state.status === "done";
