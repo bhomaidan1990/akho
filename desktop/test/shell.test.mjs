@@ -926,6 +926,16 @@ test("workbench reviews an applied edit and accepts it", { skip }, async () => {
       )}, isSearchAndReplace: true },
     })`,
   );
+  await waitFor(
+    () =>
+      cdp.evaluate(
+        `document.querySelector('[aria-label^="Review "]')?.click(), !!document.querySelector('aside button[aria-label^="Open review "]')`,
+      ),
+    15000,
+  );
+  await cdp.evaluate(
+    `document.querySelector('aside button[aria-label^="Open review "]').click()`,
+  );
   const reviewing = await waitFor(
     () =>
       workbench.evaluate(
@@ -1808,7 +1818,7 @@ test(
     const openFirst = async () => {
       await click(`[role="tab"][title$="/${first}"]`);
       await cdp.evaluate(
-        `[...document.querySelectorAll("aside button")].find(b => b.textContent.trim() === "Open in editor").click()`,
+        `document.querySelector('aside button[aria-label^="Open review "]').click()`,
       );
       await check(
         `document.getElementById("accept").checkVisibility() && document.getElementById("review-file").title === "${first}"`,
@@ -1917,7 +1927,7 @@ test(
         },
       })})`,
     );
-    const openButton = `[...document.querySelectorAll("aside button")].find(b => b.textContent.trim() === "Open in editor")`;
+    const openButton = `document.querySelector('aside button[aria-label^="Open review "]')`;
     await check(
       `(() => {
         const tab = [...document.querySelectorAll('[role="tab"]')].find(t => t.title.endsWith("/${name}"));
