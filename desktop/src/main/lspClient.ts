@@ -1,0 +1,199 @@
+import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { createRequire } from "node:module";
+import { dirname, join } from "node:path";
+import { pathToFileURL } from "node:url";
+
+export interface LspDiagnostics {
+  uri: string;
+  diagnostics: unknown[];
+}
+
+const REQUEST_METHODS = new Set([
+  "textDocument/hover",
+  "textDocument/definition",
+  "textDocument/references",
+  "textDocument/prepareRename",
+  "textDocument/rename",
+  "textDocument/codeAction",
+  "textDocument/formatting",
+]);
+const NOTIFY_METHODS = new Set([
+  "textDocument/didOpen",
+  "textDocument/didChange",
+  "textDocument/didSave",
+  "textDocument/didClose",
+]);
+
+export class LspClient {
+  private child?: ChildProcessWithoutNullStreams;
+  private buffer = Buffer.alloc(0);
+  private nextId = 1;
+  private pending = new Map<
+    number,
+    { resolve: (value: unknown) => void; reject: (error: Error) => void }
+  >();
+  private started?: Promise<void>;
+
+  private root: string;
+  private onDiagnostics: (value: LspDiagnostics) => void;
+  private command?: { file: string; args: string[]; env?: NodeJS.ProcessEnv };
+  constructor(
+    root: string,
+    onDiagnostics: (value: LspDiagnostics) => void,
+    command?: { file: string; args: string[]; env?: NodeJS.ProcessEnv },
+  ) {
+    this.root = root;
+    this.onDiagnostics = onDiagnostics;
+    this.command = command;
+  }
+
+  private launch() {
+    if (this.child) return;
+    const command = this.command ?? typescriptServerCommand();
+    this.child = spawn(command.file, command.args, {
+      cwd: this.root,
+      env: { ...process.env, ...command.env },
+      stdio: ["pipe", "pipe", "pipe"],
+    });
+    this.child.stdout.on("data", (chunk: Buffer) => this.read(chunk));
+    this.child.stderr.on("data", () => undefined);
+    this.child.on("exit", () => {
+      const error = new Error("Language server exited");
+      for (const pending of this.pending.values()) pending.reject(error);
+      this.pending.clear();
+      this.child = undefined;
+      this.started = undefined;
+    });
+  }
+
+  private read(chunk: Buffer) {
+    this.buffer = Buffer.concat([this.buffer, chunk]);
+    for (;;) {
+      const headerEnd = this.buffer.indexOf("\r\n\r\n");
+      if (headerEnd < 0) return;
+      const header = this.buffer.subarray(0, headerEnd).toString("ascii");
+      const length = Number(/Content-Length: (\d+)/i.exec(header)?.[1]);
+      if (!Number.isFinite(length)) throw new Error("Invalid LSP header");
+      const start = headerEnd + 4;
+      if (this.buffer.length < start + length) return;
+      const body = this.buffer.subarray(start, start + length).toString();
+      this.buffer = this.buffer.subarray(start + length);
+      const message = JSON.parse(body);
+      if (message.id !== undefined && this.pending.has(message.id)) {
+        const pending = this.pending.get(message.id)!;
+        this.pending.delete(message.id);
+        if (message.error) pending.reject(new Error(message.error.message));
+        else pending.resolve(message.result ?? null);
+      } else if (message.method === "textDocument/publishDiagnostics") {
+        this.onDiagnostics(message.params);
+      } else if (message.id !== undefined && message.method) {
+        this.send({ jsonrpc: "2.0", id: message.id, result: null });
+      }
+    }
+  }
+
+  private send(message: unknown) {
+    const body = JSON.stringify(message);
+    this.child?.stdin.write(
+      `Content-Length: ${Buffer.byteLength(body)}\r\n\r\n${body}`,
+    );
+  }
+
+  private rawRequest(method: string, params: unknown) {
+    this.launch();
+    const id = this.nextId++;
+    return new Promise<unknown>((resolve, reject) => {
+      this.pending.set(id, { resolve, reject });
+      this.send({ jsonrpc: "2.0", id, method, params });
+    });
+  }
+
+  private ensureStarted() {
+    this.started ??= (async () => {
+      await this.rawRequest("initialize", {
+        processId: process.pid,
+        rootUri: pathToFileURL(this.root).toString(),
+        capabilities: {
+          textDocument: {
+            publishDiagnostics: { relatedInformation: true },
+            hover: { contentFormat: ["markdown", "plaintext"] },
+            definition: { linkSupport: true },
+            references: {},
+            rename: { prepareSupport: true },
+            codeAction: {
+              codeActionLiteralSupport: {
+                codeActionKind: {
+                  valueSet: ["quickfix", "refactor", "source"],
+                },
+              },
+            },
+            formatting: {},
+            synchronization: { didSave: true },
+          },
+          workspace: { applyEdit: true, workspaceFolders: true },
+        },
+        workspaceFolders: [
+          { uri: pathToFileURL(this.root).toString(), name: "workspace" },
+        ],
+      });
+      this.send({ jsonrpc: "2.0", method: "initialized", params: {} });
+    })();
+    return this.started;
+  }
+
+  async request(method: string, params: unknown) {
+    if (!REQUEST_METHODS.has(method))
+      throw new Error(`Unsupported LSP method: ${method}`);
+    this.assertWorkspaceParams(params);
+    await this.ensureStarted();
+    return this.rawRequest(method, params);
+  }
+
+  async notify(method: string, params: unknown) {
+    if (!NOTIFY_METHODS.has(method))
+      throw new Error(`Unsupported LSP method: ${method}`);
+    this.assertWorkspaceParams(params);
+    await this.ensureStarted();
+    this.send({ jsonrpc: "2.0", method, params });
+  }
+
+  private assertWorkspaceParams(params: unknown) {
+    const uri = (params as any)?.textDocument?.uri;
+    if (typeof uri !== "string") throw new Error("LSP document URI required");
+    const root = pathToFileURL(this.root).toString();
+    if (
+      uri !== root &&
+      !uri.startsWith(root.endsWith("/") ? root : `${root}/`)
+    ) {
+      throw new Error("LSP document is outside the workspace");
+    }
+  }
+
+  dispose() {
+    this.child?.kill();
+    this.child = undefined;
+    this.started = undefined;
+  }
+}
+
+function typescriptServerCommand() {
+  const require = createRequire(
+    typeof __filename === "string"
+      ? __filename
+      : `${process.cwd()}/package.json`,
+  );
+  const cli = require.resolve("typescript-language-server/lib/cli.mjs");
+  const tsserver = join(
+    dirname(require.resolve("typescript/package.json")),
+    "lib",
+    "tsserver.js",
+  );
+  return {
+    file: process.execPath,
+    args: [cli.replace("app.asar", "app.asar.unpacked"), "--stdio"],
+    env: {
+      ELECTRON_RUN_AS_NODE: "1",
+      TSSERVER_PATH: tsserver.replace("app.asar", "app.asar.unpacked"),
+    },
+  };
+}

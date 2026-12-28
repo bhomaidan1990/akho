@@ -33,6 +33,7 @@ import {
 } from "@continuedev/shared/util/errorReport";
 import { colorsEnabled } from "@continuedev/shared/util/colorEnv";
 import { safeSend } from "./safeSend";
+import { LspClient } from "./lspClient";
 
 import {
   BrowserWindow,
@@ -2841,6 +2842,26 @@ function createWindow() {
   );
   handleWorkbench("shell:cancel", (_event, runId: string) =>
     shellRuns.cancel(runId),
+  );
+
+  let lsp: LspClient | undefined;
+  let lspRoot = "";
+  const lspClient = () => {
+    const root = requireActive();
+    if (!lsp || lspRoot !== root) {
+      lsp?.dispose();
+      lspRoot = root;
+      lsp = new LspClient(root, (value) =>
+        safeSend(window.webContents, "lsp:diagnostics", value),
+      );
+    }
+    return lsp;
+  };
+  handleWorkbench("lsp:request", (_event, method: string, params: unknown) =>
+    lspClient().request(method, params),
+  );
+  handleWorkbench("lsp:notify", (_event, method: string, params: unknown) =>
+    lspClient().notify(method, params),
   );
 
   handleWorkbench("fs:list", async (_event, dir: string) => {

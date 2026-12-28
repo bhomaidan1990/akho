@@ -17,3 +17,7 @@ export function workerFileForLabel(label: string): string {
       return "editor.worker.js";
   }
 }
+
+export const LSP_LANGUAGES = ["typescript", "javascript"] as const;
+export const isLspLanguage = (language: string) =>
+  (LSP_LANGUAGES as readonly string[]).includes(language);

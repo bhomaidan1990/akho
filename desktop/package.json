@@ -17,7 +17,7 @@
     "test:model-selection": "node --test test/modelSelection.test.mjs",
     "dist": "node scripts/desktop-version.mjs --write && npm run build && electron-builder --publish never",
     "test:security": "node --test test/workspaceFsPolicy.test.ts test/safeFs.test.ts test/contextApprovals.test.ts test/processExecution.test.ts test/webContentsPolicy.test.ts",
-    "test:main-helpers": "node --test test/contextMenu.test.ts test/logThrottle.test.ts test/cappedLog.test.ts test/settingsFile.test.ts test/screenCapture.test.ts test/computerControlLease.test.ts test/computerControlX11.test.ts test/computerControlPolicyGrant.test.ts test/computerControlExecute.test.ts test/toastMessage.test.ts test/safeSend.test.ts test/noticeManager.test.ts test/theme.test.ts",
+    "test:main-helpers": "node --test test/contextMenu.test.ts test/logThrottle.test.ts test/cappedLog.test.ts test/settingsFile.test.ts test/screenCapture.test.ts test/computerControlLease.test.ts test/computerControlX11.test.ts test/computerControlPolicyGrant.test.ts test/computerControlExecute.test.ts test/toastMessage.test.ts test/safeSend.test.ts test/noticeManager.test.ts test/theme.test.ts test/lspClient.test.ts",
     "test:secrets": "node --test test/secretStore.test.mjs test/engineEnv.test.ts test/legacyConfigMigration.test.mjs",
     "test:ipc": "node --test test/ipcEnvelope.test.ts",
     "test:engine-lifecycle": "node --test test/engineManager.test.ts",
@@ -49,7 +49,9 @@
     "node-pty": "1.2.0-beta.19",
     "onnxruntime-node": "1.31.1",
     "puppeteer-chromium-resolver": "^25.0.0",
-    "zod": "^4.6.7"
+    "typescript-language-server": "6.1.0",
+    "zod": "^4.6.7",
+    "typescript": "6.0.3"
   },
   "devDependencies": {
     "@electron/rebuild": "4.2.1",
@@ -57,8 +59,7 @@
     "core": "file:../backend",
     "electron": "45.8.2",
     "electron-builder": "^26.18.0",
-    "esbuild": "^0.28.2",
-    "typescript": "^7.1.2"
+    "esbuild": "^0.28.2"
   },
   "engines": {
     "node": ">=24.0.0"
@@ -124,7 +125,9 @@
       "node_modules/@esbuild/**",
       "node_modules/onnxruntime-node/**",
       "node_modules/puppeteer*/**",
-      "node_modules/node-pty/**"
+      "node_modules/node-pty/**",
+      "node_modules/typescript-language-server/**",
+      "node_modules/typescript/**"
     ],
     "icon": "resources/icon.png",
     "directories": {

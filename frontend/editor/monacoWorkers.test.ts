@@ -21,3 +21,10 @@ test("uses the generic editor worker for unrecognized labels", () => {
   assert.equal(workerFileForLabel("editorWorker"), "editor.worker.js");
   assert.equal(workerFileForLabel(""), "editor.worker.js");
 });
+
+test("LSP pilot supports TypeScript and JavaScript only", async () => {
+  const { isLspLanguage } = await import("./monacoWorkers.ts");
+  assert.equal(isLspLanguage("typescript"), true);
+  assert.equal(isLspLanguage("javascript"), true);
+  assert.equal(isLspLanguage("python"), false);
+});

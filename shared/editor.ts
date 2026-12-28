@@ -275,4 +275,9 @@ export interface Desktop {
   onPlanState(handler: (state: PlanPanelState) => void): void;
   platform: string;
   popupMenu(label: string, x: number, y: number): void;
+  lspRequest(method: string, params: unknown): Promise<unknown>;
+  lspNotify(method: string, params: unknown): Promise<void>;
+  onLspDiagnostics(
+    handler: (value: { uri: string; diagnostics: unknown[] }) => void,
+  ): void;
 }
