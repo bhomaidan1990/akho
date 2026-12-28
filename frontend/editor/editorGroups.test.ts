@@ -102,18 +102,16 @@ test("closing a group collapses its parent split and restores a valid active gro
   assert.equal(getEditorGroup(state, "group-1")?.activePath, "a.ts");
 });
 
-test("closing an inactive group preserves the active group ID", () => {
+test("closing an earlier inactive group preserves the active group ID", () => {
   let state = splitActiveEditorGroup(createEditorGroupsState(), "vertical");
-  state = activateEditorGroup(state, "group-1");
   state = splitActiveEditorGroup(state, "horizontal");
-  // Layout order is group-1, group-2, group-3; group-3 is active.
-  state = activateEditorGroup(state, "group-3");
+  state = activateEditorGroup(state, "group-2");
   state = closeEditorGroup(state, "group-1");
   assert.deepEqual(listEditorGroups(state).map((group) => group.id), [
     "group-2",
     "group-3",
   ]);
-  assert.equal(state.activeGroupId, "group-3");
+  assert.equal(state.activeGroupId, "group-2");
 });
 
 test("closing the only group is rejected", () => {
