@@ -751,6 +751,7 @@ function createEditorGroupView(groupId: string): EditorGroupView {
   addAction("↕", "Split Editor Down", () => splitEditorGroup("vertical", groupId));
   addAction("⇥", "Move Tab to Next Group", () => void moveActiveTabToNextGroup(groupId));
   addAction("⇢", "Focus Next Group", () => focusEditorGroupRelative(1, groupId));
+  addAction("⇠", "Focus Previous Group", () => focusEditorGroupRelative(-1, groupId));
   addAction("×", "Close Editor Group", () => void closeEditorGroupById(groupId));
   header.append(groupTabs, toolbar);
   content.append(groupEditor, imagePreview, pdfPreview, planPreview, emptyEditor);
@@ -3968,9 +3969,29 @@ async function commandsFor(): Promise<Command[]> {
           },
 
           {
-            label: "Toggle Split Editor",
+            label: "Split Editor Right",
             hint: "Ctrl \\",
-            run: toggleSplitEditor,
+            run: () => splitEditorGroup("horizontal"),
+          },
+          {
+            label: "Split Editor Down",
+            run: () => splitEditorGroup("vertical"),
+          },
+          {
+            label: "Move Tab to Next Group",
+            run: () => void moveActiveTabToNextGroup(),
+          },
+          {
+            label: "Focus Next Group",
+            run: () => focusEditorGroupRelative(1),
+          },
+          {
+            label: "Focus Previous Group",
+            run: () => focusEditorGroupRelative(-1),
+          },
+          {
+            label: "Close Editor Group",
+            run: () => void closeEditorGroupById(editorGroupsState.activeGroupId),
           },
           {
             label: "Quick Open",
@@ -4381,7 +4402,7 @@ async function init() {
     ) {
       event.preventDefault();
       event.stopPropagation();
-      toggleSplitEditor();
+      splitEditorGroup("horizontal");
       return;
     }
     if (
@@ -4455,10 +4476,7 @@ async function init() {
     });
   };
   byId("hide-review").onclick = hideReview;
-  byId("split-editor-close").onclick = () => {
-    closeSplitEditor();
-    editor?.focus();
-  };
+
   byId("accept").onclick = () => settleReview(true);
   byId("reject").onclick = () => settleReview(false);
   byId("previous-change").onclick = () => goToChange(-1);
