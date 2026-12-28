@@ -329,7 +329,6 @@ describe("desktop task views", () => {
     );
   });
 
-
   test("shows run details at the end of each turn, including one that ends on a tool result", async () => {
     const { store } = await renderWithProviders(<Chat />);
     await act(async () => {
