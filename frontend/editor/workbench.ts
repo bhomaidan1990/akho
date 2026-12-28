@@ -197,19 +197,19 @@ const reviewModels = new ReviewModelStore<
   monaco.editor.ITextModel,
   DiffViewState
 >();
+let activeReviewModelKey: string | undefined;
 
 function reviewModelKey(txId: string) {
   return `${activeProjectId ?? "home"}::${reviewScope?.sessionId ?? "unknown"}::${txId}`;
 }
 
 function saveReviewViewState() {
-  if (!review || !diffEditor) return;
-  const models = reviewModels.get(reviewModelKey(reviewKey(review)));
+  if (!review || !diffEditor || !activeReviewModelKey) return;
+  const models = reviewModels.get(activeReviewModelKey);
   if (models) models.viewState = diffEditor.saveViewState() ?? undefined;
 }
 
-function disposeReviewModels(txId: string) {
-  const key = reviewModelKey(txId);
+function disposeReviewModelKey(key: string) {
   const models = reviewModels.get(key);
   if (!models) return;
   const active = diffEditor?.getModel();
@@ -218,8 +218,13 @@ function disposeReviewModels(txId: string) {
     active?.modified === models.modified
   ) {
     diffEditor?.setModel(null);
+    activeReviewModelKey = undefined;
   }
   reviewModels.dispose(key);
+}
+
+function disposeReviewModels(txId: string) {
+  disposeReviewModelKey(reviewModelKey(txId));
 }
 
 // Read buffers on demand, including unsaved changes. Never use the foreground
@@ -958,7 +963,11 @@ function renderReview(selected?: ApplyState) {
     editorHost.contains(document.activeElement) ||
     diffHost.contains(document.activeElement) ||
     reviewBar.contains(document.activeElement);
-  if (previous && previous.txId !== selected?.txId) {
+  if (
+    previous &&
+    (previous.txId !== selected?.txId ||
+      previous.sessionId !== selected?.sessionId)
+  ) {
     saveReviewViewState();
   }
   if (
@@ -971,6 +980,7 @@ function renderReview(selected?: ApplyState) {
   review = selected;
 
   if (!review) {
+    activeReviewModelKey = undefined;
     diffHost.hidden = true;
     reviewBar.hidden = true;
     editorHost.style.display = "";
@@ -988,6 +998,7 @@ function renderReview(selected?: ApplyState) {
   const state = review;
   const txId = reviewKey(state);
   const modelKey = reviewModelKey(txId);
+  activeReviewModelKey = modelKey;
   const path = toRelative(state.filepath ?? "");
   renderReviewTitle(state, path);
   showPreview(undefined);
@@ -1090,6 +1101,7 @@ function closeAllReviewTabs() {
 
 function syncReviews(scope?: ReviewState) {
   if (reviewScope?.sessionId !== scope?.sessionId) {
+    saveReviewViewState();
     rememberReviewTabs();
     reviewScope = scope;
     reviewTabState = restoreReviewTabs(activeProjectId, scope);
@@ -2026,6 +2038,7 @@ function syncModeSegmented(mode: string | undefined) {
 async function switchProject(state: ProjectState) {
   syncModeSegmented(state.mode);
   if (state.activeId !== activeProjectId) {
+    saveReviewViewState();
     if (
       activeTab &&
       editorHost.checkVisibility() &&
@@ -2045,8 +2058,8 @@ async function switchProject(state: ProjectState) {
     if (!live.has(id)) {
       saved.tabs.forEach((tab) => tab.model.dispose());
       const prefix = `${id}::`;
-      for (const key of reviewModels.keys()) {
-        if (key.startsWith(prefix)) reviewModels.dispose(key);
+      for (const key of [...reviewModels.keys()]) {
+        if (key.startsWith(prefix)) disposeReviewModelKey(key);
       }
       for (const [key, state] of reviewTabsByScope) {
         if (key.startsWith(prefix)) reviewTabsByScope.delete(key);
