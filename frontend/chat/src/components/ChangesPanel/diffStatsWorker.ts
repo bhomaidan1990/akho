@@ -1,5 +1,4 @@
 import {
-  DIFF_INPUT_BUDGET,
   isWithinDiffBudget,
   type DiffSummary,
 } from "./diffStats";
