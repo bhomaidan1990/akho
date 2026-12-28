@@ -218,6 +218,7 @@ export type GitRequest =
   | { action: "discard" | "deleteUntracked"; path: string; confirm: boolean }
   | {
       action: "stageHunk" | "unstageHunk" | "discardHunk";
+      path: string;
       patch: string;
       confirm?: boolean;
     }
@@ -242,6 +243,7 @@ export interface GitResult {
     original: string;
     modified: string;
     hunks: {
+      path: string;
       header: string;
       patch: string;
       additions: number;
