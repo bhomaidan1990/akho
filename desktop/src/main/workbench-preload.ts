@@ -7,6 +7,8 @@ const on = (channel: string) => (handler: (value: any) => void) =>
 contextBridge.exposeInMainWorld("desktop", {
   info: () => ipcRenderer.invoke("workspace:info"),
   list: (dir: string) => ipcRenderer.invoke("fs:list", dir),
+  searchWorkspace: (query: string, maxResults?: number) =>
+    ipcRenderer.invoke("fs:search", query, maxResults),
   watchDirs: (dirs: string[]) => ipcRenderer.send("fs:watch", dirs),
   onFilesChanged: on("fs:changed"),
   read: (path: string) => ipcRenderer.invoke("fs:read", path),

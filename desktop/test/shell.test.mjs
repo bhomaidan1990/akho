@@ -2024,6 +2024,25 @@ test(
 );
 
 test(
+  "workspace search returns bounded matches from the active workspace",
+  { skip },
+  async () => {
+    const results = await workbench.evaluate(
+      `desktop.searchWorkspace("def add", 50)`,
+    );
+    assert.ok(
+      results.some(
+        (result) =>
+          result.filepath === "calc.py" &&
+          result.lineNumber === 1 &&
+          result.text.includes("def add"),
+      ),
+      JSON.stringify(results),
+    );
+  },
+);
+
+test(
   "a second launch hands its folder to the running window and exits",
   { skip, timeout: 30000 },
   async () => {
