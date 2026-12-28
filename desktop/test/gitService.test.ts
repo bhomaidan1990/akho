@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
 import {
   handleGitRequest,
+  matchesProtectedBranchPattern,
   parseHunks,
   parsePorcelain,
   validateBranchName,
@@ -21,6 +22,14 @@ test("porcelain parser handles branch counts and rename", () => {
   assert.equal(parsed.behind, 1);
   assert.equal(parsed.files[1].origPath, "old.ts");
   assert.equal(parsed.files[2].index, "?");
+});
+
+test("protected branch glob matching supports configurable release patterns", () => {
+  assert.equal(matchesProtectedBranchPattern("release/2026.12", "release/*"), true);
+  assert.equal(matchesProtectedBranchPattern("release-candidate", "release/*"), false);
+  assert.equal(matchesProtectedBranchPattern("production", "production"), true);
+  assert.equal(matchesProtectedBranchPattern("production", "prod*tionx"), false);
+  assert.equal(matchesProtectedBranchPattern("release/2026", "release/[0-9]*"), false);
 });
 
 test("path and branch validation reject escapes and option injection", () => {
@@ -107,6 +116,23 @@ test("integration status stage hunk commit branch stash remote", async () => {
   result = await handleGitRequest(repo, { action: "pull" });
   assert.equal(result.ok, true, result.message);
 
+  git(repo, "config", "--add", "akho.protectedBranch", "release/*");
+  result = await handleGitRequest(repo, {
+    action: "switchBranch",
+    name: "release/candidate",
+    create: true,
+  });
+  assert.equal(result.ok, true, result.message);
+  assert.equal(result.state?.protectedBranch, true);
+  result = await handleGitRequest(repo, { action: "push" });
+  assert.equal(result.ok, false);
+  assert.match(result.message ?? "", /Protected branch release\/candidate/);
+  result = await handleGitRequest(repo, {
+    action: "push",
+    confirmProtected: true,
+  });
+  assert.equal(result.ok, true, result.message);
+
   result = await handleGitRequest(repo, {
     action: "switchBranch",
     name: "feat/test",
@@ -140,6 +166,34 @@ test("integration status stage hunk commit branch stash remote", async () => {
     confirm: true,
   });
   assert.equal(result.ok, true, result.message);
+});
+
+test("diff and untracked deletion reject symlinks resolving outside the workspace", {
+  skip: process.platform === "win32",
+}, async () => {
+  const outside = join(root, "outside");
+  mkdirSync(outside, { recursive: true });
+  const externalFile = join(outside, "secret.txt");
+  writeFileSync(externalFile, "must remain untouched\\n");
+  const link = join(repo, "outside-link");
+  symlinkSync(outside, link, "dir");
+
+  const diff = await handleGitRequest(repo, {
+    action: "diff",
+    path: "outside-link/secret.txt",
+    staged: false,
+  });
+  assert.equal(diff.ok, false);
+  assert.match(diff.message ?? "", /outside every registered root/);
+
+  const deletion = await handleGitRequest(repo, {
+    action: "deleteUntracked",
+    path: "outside-link",
+    confirm: true,
+  });
+  assert.equal(deletion.ok, false);
+  assert.equal(readFileSync(externalFile, "utf8"), "must remain untouched\\n");
+  rmSync(link, { force: true });
 });
 
 test("no repo state is explicit", async () => {
