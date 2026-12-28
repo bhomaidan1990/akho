@@ -1,3 +1,5 @@
+import type { WorkspaceSearchResult } from "@continuedev/shared/editor";
+
 type Item = {
   textContent: string | null;
   classList: { toggle(name: string, on: boolean): unknown };
@@ -102,4 +104,22 @@ export function filterWorkspaceFiles(files: string[], query: string) {
     const candidate = path.toLowerCase();
     return terms.every((term) => candidate.includes(term));
   });
+}
+
+export function parseWorkspaceSearchOutput(
+  output: string,
+  maxResults = 200,
+): WorkspaceSearchResult[] {
+  return output
+    .split(/\r?\n/)
+    .flatMap((line) => {
+      const match = /^(.+?):(\d+):(.*)$/.exec(line);
+      if (!match) return [];
+      return [{
+        filepath: match[1].replace(/^\.\//, ""),
+        lineNumber: Number(match[2]),
+        text: match[3].trimEnd(),
+      }];
+    })
+    .slice(0, Math.max(1, Math.min(200, maxResults)));
 }
