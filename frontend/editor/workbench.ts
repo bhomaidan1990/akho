@@ -145,7 +145,15 @@ lightScheme.addEventListener("change", () =>
   monaco.editor.setTheme(monacoTheme()),
 );
 
-let editorPreferences = readEditorPreferences(window.localStorage);
+function editorPreferenceStorage() {
+  try {
+    return window.localStorage;
+  } catch {
+    return { getItem: () => null, setItem: () => undefined };
+  }
+}
+
+let editorPreferences = readEditorPreferences(editorPreferenceStorage());
 
 const editorOptions: monaco.editor.IStandaloneEditorConstructionOptions = {
   theme: monacoTheme(),
@@ -164,7 +172,7 @@ const editorOptions: monaco.editor.IStandaloneEditorConstructionOptions = {
 
 function persistEditorPreferences(update: Partial<EditorPreferences>) {
   editorPreferences = { ...editorPreferences, ...update };
-  writeEditorPreferences(window.localStorage, editorPreferences);
+  writeEditorPreferences(editorPreferenceStorage(), editorPreferences);
   const options = {
     fontSize: editorPreferences.fontSize,
     minimap: { enabled: editorPreferences.minimap },
@@ -3330,6 +3338,14 @@ async function commandsFor(): Promise<Command[]> {
             label: "Toggle Minimap",
             run: () =>
               persistEditorPreferences({ minimap: !editorPreferences.minimap }),
+          },
+          {
+            label: "Toggle Tab Size",
+            hint: "2 / 4 spaces",
+            run: () =>
+              persistEditorPreferences({
+                tabSize: editorPreferences.tabSize === 2 ? 4 : 2,
+              }),
           },
           {
             label: "Increase Font Size",
