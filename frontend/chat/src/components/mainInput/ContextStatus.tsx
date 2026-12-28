@@ -372,7 +372,16 @@ const ContextMeter = ({ showLabel }: { showLabel: boolean }) => {
             className={`tabular-nums ${overWindow ? "text-error" : ""}`}
           >
             {compactTokens.format(requiredTokens)} /{" "}
-            {compactTokens.format(windowTokens!)} ctx
+            {compactTokens.format(windowTokens!)}{" "}
+            {breakdown?.contextLengthSource === "loaded"
+              ? "loaded ctx"
+              : breakdown?.contextLengthSource === "configured"
+                ? "configured ctx"
+                : breakdown?.contextLengthSource === "approved-growth"
+                  ? "growth ctx"
+                  : breakdown?.contextLengthSource === "model-default"
+                    ? "default ctx"
+                    : "ctx"}
           </span>
         ) : (
           <span>{percent}% context</span>
