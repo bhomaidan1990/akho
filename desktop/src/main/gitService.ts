@@ -2,7 +2,10 @@ import { execFile } from "node:child_process";
 import { rm } from "node:fs/promises";
 import { isAbsolute, join, normalize, sep } from "node:path";
 import { readAuthorizedBytes } from "../security/safeFs.ts";
-import { createWorkspaceFsPolicy, type WorkspaceFsPolicy } from "../security/workspaceFsPolicy.ts";
+import {
+  createWorkspaceFsPolicy,
+  type WorkspaceFsPolicy,
+} from "../security/workspaceFsPolicy.ts";
 
 export interface GitFileChange {
   path: string;
@@ -104,7 +107,9 @@ export function matchesProtectedBranchPattern(
   branch: string,
   pattern: string,
 ): boolean {
-  if (!pattern || pattern.length > 200 || pattern.includes("\0")) return false;
+  if (!pattern || pattern.length > 200 || pattern.includes("\0")) {
+    return false;
+  }
   const segments = pattern.split("*");
   if (segments.length === 1) return branch === pattern;
   let cursor = 0;
@@ -118,7 +123,10 @@ export function matchesProtectedBranchPattern(
   for (; segmentIndex <= finalIndex; segmentIndex++) {
     const segment = segments[segmentIndex];
     if (segmentIndex === finalIndex && !pattern.endsWith("*")) {
-      return branch.endsWith(segment) && branch.length - segment.length >= cursor;
+      return (
+        branch.endsWith(segment) &&
+        branch.length - segment.length >= cursor
+      );
     }
     if (!segment) continue;
     const found = branch.indexOf(segment, cursor);
@@ -128,12 +136,20 @@ export function matchesProtectedBranchPattern(
   return true;
 }
 
-async function isProtectedBranch(cwd: string, branch: string): Promise<boolean> {
+async function isProtectedBranch(
+  cwd: string,
+  branch: string,
+): Promise<boolean> {
   if (!branch) return false;
   if (DEFAULT_PROTECTED_BRANCHES.has(branch)) return true;
   const [configured, originHead] = await Promise.all([
     runGit(cwd, ["config", "--get-all", "akho.protectedBranch"]),
-    runGit(cwd, ["symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"]),
+    runGit(cwd, [
+      "symbolic-ref",
+      "--quiet",
+      "--short",
+      "refs/remotes/origin/HEAD",
+    ]),
   ]);
   const remoteHead = originHead.stdout.trim();
   const slash = remoteHead.indexOf("/");
@@ -454,7 +470,9 @@ async function fileDiff(
     modified = await showFile(cwd, "", path);
   } else {
     try {
-      modifiedBytes = Buffer.from(await readAuthorizedBytes(policy, path, MAX_OUTPUT));
+      modifiedBytes = Buffer.from(
+        await readAuthorizedBytes(policy, path, MAX_OUTPUT),
+      );
       modified = modifiedBytes.toString("utf8");
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
@@ -571,7 +589,9 @@ export async function handleGitRequest(
         // produced by this service, preventing patch-path substitution.
         const staged = request.action === "unstageHunk";
         const currentDiff = await fileDiff(cwd, path, staged, fsPolicy);
-        if (!currentDiff.hunks.some((hunk) => hunk.patch === request.patch)) {
+        if (
+          !currentDiff.hunks.some((hunk) => hunk.patch === request.patch)
+        ) {
           return fail("Hunk is stale or does not match the authorized file");
         }
         const args = ["apply", "--unidiff-zero", "--whitespace=nowarn"];
@@ -613,7 +633,7 @@ export async function handleGitRequest(
         break;
       case "push": {
         const state = await gitState(cwd);
-        if (await isProtectedBranch(cwd, state.branch) && !request.confirmProtected) {
+        if (state.protectedBranch && !request.confirmProtected) {
           return fail(
             `Protected branch ${state.branch}: confirm push in the panel`,
           );
