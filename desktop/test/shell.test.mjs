@@ -1947,7 +1947,7 @@ test(
         `document.getElementById("review-change").textContent === ${JSON.stringify(text)}`,
       );
     await check(
-      `document.hasFocus() && document.getElementById("editor").contains(document.activeElement)`,
+      `document.hasFocus() && document.getElementById("diff-editor").contains(document.activeElement)`,
     );
     await counter("Change 1 of 3");
     await press("ArrowDown", alt);
