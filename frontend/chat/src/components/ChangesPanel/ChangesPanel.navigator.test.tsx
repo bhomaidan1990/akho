@@ -105,7 +105,6 @@ describe("ChangesPanel navigator", () => {
     });
 
     expect(screen.getByRole("tab", { name: /b.ts/ })).toBeVisible();
-    fireEvent.click(screen.getByRole("tab", { name: /b.ts/ }));
     fireEvent.click(
       screen.getByRole("button", { name: "Open b.ts in editor" }),
     );
@@ -113,6 +112,9 @@ describe("ChangesPanel navigator", () => {
       filepath: "file:///w/b.ts",
       txId: undefined,
     });
+    expect(
+      screen.getByRole("button", { name: "Open review tx-1 in editor" }),
+    ).toBeVisible();
   });
 
   it("uses Changes as a navigator, not a second full diff", async () => {
@@ -150,7 +152,7 @@ describe("ChangesPanel navigator", () => {
     });
 
     await waitFor(() =>
-      expect(diffStatsWorker.request).toHaveBeenCalledWith(
+      expect(diffStatsWorker.request).toHaveBeenLastCalledWith(
         "tx-1",
         edit.originalFileContent,
         edit.fileContent,
