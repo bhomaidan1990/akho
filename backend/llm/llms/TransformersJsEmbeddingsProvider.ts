@@ -205,7 +205,12 @@ class EmbeddingsPipeline {
       const loaded = EmbeddingsPipeline.loaded();
       // @ts-ignore
       // prettier-ignore
-      const { env, pipeline } = await import("../../vendor/modules/@xenova/transformers/src/transformers.js");
+      // Background indexing must not take every core: bound the
+      // embedding runtime threads unless the user set them.
+      process.env.OMP_NUM_THREADS ??= "2";
+      process.env.ORT_NUM_THREADS ??= "2";
+      const { env, pipeline } =
+        await import("../../vendor/modules/@xenova/transformers/src/transformers.js");
 
       env.allowLocalModels = true;
       env.allowRemoteModels = false;
