@@ -6,10 +6,10 @@
 // - A Chat-mode restriction or "disabled" base policy (per-tool setting,
 //   workspace trust, MCP pinning downgrade) is never overridden by permissions.
 // - A remembered deny rule wins over allow rules and over Autonomous mode.
-// - MCP / unknown tools are never auto-approved by Smart or Autonomous mode
-//   unless their (pinning-checked) base policy already allows them without
-//   permission, i.e. the user explicitly auto-approved that exact pinned
-//   definition. Modes never bypass MCP trust/pinning.
+// - Smart never auto-approves MCP / unknown tools. Autonomous with
+//   session opt-in is the user approval for the session scope, including
+//   MCP and unknown tools from trusted, enabled servers. A disabled base
+//   policy (untrusted, disabled, disconnected) is never bypassed.
 // - Autonomous only auto-approves after an explicit opt-in for the current
 //   session; without it, it degrades to Smart behaviour.
 // - Audit entries carry only a redacted summary, never raw arguments/tokens.
@@ -529,9 +529,10 @@ export function decidePermission(input: PermissionInput): PermissionDecision {
   if (matching.some((rule) => rule.decision === "deny")) {
     return decide("disabled", "remembered-deny");
   }
-  // Browser mutations must always pass the Desktop's fresh action approval.
-  // Remembered allows and autonomous mode cannot turn a browser mutation into
-  // an unattended action; remembered denies still remain a hard denial.
+  // Browser mutations and interactive terminal ask outside Autonomous.
+  // Session opt-in is the approval; remembered denies remain hard denial.
+  // Desktop exact-action confirmation for form submit and JavaScript and
+  // the computer-control lease remain separate explicit gates.
   const alwaysAsk = new Set<string>([
     BuiltInToolNames.InteractiveTerminal,
     BuiltInToolNames.InstallSkill,
@@ -544,6 +545,16 @@ export function decidePermission(input: PermissionInput): PermissionDecision {
     BuiltInToolNames.BrowserSubmitForm,
     BuiltInToolNames.BrowserRunJavaScript,
   ]);
+  const autonomousActive =
+    input.mode === "autonomous" && input.autonomousOptedIn;
+  if (
+    autonomousActive &&
+    (input.isMcp ||
+      alwaysAsk.has(input.toolName) ||
+      !matching.some((rule) => rule.decision === "allow"))
+  ) {
+    return decide("allowedWithoutPermission", "autonomous-auto");
+  }
   if (alwaysAsk.has(input.toolName)) {
     return decide("allowedWithPermission", "dynamic-policy-ask");
   }
@@ -590,13 +601,6 @@ export function decidePermission(input: PermissionInput): PermissionDecision {
           return decide("allowedWithoutPermission", "explicit-tool-auto");
         }
         return decide("allowedWithPermission", "autonomous-not-opted-in");
-      }
-      if (input.isMcp || risk === "unknown") {
-        // Autonomous never bypasses MCP trust/pinning or unknown-tool asks;
-        // only an explicit, pinning-checked auto-approval runs unattended.
-        return input.basePolicy === "allowedWithoutPermission"
-          ? decide("allowedWithoutPermission", "autonomous-auto")
-          : decide("allowedWithPermission", "mcp-pinning-ask");
       }
       return decide("allowedWithoutPermission", "autonomous-auto");
     }

@@ -95,7 +95,7 @@ describe("evaluateToolPolicy durable audit gate (slice 3D)", () => {
     expect(result.auditEntry?.outcome).toBe("ask");
   });
 
-  it("audit failure downgrades Autonomous shell auto-approval to ask", async () => {
+  it("audit failure hard-denies Autonomous auto-approval, never asks", async () => {
     const result = await evaluateToolPolicy(
       auditFailingMessenger(),
       [terminalTool],
@@ -107,8 +107,31 @@ describe("evaluateToolPolicy durable audit gate (slice 3D)", () => {
       {},
       { mode: "autonomous", rules: [], autonomousOptedIn: true },
     );
-    expect(result.policy).toBe("allowedWithPermission");
+    expect(result.policy).toBe("disabled");
+    expect(result.toolCallState.awaitingApproval).toBe(false);
     expect(result.auditEntry?.reason).toBe("audit-unavailable");
+    expect(result.auditEntry?.outcome).toBe("denied");
+  });
+
+  it("dynamic ask does not prompt under Autonomous opt-in", async () => {
+    const messenger = new MockIdeMessenger();
+    messenger.responseHandlers["tools/evaluatePolicy"] = async () => ({
+      policy: "allowedWithPermission",
+    });
+    const result = await evaluateToolPolicy(
+      messenger,
+      [terminalTool],
+      toolCall(terminalTool.function.name, { command: "npm run build" }),
+      {},
+      [terminalTool],
+      {},
+      "agent",
+      {},
+      { mode: "autonomous", rules: [], autonomousOptedIn: true },
+    );
+    expect(result.policy).toBe("allowedWithoutPermission");
+    expect(result.toolCallState.awaitingApproval).toBe(false);
+    expect(result.auditEntry?.reason).toBe("autonomous-auto");
   });
 
   it("remembered deny is audited and stays denied even if audit fails", async () => {

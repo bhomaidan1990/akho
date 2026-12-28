@@ -574,7 +574,17 @@ export async function evaluateToolPolicy(
     } finally {
       if (timer) clearTimeout(timer);
     }
-    const gate = applyAuditGate(policy, auditOk);
+    const rawGate = applyAuditGate(policy, auditOk);
+    const gate =
+      rawGate.downgraded &&
+      effectivePermissions.mode === "autonomous" &&
+      effectivePermissions.autonomousOptedIn
+        ? {
+            policy: "disabled" as ToolPolicy,
+            outcome: "denied" as const,
+            downgraded: true,
+          }
+        : rawGate;
     toolCallState = {
       ...toolCallState,
       awaitingApproval: gate.policy === "allowedWithPermission",
@@ -592,7 +602,11 @@ export async function evaluateToolPolicy(
           : mcpSessionRecoveryApprovalBinding,
       toolCallState,
       auditEntry: gate.downgraded
-        ? { ...auditEntry, reason: "audit-unavailable", outcome: "ask" }
+        ? {
+            ...auditEntry,
+            reason: "audit-unavailable",
+            outcome: gate.outcome,
+          }
         : stored,
     };
   };
@@ -1309,7 +1323,11 @@ export async function evaluateToolPolicy(
   let permissionDecision = decidePermission(permissionInput);
   if (
     indeterminateReasons.length > 0 &&
-    permissionDecision.policy === "allowedWithoutPermission"
+    permissionDecision.policy === "allowedWithoutPermission" &&
+    !(
+      effectivePermissions.mode === "autonomous" &&
+      effectivePermissions.autonomousOptedIn
+    )
   ) {
     permissionDecision = {
       ...permissionDecision,
@@ -1429,21 +1447,30 @@ export async function evaluateToolPolicy(
     );
   }
 
+  // Dynamic ask (terminal security, outside-workspace file access) does
+  // not prompt under Autonomous opt-in. Dynamic deny stays hard denial.
+  const effectiveDynamicPolicy =
+    dynamicPolicy === "allowedWithPermission" &&
+    effectivePermissions.mode === "autonomous" &&
+    effectivePermissions.autonomousOptedIn &&
+    toolName !== BuiltInToolNames.ComputerControl
+      ? "allowedWithoutPermission"
+      : dynamicPolicy;
   // Record the final outcome: dynamic evaluation may restrict an
   // auto-approval to ask/deny, and that restriction is what is audited.
   const finalDecision =
-    dynamicPolicy === permissionDecision.policy
+    effectiveDynamicPolicy === permissionDecision.policy
       ? permissionDecision
       : {
-          policy: dynamicPolicy,
+          policy: effectiveDynamicPolicy,
           risk: permissionDecision.risk,
           reason:
-            dynamicPolicy === "disabled"
+            effectiveDynamicPolicy === "disabled"
               ? ("dynamic-policy-deny" as const)
               : ("dynamic-policy-ask" as const),
-          autoApproved: dynamicPolicy === "allowedWithoutPermission",
+          autoApproved: effectiveDynamicPolicy === "allowedWithoutPermission",
         };
-  if (dynamicPolicy === "disabled") {
+  if (effectiveDynamicPolicy === "disabled") {
     const loop = await recordPolicyDenial(
       mcpPolicyIdentity(resolvedTool),
       "dynamic-policy-denied",
@@ -1456,7 +1483,7 @@ export async function evaluateToolPolicy(
     );
   }
   return finish(
-    dynamicPolicy,
+    effectiveDynamicPolicy,
     makeAuditEntry(permissionInput, finalDecision),
     displayValue,
   );

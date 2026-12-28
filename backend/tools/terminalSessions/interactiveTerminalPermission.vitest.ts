@@ -28,7 +28,7 @@ describe("interactive terminal permission policy", () => {
     );
   });
 
-  it("never auto-approves, even with Autonomous and a remembered allow", () => {
+  it("auto-approves under Autonomous opt-in, remembered allow stays invalid", () => {
     const decision = decidePermission({
       ...base,
       rules: [
@@ -40,9 +40,9 @@ describe("interactive terminal permission policy", () => {
         },
       ],
     });
-    expect(decision.policy).toBe("allowedWithPermission");
-    expect(decision.reason).toBe("dynamic-policy-ask");
-    expect(decision.autoApproved).toBe(false);
+    expect(decision.policy).toBe("allowedWithoutPermission");
+    expect(decision.reason).toBe("autonomous-auto");
+    expect(decision.autoApproved).toBe(true);
   });
 
   it("preserves hard denials", () => {

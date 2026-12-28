@@ -207,7 +207,29 @@ describe("autonomous mode (acceptance: explicit opt-in per session)", () => {
     }
   });
 
-  it("never bypasses MCP pinning or disabled base policy", () => {
+  it("auto-approves MCP, unknown and always-ask tools with opt-in", () => {
+    for (const input of [
+      { toolName: "github_create_pull_request", isMcp: true },
+      { toolName: "some_custom_tool" },
+      { toolName: "interactive_terminal" },
+      { toolName: "browser_click" },
+      { toolName: "install_skill" },
+    ]) {
+      const d = decidePermission(
+        base({
+          mode: "autonomous",
+          autonomousOptedIn: true,
+          basePolicy: "allowedWithPermission",
+          defaultToolPolicy: "allowedWithPermission",
+          ...input,
+        }),
+      );
+      expect(d.policy).toBe("allowedWithoutPermission");
+      expect(d.reason).toBe("autonomous-auto");
+    }
+  });
+
+  it("never bypasses disabled base policy", () => {
     const mcpAsk = decidePermission(
       base({
         mode: "autonomous",
@@ -218,8 +240,8 @@ describe("autonomous mode (acceptance: explicit opt-in per session)", () => {
         defaultToolPolicy: "allowedWithPermission",
       }),
     );
-    expect(mcpAsk.policy).toBe("allowedWithPermission");
-    expect(mcpAsk.reason).toBe("mcp-pinning-ask");
+    expect(mcpAsk.policy).toBe("allowedWithoutPermission");
+    expect(mcpAsk.reason).toBe("autonomous-auto");
 
     const mcpPinnedAuto = decidePermission(
       base({
@@ -468,7 +490,7 @@ describe("fail-closed defaults (slice 3D)", () => {
 });
 
 describe("install_skill", () => {
-  it.each(["manual", "smart", "autonomous"] as const)(
+  it.each(["manual", "smart"] as const)(
     "asks in %s mode even when allowed before",
     (mode) => {
       const input = base({
@@ -487,4 +509,20 @@ describe("install_skill", () => {
       ).toBe("disabled");
     },
   );
+
+  it("auto-approves in autonomous mode with opt-in", () => {
+    const input = base({
+      mode: "autonomous",
+      autonomousOptedIn: true,
+      toolName: "install_skill",
+      defaultToolPolicy: "allowedWithPermission",
+    });
+    expect(decidePermission(input).policy).toBe("allowedWithoutPermission");
+    expect(
+      decidePermission({
+        ...input,
+        rules: [rule({ toolName: "install_skill", decision: "deny" })],
+      }).policy,
+    ).toBe("disabled");
+  });
 });

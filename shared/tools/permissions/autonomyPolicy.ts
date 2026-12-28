@@ -6,13 +6,14 @@
 //   to the durable store, not just auto-approvals.
 // - An auto-approval (allowedWithoutPermission) is only effective after
 //   its audit entry has been durably appended. If the audit store is
-//   unavailable/corrupt, the decision degrades to ask-first — in every
-//   mode, including Autonomous with opt-in and remembered allow rules.
+//   unavailable/corrupt, non-Autonomous decisions degrade to ask-first.
+//   Autonomous hard-denies instead of prompting: the user already granted
+//   the session, so an approval dialog would contradict the mode.
 // - A denial never depends on the audit store: audit failure must not turn
 //   a deny into an ask or an allow. Ask-first likewise stays ask-first.
 // - Autonomous additionally still requires explicit per-session opt-in
-//   (enforced in decidePermission) and never bypasses MCP pinning, a
-//   disabled base policy, or a remembered deny.
+//   (enforced in decidePermission) and never bypasses a disabled base
+//   policy or a remembered deny.
 
 import type { ToolPolicy } from "../terminalSecurity";
 import type { PermissionAuditOutcome, PermissionMode } from "./permissionModes";

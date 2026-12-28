@@ -45,6 +45,22 @@ export function LumpToolbar() {
   const isStreaming = useAppSelector((state) => state.session.isStreaming);
   const isInEdit = useAppSelector((state) => state.session.isInEdit);
   const pendingToolCalls = useAppSelector(selectPendingToolCalls);
+  const autonomousActive = useAppSelector(
+    (state) =>
+      state.ui.permissionMode === "autonomous" &&
+      state.ui.autonomousOptInSessionId !== null &&
+      state.ui.autonomousOptInSessionId === state.session.id,
+  );
+  useEffect(() => {
+    if (!autonomousActive) return;
+    for (const call of pendingToolCalls) {
+      if (call.toolCall.function.name !== "computer_control") {
+        void dispatch(
+          callToolById({ toolCallId: call.toolCallId, isAutoApproved: true }),
+        );
+      }
+    }
+  }, [autonomousActive, pendingToolCalls, dispatch]);
   const firstPendingToolCall = useAppSelector(selectFirstPendingToolCall);
   const editApplyState = useAppSelector(
     (state) => state.editModeState.applyState,
