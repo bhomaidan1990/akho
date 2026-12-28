@@ -2,6 +2,7 @@ import {
   ChevronDownIcon,
   ChevronRightIcon,
   DocumentIcon,
+  FolderOpenIcon,
 } from "@heroicons/react/24/outline";
 import { getUriPathBasename } from "@continuedev/shared/util/uri";
 import { PencilSquareIcon } from "@heroicons/react/24/outline";
@@ -190,6 +191,60 @@ export function ChangesPanel({
 
   const openFile = async ({ filepath, applyStates }: PendingFileChanges) => {
     if (variant === "aside") {
+      ideMessenger.post("showFile", {
+        filepath,
+        txId: getReviewableApplyStates(applyStates)[0]?.txId,
+      });
+      return;
+    }
+    try {
+      await ideMessenger.ide.openFile(filepath);
+    } catch (error) {
+      console.error(`Failed to open changed file ${filepath}`, error);
+    }
+  };
+
+  const fileRows = files.map((file) => {
+    const reviewable = getReviewableApplyStates(file.applyStates);
+    const isApplying = file.applyStates.some(
+      (state) => state.status === "streaming" || state.status === "not-started",
+    );
+    return (
+      <div
+        key={file.filepath}
+        className="flex min-w-0 items-center gap-2 border-b border-border px-2 py-1.5 last:border-b-0"
+      >
+        <button
+          type="button"
+          className="flex min-w-0 flex-1 items-center gap-1.5 border-none bg-transparent p-0 text-left text-xs text-foreground hover:brightness-125"
+          onClick={() => void openFile(file)}
+          title={file.filepath}
+        >
+          <FileIcon filename={file.filepath} height="16px" width="16px" />
+          <span className="truncate">{getUriPathBasename(file.filepath)}</span>
+          <span className="ml-auto flex-shrink-0 text-description">
+            {file.diffCount}
+          </span>
+        </button>
+        {file.created && (
+          <span className="flex-shrink-0 text-2xs text-success">New</span>
+        )}
+        {isApplying && (
+          <span className="flex-shrink-0 text-2xs text-description">
+            Applying
+          </span>
+        )}
+        {reviewable.length > 0 && (
+          <AcceptRejectDiffButtons
+            applyStates={reviewable}
+            testIdPrefix={`changes-panel-file-${file.filepath}`}
+          />
+        )}
+      </div>
+    );
+  });
+
+  if (variant === "aside") {
     const totals = files.reduce(
       (acc, file) => {
         const stats = diffStats(fileDiff(file));
@@ -266,11 +321,7 @@ export function ChangesPanel({
                       : "text-description hover:text-foreground"
                   }`}
                 >
-                  <FileIcon
-                    filename={file.filepath}
-                    height="16px"
-                    width="16px"
-                  />
+                  <FileIcon filename={file.filepath} height="16px" width="16px" />
                   {getUriPathBasename(file.filepath)}
                   <Stats file={file} />
                 </button>
@@ -283,10 +334,7 @@ export function ChangesPanel({
             )}
             {active && (
               <div className="flex flex-wrap items-center gap-2 border-b border-border px-3.5 py-2 text-xs">
-                <span
-                  className="min-w-0 flex-1 truncate font-mono text-description"
-                  title={active.filepath}
-                >
+                <span className="min-w-0 flex-1 truncate font-mono text-description" title={active.filepath}>
                   {active.filepath.replace(/^file:\/\//, "")}
                 </span>
                 <span className="text-description">{fileStatus(active)}</span>
@@ -302,10 +350,7 @@ export function ChangesPanel({
               </div>
             )}
             {active?.applyStates.length ? (
-              <div
-                aria-label={`Transactions for ${getUriPathBasename(active.filepath)}`}
-                className="min-h-0 flex-1 overflow-auto"
-              >
+              <div aria-label={`Transactions for ${getUriPathBasename(active.filepath)}`} className="min-h-0 flex-1 overflow-auto">
                 {active.applyStates.map((state, index) => {
                   const txId = state.txId ?? state.streamId;
                   const transaction: PendingFileChanges = {
@@ -316,19 +361,12 @@ export function ChangesPanel({
                   };
                   const reviewable = state.status === "done";
                   return (
-                    <div
-                      key={txId}
-                      className="flex min-w-0 items-center gap-2 border-b border-border px-3.5 py-2 last:border-b-0"
-                    >
+                    <div key={txId} className="flex min-w-0 items-center gap-2 border-b border-border px-3.5 py-2 last:border-b-0">
                       <span className="min-w-0 flex-1 truncate text-xs text-foreground">
-                        {state.txId
-                          ? `Transaction ${state.txId.slice(0, 8)}`
-                          : `Change ${index + 1}`}
+                        {state.txId ? `Transaction ${state.txId.slice(0, 8)}` : `Change ${index + 1}`}
                       </span>
                       <Stats file={transaction} />
-                      <span className="text-xs text-description">
-                        {fileStatus(transaction)}
-                      </span>
+                      <span className="text-xs text-description">{fileStatus(transaction)}</span>
                       {canOpen(transaction) && (
                         <button
                           type="button"
