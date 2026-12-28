@@ -30,6 +30,12 @@ import "monaco-editor/languages/definitions/typescript/register";
 
 import "./workbench.css";
 import { completionEndColumn } from "./autocomplete";
+import {
+  DEFAULT_EDITOR_PREFERENCES,
+  readEditorPreferences,
+  writeEditorPreferences,
+  type EditorPreferences,
+} from "./editorPreferences";
 import { workerFileForLabel } from "./monacoWorkers";
 import {
   NavigationHistory,
@@ -139,18 +145,44 @@ lightScheme.addEventListener("change", () =>
   monaco.editor.setTheme(monacoTheme()),
 );
 
+function editorPreferenceStorage() {
+  try {
+    return window.localStorage;
+  } catch {
+    return { getItem: () => null, setItem: () => undefined };
+  }
+}
+
+let editorPreferences = readEditorPreferences(editorPreferenceStorage());
+
 const editorOptions: monaco.editor.IStandaloneEditorConstructionOptions = {
   theme: monacoTheme(),
   automaticLayout: true,
   fontFamily:
     "'JetBrains Mono', 'Fira Code', 'Cascadia Code', ui-monospace, monospace",
-  fontSize: 13,
-  minimap: { enabled: false },
+  fontSize: editorPreferences.fontSize,
+  minimap: { enabled: editorPreferences.minimap },
+  wordWrap: editorPreferences.wordWrap,
+  tabSize: editorPreferences.tabSize,
   scrollBeyondLastLine: false,
   smoothScrolling: true,
   padding: { top: 10 },
   renderLineHighlight: "line",
 };
+
+function persistEditorPreferences(update: Partial<EditorPreferences>) {
+  editorPreferences = { ...editorPreferences, ...update };
+  writeEditorPreferences(editorPreferenceStorage(), editorPreferences);
+  const options = {
+    fontSize: editorPreferences.fontSize,
+    minimap: { enabled: editorPreferences.minimap },
+    wordWrap: editorPreferences.wordWrap,
+    tabSize: editorPreferences.tabSize,
+  };
+  editor?.updateOptions(options);
+  diffEditor?.updateOptions(options);
+  monaco.editor.remeasureFonts();
+}
 
 void document.fonts
   .load("13px 'JetBrains Mono'")
@@ -3295,6 +3327,45 @@ async function commandsFor(): Promise<Command[]> {
             hint: "Alt Right",
             run: () => navigateHistory("forward"),
           },
+          {
+            label: "Toggle Word Wrap",
+            run: () =>
+              persistEditorPreferences({
+                wordWrap: editorPreferences.wordWrap === "on" ? "off" : "on",
+              }),
+          },
+          {
+            label: "Toggle Minimap",
+            run: () =>
+              persistEditorPreferences({ minimap: !editorPreferences.minimap }),
+          },
+          {
+            label: "Toggle Tab Size",
+            hint: "2 / 4 spaces",
+            run: () =>
+              persistEditorPreferences({
+                tabSize: editorPreferences.tabSize === 2 ? 4 : 2,
+              }),
+          },
+          {
+            label: "Increase Font Size",
+            run: () =>
+              persistEditorPreferences({
+                fontSize: Math.min(22, editorPreferences.fontSize + 1),
+              }),
+          },
+          {
+            label: "Decrease Font Size",
+            run: () =>
+              persistEditorPreferences({
+                fontSize: Math.max(11, editorPreferences.fontSize - 1),
+              }),
+          },
+          {
+            label: "Reset Editor Settings",
+            run: () => persistEditorPreferences(DEFAULT_EDITOR_PREFERENCES),
+          },
+
           {
             label: "Quick Open",
             hint: "Ctrl P",
