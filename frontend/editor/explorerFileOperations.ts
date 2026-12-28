@@ -22,9 +22,7 @@ export function explorerDirectoryForEntry(
 }
 
 export function explorerChildPath(directory: string, name: string): string {
-  return directory === "." || directory === ""
-    ? name
-    : `${directory}/${name}`;
+  return directory === "." || directory === "" ? name : `${directory}/${name}`;
 }
 
 export function explorerAncestorDirectories(directory: string): string[] {

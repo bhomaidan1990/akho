@@ -1530,7 +1530,10 @@ async function renderDir(dir: string, container: HTMLElement, depth: number) {
       node.append(twisty, icon, label);
       node.title = entry.name;
       node.onfocus = () => {
-        selectedExplorerDirectory = explorerDirectoryForEntry(path, entry.isDir);
+        selectedExplorerDirectory = explorerDirectoryForEntry(
+          path,
+          entry.isDir,
+        );
       };
       node.oncontextmenu = (event) => {
         event.preventDefault();
