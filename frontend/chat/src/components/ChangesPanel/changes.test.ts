@@ -5,7 +5,6 @@ import {
   getReviewableApplyStates,
   groupConversationFileChanges,
   groupPendingFileChanges,
-  diffApplyState,
 } from "./changes";
 
 describe("Changes panel grouping", () => {
