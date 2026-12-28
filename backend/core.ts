@@ -190,6 +190,7 @@ import {
   errorLogLine,
   errorNotice,
 } from "@continuedev/shared/util/errorReport";
+import { SessionTransfers } from "@continuedev/shared/util/sessionChunks";
 import { Logger } from "./util/Logger.js";
 
 function unavailableTool(name: string) {
@@ -388,11 +389,16 @@ export class Core {
   private registerMessageHandlers(ideSettingsPromise: Promise<IdeSettings>) {
     const on = this.messenger.on.bind(this.messenger);
 
+    const recentNotices = new Map<string, number>();
     this.messenger.onError((message, err) => {
       const report = describeError(message.messageType, err);
-      if (report.popup) {
-        void this.ide.showToast("error", errorNotice(report));
-      }
+      if (!report.popup) return;
+      const key = `${report.source}|${report.message}`;
+      const now = Date.now();
+      if (now - (recentNotices.get(key) ?? 0) < 30_000) return;
+      recentNotices.set(key, now);
+      if (recentNotices.size > 256) recentNotices.clear();
+      void this.ide.showToast("error", errorNotice(report));
     });
 
     on("abort", (msg) => {
@@ -453,13 +459,43 @@ export class Core {
       return historyManager.load(msg.data.id);
     });
 
-    on("history/save", async (msg) => {
+    const sessionTransfers = new SessionTransfers();
+    on("history/loadChunk", (msg) => {
+      return sessionTransfers.loadChunk(
+        msg.data.transferId,
+        msg.data.id,
+        msg.data.index,
+        () => JSON.stringify(historyManager.load(msg.data.id)),
+      );
+    });
+
+    const saveSession = async (session: any) => {
       const store = await getMemoryStore(this.ide).catch(() => undefined);
-      historyManager.save({ ...msg.data, workspaceKey: store?.workspaceKey });
+      historyManager.save({ ...session, workspaceKey: store?.workspaceKey });
       try {
-        settleToolJournal(msg.data);
+        settleToolJournal(session);
       } catch (error) {
         console.warn("Failed to settle the tool journal", error);
+      }
+    };
+    on("history/save", async (msg) => {
+      await saveSession(msg.data);
+    });
+
+    on("history/saveChunk", async (msg) => {
+      const assembled = sessionTransfers.addChunk(
+        msg.data.sessionId,
+        msg.data.transferId,
+        msg.data,
+      );
+      if (assembled !== undefined) {
+        const session = JSON.parse(assembled.serialized);
+        if (session?.sessionId !== assembled.sessionId) {
+          throw new Error(
+            "Assembled session does not match its transfer session",
+          );
+        }
+        await saveSession(session);
       }
     });
 

@@ -312,6 +312,129 @@ describe("Ollama empty length retry", () => {
     expect(JSON.stringify(bodies[1].messages)).toContain("concisely");
   });
 
+  it("retry budget never exceeds half the context window", async () => {
+    const ollama = makeOllama([]);
+    const bodies: any[] = [];
+    let call = 0;
+    ollama.fetch = vi.fn(async (_url: string, init: any) => {
+      bodies.push(JSON.parse(init.body));
+      call += 1;
+      const chunk =
+        JSON.stringify({
+          message: {
+            role: "assistant",
+            content: call === 1 ? "" : "short reply",
+          },
+          done: true,
+          done_reason: call === 1 ? "length" : "stop",
+        }) + "\n";
+      return {
+        status: 200,
+        body: (async function* () {
+          yield new TextEncoder().encode(chunk);
+        })(),
+      };
+    });
+    ollama._getModelFileParams = (options: any, window: any) => ({
+      num_predict: options.maxTokens,
+      num_ctx: window?.numCtx,
+    });
+    const msgs = await collect(
+      ollama._streamChat(
+        [{ role: "user", content: "hi" }],
+        new AbortController().signal,
+        { stream: true, maxTokens: 4096, reasoning: true },
+        { contextLength: 8192, maxTokens: 4096, numCtx: 8192 },
+      ),
+    );
+    expect(msgs.at(-1)?.content).toBe("short reply");
+    expect(bodies).toHaveLength(2);
+    expect(bodies[1].think).toBe(false);
+    expect(bodies[1].options.num_predict).toBeLessThanOrEqual(4096);
+  });
+
+  it.each([
+    [1024, 512],
+    [2048, 1024],
+    [16384, 8192],
+  ])(
+    "retry budget is half the %i token context window",
+    async (contextLength, expected) => {
+      const ollama = makeOllama([]);
+      const bodies: any[] = [];
+      let call = 0;
+      ollama.fetch = vi.fn(async (_url: string, init: any) => {
+        bodies.push(JSON.parse(init.body));
+        call += 1;
+        const chunk =
+          JSON.stringify({
+            message: {
+              role: "assistant",
+              content: call === 1 ? "" : "short reply",
+            },
+            done: true,
+            done_reason: call === 1 ? "length" : "stop",
+          }) + "\n";
+        return {
+          status: 200,
+          body: (async function* () {
+            yield new TextEncoder().encode(chunk);
+          })(),
+        };
+      });
+      ollama._getModelFileParams = (options: any, window: any) => ({
+        num_predict: options.maxTokens,
+        num_ctx: window?.numCtx,
+      });
+      const msgs = await collect(
+        ollama._streamChat(
+          [{ role: "user", content: "hi" }],
+          new AbortController().signal,
+          { stream: true, maxTokens: 4096, reasoning: true },
+          { contextLength, maxTokens: 4096, numCtx: contextLength },
+        ),
+      );
+      expect(msgs.at(-1)?.content).toBe("short reply");
+      expect(bodies).toHaveLength(2);
+      expect(bodies[1].options.num_predict).toBe(expected);
+    },
+  );
+
+  it("does not retry when the context window is too small for a useful budget", async () => {
+    const ollama = makeOllama([]);
+    let call = 0;
+    ollama.fetch = vi.fn(async () => {
+      call += 1;
+      return {
+        status: 200,
+        body: (async function* () {
+          yield new TextEncoder().encode(
+            JSON.stringify({
+              message: { role: "assistant", content: "" },
+              done: true,
+              done_reason: "length",
+            }) + "\n",
+          );
+        })(),
+      };
+    });
+    ollama._getModelFileParams = (options: any, window: any) => ({
+      num_predict: options.maxTokens,
+      num_ctx: window?.numCtx,
+    });
+    await expect(
+      collect(
+        ollama._streamChat(
+          [{ role: "user", content: "hi" }],
+          new AbortController().signal,
+          { stream: true, maxTokens: 4096, reasoning: true },
+          { contextLength: 128, maxTokens: 4096, numCtx: 128 },
+        ),
+      ),
+    ).rejects.toThrow(/too small/);
+    expect(call).toBe(1);
+  });
+
   it("error names machine, context, budget and think state", () => {
     const message = emptyOllamaResponseError("length", false, {
       model: "muse-glimmer:latest",

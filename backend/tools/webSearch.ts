@@ -19,9 +19,11 @@ import { ContextItem, ExperimentalConfig, FetchFunction } from "..";
 /**
  * Web search providers.
  *
- * DDGS is NOT bundled and no Python is shipped: the adapter spawns a
- * user-installed `ddgs` CLI (`pip install -U ddgs`) and only ever runs
- * its `text` subcommand. The upstream `ddgs mcp` server is deliberately
+ * No Python is shipped: the adapter spawns a user-installed `ddgs`
+ * CLI when present and only ever runs its `text` subcommand. When the
+ * CLI is missing, a built-in DuckDuckGo lite search (Bing HTML as
+ * second source) runs in-process so the free engines work out of the
+ * box with nothing to install. The upstream `ddgs mcp` server is deliberately
  * not offered as a preset: it also exposes `search_books` (Anna's
  * Archive), images/news/videos and URL extraction, and this app has no
  * per-tool MCP allowlist to exclude them. Text-only spawning is the
@@ -56,9 +58,9 @@ export type DdgsEngine = (typeof DDGS_ENGINES)[number];
 
 export const WEB_SEARCH_DISCLOSURE: Record<WebSearchProviderId, string> = {
   exa: "Web search sends queries to Exa MCP (keyless rate-limited, or with your optional API key).",
-  ddgs: "Web search sends queries from this machine to the selected DDGS search engines via your installed ddgs CLI. Text search only; no book/image/news/video search.",
+  ddgs: "Web search sends queries from this machine to the selected search engines via your installed ddgs CLI, or built-in DuckDuckGo/Bing when no CLI is installed. Text search only; no book/image/news/video search.",
   "ddgs-duckduckgo":
-    "Web search sends queries from this machine to DuckDuckGo via your installed ddgs CLI. Text search only.",
+    "Web search sends queries from this machine to DuckDuckGo only, via your installed ddgs CLI or built-in DuckDuckGo when no CLI is installed. Text search only.",
   crawl4ai:
     "Web search sends queries to api.crawl4ai.com and spends Crawl4AI credits.",
 };
@@ -430,8 +432,14 @@ async function fetchExaResults(
     .map((part: { text?: string }) => part.text ?? "")
     .join("\n");
   if (message.error || message.result?.isError) {
+    const detail = message.error?.message ?? results;
+    if (/rate limit/i.test(detail)) {
+      throw new Error(
+        "rate limit hit on the free keyless tier. Add an Exa API key under Settings > Web search > Connect Exa, or connect again later.",
+      );
+    }
     throw new Error(
-      `Failed to fetch web context: ${message.error?.message ?? results.slice(0, 300)}`,
+      `Failed to fetch web context: ${detail.split("\n")[0].slice(0, 200)}`,
     );
   }
   const items = results
@@ -503,6 +511,7 @@ async function fetchDdgsResults(
   config: ResolvedWebSearchConfig,
   options: WebSearchOptions,
   fetchFn: FetchFunction,
+  engine: WebSearchEngineId,
 ): Promise<ContextItem[]> {
   const runner = options.runner ?? defaultRunner;
   const env = ddgsChildEnv(options.env ?? process.env);
@@ -587,11 +596,15 @@ async function fetchDdgsResults(
           .slice(0, 300);
         const message =
           e?.code === "ENOENT"
-            ? `DDGS CLI not found ("${config.command}"). DDGS is not bundled: install it yourself (pip install -U ddgs) or set CONTINUE_DDGS_COMMAND to its path.`
+            ? `DDGS CLI not found ("${config.command}") and built-in search unavailable.`
             : e?.killed || e?.signal === "SIGTERM"
               ? `DDGS engine ${engine} timed out after ${config.timeoutMs}ms.`
               : `DDGS engine ${engine} failed: ${detail}`;
-        return { items: [] as ContextItem[], error: message };
+        return {
+          items: [] as ContextItem[],
+          error: message,
+          missingCli: e?.code === "ENOENT",
+        };
       } finally {
         await rm(dir, { recursive: true, force: true });
       }
@@ -600,12 +613,15 @@ async function fetchDdgsResults(
 
   const failures = perEngine.filter((r) => r.error);
   if (failures.length === perEngine.length) {
-    const detail = failures.map((f) => f.error).join(" ");
+    if (failures.every((f) => (f as any).missingCli)) {
+      return fetchBuiltinResults(query, config, fetchFn, engine);
+    }
+    const detail = [...new Set(failures.map((f) => f.error))].join(" ");
     if (!failures.every((f) => f.empty)) {
       throw new Error(detail);
     }
     throw new Error(
-      `${detail} No matches or engine blocking (CAPTCHA/rate limit). ` +
+      `No results found. No matches or engine blocking (CAPTCHA/rate limit). ` +
         `Try other engines (CONTINUE_DDGS_ENGINES) or reorder engines in Settings > Web search.`,
     );
   }
@@ -624,10 +640,211 @@ async function fetchDdgsResults(
     capped.push({
       name: "Web search warning",
       description: "",
-      content: failures.map((f) => f.error).join(" "),
+      content: [...new Set(failures.map((f) => f.error))].join(" "),
     });
   }
   return capped;
+}
+
+function decodeHtml(text: string): string {
+  return text
+    .replace(/<[^>]+>/g, " ")
+    .replace(/&amp;/g, "&")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&quot;/g, '"')
+    .replace(/&#x27;|&#39;/g, "'")
+    .replace(/&nbsp;/g, " ")
+    .replace(/&#(\d+);/g, (_, code) => String.fromCodePoint(Number(code)))
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function builtinItems(
+  rows: { title: string; href: string; snippet: string }[],
+  source: string,
+  max: number,
+): ContextItem[] {
+  const items: ContextItem[] = [];
+  for (const row of rows) {
+    if (!/^https?:\/\/\S+$/i.test(row.href) || !URL.canParse(row.href)) {
+      continue;
+    }
+    const name = (row.title || row.href).slice(0, MAX_DDGS_TITLE_CHARS);
+    const snippet = row.snippet.slice(0, MAX_DDGS_SNIPPET_CHARS);
+    items.push({
+      name,
+      description: row.href,
+      content: `Source: ${source} (built-in)\nTitle: ${name}\nURL: ${row.href}${snippet ? `\n${snippet}` : ""}`,
+    });
+  }
+  return dedupeAndCap(items, max);
+}
+
+function htmlAttr(attrs: string, name: string): string {
+  const match = new RegExp(
+    `(?:^|\\s)${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s>]+))`,
+    "i",
+  ).exec(attrs);
+  return match?.[1] ?? match?.[2] ?? match?.[3] ?? "";
+}
+
+function hasClass(attrs: string, token: string): boolean {
+  return htmlAttr(attrs, "class").split(/\s+/).includes(token);
+}
+
+function anchors(html: string): { attrs: string; text: string }[] {
+  return [
+    ...html.matchAll(
+      /<a\b([^>]*)>([\s\S]*?)(?:<\/a\s*>|(?=<a\b)|(?=<\/t[dr]\b)|$)/gi,
+    ),
+  ].map((match) => ({ attrs: match[1], text: match[2] }));
+}
+
+function resolveHref(href: string, base: string): string {
+  const decoded = decodeHtml(href);
+  if (!decoded.startsWith("/")) return decoded;
+  try {
+    return new URL(decoded, base).toString();
+  } catch {
+    return "";
+  }
+}
+
+export function parseDuckDuckGoLite(html: string, max: number): ContextItem[] {
+  const snippets = [
+    ...html.matchAll(
+      /<(?:td|div|p)\b([^>]*)>([\s\S]*?)(?:<\/(?:td|div|p)\s*>|(?=<tr\b)|$)/gi,
+    ),
+  ]
+    .filter((match) => hasClass(match[1], "result-snippet"))
+    .map((match) => decodeHtml(match[2]));
+  const rows = anchors(html)
+    .filter((anchor) => hasClass(anchor.attrs, "result-link"))
+    .map((anchor, i) => {
+      let href = decodeHtml(htmlAttr(anchor.attrs, "href"));
+      const target = /[?&]uddg=([^&]+)/.exec(href)?.[1];
+      if (target) {
+        try {
+          href = decodeURIComponent(target);
+        } catch {
+          href = "";
+        }
+      } else {
+        href = resolveHref(href, "https://lite.duckduckgo.com/");
+      }
+      return {
+        title: decodeHtml(anchor.text),
+        href,
+        snippet: snippets[i] ?? "",
+      };
+    });
+  return builtinItems(rows, "DuckDuckGo", max);
+}
+
+export function parseBingHtml(html: string, max: number): ContextItem[] {
+  const rows: { title: string; href: string; snippet: string }[] = [];
+  const blocks = html.split(/(?=<li\b[^>]*>)/i).filter((block) => {
+    const attrs = /^<li\b([^>]*)>/i.exec(block)?.[1] ?? "";
+    return hasClass(attrs, "b_algo");
+  });
+  for (const block of blocks) {
+    const anchor = anchors(block)[0];
+    if (!anchor) continue;
+    let href = decodeHtml(htmlAttr(anchor.attrs, "href"));
+    const encoded = /[?&]u=a1([^&]+)/.exec(href)?.[1];
+    if (encoded) {
+      try {
+        href = Buffer.from(
+          encoded.replace(/-/g, "+").replace(/_/g, "/"),
+          "base64",
+        ).toString("utf8");
+      } catch {
+        href = "";
+      }
+    } else {
+      href = resolveHref(href, "https://www.bing.com/");
+    }
+    const snippet =
+      [...block.matchAll(/<p\b[^>]*>([\s\S]*?)(?:<\/p\s*>|$)/gi)][0]?.[1] ?? "";
+    rows.push({
+      title: decodeHtml(anchor.text),
+      href,
+      snippet: decodeHtml(snippet),
+    });
+  }
+  return builtinItems(rows, "Bing", max);
+}
+
+export function bingSafeSearchParam(
+  safesearch: ResolvedWebSearchConfig["safesearch"],
+): string | undefined {
+  return { on: "strict", moderate: "moderate", off: "off" }[safesearch];
+}
+
+async function fetchBuiltinResults(
+  query: string,
+  config: ResolvedWebSearchConfig,
+  fetchFn: FetchFunction,
+  engine: WebSearchEngineId,
+): Promise<ContextItem[]> {
+  const headers = {
+    "User-Agent":
+      "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36",
+    Accept: "text/html",
+  };
+  const sources: {
+    label: string;
+    url: string;
+    parse: typeof parseDuckDuckGoLite;
+  }[] = [
+    {
+      label: "DuckDuckGo lite",
+      url: `https://lite.duckduckgo.com/lite/?q=${encodeURIComponent(query)}${config.safesearch === "on" ? "&kp=1" : config.safesearch === "off" ? "&kp=-1" : ""}`,
+      parse: parseDuckDuckGoLite,
+    },
+  ];
+  const reasons: string[] = [];
+  if (engine !== "ddgs-duckduckgo") {
+    const adlt = bingSafeSearchParam(config.safesearch);
+    if (adlt) {
+      sources.push({
+        label: "Bing",
+        url: `https://www.bing.com/search?q=${encodeURIComponent(query)}&count=${config.maxResults}&adlt=${adlt}`,
+        parse: parseBingHtml,
+      });
+    } else {
+      reasons.push(
+        `Bing: skipped, cannot enforce SafeSearch "${config.safesearch}"`,
+      );
+    }
+  }
+  for (const source of sources) {
+    try {
+      const response: any = await fetchFn(source.url, {
+        method: "GET",
+        headers,
+        signal: AbortSignal.timeout(config.timeoutMs),
+      });
+      const html = String(await response.text()).slice(0, 1024 * 1024);
+      if (!response.ok) {
+        reasons.push(`${source.label}: HTTP ${response.status}`);
+        continue;
+      }
+      const items = source.parse(html, config.maxResults);
+      if (items.length) return items;
+      reasons.push(
+        `${source.label}: no results extracted from ${html.length} chars (blocked, empty, or markup changed)`,
+      );
+    } catch (e) {
+      reasons.push(
+        `${source.label}: ${e instanceof Error ? e.message.split("\n")[0].slice(0, 80) : "failed"}`,
+      );
+    }
+  }
+  throw new Error(
+    `built-in free search failed (${[...new Set(reasons)].join("; ")}). Install ddgs or connect another engine in Settings > Web search.`,
+  );
 }
 
 export const CRAWL4AI_MCP_ENDPOINT = "https://api.crawl4ai.com/mcp";
@@ -863,7 +1080,13 @@ async function fetchEngineResults(
         ? await fetchExaResults(query, engineConfig, fetchFn, env)
         : engine === "crawl4ai"
           ? await fetchCrawl4aiResults(query, engineConfig, fetchFn, env)
-          : await fetchDdgsResults(query, engineConfig, options, fetchFn);
+          : await fetchDdgsResults(
+              query,
+              engineConfig,
+              options,
+              fetchFn,
+              engine,
+            );
     await auditWebSearch(engineConfig, query, options, "success").catch(
       () => {},
     );
@@ -958,6 +1181,14 @@ export function webSearchEvidenceProblem(
   return undefined;
 }
 
+function shortReason(reason: string): string {
+  const first = reason.replace(/\s+/g, " ").trim();
+  if (first.length <= 160) return first;
+  if (/rate limit/i.test(first)) return "rate limit";
+  const sentence = first.split(". ")[0];
+  return sentence.length > 160 ? `${sentence.slice(0, 157)}...` : sentence;
+}
+
 export async function fetchWebSearchResults(
   query: string,
   n: number,
@@ -971,6 +1202,12 @@ export async function fetchWebSearchResults(
   const config = resolveWebSearchConfig(n, options);
   const attempts: string[] = [];
   for (const engine of config.order) {
+    if (
+      engine === "crawl4ai" &&
+      !(options.env ?? process.env).CRAWL4AI_API_KEY?.trim()
+    ) {
+      continue;
+    }
     try {
       const items = await fetchEngineResults(
         engine,
@@ -1003,7 +1240,9 @@ export async function fetchWebSearchResults(
       return items;
     } catch (e) {
       const reason = e instanceof Error ? e.message : String(e);
-      attempts.push(`${webSearchEngine(engine).name} failed: ${reason}`);
+      attempts.push(
+        `${webSearchEngine(engine).name} failed: ${shortReason(reason)}`,
+      );
     }
   }
   throw new Error(
@@ -1088,10 +1327,10 @@ export async function getWebSearchStatus(
       const installed = commandExists(config.command, env);
       return {
         ...base,
-        state: installed ? ("ready" as const) : ("needs-setup" as const),
+        state: "ready" as const,
         message: installed
           ? "ddgs found. Text search only."
-          : "Needs setup: install ddgs on PATH or set CONTINUE_DDGS_COMMAND.",
+          : "Built-in free search ready. Optional ddgs CLI adds more engines.",
       };
     }),
   );
@@ -1143,9 +1382,10 @@ export async function validateWebSearchEngine(
     return { engine, message: "Exa connected. Pinned to web_search_exa." };
   }
   if (!commandExists(config.command, env)) {
-    throw new Error(
-      `DDGS CLI not found ("${config.command}"). Install ddgs or set CONTINUE_DDGS_COMMAND.`,
-    );
+    return {
+      engine,
+      message: `${webSearchEngine(engine).name} connected via built-in free search. Optional ddgs CLI adds more engines.`,
+    };
   }
   return { engine, message: `${webSearchEngine(engine).name} connected.` };
 }

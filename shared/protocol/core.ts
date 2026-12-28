@@ -27,6 +27,7 @@ import type {
 import type { ProviderModelUsage } from "../contracts/providerUsage";
 import type { WebReaderStatus } from "../contracts/webReader";
 import type { WebSearchEngineId, WebSearchStatus } from "../webSearch/engines";
+import type { SessionChunk } from "../util/sessionChunks";
 import type { SharedConfigSchema } from "../config/sharedConfig";
 import type {
   GlobalContextModelSelections,
@@ -122,7 +123,15 @@ export type ToCoreFromIdeOrWebviewProtocol = {
   "history/list": [ListHistoryOptions, BaseSessionMetadata[]];
   "history/delete": [{ id: string }, void];
   "history/load": [{ id: string }, Session];
+  "history/loadChunk": [
+    { id: string; index: number; transferId: string },
+    SessionChunk & { total: number },
+  ];
   "history/save": [Session, void];
+  "history/saveChunk": [
+    { sessionId: string; transferId: string } & SessionChunk,
+    void,
+  ];
   "history/clear": [undefined, void];
   "history/search": [{ query: string; limit?: number }, SessionSearchResult[]];
   "history/export": [
