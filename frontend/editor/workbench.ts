@@ -825,6 +825,45 @@ function askGentle(
   });
 }
 
+function askGentleInput(
+  title: string,
+  initial: string,
+): Promise<string | null> {
+  return new Promise((resolve) => {
+    document.querySelector(".gentle-card")?.remove();
+    const card = element("div", "gentle-card");
+    card.setAttribute("role", "alertdialog");
+    card.setAttribute("aria-label", title);
+    const head = element("div", "gentle-card-head");
+    const text = element("div", "gentle-card-text");
+    text.append(element("div", "gentle-card-title", title));
+    const dismiss = element("button", "gentle-card-dismiss", "\u00d7");
+    dismiss.setAttribute("aria-label", "Dismiss");
+    head.append(text, dismiss);
+    const input = element("input", "gentle-card-input");
+    input.value = initial;
+    const actions = element("div", "gentle-card-actions");
+    const settle = (value: string | null) => {
+      card.remove();
+      resolve(value);
+    };
+    dismiss.onclick = () => settle(null);
+    const cancel = element("button", "button secondary small", "Cancel");
+    cancel.onclick = () => settle(null);
+    const ok = element("button", "button primary small", "OK");
+    ok.onclick = () => settle(input.value);
+    input.onkeydown = (event) => {
+      if (event.key === "Enter") settle(input.value);
+      else if (event.key === "Escape") settle(null);
+    };
+    actions.append(cancel, ok);
+    card.append(head, input, actions);
+    document.body.append(card);
+    input.focus();
+    input.select();
+  });
+}
+
 function noticeGentle(message: string) {
   void askGentle("Continue", message, [
     { id: "ok", label: "OK", primary: true },
@@ -1317,16 +1356,19 @@ function openTabForPath(path: string) {
 function isSingleFileName(name: string): boolean {
   return Boolean(
     name &&
-      name !== "." &&
-      name !== ".." &&
-      !name.includes("/") &&
-      !name.includes("\\") &&
-      !name.includes("\0"),
+    name !== "." &&
+    name !== ".." &&
+    !name.includes("/") &&
+    !name.includes("\\") &&
+    !name.includes("\0"),
   );
 }
 
 async function renameExplorerFile(path: string) {
-  const name = window.prompt("Rename file", path.split("/").pop() ?? path);
+  const name = await askGentleInput(
+    "Rename file",
+    path.split("/").pop() ?? path,
+  );
   if (name === null) return;
   const nextName = name.trim();
   if (!isSingleFileName(nextName)) {
@@ -1346,8 +1388,8 @@ async function renameExplorerFile(path: string) {
   }
 
   try {
-    if (tab) await closeTab(tab);
     await desktop.renameFile(path, nextPath);
+    if (tab) await closeTab(tab);
     await openFile(nextPath);
     await renderDir(".", tree, 0);
     watchOpenDirs();
@@ -1375,8 +1417,8 @@ async function deleteExplorerFile(path: string) {
   if (choice !== "delete") return;
 
   try {
-    if (tab) await closeTab(tab);
     await desktop.deleteFile(path);
+    if (tab) await closeTab(tab);
     await renderDir(".", tree, 0);
     watchOpenDirs();
   } catch (error) {
@@ -1388,7 +1430,7 @@ async function deleteExplorerFile(path: string) {
 
 function wireExplorerOperations() {
   byId<HTMLButtonElement>("explorer-new-file").onclick = async () => {
-    const name = window.prompt("New file name");
+    const name = await askGentleInput("New file name", "");
     if (name === null) return;
     const filename = name.trim();
     if (!isSingleFileName(filename)) {

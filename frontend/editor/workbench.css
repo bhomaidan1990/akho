@@ -2939,7 +2939,6 @@ html {
   white-space: nowrap;
 }
 
-
 /* Explorer file operations */
 #explorer .section-title {
   flex-wrap: wrap;
@@ -2956,4 +2955,16 @@ html {
 #tree .node:focus-visible {
   outline: 1px solid var(--accent);
   outline-offset: -1px;
+}
+
+.gentle-card-input {
+  width: 100%;
+  margin-top: 10px;
+  padding: 6px 8px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg);
+  color: inherit;
+  font-size: 13px;
+  box-sizing: border-box;
 }
