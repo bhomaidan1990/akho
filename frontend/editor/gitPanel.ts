@@ -348,6 +348,7 @@ export function renderGitPanel(
             () =>
               void handlers.action({
                 action: "unstageHunk",
+                path: hunk.path,
                 patch: hunk.patch,
               }),
             busy,
@@ -359,7 +360,7 @@ export function renderGitPanel(
             "Stage hunk",
             "Stage this hunk",
             () =>
-              void handlers.action({ action: "stageHunk", patch: hunk.patch }),
+              void handlers.action({ action: "stageHunk", path: hunk.path, patch: hunk.patch }),
             busy,
           ),
           button(
@@ -369,6 +370,7 @@ export function renderGitPanel(
               if (window.confirm("Discard this hunk?")) {
                 void handlers.action({
                   action: "discardHunk",
+                  path: hunk.path,
                   patch: hunk.patch,
                   confirm: true,
                 });
