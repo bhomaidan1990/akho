@@ -53,7 +53,7 @@ test("a newly pending transaction is not selected until the user opens it", () =
   assert.equal(selectReview(sessionReviews([edit], scope), edit.txId), edit);
 });
 
-test("settling one of two same-file transactions preserves the other transaction", () => {
+test("settling one transaction preserves the other", () => {
   const queue = [first, second];
   const visible = selectReview(queue, first.txId);
   assert.deepEqual(
