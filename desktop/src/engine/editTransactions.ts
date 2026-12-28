@@ -315,6 +315,12 @@ export class EditTransactionStore {
     if (input.kind === "modify" && input.originalContent === null) {
       throw new Error("modify transaction must have originalContent");
     }
+    if (
+      input.kind === "modify" &&
+      input.originalContent === input.proposedContent
+    ) {
+      throw new Error("modify transaction must change file contents");
+    }
     const now = this.now();
     const tx: EditTransaction = {
       txId: input.txId ?? randomUUID(),
@@ -601,6 +607,7 @@ export class EditTransactionService {
   private readonly store: EditTransactionStore;
   private readonly opts: EditTxServiceOptions;
   private readonly now: () => number;
+  private readonly fileLocks = new Map<string, Promise<void>>();
 
   constructor(store: EditTransactionStore, opts: EditTxServiceOptions) {
     this.store = store;
@@ -871,46 +878,68 @@ export class EditTransactionService {
     return { outcome: "in-progress", tx };
   }
 
-  /** Conflict-check + write + verify for a tx already in `applying`. */
-  private async applyClaimed(tx: EditTransaction): Promise<SettleResult> {
-    const { workspaceId } = this.opts;
-    const finish = async (
-      to: "applied" | "conflicted" | "failed",
-      outcome: EditTxOutcome,
-      currentContent?: string | null,
-    ): Promise<SettleResult> => {
-      await this.store.transition(workspaceId, tx.txId, ["applying"], to, {
-        settleOutcome: outcome,
-        engineGeneration: this.opts.engineGeneration,
-      });
-      const fresh = (await this.store.get(workspaceId, tx.txId)) ?? tx;
-      return { outcome, tx: fresh, currentContent };
-    };
-    let current: string | null;
+  private async withFileLock<T>(
+    filepath: string,
+    operation: () => Promise<T>,
+  ): Promise<T> {
+    const previous = this.fileLocks.get(filepath) ?? Promise.resolve();
+    let release!: () => void;
+    const current = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    this.fileLocks.set(filepath, current);
+    await previous;
     try {
-      current = await this.opts.io.read(tx.filepath);
-    } catch {
-      return finish("failed", "failed");
-    }
-    const conflicted =
-      tx.kind === "create"
-        ? current !== null
-        : current === null || hashContent(current) !== tx.originalHash;
-    if (conflicted) {
-      // File changed since propose: never blind-overwrite. The user
-      // re-proposes against current content (new tx_id).
-      return finish("conflicted", "conflict", current);
-    }
-    try {
-      const content = contentToApply(tx);
-      await this.opts.io.write(tx.filepath, content);
-      const written = await this.opts.io.read(tx.filepath);
-      if (written === null || hashContent(written) !== hashContent(content)) {
-        return finish("failed", "failed", written);
+      return await operation();
+    } finally {
+      release();
+      if (this.fileLocks.get(filepath) === current) {
+        this.fileLocks.delete(filepath);
       }
-    } catch {
-      return finish("failed", "failed");
     }
-    return finish("applied", "applied");
+  }
+
+  private async applyClaimed(tx: EditTransaction): Promise<SettleResult> {
+    return this.withFileLock(tx.filepath, async () => {
+      const { workspaceId } = this.opts;
+      const finish = async (
+        to: "applied" | "conflicted" | "failed",
+        outcome: EditTxOutcome,
+        currentContent?: string | null,
+      ): Promise<SettleResult> => {
+        await this.store.transition(workspaceId, tx.txId, ["applying"], to, {
+          settleOutcome: outcome,
+          engineGeneration: this.opts.engineGeneration,
+        });
+        const fresh = (await this.store.get(workspaceId, tx.txId)) ?? tx;
+        return { outcome, tx: fresh, currentContent };
+      };
+      let current: string | null;
+      try {
+        current = await this.opts.io.read(tx.filepath);
+      } catch {
+        return finish("failed", "failed");
+      }
+      const conflicted =
+        tx.kind === "create"
+          ? current !== null
+          : current === null || hashContent(current) !== tx.originalHash;
+      if (conflicted) {
+        // File changed since propose: never blind-overwrite. The user
+        // re-proposes against current content (new tx_id).
+        return finish("conflicted", "conflict", current);
+      }
+      try {
+        const content = contentToApply(tx);
+        await this.opts.io.write(tx.filepath, content);
+        const written = await this.opts.io.read(tx.filepath);
+        if (written === null || hashContent(written) !== hashContent(content)) {
+          return finish("failed", "failed", written);
+        }
+      } catch {
+        return finish("failed", "failed");
+      }
+      return finish("applied", "applied");
+    });
   }
 }

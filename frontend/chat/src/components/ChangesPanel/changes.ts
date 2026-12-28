@@ -9,9 +9,28 @@ export interface PendingFileChanges {
 }
 
 /**
- * Groups unfinished apply operations by file so the Changes panel can present
- * one review row per file while retaining every underlying stream ID.
+ * Groups apply operations by file. History views may include settled
+ * transactions while retaining every underlying stream ID.
  */
+export function getApplyStateDiffCount(state: ApplyState): number {
+  if (state.status === "closed") {
+    if (
+      state.txOutcome === "applied" &&
+      typeof state.fileContent === "string" &&
+      typeof state.originalFileContent === "string"
+    ) {
+      const changed =
+        state.kind === "create" ||
+        state.fileContent !== state.originalFileContent;
+      return changed ? Math.max(state.numDiffs ?? 0, 1) : 0;
+    }
+    if (state.txOutcome && state.txOutcome !== "applied") {
+      return 0;
+    }
+  }
+  return state.numDiffs ?? 1;
+}
+
 export function groupPendingFileChanges(
   applyStates: ApplyState[],
   includeClosed = false,
@@ -36,7 +55,7 @@ export function groupPendingFileChanges(
       filepath,
       applyStates: states,
       diffCount: states.reduce(
-        (total, state) => total + (state.numDiffs ?? 1),
+        (total, state) => total + getApplyStateDiffCount(state),
         0,
       ),
       created: states.some((state) => state.kind === "create"),
