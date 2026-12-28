@@ -386,7 +386,11 @@ export function ChangesPanel({
                         <button
                           type="button"
                           className="min-h-6 cursor-pointer border-none bg-transparent p-0 text-xs text-link [font-family:inherit] hover:underline"
-                          aria-label={`Open review ${txId} in editor`}
+                          aria-label={
+                            reviewable
+                              ? `Open review ${txId} in editor`
+                              : `Open ${getUriPathBasename(active.filepath)} in editor`
+                          }
                           onClick={() => void openFile(transaction)}
                         >
                           Open
