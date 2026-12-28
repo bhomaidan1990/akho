@@ -38,6 +38,14 @@ import {
 } from "./editorPreferences";
 import { workerFileForLabel } from "./monacoWorkers";
 import {
+  addEditorTab,
+  closeEditorGroup,
+  createEditorGroupsState,
+  getEditorGroup,
+  splitActiveEditorGroup,
+  type EditorGroupsState,
+} from "./editorGroups";
+import {
   NavigationHistory,
   type NavigationLocation,
 } from "./navigationHistory";
@@ -321,6 +329,9 @@ function restoreReviewTabs(
   return key ? (reviewTabsByScope.get(key) ?? { txIds: [] }) : { txIds: [] };
 }
 let editor: monaco.editor.IStandaloneCodeEditor | undefined;
+let splitEditor: monaco.editor.IStandaloneCodeEditor | undefined;
+let editorGroups: EditorGroupsState = createEditorGroupsState();
+let splitGroupId: string | undefined;
 let diffEditor: monaco.editor.IStandaloneDiffEditor | undefined;
 type DiffViewState = ReturnType<
   monaco.editor.IStandaloneDiffEditor["saveViewState"]
@@ -545,6 +556,53 @@ function showEditor() {
     });
   }
   return editor;
+}
+
+function closeSplitEditor() {
+  if (!splitGroupId) return;
+  editorGroups = closeEditorGroup(editorGroups, splitGroupId);
+  splitGroupId = undefined;
+  splitEditor?.dispose();
+  splitEditor = undefined;
+  byId("split-editor-wrap").hidden = true;
+  editor?.layout();
+}
+
+function toggleSplitEditor() {
+  if (splitGroupId) {
+    closeSplitEditor();
+    editor?.focus();
+    return;
+  }
+  if (
+    !activeTab ||
+    activeTab.imageDataUrl ||
+    activeTab.pdfData ||
+    activeTab.planPreview
+  ) {
+    return;
+  }
+  editorGroups = createEditorGroupsState();
+  for (const tab of tabs) {
+    editorGroups = addEditorTab(editorGroups, "group-1", tab.path);
+  }
+  editorGroups = addEditorTab(editorGroups, "group-1", activeTab.path);
+  editorGroups = splitActiveEditorGroup(editorGroups, "vertical");
+  splitGroupId = editorGroups.activeGroupId;
+  const seeded = getEditorGroup(editorGroups, splitGroupId)?.activePath;
+  const tab = tabs.find((candidate) => candidate.path === seeded) ?? activeTab;
+  byId("split-editor-title").textContent = tab.path;
+  byId("split-editor-wrap").hidden = false;
+  splitEditor = monaco.editor.create(byId("split-editor"), editorOptions);
+  splitEditor.setModel(tab.model);
+  splitEditor.updateOptions({ readOnly: Boolean(tab.binary) });
+  splitEditor.addCommand(
+    monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS,
+    () => void saveActive(),
+  );
+  editor?.layout();
+  splitEditor.layout();
+  splitEditor.focus();
 }
 
 function renderTabs() {
@@ -906,6 +964,12 @@ async function closeTab(tab: Tab) {
     if (choice !== "close") {
       return;
     }
+  }
+  if (
+    splitGroupId &&
+    getEditorGroup(editorGroups, splitGroupId)?.activePath === tab.path
+  ) {
+    closeSplitEditor();
   }
   tabs.splice(tabs.indexOf(tab), 1);
   reportTab(tab, "closed");
@@ -2393,6 +2457,7 @@ async function switchProject(state: ProjectState) {
     if (!settings.hidden) setOverlay(undefined, true);
     if (activeProjectId) {
       rememberReviewTabs();
+      closeSplitEditor();
       projectTabs.set(activeProjectId, { tabs, activeTab });
     }
   }
@@ -3568,6 +3633,11 @@ async function commandsFor(): Promise<Command[]> {
           },
 
           {
+            label: "Toggle Split Editor",
+            hint: "Ctrl \\",
+            run: toggleSplitEditor,
+          },
+          {
             label: "Quick Open",
             hint: "Ctrl P",
             run: openQuickOpen,
@@ -3971,6 +4041,20 @@ async function init() {
       (event.ctrlKey || event.metaKey) &&
       !event.shiftKey &&
       !event.altKey &&
+      event.key === "\\" &&
+      inEditorNavigation
+    ) {
+      event.preventDefault();
+      event.stopPropagation();
+      toggleSplitEditor();
+      return;
+    }
+    if (
+      activeProjectId &&
+      !overlays.some((overlay) => !overlay.hidden) &&
+      (event.ctrlKey || event.metaKey) &&
+      !event.shiftKey &&
+      !event.altKey &&
       event.key.toLowerCase() === "p" &&
       inEditorNavigation
     ) {
@@ -4036,6 +4120,10 @@ async function init() {
     });
   };
   byId("hide-review").onclick = hideReview;
+  byId("split-editor-close").onclick = () => {
+    closeSplitEditor();
+    editor?.focus();
+  };
   byId("accept").onclick = () => settleReview(true);
   byId("reject").onclick = () => settleReview(false);
   byId("previous-change").onclick = () => goToChange(-1);
