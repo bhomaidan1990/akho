@@ -1719,10 +1719,21 @@ test(
       await cdp.evaluate(`${submit}.click()`);
       await waitFor(
         () =>
+          cdp.evaluate(`!!document.querySelector('[aria-label^="Review "]')`),
+        15000,
+      );
+      await cdp.evaluate(
+        `document.querySelector('[aria-label^="Review "]').click()`,
+      );
+      await waitFor(
+        () =>
           cdp.evaluate(
-            `(() => { const b = document.querySelector('aside button[aria-label^="Open review "]'); if (b) { b.click(); return true; } return false; })()`,
+            `!!document.querySelector('aside button[aria-label^="Open review "]')`,
           ),
         15000,
+      );
+      await cdp.evaluate(
+        `document.querySelector('aside button[aria-label^="Open review "]').click()`,
       );
       assert.ok(
         await reviewing(true),
