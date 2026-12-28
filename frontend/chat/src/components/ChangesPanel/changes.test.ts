@@ -149,6 +149,13 @@ describe("bounded diff summaries", () => {
     expect(computeDiffSummary("", large)).toBeNull();
   });
 
+  it("falls back when the combined line budget is exceeded", () => {
+    const large = Array.from({ length: DIFF_INPUT_BUDGET.maxLines + 1 }, (_, index) =>
+      `line ${index}`,
+    ).join("\n");
+    expect(computeDiffSummary("", large)).toBeNull();
+  });
+
   it("records the Myers diff baseline for the M0 synthetic workloads", () => {
     const measure = (lineCount: number) => {
       const before = Array.from(
