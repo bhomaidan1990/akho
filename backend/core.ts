@@ -190,6 +190,10 @@ import {
   errorLogLine,
   errorNotice,
 } from "@continuedev/shared/util/errorReport";
+import {
+  SessionChunkAssembler,
+  sessionChunkAt,
+} from "@continuedev/shared/util/sessionChunks";
 import { Logger } from "./util/Logger.js";
 
 function unavailableTool(name: string) {
@@ -458,13 +462,29 @@ export class Core {
       return historyManager.load(msg.data.id);
     });
 
-    on("history/save", async (msg) => {
+    on("history/loadChunk", (msg) => {
+      const session = historyManager.load(msg.data.id);
+      return sessionChunkAt(JSON.stringify(session), msg.data.index);
+    });
+
+    const saveSession = async (session: any) => {
       const store = await getMemoryStore(this.ide).catch(() => undefined);
-      historyManager.save({ ...msg.data, workspaceKey: store?.workspaceKey });
+      historyManager.save({ ...session, workspaceKey: store?.workspaceKey });
       try {
-        settleToolJournal(msg.data);
+        settleToolJournal(session);
       } catch (error) {
         console.warn("Failed to settle the tool journal", error);
+      }
+    };
+    on("history/save", async (msg) => {
+      await saveSession(msg.data);
+    });
+
+    const sessionChunks = new SessionChunkAssembler();
+    on("history/saveChunk", async (msg) => {
+      const assembled = sessionChunks.add(msg.data.sessionId, msg.data);
+      if (assembled !== undefined) {
+        await saveSession(JSON.parse(assembled));
       }
     });
 
