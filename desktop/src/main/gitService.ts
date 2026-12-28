@@ -1,6 +1,8 @@
 import { execFile } from "node:child_process";
-import { readFile, rm } from "node:fs/promises";
+import { rm } from "node:fs/promises";
 import { isAbsolute, join, normalize, sep } from "node:path";
+import { readAuthorizedBytes } from "../security/safeFs.ts";
+import { createWorkspaceFsPolicy, type WorkspaceFsPolicy } from "../security/workspaceFsPolicy.ts";
 
 export interface GitFileChange {
   path: string;
@@ -38,6 +40,7 @@ export interface GitState {
   detached: boolean;
   head?: string;
   upstream?: string;
+  protectedBranch?: boolean;
   ahead: number;
   behind: number;
   files: GitFileChange[];
@@ -87,7 +90,59 @@ export interface GitResult {
 
 const MAX_FILES = 2000;
 const MAX_OUTPUT = 8 * 1024 * 1024;
-const PROTECTED = new Set(["devel", "main", "master"]);
+const DEFAULT_PROTECTED_BRANCHES = new Set(["devel", "main", "master"]);
+
+/**
+ * Match a Git-config protected-branch glob. Only "*" is special; all other
+ * characters are treated literally so configuration cannot inject regex.
+ * Configure additional names/patterns with:
+ *   git config --add akho.protectedBranch 'release/*'
+ */
+export function matchesProtectedBranchPattern(
+  branch: string,
+  pattern: string,
+): boolean {
+  if (!pattern || pattern.length > 200 || pattern.includes("\0")) return false;
+  const segments = pattern.split("*");
+  if (segments.length === 1) return branch === pattern;
+  let cursor = 0;
+  let segmentIndex = 0;
+  if (!pattern.startsWith("*")) {
+    if (!branch.startsWith(segments[0])) return false;
+    cursor = segments[0].length;
+    segmentIndex = 1;
+  }
+  const finalIndex = segments.length - 1;
+  for (; segmentIndex <= finalIndex; segmentIndex++) {
+    const segment = segments[segmentIndex];
+    if (segmentIndex === finalIndex && !pattern.endsWith("*")) {
+      return branch.endsWith(segment) && branch.length - segment.length >= cursor;
+    }
+    if (!segment) continue;
+    const found = branch.indexOf(segment, cursor);
+    if (found < 0) return false;
+    cursor = found + segment.length;
+  }
+  return true;
+}
+
+async function isProtectedBranch(cwd: string, branch: string): Promise<boolean> {
+  if (!branch) return false;
+  if (DEFAULT_PROTECTED_BRANCHES.has(branch)) return true;
+  const [configured, originHead] = await Promise.all([
+    runGit(cwd, ["config", "--get-all", "akho.protectedBranch"]),
+    runGit(cwd, ["symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"]),
+  ]);
+  const remoteHead = originHead.stdout.trim();
+  const slash = remoteHead.indexOf("/");
+  const defaultBranch = slash >= 0 ? remoteHead.slice(slash + 1) : remoteHead;
+  if (defaultBranch && branch === defaultBranch) return true;
+  return configured.stdout
+    .split("\n")
+    .map((pattern) => pattern.trim())
+    .filter(Boolean)
+    .some((pattern) => matchesProtectedBranchPattern(branch, pattern));
+}
 
 interface RunResult {
   code: number;
@@ -150,6 +205,16 @@ export function validateRelPath(path: unknown): string {
     throw new Error(`Path outside workspace: ${path}`);
   }
   return normalized.split(sep).join("/");
+}
+
+function authorizeGitPath(
+  policy: WorkspaceFsPolicy,
+  value: unknown,
+  intent: "read" | "write" | "delete",
+): string {
+  const path = validateRelPath(value);
+  policy.authorize(path, intent);
+  return path;
 }
 
 export function validateBranchName(name: unknown): string {
@@ -309,6 +374,7 @@ async function gitState(cwd: string): Promise<GitState> {
   const staged = parseNumstat(stagedStats.stdout);
   const work = parseNumstat(workStats.stdout);
   const truncated = parsed.files.length > MAX_FILES;
+  const protectedBranch = await isProtectedBranch(cwd, parsed.branch);
   const files = parsed.files.slice(0, MAX_FILES).map((file) => {
     const counts = staged.get(file.path) ?? work.get(file.path);
     return counts
@@ -321,6 +387,7 @@ async function gitState(cwd: string): Promise<GitState> {
     detached: parsed.detached,
     head: head.code === 0 ? head.stdout.trim() : undefined,
     upstream: parsed.upstream,
+    protectedBranch,
     ahead: parsed.ahead,
     behind: parsed.behind,
     files,
@@ -356,7 +423,13 @@ async function showFile(
   return result.code === 0 ? result.stdout : "";
 }
 
-async function fileDiff(cwd: string, path: string, staged: boolean) {
+async function fileDiff(
+  cwd: string,
+  path: string,
+  staged: boolean,
+  policy: WorkspaceFsPolicy,
+) {
+  policy.authorize(path, "read");
   const state = await gitState(cwd);
   const change = state.files.find((file) => file.path === path);
   const untracked = change?.index === "?" && change?.worktree === "?";
@@ -373,17 +446,20 @@ async function fileDiff(cwd: string, path: string, staged: boolean) {
           indexContent || (await showFile(cwd, "HEAD", path)),
       );
   let modified = "";
+  let modifiedBytes: Buffer | undefined;
   if (staged) {
     modified = await showFile(cwd, "", path);
   } else {
     try {
-      modified = await readFile(join(cwd, path), "utf8");
-    } catch {
-      modified = "";
+      modifiedBytes = Buffer.from(await readAuthorizedBytes(policy, path, MAX_OUTPUT));
+      modified = modifiedBytes.toString("utf8");
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
     }
   }
   const binary =
-    diff.stdout.includes("Binary files") || modified.includes("\0");
+    diff.stdout.includes("Binary files") ||
+    (modifiedBytes?.includes(0) ?? modified.includes("\0"));
   return {
     path,
     staged,
@@ -406,12 +482,16 @@ export async function handleGitRequest(
     if (!request || typeof request.action !== "string") {
       return fail("Invalid git request");
     }
+    const fsPolicy = createWorkspaceFsPolicy({
+      workspaceRoot: cwd,
+      denySegments: ["node_modules"],
+    });
     if (request.action === "state") {
       return { ok: true, state: await gitState(cwd) };
     }
     if (request.action === "diff") {
-      const path = validateRelPath(request.path);
-      return { ok: true, diff: await fileDiff(cwd, path, !!request.staged) };
+      const path = authorizeGitPath(fsPolicy, request.path, "read");
+      return { ok: true, diff: await fileDiff(cwd, path, !!request.staged, fsPolicy) };
     }
     if (request.action === "commitDiff") {
       if (!/^[0-9a-f]{4,64}$/i.test(request.hash)) {
@@ -438,39 +518,28 @@ export async function handleGitRequest(
     let result: RunResult;
     let message = "";
     switch (request.action) {
-      case "stage":
-        result = await runGit(cwd, [
-          "add",
-          "--",
-          validateRelPath(request.path),
-        ]);
+      case "stage": {
+        const path = authorizeGitPath(fsPolicy, request.path, "write");
+        result = await runGit(cwd, ["add", "--", path]);
         break;
-      case "unstage":
-        result = await runGit(cwd, [
-          "restore",
-          "--staged",
-          "--",
-          validateRelPath(request.path),
-        ]);
+      }
+      case "unstage": {
+        const path = authorizeGitPath(fsPolicy, request.path, "write");
+        result = await runGit(cwd, ["restore", "--staged", "--", path]);
         if (result.code !== 0) {
-          result = await runGit(cwd, [
-            "rm",
-            "--cached",
-            "-r",
-            "--",
-            validateRelPath(request.path),
-          ]);
+          result = await runGit(cwd, ["rm", "--cached", "-r", "--", path]);
         }
         break;
+      }
       case "discard": {
         if (!request.confirm) return fail("Discard needs confirmation");
-        const path = validateRelPath(request.path);
+        const path = authorizeGitPath(fsPolicy, request.path, "write");
         result = await runGit(cwd, ["restore", "--worktree", "--", path]);
         break;
       }
       case "deleteUntracked": {
         if (!request.confirm) return fail("Delete needs confirmation");
-        const path = validateRelPath(request.path);
+        const path = authorizeGitPath(fsPolicy, request.path, "delete");
         const state = await gitState(cwd);
         const change = state.files.find((file) => file.path === path);
         if (!change || change.index !== "?") {
@@ -532,7 +601,7 @@ export async function handleGitRequest(
         break;
       case "push": {
         const state = await gitState(cwd);
-        if (PROTECTED.has(state.branch) && !request.confirmProtected) {
+        if (await isProtectedBranch(cwd, state.branch) && !request.confirmProtected) {
           return fail(
             `Protected branch ${state.branch}: confirm push in the panel`,
           );
