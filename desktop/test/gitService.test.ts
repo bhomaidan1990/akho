@@ -44,6 +44,7 @@ test("path and branch validation reject escapes and option injection", () => {
 test("hunk parser keeps file header per hunk", () => {
   const hunks = parseHunks(
     "diff --git a/a.txt b/a.txt\n--- a/a.txt\n+++ b/a.txt\n@@ -1 +1 @@\n-old\n+new\n@@ -5 +5 @@\n-x\n+y\n",
+    "a.txt",
   );
   assert.equal(hunks.length, 2);
   assert.ok(hunks[1].patch.startsWith("diff --git a/a.txt"));
@@ -90,6 +91,7 @@ test("integration status stage hunk commit branch stash remote", async () => {
   const hunk = diff.diff!.hunks[0];
   result = await handleGitRequest(repo, {
     action: "stageHunk",
+    path: hunk.path,
     patch: hunk.patch,
   });
   assert.equal(result.ok, true, result.message);
