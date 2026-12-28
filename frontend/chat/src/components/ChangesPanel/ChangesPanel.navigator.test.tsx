@@ -1,4 +1,3 @@
-import * as prettier from "prettier";
 import { act, fireEvent, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { updateApplyState } from "../../redux/slices/sessionSlice";
