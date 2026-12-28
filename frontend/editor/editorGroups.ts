@@ -86,9 +86,7 @@ function findParentSplit(
   const [left, right] = node.children;
   if (left.id === groupId) return { parent: node, sibling: right };
   if (right.id === groupId) return { parent: node, sibling: left };
-  return (
-    findParentSplit(left, groupId) ?? findParentSplit(right, groupId)
-  );
+  return findParentSplit(left, groupId) ?? findParentSplit(right, groupId);
 }
 
 export function splitActiveEditorGroup(
@@ -216,8 +214,6 @@ export function closeEditorGroup(
   return {
     ...state,
     root: replaceNode(state.root, parent.parent.id, parent.sibling),
-    // The active group is identified by stable ID, not its array index.
-    // Removing an earlier inactive group must not move focus to its neighbor.
     activeGroupId:
       state.activeGroupId === groupId ? fallback.id : state.activeGroupId,
   };
@@ -229,9 +225,7 @@ export function focusNextEditorGroup(
 ): EditorGroupsState {
   const groups = listEditorGroups(state);
   if (groups.length <= 1) return state;
-  const current = groups.findIndex(
-    (group) => group.id === state.activeGroupId,
-  );
+  const current = groups.findIndex((group) => group.id === state.activeGroupId);
   const next = (current + direction + groups.length) % groups.length;
   return { ...state, activeGroupId: groups[next].id };
 }

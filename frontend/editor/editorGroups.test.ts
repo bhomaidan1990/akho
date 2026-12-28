@@ -25,10 +25,10 @@ test("starts with one empty active group", () => {
 test("splits the active group and keeps the existing group first", () => {
   const initial = addEditorTab(createEditorGroupsState(), "group-1", "a.ts");
   const state = splitActiveEditorGroup(initial, "vertical");
-  assert.deepEqual(listEditorGroups(state).map((group) => group.id), [
-    "group-1",
-    "group-2",
-  ]);
+  assert.deepEqual(
+    listEditorGroups(state).map((group) => group.id),
+    ["group-1", "group-2"],
+  );
   assert.equal(state.activeGroupId, "group-2");
   assert.equal(getEditorGroup(state, "group-1")?.activePath, "a.ts");
 });
@@ -36,11 +36,10 @@ test("splits the active group and keeps the existing group first", () => {
 test("supports nested horizontal and vertical splits", () => {
   let state = splitActiveEditorGroup(createEditorGroupsState(), "horizontal");
   state = splitActiveEditorGroup(state, "vertical");
-  assert.deepEqual(listEditorGroups(state).map((group) => group.id), [
-    "group-1",
-    "group-2",
-    "group-3",
-  ]);
+  assert.deepEqual(
+    listEditorGroups(state).map((group) => group.id),
+    ["group-1", "group-2", "group-3"],
+  );
   assert.equal(state.nextId, 4);
 });
 
@@ -95,9 +94,10 @@ test("closing a group collapses its parent split and restores a valid active gro
   state = splitActiveEditorGroup(state, "vertical");
   state = addEditorTab(state, "group-2", "b.ts");
   state = closeEditorGroup(state, "group-2");
-  assert.deepEqual(listEditorGroups(state).map((group) => group.id), [
-    "group-1",
-  ]);
+  assert.deepEqual(
+    listEditorGroups(state).map((group) => group.id),
+    ["group-1"],
+  );
   assert.equal(state.activeGroupId, "group-1");
   assert.equal(getEditorGroup(state, "group-1")?.activePath, "a.ts");
 });
@@ -107,10 +107,10 @@ test("closing an earlier inactive group preserves the active group ID", () => {
   state = splitActiveEditorGroup(state, "horizontal");
   state = activateEditorGroup(state, "group-2");
   state = closeEditorGroup(state, "group-1");
-  assert.deepEqual(listEditorGroups(state).map((group) => group.id), [
-    "group-2",
-    "group-3",
-  ]);
+  assert.deepEqual(
+    listEditorGroups(state).map((group) => group.id),
+    ["group-2", "group-3"],
+  );
   assert.equal(state.activeGroupId, "group-2");
 });
 
