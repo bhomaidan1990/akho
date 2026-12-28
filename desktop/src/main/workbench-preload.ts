@@ -16,6 +16,11 @@ contextBridge.exposeInMainWorld("desktop", {
   readPdf: (path: string) => ipcRenderer.invoke("fs:readPdf", path),
   write: (path: string, content: string) =>
     ipcRenderer.invoke("fs:write", path, content),
+  createFile: (path: string, content: string) =>
+    ipcRenderer.invoke("fs:create", path, content),
+  renameFile: (oldPath: string, newPath: string) =>
+    ipcRenderer.invoke("fs:rename", oldPath, newPath),
+  deleteFile: (path: string) => ipcRenderer.invoke("fs:delete", path),
   complete: (projectId, input) =>
     ipcRenderer.invoke("editor:complete", projectId, input),
   fileEdited: (projectId, edit) =>
