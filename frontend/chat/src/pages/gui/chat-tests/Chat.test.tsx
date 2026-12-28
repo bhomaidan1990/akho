@@ -330,10 +330,6 @@ describe("desktop task views", () => {
   });
 
 
-  test.todo(
-    "incoming completed edits leave the Task panel selected and preserve editor focus",
-  );
-
   test("shows run details at the end of each turn, including one that ends on a tool result", async () => {
     const { store } = await renderWithProviders(<Chat />);
     await act(async () => {
