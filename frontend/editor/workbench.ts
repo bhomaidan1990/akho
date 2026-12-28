@@ -52,7 +52,11 @@ import {
   type Tab,
   visibleReview,
 } from "./review";
-import { collectWorkspaceFiles, filterSettings, filterWorkspaceFiles } from "./searchSettings";
+import {
+  collectWorkspaceFiles,
+  filterSettings,
+  filterWorkspaceFiles,
+} from "./searchSettings";
 import { parseArgvInput } from "./shellPanelInput";
 import { mountWorkspaceSplit, type WorkspaceSplit } from "./workspaceSplit";
 import { savedLine } from "./settingsStatus";
@@ -3225,8 +3229,9 @@ async function openQuickOpen() {
     element("li", "hint", "Indexing workspace files..."),
   );
   input.focus();
-  quickOpenFiles = await collectWorkspaceFiles((dir) => desktop.list(dir));
+  const files = await collectWorkspaceFiles((dir) => desktop.list(dir));
   if (projectId !== activeProjectId || byId("palette").hidden) return;
+  quickOpenFiles = files;
   renderPalette();
 }
 
@@ -3365,15 +3370,19 @@ async function init() {
       closeOverlays();
       return;
     }
-    const key = event.key.toLowerCase();
+    const target = event.target as Node;
+    const inEditorNavigation =
+      byId("editor-pane").contains(target) ||
+      tree.contains(target) ||
+      tabsEl.contains(target);
     if (
       activeProjectId &&
       !overlays.some((overlay) => !overlay.hidden) &&
       (event.ctrlKey || event.metaKey) &&
       !event.shiftKey &&
       !event.altKey &&
-      key === "p" &&
-      byId("workspace-split").contains(event.target as Node)
+      event.key.toLowerCase() === "p" &&
+      inEditorNavigation
     ) {
       event.preventDefault();
       event.stopPropagation();
