@@ -1,6 +1,13 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
@@ -25,11 +32,23 @@ test("porcelain parser handles branch counts and rename", () => {
 });
 
 test("protected branch glob matching supports configurable release patterns", () => {
-  assert.equal(matchesProtectedBranchPattern("release/2026.12", "release/*"), true);
-  assert.equal(matchesProtectedBranchPattern("release-candidate", "release/*"), false);
+  assert.equal(
+    matchesProtectedBranchPattern("release/2026.12", "release/*"),
+    true,
+  );
+  assert.equal(
+    matchesProtectedBranchPattern("release-candidate", "release/*"),
+    false,
+  );
   assert.equal(matchesProtectedBranchPattern("production", "production"), true);
-  assert.equal(matchesProtectedBranchPattern("production", "prod*tionx"), false);
-  assert.equal(matchesProtectedBranchPattern("release/2026", "release/[0-9]*"), false);
+  assert.equal(
+    matchesProtectedBranchPattern("production", "prod*tionx"),
+    false,
+  );
+  assert.equal(
+    matchesProtectedBranchPattern("release/2026", "release/[0-9]*"),
+    false,
+  );
 });
 
 test("path and branch validation reject escapes and option injection", () => {
@@ -128,7 +147,10 @@ test("integration status stage hunk commit branch stash remote", async () => {
   assert.equal(result.state?.protectedBranch, true);
   result = await handleGitRequest(repo, { action: "push" });
   assert.equal(result.ok, false);
-  assert.match(result.message ?? "", /Protected branch release\/candidate/);
+  assert.match(
+    result.message ?? "",
+    /Protected branch release\/candidate/,
+  );
   result = await handleGitRequest(repo, {
     action: "push",
     confirmProtected: true,
@@ -176,7 +198,7 @@ test("diff and untracked deletion reject symlinks resolving outside the workspac
   const outside = join(root, "outside");
   mkdirSync(outside, { recursive: true });
   const externalFile = join(outside, "secret.txt");
-  writeFileSync(externalFile, "must remain untouched\\n");
+  writeFileSync(externalFile, "must remain untouched\n");
   const link = join(repo, "outside-link");
   symlinkSync(outside, link, "dir");
 
@@ -194,7 +216,7 @@ test("diff and untracked deletion reject symlinks resolving outside the workspac
     confirm: true,
   });
   assert.equal(deletion.ok, false);
-  assert.equal(readFileSync(externalFile, "utf8"), "must remain untouched\\n");
+  assert.equal(readFileSync(externalFile, "utf8"), "must remain untouched\n");
   rmSync(link, { force: true });
 });
 
