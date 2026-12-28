@@ -301,7 +301,9 @@ describe("Agent Plugins 1.1.0 packaging", () => {
   });
 
   it("gives same-name plugin packages distinct stable instance identities", () => {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), "akho-plugin-instance-"));
+    const root = fs.mkdtempSync(
+      path.join(os.tmpdir(), "akho-plugin-instance-"),
+    );
     try {
       const workspaceRoot = path.join(
         root,
@@ -311,18 +313,15 @@ describe("Agent Plugins 1.1.0 packaging", () => {
         "same-name",
       );
       const globalRoot = path.join(root, "global", "plugins", "same-name");
-      const workspaceId = getAgentPluginInstanceId(
-        workspaceRoot,
-        "workspace",
-      );
+      const workspaceId = getAgentPluginInstanceId(workspaceRoot, "workspace");
       const globalId = getAgentPluginInstanceId(globalRoot, "user");
       expect(workspaceId).not.toBe(globalId);
-      expect(
-        getAgentPluginInstanceId(workspaceRoot, "user"),
-      ).not.toBe(workspaceId);
-      expect(
-        getAgentPluginInstanceId(workspaceRoot, "workspace"),
-      ).toBe(workspaceId);
+      expect(getAgentPluginInstanceId(workspaceRoot, "user")).not.toBe(
+        workspaceId,
+      );
+      expect(getAgentPluginInstanceId(workspaceRoot, "workspace")).toBe(
+        workspaceId,
+      );
     } finally {
       fs.rmSync(root, { recursive: true, force: true });
     }
@@ -332,12 +331,7 @@ describe("Agent Plugins 1.1.0 packaging", () => {
     const workspace = fs.mkdtempSync(
       path.join(os.tmpdir(), "akho-agent-plugin-http-identity-"),
     );
-    const pluginRoot = path.join(
-      workspace,
-      ".continue",
-      "plugins",
-      "github",
-    );
+    const pluginRoot = path.join(workspace, ".continue", "plugins", "github");
     fs.mkdirSync(pluginRoot, { recursive: true });
     fs.writeFileSync(
       path.join(pluginRoot, "plugin.json"),
@@ -426,9 +420,7 @@ describe("Agent Plugins 1.1.0 packaging", () => {
   });
 
   it("rejects credential-bearing arguments in third-party MCP packages", () => {
-    const root = fs.mkdtempSync(
-      path.join(os.tmpdir(), "akho-plugin-args-"),
-    );
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "akho-plugin-args-"));
     try {
       expect(
         validateServer(

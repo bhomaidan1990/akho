@@ -316,7 +316,9 @@ export async function addMcpServers(
         server.agentPlugin?.pluginName,
       ]
         .filter((name): name is string => typeof name === "string")
-        .some((name) => candidateIdentities.has(canonicalMcpServerIdentity(name))),
+        .some((name) =>
+          candidateIdentities.has(canonicalMcpServerIdentity(name)),
+        ),
     );
     if (legacyCollision) {
       throw new Error(

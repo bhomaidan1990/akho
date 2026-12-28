@@ -135,10 +135,32 @@ describe("MCP trust integration (workspace .mcp.json lifecycle)", () => {
 
   it("does not load a plugin server that duplicates a legacy MCP identity", async () => {
     writeMcpJson({ command: "node", args: [baseArg] });
-    await addMcpServers(
-      ide,
-      [{ name: serverName, command: "node", args: ["plugin-server.mjs"] }],
-      "workspace",
+    const pluginRoot = path.join(
+      workspaceDir,
+      ".continue",
+      "plugins",
+      serverName,
+    );
+    fs.mkdirSync(pluginRoot, { recursive: true });
+    fs.writeFileSync(
+      path.join(pluginRoot, "plugin.json"),
+      JSON.stringify({
+        $schema: "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
+        name: serverName,
+      }),
+    );
+    fs.writeFileSync(
+      path.join(pluginRoot, "mcp.json"),
+      JSON.stringify({
+        $schema: "https://agent-plugins.org/schemas/1.1.0/mcp.schema.json",
+        mcpServers: {
+          [serverName]: {
+            type: "stdio",
+            command: "node",
+            args: ["plugin-server.mjs"],
+          },
+        },
+      }),
     );
 
     const { mcpServers, errors } = await loadJsonMcpConfigs(ide, false);

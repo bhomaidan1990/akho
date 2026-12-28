@@ -222,7 +222,6 @@ describe("mcp fingerprint stability (no re-consent)", () => {
     );
   });
 
-
   it("normalizes absent vs empty args/env/cwd and URL casing/default port", () => {
     const minimal: InternalMcpOptions = {
       id: "min",

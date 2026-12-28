@@ -874,19 +874,28 @@ Alternatively set them in ~/.continue/.env or the process environment.`,
       }
       const dataDirectory = resolve(realDataRoot, plugin.instanceId);
       if (!isWithin(realDataRoot, dataDirectory)) {
-        throw new Error("Agent Plugin data directory escapes the managed plugin-data root");
+        throw new Error(
+          "Agent Plugin data directory escapes the managed plugin-data root",
+        );
       }
       let existingAncestor = dataDirectory;
-      while (!existsSync(existingAncestor) && existingAncestor !== realDataRoot) {
+      while (
+        !existsSync(existingAncestor) &&
+        existingAncestor !== realDataRoot
+      ) {
         existingAncestor = resolve(existingAncestor, "..");
       }
       if (!isWithin(realDataRoot, realpathSync(existingAncestor))) {
-        throw new Error("Agent Plugin data directory traverses a symlink outside plugin-data");
+        throw new Error(
+          "Agent Plugin data directory traverses a symlink outside plugin-data",
+        );
       }
       mkdirSync(dataDirectory, { recursive: true, mode: 0o700 });
       pluginData = realpathSync(dataDirectory);
       if (!isWithin(realDataRoot, pluginData)) {
-        throw new Error("Agent Plugin data directory escapes the managed plugin-data root");
+        throw new Error(
+          "Agent Plugin data directory escapes the managed plugin-data root",
+        );
       }
       expandPluginValues = (value) =>
         value.replace(

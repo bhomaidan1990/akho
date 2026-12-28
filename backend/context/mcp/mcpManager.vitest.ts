@@ -220,11 +220,13 @@ describe("mcpManager", () => {
   it("preserves single-server HTTP identity, edits credentials, and refuses package rename", async () => {
     await addMcpServers(
       ide,
-      [{
-        name: "remote-api",
-        url: "https://example.com/mcp",
-        apiKey: "${{ secrets.REMOTE_API_KEY }}",
-      }],
+      [
+        {
+          name: "remote-api",
+          url: "https://example.com/mcp",
+          apiKey: "${{ secrets.REMOTE_API_KEY }}",
+        },
+      ],
       "workspace",
     );
     const loaded = await loadAgentPluginMcpServers(ide, undefined, false);
@@ -407,12 +409,11 @@ describe("mcpManager", () => {
     ).toBe(false);
   });
 
-
   it("refuses to overwrite an existing server file or duplicate names", async () => {
     await addMcpServers(ide, [{ name: "echo", command: "node" }], "workspace");
     await expect(
       addMcpServers(ide, [{ name: "echo", command: "node" }], "workspace"),
-    ).rejects.toThrow(/already exists/);
+    ).rejects.toThrow(/conflicts with existing/);
     await expect(
       addMcpServers(
         ide,
