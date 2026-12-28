@@ -52,39 +52,38 @@ describe("ChangesPanel navigator", () => {
   });
 
   it("keeps same-file transactions independently selectable and settleable", async () => {
-      const { store, ideMessenger } = await setup();
-      const post = vi.spyOn(ideMessenger, "post");
-      act(() => {
-        store.dispatch(
-          updateApplyState({
-            ...edit,
-            streamId: "two",
-            txId: "tx-2",
-          }),
-        );
-      });
-
-      expect(
-        screen.getByRole("button", { name: "Open review tx-1 in editor" }),
-      ).toBeVisible();
-      expect(
-        screen.getByRole("button", { name: "Open review tx-2 in editor" }),
-      ).toBeVisible();
-
-      fireEvent.click(
-        screen.getByTestId("changes-panel-transaction-tx-1-reject-button"),
+    const { store, ideMessenger } = await setup();
+    const post = vi.spyOn(ideMessenger, "post");
+    act(() => {
+      store.dispatch(
+        updateApplyState({
+          ...edit,
+          streamId: "two",
+          txId: "tx-2",
+        }),
       );
+    });
 
-      expect(post).toHaveBeenCalledWith(
-        "rejectDiff",
-        expect.objectContaining({ txId: "tx-1" }),
-      );
-      expect(post).not.toHaveBeenCalledWith(
-        "rejectDiff",
-        expect.objectContaining({ txId: "tx-2" }),
-      );
-    },
-  );
+    expect(
+      screen.getByRole("button", { name: "Open review tx-1 in editor" }),
+    ).toBeVisible();
+    expect(
+      screen.getByRole("button", { name: "Open review tx-2 in editor" }),
+    ).toBeVisible();
+
+    fireEvent.click(
+      screen.getByTestId("changes-panel-transaction-tx-1-reject-button"),
+    );
+
+    expect(post).toHaveBeenCalledWith(
+      "rejectDiff",
+      expect.objectContaining({ txId: "tx-1" }),
+    );
+    expect(post).not.toHaveBeenCalledWith(
+      "rejectDiff",
+      expect.objectContaining({ txId: "tx-2" }),
+    );
+  });
 
   it(
     "keeps applying files visible and opens them without a review transaction",
