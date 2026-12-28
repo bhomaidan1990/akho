@@ -50,42 +50,39 @@ describe("ChangesPanel navigator", () => {
     });
   });
 
-  it(
-    "keeps same-file transactions independently selectable and settleable",
-    async () => {
-      const { store, ideMessenger } = await setup();
-      const post = vi.spyOn(ideMessenger, "post");
-      act(() => {
-        store.dispatch(
-          updateApplyState({
-            ...edit,
-            streamId: "two",
-            txId: "tx-2",
-          }),
-        );
-      });
-
-      expect(
-        screen.getByRole("button", { name: "Open review tx-1 in editor" }),
-      ).toBeVisible();
-      expect(
-        screen.getByRole("button", { name: "Open review tx-2 in editor" }),
-      ).toBeVisible();
-
-      fireEvent.click(
-        screen.getByTestId("changes-panel-transaction-tx-1-reject-button"),
+  it("keeps same-file transactions independently selectable and settleable", async () => {
+    const { store, ideMessenger } = await setup();
+    const post = vi.spyOn(ideMessenger, "post");
+    act(() => {
+      store.dispatch(
+        updateApplyState({
+          ...edit,
+          streamId: "two",
+          txId: "tx-2",
+        }),
       );
+    });
 
-      expect(post).toHaveBeenCalledWith(
-        "rejectDiff",
-        expect.objectContaining({ txId: "tx-1" }),
-      );
-      expect(post).not.toHaveBeenCalledWith(
-        "rejectDiff",
-        expect.objectContaining({ txId: "tx-2" }),
-      );
-    },
-  );
+    expect(
+      screen.getByRole("button", { name: "Open review tx-1 in editor" }),
+    ).toBeVisible();
+    expect(
+      screen.getByRole("button", { name: "Open review tx-2 in editor" }),
+    ).toBeVisible();
+
+    fireEvent.click(
+      screen.getByTestId("changes-panel-transaction-tx-1-reject-button"),
+    );
+
+    expect(post).toHaveBeenCalledWith(
+      "rejectDiff",
+      expect.objectContaining({ txId: "tx-1" }),
+    );
+    expect(post).not.toHaveBeenCalledWith(
+      "rejectDiff",
+      expect.objectContaining({ txId: "tx-2" }),
+    );
+  });
 
   it("keeps applying files visible alongside pending reviews", async () => {
     const { store } = await setup();
@@ -105,19 +102,14 @@ describe("ChangesPanel navigator", () => {
     ).toBeVisible();
   });
 
-  it(
-    "uses the Changes panel as a navigator instead of rendering a duplicate full diff",
-    async () => {
-      await setup();
+  it("uses the Changes panel as a navigator instead of rendering a duplicate full diff", async () => {
+    await setup();
 
-      expect(screen.getByTestId("changes-panel")).toBeVisible();
-      expect(screen.getByText("a.ts")).toBeVisible();
-      expect(
-        screen.getByRole("button", { name: "Open review tx-1 in editor" }),
-      ).toBeVisible();
-      expect(
-        screen.queryByRole("group", { name: "Change 1 of 2" }),
-      ).toBeNull();
-    },
-  );
+    expect(screen.getByTestId("changes-panel")).toBeVisible();
+    expect(screen.getByText("a.ts")).toBeVisible();
+    expect(
+      screen.getByRole("button", { name: "Open review tx-1 in editor" }),
+    ).toBeVisible();
+    expect(screen.queryByRole("group", { name: "Change 1 of 2" })).toBeNull();
+  });
 });

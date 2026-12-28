@@ -184,4 +184,3 @@ export function diffStats(lines: DiffLine[] | null): {
     removed: lines.filter((line) => line.kind === "removed").length,
   };
 }
-

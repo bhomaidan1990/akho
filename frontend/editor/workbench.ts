@@ -445,7 +445,8 @@ function renderTabs() {
   closeAll.type = "button";
   closeAll.tabIndex = -1;
   closeAll.setAttribute("aria-label", "Close all review tabs");
-  closeAll.title = "Close all review tabs without accepting or rejecting changes";
+  closeAll.title =
+    "Close all review tabs without accepting or rejecting changes";
   closeAll.textContent = "Close all";
   closeAll.onclick = closeAllReviewTabs;
   tabsEl.replaceChildren(
@@ -461,12 +462,14 @@ function renderTabs() {
   const selectedPath = review?.filepath
     ? toRelative(review.filepath)
     : activeTab?.path;
-  document.querySelectorAll(".node[data-path]").forEach((node) =>
-    node.classList.toggle(
-      "active",
-      (node as HTMLElement).dataset.path === selectedPath,
-    ),
-  );
+  document
+    .querySelectorAll(".node[data-path]")
+    .forEach((node) =>
+      node.classList.toggle(
+        "active",
+        (node as HTMLElement).dataset.path === selectedPath,
+      ),
+    );
 }
 
 const IMAGE_EXTENSIONS = new Set([
