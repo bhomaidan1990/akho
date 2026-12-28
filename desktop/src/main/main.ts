@@ -77,9 +77,12 @@ import {
 import { recordDesktopFailure } from "./diagnostics/diagnosticsStore";
 import type { BrowserResult } from "@continuedev/shared/contracts/browser";
 import {
+  createAuthorizedText,
+  deleteAuthorized,
   listAuthorized,
   readAuthorizedBytes,
   readAuthorizedText,
+  renameAuthorized,
   writeAuthorizedText,
 } from "../security/safeFs.ts";
 import {
@@ -2969,6 +2972,15 @@ function createWindow() {
       100 * 1024 * 1024,
     );
   });
+  handleWorkbench("fs:create", (_event, path: string, content: string) =>
+    createAuthorizedText(workspaceFsPolicy(requireActive()), path, content),
+  );
+  handleWorkbench("fs:rename", (_event, oldPath: string, newPath: string) =>
+    renameAuthorized(workspaceFsPolicy(requireActive()), oldPath, newPath),
+  );
+  handleWorkbench("fs:delete", (_event, path: string) =>
+    deleteAuthorized(workspaceFsPolicy(requireActive()), path),
+  );
   handleWorkbench("fs:write", (_event, path: string, content: string) =>
     writeAuthorizedText(workspaceFsPolicy(requireActive()), path, content),
   );
