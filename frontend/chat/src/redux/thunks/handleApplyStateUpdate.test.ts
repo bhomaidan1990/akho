@@ -111,6 +111,23 @@ describe("handleApplyStateUpdate", () => {
       );
     });
 
+    it("opens the review when an inline edit is done", async () => {
+      (window as { isDesktopShell?: boolean }).isDesktopShell = true;
+      await handleApplyStateUpdate({
+        streamId: EDIT_MODE_STREAM_ID,
+        status: "done",
+        filepath: "test.txt",
+        txId: "tx-1",
+        numDiffs: 1,
+      })(mockDispatch, mockGetState, mockExtra);
+
+      expect(mockExtra.ideMessenger.post).toHaveBeenCalledWith("showFile", {
+        filepath: "test.txt",
+        txId: "tx-1",
+      });
+      (window as { isDesktopShell?: boolean }).isDesktopShell = false;
+    });
+
     it("should exit edit mode when status is closed", async () => {
       const toolCallState: ToolCallState = {
         toolCallId: "test-tool-call",

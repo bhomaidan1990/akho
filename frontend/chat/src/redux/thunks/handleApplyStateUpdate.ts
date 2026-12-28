@@ -56,6 +56,12 @@ export const handleApplyStateUpdate = createAsyncThunk<
       !applyState.txOutcome || applyState.txOutcome === "applied";
     if (applyState.streamId === EDIT_MODE_STREAM_ID) {
       dispatch(updateEditStateApplyState(applyState));
+      if (applyState.status === "done" && isDesktopShell()) {
+        extra.ideMessenger.post("showFile", {
+          filepath: applyState.filepath,
+          txId: applyState.txId,
+        });
+      }
 
       if (applyState.status === "closed") {
         const toolCallState = findToolCallById(
