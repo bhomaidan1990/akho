@@ -207,9 +207,6 @@ export function closeEditorGroup(
   const parent = findParentSplit(state.root, groupId);
   if (!parent) return state;
 
-  const oldActiveIndex = groups.findIndex(
-    (group) => group.id === state.activeGroupId,
-  );
   const closingIndex = groups.findIndex((group) => group.id === groupId);
   const remaining = groups.filter((group) => group.id !== groupId);
   const fallback =
@@ -219,10 +216,10 @@ export function closeEditorGroup(
   return {
     ...state,
     root: replaceNode(state.root, parent.parent.id, parent.sibling),
+    // The active group is identified by stable ID, not its array index.
+    // Removing an earlier inactive group must not move focus to its neighbor.
     activeGroupId:
-      state.activeGroupId === groupId
-        ? fallback.id
-        : remaining[Math.min(oldActiveIndex, remaining.length - 1)].id,
+      state.activeGroupId === groupId ? fallback.id : state.activeGroupId,
   };
 }
 
