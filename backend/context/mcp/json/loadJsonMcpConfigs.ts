@@ -214,7 +214,11 @@ export async function loadJsonMcpConfigs(
       globalRequestOptions,
     );
   });
-  const agentPlugins = await loadAgentPluginMcpServers(ide, globalRequestOptions, includeGlobal);
+  const agentPlugins = await loadAgentPluginMcpServers(
+    ide,
+    globalRequestOptions,
+    includeGlobal,
+  );
   errors.push(...agentPlugins.errors);
   const knownIds = new Set(mcpServers.map((server) => server.id));
   const pluginServers = agentPlugins.mcpServers.filter((server) => {

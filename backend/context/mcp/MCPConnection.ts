@@ -13,7 +13,14 @@ import {
 import type { JsonSchemaValidator } from "@modelcontextprotocol/sdk/validation";
 import { AjvJsonSchemaValidator } from "@modelcontextprotocol/sdk/validation/ajv";
 import { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
-import { accessSync, constants as fsConstants, existsSync, mkdirSync, realpathSync, statSync } from "fs";
+import {
+  accessSync,
+  constants as fsConstants,
+  existsSync,
+  mkdirSync,
+  realpathSync,
+  statSync,
+} from "fs";
 import { delimiter, isAbsolute, join, relative, resolve } from "path";
 import { homedir } from "os";
 import { fileURLToPath } from "url";
@@ -115,8 +122,10 @@ export function resolveMcpCommand(
 
 function isWithin(root: string, target: string): boolean {
   const relativePath = relative(root, target);
-  return relativePath === "" ||
-    (!relativePath.startsWith("..") && !isAbsolute(relativePath));
+  return (
+    relativePath === "" ||
+    (!relativePath.startsWith("..") && !isAbsolute(relativePath))
+  );
 }
 
 function resolvePluginPackagePath(root: string, value: string): string {
@@ -129,7 +138,11 @@ function resolvePluginPackagePath(root: string, value: string): string {
   return target;
 }
 
-function resolvePluginWorkingDirectory(root: string, data: string, configured?: string): string {
+function resolvePluginWorkingDirectory(
+  root: string,
+  data: string,
+  configured?: string,
+): string {
   const rootPath = realpathSync(root);
   const dataPath = realpathSync(data);
   let target: string;
@@ -141,10 +154,16 @@ function resolvePluginWorkingDirectory(root: string, data: string, configured?: 
     target = dataPath;
     boundary = dataPath;
   } else if (configured.startsWith("${PLUGIN_ROOT}/")) {
-    target = resolvePluginPackagePath(rootPath, `./${configured.slice("${PLUGIN_ROOT}/".length)}`);
+    target = resolvePluginPackagePath(
+      rootPath,
+      `./${configured.slice("${PLUGIN_ROOT}/".length)}`,
+    );
     boundary = rootPath;
   } else if (configured.startsWith("${PLUGIN_DATA}/")) {
-    const candidate = resolve(dataPath, configured.slice("${PLUGIN_DATA}/".length));
+    const candidate = resolve(
+      dataPath,
+      configured.slice("${PLUGIN_DATA}/".length),
+    );
     if (!isWithin(dataPath, candidate)) {
       throw new Error("Agent Plugin working directory escapes PLUGIN_DATA");
     }
@@ -153,7 +172,9 @@ function resolvePluginWorkingDirectory(root: string, data: string, configured?: 
       existingAncestor = resolve(existingAncestor, "..");
     }
     if (!isWithin(dataPath, realpathSync(existingAncestor))) {
-      throw new Error("Agent Plugin working directory traverses a symlink outside PLUGIN_DATA");
+      throw new Error(
+        "Agent Plugin working directory traverses a symlink outside PLUGIN_DATA",
+      );
     }
     mkdirSync(candidate, { recursive: true, mode: 0o700 });
     target = realpathSync(candidate);
@@ -165,8 +186,14 @@ function resolvePluginWorkingDirectory(root: string, data: string, configured?: 
     throw new Error("Invalid Agent Plugin working directory");
   }
   const relativePath = relative(boundary, target);
-  if (relativePath.startsWith("..") || isAbsolute(relativePath) || !statSync(target).isDirectory()) {
-    throw new Error("Agent Plugin working directory escapes its allowed root or is not a directory");
+  if (
+    relativePath.startsWith("..") ||
+    isAbsolute(relativePath) ||
+    !statSync(target).isDirectory()
+  ) {
+    throw new Error(
+      "Agent Plugin working directory escapes its allowed root or is not a directory",
+    );
   }
   return target;
 }
@@ -846,14 +873,24 @@ Alternatively set them in ~/.continue/.env or the process environment.`,
       mkdirSync(dataDirectory, { recursive: true, mode: 0o700 });
       pluginData = realpathSync(dataDirectory);
       if (!isWithin(realDataRoot, pluginData)) {
-        throw new Error("Agent Plugin data directory escapes the managed plugin-data root");
+        throw new Error(
+          "Agent Plugin data directory escapes the managed plugin-data root",
+        );
       }
-      expandPluginValues = (value) => value.replace(/\$\{(PLUGIN_ROOT|PLUGIN_DATA)\}/g, (_match, variable: string) =>
-        variable === "PLUGIN_ROOT" ? pluginRoot! : pluginData!,
-      );
+      expandPluginValues = (value) =>
+        value.replace(
+          /\$\{(PLUGIN_ROOT|PLUGIN_DATA)\}/g,
+          (_match, variable: string) =>
+            variable === "PLUGIN_ROOT" ? pluginRoot! : pluginData!,
+        );
     }
     const expandedEnv = plugin
-      ? Object.fromEntries(Object.entries(options.env ?? {}).map(([key, value]) => [key, expandPluginValues(value)]))
+      ? Object.fromEntries(
+          Object.entries(options.env ?? {}).map(([key, value]) => [
+            key,
+            expandPluginValues(value),
+          ]),
+        )
       : options.env;
     const env = {
       ...commonEnvVars,

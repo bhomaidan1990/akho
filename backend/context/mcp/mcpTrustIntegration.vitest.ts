@@ -99,7 +99,14 @@ describe("MCP trust integration (workspace .mcp.json lifecycle)", () => {
         fs.readdirSync(new URL(uri)).map((name) => {
           const childUri = `${uri.replace(/\/$/, "")}/${name}`;
           const stat = fs.lstatSync(new URL(childUri));
-          return [name, (stat.isSymbolicLink() ? 64 : stat.isDirectory() ? 2 : 1) as FileType];
+          return [
+            name,
+            (stat.isSymbolicLink()
+              ? 64
+              : stat.isDirectory()
+                ? 2
+                : 1) as FileType,
+          ];
         }),
       readFile: async (uri: string) => fs.readFileSync(new URL(uri), "utf8"),
       writeFile: async (uri: string, contents: string) =>
@@ -137,7 +144,7 @@ describe("MCP trust integration (workspace .mcp.json lifecycle)", () => {
     const { mcpServers, errors } = await loadJsonMcpConfigs(ide, false);
     expect(mcpServers).toHaveLength(1);
     expect(mcpServers[0].sourceFile).toContain(".mcp.json");
-    expect(mcpServers[0].args).toEqual([baseArg]);
+    expect("args" in mcpServers[0] && mcpServers[0].args).toEqual([baseArg]);
     expect(errors).toHaveLength(1);
     expect(errors[0].message).toContain("legacy MCP source");
   });

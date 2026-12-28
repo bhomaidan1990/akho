@@ -21,7 +21,8 @@ function makePluginIde(workspaceDir: string): IDE {
   return {
     getWorkspaceDirs: async () => [pathToFileURL(workspaceDir).toString()],
     fileExists: async (uri: string) => fs.existsSync(fileURLToPath(uri)),
-    readFile: async (uri: string) => fs.readFileSync(fileURLToPath(uri), "utf8"),
+    readFile: async (uri: string) =>
+      fs.readFileSync(fileURLToPath(uri), "utf8"),
     listDir: async (uri: string) =>
       fs.readdirSync(fileURLToPath(uri)).map((name) => {
         const stat = fs.lstatSync(path.join(fileURLToPath(uri), name));
@@ -33,33 +34,50 @@ function makePluginIde(workspaceDir: string): IDE {
 
 describe("Agent Plugins 1.1.0 packaging", () => {
   it("loads standard MCP packages and isolates invalid server entries", async () => {
-    const workspace = fs.mkdtempSync(path.join(os.tmpdir(), "akho-agent-plugin-load-"));
-    const pluginRoot = path.join(workspace, ".continue", "plugins", "remote-tools");
+    const workspace = fs.mkdtempSync(
+      path.join(os.tmpdir(), "akho-agent-plugin-load-"),
+    );
+    const pluginRoot = path.join(
+      workspace,
+      ".continue",
+      "plugins",
+      "remote-tools",
+    );
     fs.mkdirSync(pluginRoot, { recursive: true });
-    fs.writeFileSync(path.join(pluginRoot, "plugin.json"), JSON.stringify({
-      $schema: AGENT_PLUGIN_MANIFEST_SCHEMA,
-      name: "remote-tools",
-    }));
-    fs.writeFileSync(path.join(pluginRoot, "mcp.json"), JSON.stringify({
-      $schema: AGENT_PLUGIN_MCP_SCHEMA,
-      mcpServers: {
-        api: {
-          type: "streamable-http",
-          url: "https://example.com/mcp",
-          extensions: {
-            "com.akho.desktop": {
-              apiKey: "${{ secrets.REMOTE_API_KEY }}",
+    fs.writeFileSync(
+      path.join(pluginRoot, "plugin.json"),
+      JSON.stringify({
+        $schema: AGENT_PLUGIN_MANIFEST_SCHEMA,
+        name: "remote-tools",
+      }),
+    );
+    fs.writeFileSync(
+      path.join(pluginRoot, "mcp.json"),
+      JSON.stringify({
+        $schema: AGENT_PLUGIN_MCP_SCHEMA,
+        mcpServers: {
+          api: {
+            type: "streamable-http",
+            url: "https://example.com/mcp",
+            extensions: {
+              "com.akho.desktop": {
+                apiKey: "${{ secrets.REMOTE_API_KEY }}",
+              },
             },
           },
+          invalid: {
+            type: "stdio",
+            command: "../../outside",
+          },
         },
-        invalid: {
-          type: "stdio",
-          command: "../../outside",
-        },
-      },
-    }));
+      }),
+    );
     try {
-      const result = await loadAgentPluginMcpServers(makePluginIde(workspace), undefined, false);
+      const result = await loadAgentPluginMcpServers(
+        makePluginIde(workspace),
+        undefined,
+        false,
+      );
       expect(result.mcpServers).toHaveLength(1);
       expect(result.mcpServers[0]).toMatchObject({
         id: "agent-plugin:remote-tools/api",
@@ -73,20 +91,30 @@ describe("Agent Plugins 1.1.0 packaging", () => {
         },
       });
       expect(result.errors).toHaveLength(1);
-      expect(result.errors[0].message).toContain("Skipped Agent Plugin MCP server remote-tools/invalid");
+      expect(result.errors[0].message).toContain(
+        "Skipped Agent Plugin MCP server remote-tools/invalid",
+      );
     } finally {
       fs.rmSync(workspace, { recursive: true, force: true });
     }
   });
 
   it("keeps a legacy server id for one-server packages and namespaces multi-server packages", () => {
-    expect(agentPluginServerId("blender-lab", "blender-lab")).toBe("blender-lab");
-    expect(agentPluginServerId("acme.tools", "github")).toBe("agent-plugin:acme.tools/github");
+    expect(agentPluginServerId("blender-lab", "blender-lab")).toBe(
+      "blender-lab",
+    );
+    expect(agentPluginServerId("acme.tools", "github")).toBe(
+      "agent-plugin:acme.tools/github",
+    );
   });
 
   it("preserves single-server names and qualifies multi-server names", () => {
-    expect(agentPluginServerDisplayName("blender-lab", "blender-lab")).toBe("blender-lab");
-    expect(agentPluginServerDisplayName("acme.tools", "github")).toBe("acme.tools.github");
+    expect(agentPluginServerDisplayName("blender-lab", "blender-lab")).toBe(
+      "blender-lab",
+    );
+    expect(agentPluginServerDisplayName("acme.tools", "github")).toBe(
+      "acme.tools.github",
+    );
   });
 
   it("writes the standard manifest and MCP config and keeps secrets in Akho extensions", () => {
@@ -111,9 +139,16 @@ describe("Agent Plugins 1.1.0 packaging", () => {
       type: "streamable-http",
       headers: { "X-MCP-Toolsets": "repos,issues,pull_requests" },
     });
-    expect(JSON.stringify({ url: mcp.mcpServers.GitHub.url, headers: mcp.mcpServers.GitHub.headers })).not.toContain("GITHUB_MCP_TOKEN");
-    expect(mcp.mcpServers.GitHub.extensions["com.akho.desktop"].secretHeaders.Authorization)
-      .toBe("Bearer ${{ secrets.GITHUB_MCP_TOKEN }}");
+    expect(
+      JSON.stringify({
+        url: mcp.mcpServers.GitHub.url,
+        headers: mcp.mcpServers.GitHub.headers,
+      }),
+    ).not.toContain("GITHUB_MCP_TOKEN");
+    expect(
+      mcp.mcpServers.GitHub.extensions["com.akho.desktop"].secretHeaders
+        .Authorization,
+    ).toBe("Bearer ${{ secrets.GITHUB_MCP_TOKEN }}");
   });
 
   it("moves secret environment values into the Akho extension and supports plugin cwd placeholders", () => {
@@ -148,96 +183,160 @@ describe("Agent Plugins 1.1.0 packaging", () => {
       apiKey: "${{ secrets.REMOTE_API_KEY }}",
     });
     const server = JSON.parse(pkg.mcpJson).mcpServers["remote-api"];
-    expect(server.extensions["com.akho.desktop"].apiKey).toBe("${{ secrets.REMOTE_API_KEY }}");
+    expect(server.extensions["com.akho.desktop"].apiKey).toBe(
+      "${{ secrets.REMOTE_API_KEY }}",
+    );
     expect(server.url).toBe("https://example.com/mcp");
-    expect(() => createAgentPluginPackage({
-      name: "insecure",
-      url: "http://example.com/mcp",
-    })).toThrow(/HTTPS/);
+    expect(() =>
+      createAgentPluginPackage({
+        name: "insecure",
+        url: "http://example.com/mcp",
+      }),
+    ).toThrow(/HTTPS/);
   });
 
   it("validates the Akho extension secret boundary", () => {
-    expect(validateAkhoExtension({
-      secretEnv: { PLUGIN_ROOT: "${{ secrets.OVERRIDE }}" },
-    }).extension).toBeUndefined();
-    expect(validateAkhoExtension({
-      secretHeaders: { "Bad Header": "${{ secrets.HEADER }}" },
-    }).extension).toBeUndefined();
-    expect(validateAkhoExtension({
-      secretUrl: "http://example.com/mcp?token=${{ secrets.API_TOKEN }}",
-    }).extension).toBeUndefined();
-    expect(validateAkhoExtension({
-      secretUrl: "https://example.com/mcp?token=${{ secrets.API_TOKEN }}",
-    }).extension).toBeDefined();
+    expect(
+      validateAkhoExtension({
+        secretEnv: { PLUGIN_ROOT: "${{ secrets.OVERRIDE }}" },
+      }).extension,
+    ).toBeUndefined();
+    expect(
+      validateAkhoExtension({
+        secretHeaders: { "Bad Header": "${{ secrets.HEADER }}" },
+      }).extension,
+    ).toBeUndefined();
+    expect(
+      validateAkhoExtension({
+        secretUrl: "http://example.com/mcp?token=${{ secrets.API_TOKEN }}",
+      }).extension,
+    ).toBeUndefined();
+    expect(
+      validateAkhoExtension({
+        secretUrl: "https://example.com/mcp?token=${{ secrets.API_TOKEN }}",
+      }).extension,
+    ).toBeDefined();
+  });
+
+  it("keeps a non-portable local command in the Akho extension", () => {
+    const server = createAgentPluginServerConfig({
+      name: "local-node",
+      command: "/opt/node/bin/node",
+      args: ["server.mjs"],
+    });
+    expect(server).toMatchObject({
+      type: "stdio",
+      command: "node",
+      extensions: {
+        "com.akho.desktop": { localCommand: "/opt/node/bin/node" },
+      },
+    });
+    expect(
+      validateAkhoExtension({ localCommand: "/opt/node/bin/node" }).extension,
+    ).toBeDefined();
+    expect(
+      validateAkhoExtension({ localCommand: "" }).extension,
+    ).toBeUndefined();
   });
 
   it("rejects reserved plugin process variables and malformed HTTP headers", () => {
-    expect(() => createAgentPluginServerConfig({
-      name: "reserved",
-      command: "node",
-      env: { PLUGIN_ROOT: "/tmp/override" },
-    })).toThrow(/reserved by Agent Plugins/);
-    expect(() => createAgentPluginServerConfig({
-      name: "headers",
-      url: "https://example.com/mcp",
-      headers: { "Bad Header": "value" },
-    })).toThrow(/Invalid HTTP header/);
+    expect(() =>
+      createAgentPluginServerConfig({
+        name: "reserved",
+        command: "node",
+        env: { PLUGIN_ROOT: "/tmp/override" },
+      }),
+    ).toThrow(/reserved by Agent Plugins/);
+    expect(() =>
+      createAgentPluginServerConfig({
+        name: "headers",
+        url: "https://example.com/mcp",
+        headers: { "Bad Header": "value" },
+      }),
+    ).toThrow(/Invalid header/);
   });
 
   it("does not package plaintext credentials", () => {
-    expect(() => createAgentPluginPackage({
-      name: "unsafe",
-      url: "https://example.com/mcp",
-      headers: { Authorization: "Bearer plaintext-token" },
-    })).toThrow(/secret reference/);
-    expect(() => createAgentPluginPackage({
-      name: "unsafe",
-      command: "node",
-      env: { API_TOKEN: "plaintext-token" },
-    })).toThrow(/secret reference/);
+    expect(() =>
+      createAgentPluginPackage({
+        name: "unsafe",
+        url: "https://example.com/mcp",
+        headers: { Authorization: "Bearer plaintext-token" },
+      }),
+    ).toThrow(/secret reference/);
+    expect(() =>
+      createAgentPluginPackage({
+        name: "unsafe",
+        command: "node",
+        env: { API_TOKEN: "plaintext-token" },
+      }),
+    ).toThrow(/secret reference/);
   });
 
   it("rejects non-object extension namespace values", () => {
-    expect(validateManifest({
-      $schema: AGENT_PLUGIN_MANIFEST_SCHEMA,
-      name: "bad-extension",
-      extensions: { "com.example.plugin": "not-an-object" },
-    }).manifest).toBeUndefined();
-    expect(validateManifest({
-      $schema: AGENT_PLUGIN_MANIFEST_SCHEMA,
-      name: "good-extension",
-      extensions: { "com.example.plugin": { enabled: true } },
-    }).manifest?.name).toBe("good-extension");
+    expect(
+      validateManifest({
+        $schema: AGENT_PLUGIN_MANIFEST_SCHEMA,
+        name: "bad-extension",
+        extensions: { "com.example.plugin": "not-an-object" },
+      }).manifest,
+    ).toBeUndefined();
+    expect(
+      validateManifest({
+        $schema: AGENT_PLUGIN_MANIFEST_SCHEMA,
+        name: "good-extension",
+        extensions: { "com.example.plugin": { enabled: true } },
+      }).manifest?.name,
+    ).toBe("good-extension");
   });
 
   it("validates the manifest schema version and portable name", () => {
-    expect(validateManifest({
-      $schema: AGENT_PLUGIN_MANIFEST_SCHEMA,
-      name: "acme.tools",
-    }).manifest?.name).toBe("acme.tools");
-    expect(validateManifest({
-      $schema: "https://example.com/plugin.schema.json",
-      name: "bad--name",
-    }).manifest).toBeUndefined();
+    expect(
+      validateManifest({
+        $schema: AGENT_PLUGIN_MANIFEST_SCHEMA,
+        name: "acme.tools",
+      }).manifest?.name,
+    ).toBe("acme.tools");
+    expect(
+      validateManifest({
+        $schema: "https://example.com/plugin.schema.json",
+        name: "bad--name",
+      }).manifest,
+    ).toBeUndefined();
   });
 
   it("rejects escaping package commands and closed-schema violations", () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), "akho-agent-plugin-"));
     fs.mkdirSync(path.join(root, "bin"));
     fs.writeFileSync(path.join(root, "bin", "server"), "");
-    expect(validateServer({
-      type: "stdio",
-      command: "./bin/server",
-    }, root).server).toBeDefined();
-    expect(validateServer({
-      type: "stdio",
-      command: "./../../outside",
-    }, root).server).toBeUndefined();
-    expect(validateServer({
-      type: "stdio",
-      command: "node",
-      unexpected: true,
-    }, root).server).toBeUndefined();
+    expect(
+      validateServer(
+        {
+          type: "stdio",
+          command: "./bin/server",
+        },
+        root,
+      ).server,
+    ).toBeDefined();
+    expect(
+      validateServer(
+        {
+          type: "stdio",
+          command: "./../../outside",
+        },
+        root,
+      ).server,
+    ).toBeUndefined();
+    expect(
+      validateServer(
+        {
+          type: "stdio",
+          command: "node",
+          unexpected: true,
+        },
+        root,
+      ).server,
+    ).toBeUndefined();
     fs.rmSync(root, { recursive: true, force: true });
   });
 });

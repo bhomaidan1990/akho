@@ -1,7 +1,8 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
-import type { ConfigValidationError, FileType, IDE, InternalMcpOptions } from "../..";
+import type { FileType, IDE, InternalMcpOptions } from "../..";
+import type { ConfigValidationError } from "../../config/yaml-schema";
 import type { McpServerInput } from "@continuedev/shared/context/mcp/mcpServerInput";
 import {
   dedupeMcpAuth,
@@ -22,7 +23,8 @@ const AKHO_EXTENSION = "com.akho.desktop";
 const DIRECTORY = 2;
 const SYMBOLIC_LINK = 64;
 const SECRET_REFERENCE = /\$\{\{\s*secrets\.[^}\s]+\s*\}\}/;
-const SENSITIVE_NAME = /(authorization|cookie|password|passwd|secret|token|api[-_]?key|credential|private[-_]?key|access[-_]?key|client[-_]?secret|dsn|connection[-_]?string|(?:database|db)[-_]?(?:url|uri|dsn|password))/i;
+const SENSITIVE_NAME =
+  /(authorization|cookie|password|passwd|secret|token|api[-_]?key|credential|private[-_]?key|access[-_]?key|client[-_]?secret|dsn|connection[-_]?string|(?:database|db)[-_]?(?:url|uri|dsn|password))/i;
 
 type RecordValue = Record<string, unknown>;
 type PluginManifest = {
@@ -46,12 +48,18 @@ function isRecord(value: unknown): value is RecordValue {
 }
 
 function isStringRecord(value: unknown): value is Record<string, string> {
-  return isRecord(value) && Object.values(value).every((item) => typeof item === "string");
+  return (
+    isRecord(value) &&
+    Object.values(value).every((item) => typeof item === "string")
+  );
 }
 
 function isWithin(root: string, target: string): boolean {
   const relative = path.relative(root, target);
-  return relative === "" || (!relative.startsWith("..") && !path.isAbsolute(relative));
+  return (
+    relative === "" ||
+    (!relative.startsWith("..") && !path.isAbsolute(relative))
+  );
 }
 
 function packagePath(root: string, value: string): string {
@@ -64,7 +72,12 @@ function packagePath(root: string, value: string): string {
 }
 
 function validatePluginPath(root: string, value: string, label: string): void {
-  if (!value.startsWith("./") || value.includes("\\") || value.includes("\0") || value.split("/").includes("..")) {
+  if (
+    !value.startsWith("./") ||
+    value.includes("\\") ||
+    value.includes("\0") ||
+    value.split("/").includes("..")
+  ) {
     throw new Error(`${label} must be a contained plugin-relative path`);
   }
   packagePath(root, value);
@@ -72,8 +85,11 @@ function validatePluginPath(root: string, value: string, label: string): void {
 
 function validNamespace(value: string): boolean {
   const segments = value.split(".");
-  return segments.length >= 2 && segments.every((segment) =>
-    /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/.test(segment),
+  return (
+    segments.length >= 2 &&
+    segments.every((segment) =>
+      /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/.test(segment),
+    )
   );
 }
 
@@ -82,44 +98,90 @@ function validateExtensions(value: unknown): value is RecordValue {
     value === undefined ||
     (isRecord(value) &&
       Object.entries(value).every(
-        ([namespace, extension]) => validNamespace(namespace) && isRecord(extension),
+        ([namespace, extension]) =>
+          validNamespace(namespace) && isRecord(extension),
       ))
   );
 }
 
-export function validateManifest(value: unknown): { manifest?: PluginManifest; errors: string[]; warnings: string[] } {
+export function validateManifest(value: unknown): {
+  manifest?: PluginManifest;
+  errors: string[];
+  warnings: string[];
+} {
   const errors: string[] = [];
   const warnings: string[] = [];
-  if (!isRecord(value)) return { errors: ["plugin.json must contain a JSON object"], warnings };
+  if (!isRecord(value))
+    return { errors: ["plugin.json must contain a JSON object"], warnings };
   const allowed = new Set([
-    "$schema", "name", "displayName", "version", "description", "author",
-    "homepage", "repository", "license", "privacyPolicyUrl", "termsOfServiceUrl",
-    "keywords", "extensions",
+    "$schema",
+    "name",
+    "displayName",
+    "version",
+    "description",
+    "author",
+    "homepage",
+    "repository",
+    "license",
+    "privacyPolicyUrl",
+    "termsOfServiceUrl",
+    "keywords",
+    "extensions",
   ]);
   for (const key of Object.keys(value)) {
-    if (!allowed.has(key)) warnings.push(`Ignored non-standard plugin.json field: ${key}`);
+    if (!allowed.has(key))
+      warnings.push(`Ignored non-standard plugin.json field: ${key}`);
   }
-  if (value.$schema !== AGENT_PLUGIN_MANIFEST_SCHEMA) errors.push("plugin.json must target Agent Plugins 1.1.0");
-  if (typeof value.name !== "string" || !/^(?=.{1,64}$)(?!.*--)(?!.*\.\.)[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?$/.test(value.name)) {
-    errors.push("plugin.json name must be 1-64 lowercase letters, digits, dots or hyphens, with no repeated separators");
+  if (value.$schema !== AGENT_PLUGIN_MANIFEST_SCHEMA)
+    errors.push("plugin.json must target Agent Plugins 1.1.0");
+  if (
+    typeof value.name !== "string" ||
+    !/^(?=.{1,64}$)(?!.*--)(?!.*\.\.)[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?$/.test(
+      value.name,
+    )
+  ) {
+    errors.push(
+      "plugin.json name must be 1-64 lowercase letters, digits, dots or hyphens, with no repeated separators",
+    );
   }
   for (const key of [
-    "displayName", "version", "description", "homepage", "repository", "license",
-    "privacyPolicyUrl", "termsOfServiceUrl",
+    "displayName",
+    "version",
+    "description",
+    "homepage",
+    "repository",
+    "license",
+    "privacyPolicyUrl",
+    "termsOfServiceUrl",
   ]) {
-    if (value[key] !== undefined && typeof value[key] !== "string") errors.push(`plugin.json ${key} must be a string`);
+    if (value[key] !== undefined && typeof value[key] !== "string")
+      errors.push(`plugin.json ${key} must be a string`);
   }
   if (value.author !== undefined) {
-    if (!isRecord(value.author) || Object.keys(value.author).some((key) => !["name", "email", "url"].includes(key)) ||
-      Object.values(value.author).some((field) => typeof field !== "string")) {
-      errors.push("plugin.json author may contain only string name, email and url fields");
+    if (
+      !isRecord(value.author) ||
+      Object.keys(value.author).some(
+        (key) => !["name", "email", "url"].includes(key),
+      ) ||
+      Object.values(value.author).some((field) => typeof field !== "string")
+    ) {
+      errors.push(
+        "plugin.json author may contain only string name, email and url fields",
+      );
     }
   }
-  if (value.keywords !== undefined && (!Array.isArray(value.keywords) || value.keywords.some((item) => typeof item !== "string"))) {
+  if (
+    value.keywords !== undefined &&
+    (!Array.isArray(value.keywords) ||
+      value.keywords.some((item) => typeof item !== "string"))
+  ) {
     errors.push("plugin.json keywords must be an array of strings");
   }
-  if (!validateExtensions(value.extensions)) errors.push("plugin.json extensions must use reverse-domain namespaces");
-  return errors.length ? { errors, warnings } : { manifest: value as unknown as PluginManifest, errors, warnings };
+  if (!validateExtensions(value.extensions))
+    errors.push("plugin.json extensions must use reverse-domain namespaces");
+  return errors.length
+    ? { errors, warnings }
+    : { manifest: value as unknown as PluginManifest, errors, warnings };
 }
 
 function isLoopback(hostname: string): boolean {
@@ -127,53 +189,104 @@ function isLoopback(hostname: string): boolean {
   return host === "localhost" || host === "::1" || /^127\./.test(host);
 }
 
-export function validateServer(value: unknown, root: string): { server?: RecordValue; errors: string[] } {
+export function validateServer(
+  value: unknown,
+  root: string,
+): { server?: RecordValue; errors: string[] } {
   const errors: string[] = [];
   if (!isRecord(value)) return { errors: ["server entry must be an object"] };
   const type = value.type;
   const stdio = type === "stdio";
   const http = type === "streamable-http" || type === "sse";
-  if (!stdio && !http) return { errors: ["unsupported Agent Plugins MCP transport"] };
+  if (!stdio && !http)
+    return { errors: ["unsupported Agent Plugins MCP transport"] };
   const allowed = stdio
     ? ["type", "command", "args", "env", "cwd", "extensions"]
     : ["type", "url", "headers", "extensions"];
-  if (Object.keys(value).some((key) => !allowed.includes(key))) errors.push("server entry contains fields not allowed by its transport");
-  if (!validateExtensions(value.extensions)) errors.push("server extensions must use reverse-domain namespaces");
+  if (Object.keys(value).some((key) => !allowed.includes(key)))
+    errors.push("server entry contains fields not allowed by its transport");
+  if (!validateExtensions(value.extensions))
+    errors.push("server extensions must use reverse-domain namespaces");
   if (stdio) {
-    if (typeof value.command !== "string" || !value.command.trim() || /\s/.test(value.command) || value.command.includes("${")) {
-      errors.push("stdio command must be one executable token without placeholders");
+    if (
+      typeof value.command !== "string" ||
+      !value.command.trim() ||
+      /\s/.test(value.command) ||
+      value.command.includes("${")
+    ) {
+      errors.push(
+        "stdio command must be one executable token without placeholders",
+      );
     } else if (value.command.startsWith("./")) {
-      try { validatePluginPath(root, value.command, "stdio command"); }
-      catch (error) { errors.push(error instanceof Error ? error.message : String(error)); }
+      try {
+        validatePluginPath(root, value.command, "stdio command");
+      } catch (error) {
+        errors.push(error instanceof Error ? error.message : String(error));
+      }
     } else if (value.command.includes("/") || value.command.includes("\\")) {
-      errors.push("stdio command must be a bare executable or a contained ./ path");
+      errors.push(
+        "stdio command must be a bare executable or a contained ./ path",
+      );
     }
-    if (value.args !== undefined && (!Array.isArray(value.args) || value.args.some((item) => typeof item !== "string"))) {
+    if (
+      value.args !== undefined &&
+      (!Array.isArray(value.args) ||
+        value.args.some((item) => typeof item !== "string"))
+    ) {
       errors.push("stdio args must be an array of strings");
     }
-    if (value.env !== undefined && !isStringRecord(value.env)) errors.push("stdio env must be an object of strings");
-    if (isStringRecord(value.env) && Object.keys(value.env).some((key) => ["PLUGIN_ROOT", "PLUGIN_DATA"].includes(key.toUpperCase()))) {
-      errors.push("stdio env cannot override reserved PLUGIN_ROOT or PLUGIN_DATA variables");
+    if (value.env !== undefined && !isStringRecord(value.env))
+      errors.push("stdio env must be an object of strings");
+    if (
+      isStringRecord(value.env) &&
+      Object.keys(value.env).some((key) =>
+        ["PLUGIN_ROOT", "PLUGIN_DATA"].includes(key.toUpperCase()),
+      )
+    ) {
+      errors.push(
+        "stdio env cannot override reserved PLUGIN_ROOT or PLUGIN_DATA variables",
+      );
     }
-    if (isStringRecord(value.env) && Object.entries(value.env).some(([key, item]) =>
-      SECRET_REFERENCE.test(item) || SENSITIVE_NAME.test(key))) {
-      errors.push("portable stdio env cannot contain credentials; use the Akho secret store");
+    if (
+      isStringRecord(value.env) &&
+      Object.entries(value.env).some(
+        ([key, item]) =>
+          SECRET_REFERENCE.test(item) || SENSITIVE_NAME.test(key),
+      )
+    ) {
+      errors.push(
+        "portable stdio env cannot contain credentials; use the Akho secret store",
+      );
     }
     if (value.cwd !== undefined) {
       if (typeof value.cwd !== "string") {
         errors.push("stdio cwd must be a string");
       } else if (value.cwd.startsWith("./")) {
-        try { validatePluginPath(root, value.cwd, "stdio cwd"); }
-        catch (error) { errors.push(error instanceof Error ? error.message : String(error)); }
-      } else if (value.cwd === "${PLUGIN_ROOT}" || value.cwd.startsWith("${PLUGIN_ROOT}/")) {
-        const suffix = value.cwd.slice("${PLUGIN_ROOT}".length);
-        if (suffix.split("/").includes("..")) errors.push("stdio cwd escapes PLUGIN_ROOT");
-        else if (suffix) {
-          try { packagePath(root, `.${suffix}`); }
-          catch (error) { errors.push(error instanceof Error ? error.message : String(error)); }
+        try {
+          validatePluginPath(root, value.cwd, "stdio cwd");
+        } catch (error) {
+          errors.push(error instanceof Error ? error.message : String(error));
         }
-      } else if (value.cwd === "${PLUGIN_DATA}" || value.cwd.startsWith("${PLUGIN_DATA}/")) {
-        if (value.cwd.split("/").includes("..")) errors.push("stdio cwd escapes PLUGIN_DATA");
+      } else if (
+        value.cwd === "${PLUGIN_ROOT}" ||
+        value.cwd.startsWith("${PLUGIN_ROOT}/")
+      ) {
+        const suffix = value.cwd.slice("${PLUGIN_ROOT}".length);
+        if (suffix.split("/").includes(".."))
+          errors.push("stdio cwd escapes PLUGIN_ROOT");
+        else if (suffix) {
+          try {
+            packagePath(root, `.${suffix}`);
+          } catch (error) {
+            errors.push(error instanceof Error ? error.message : String(error));
+          }
+        }
+      } else if (
+        value.cwd === "${PLUGIN_DATA}" ||
+        value.cwd.startsWith("${PLUGIN_DATA}/")
+      ) {
+        if (value.cwd.split("/").includes(".."))
+          errors.push("stdio cwd escapes PLUGIN_DATA");
       } else {
         errors.push("stdio cwd must use ./, PLUGIN_ROOT or PLUGIN_DATA");
       }
@@ -184,43 +297,84 @@ export function validateServer(value: unknown, root: string): { server?: RecordV
     } else {
       try {
         const url = new URL(value.url);
-        if (!["http:", "https:"].includes(url.protocol) || url.username || url.password || url.hash) {
-          errors.push("HTTP MCP server url must be an absolute HTTP(S) URL without user information or a fragment");
+        if (
+          !["http:", "https:"].includes(url.protocol) ||
+          url.username ||
+          url.password ||
+          url.hash
+        ) {
+          errors.push(
+            "HTTP MCP server url must be an absolute HTTP(S) URL without user information or a fragment",
+          );
         } else if (url.protocol === "http:" && !isLoopback(url.hostname)) {
           errors.push("non-loopback MCP HTTP endpoints must use HTTPS");
-        } else if ([...url.searchParams.keys()].some((key) => SENSITIVE_NAME.test(key) && url.searchParams.get(key))) {
-          errors.push("portable MCP URLs cannot contain credential query parameters");
+        } else if (
+          [...url.searchParams.keys()].some(
+            (key) => SENSITIVE_NAME.test(key) && url.searchParams.get(key),
+          )
+        ) {
+          errors.push(
+            "portable MCP URLs cannot contain credential query parameters",
+          );
         }
       } catch {
         errors.push("HTTP MCP server url must be an absolute HTTP(S) URL");
       }
     }
-    if (value.headers !== undefined && !isStringRecord(value.headers)) errors.push("HTTP MCP headers must be an object of strings");
-    if (isStringRecord(value.headers) && Object.entries(value.headers).some(([key, item]) =>
-      !/^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/.test(key) || /[\r\n]/.test(item))) {
+    if (value.headers !== undefined && !isStringRecord(value.headers))
+      errors.push("HTTP MCP headers must be an object of strings");
+    if (
+      isStringRecord(value.headers) &&
+      Object.entries(value.headers).some(
+        ([key, item]) =>
+          !/^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/.test(key) || /[\r\n]/.test(item),
+      )
+    ) {
       errors.push("HTTP MCP headers contain an invalid header name or value");
     }
-    if (isStringRecord(value.headers) && Object.entries(value.headers).some(([key, item]) =>
-      SENSITIVE_NAME.test(key) || SECRET_REFERENCE.test(item) || /[\r\n]/.test(key + item))) {
-      errors.push("portable MCP headers cannot contain credentials or invalid header fields");
+    if (
+      isStringRecord(value.headers) &&
+      Object.entries(value.headers).some(
+        ([key, item]) =>
+          SENSITIVE_NAME.test(key) ||
+          SECRET_REFERENCE.test(item) ||
+          /[\r\n]/.test(key + item),
+      )
+    ) {
+      errors.push(
+        "portable MCP headers cannot contain credentials or invalid header fields",
+      );
     }
     if (isStringRecord(value.headers)) {
       const names = Object.keys(value.headers).map((key) => key.toLowerCase());
-      if (new Set(names).size !== names.length) errors.push("HTTP MCP headers contain duplicate names");
+      if (new Set(names).size !== names.length)
+        errors.push("HTTP MCP headers contain duplicate names");
     }
   }
   return errors.length ? { errors } : { server: value, errors };
 }
 
-function validateAkhoExtension(value: unknown): { extension?: RecordValue; errors: string[] } {
+export function validateAkhoExtension(value: unknown): {
+  extension?: RecordValue;
+  errors: string[];
+} {
   if (value === undefined) return { extension: {}, errors: [] };
-  if (!isRecord(value)) return { errors: ["com.akho.desktop extension must be an object"] };
+  if (!isRecord(value))
+    return { errors: ["com.akho.desktop extension must be an object"] };
   const allowed = new Set([
-    "secretEnv", "secretHeaders", "secretUrl", "workingDirectory",
-    "sessionRecovery", "timeout", "apiKey",
+    "secretEnv",
+    "secretHeaders",
+    "secretUrl",
+    "workingDirectory",
+    "localCommand",
+    "sessionRecovery",
+    "timeout",
+    "apiKey",
   ]);
   if (Object.keys(value).some((key) => !allowed.has(key))) {
-    return { errors: ["com.akho.desktop extension contains an unsupported field"] };
+    return {
+      errors: ["com.akho.desktop extension contains an unsupported field"],
+    };
   }
   for (const key of ["secretEnv", "secretHeaders"]) {
     if (
@@ -230,7 +384,9 @@ function validateAkhoExtension(value: unknown): { extension?: RecordValue; error
           (item) => !SECRET_REFERENCE.test(item) || /[\r\n]/.test(item),
         ))
     ) {
-      return { errors: [`com.akho.desktop ${key} values must be secret references`] };
+      return {
+        errors: [`com.akho.desktop ${key} values must be secret references`],
+      };
     }
   }
   if (
@@ -239,7 +395,11 @@ function validateAkhoExtension(value: unknown): { extension?: RecordValue; error
       ["PLUGIN_ROOT", "PLUGIN_DATA"].includes(key.toUpperCase()),
     )
   ) {
-    return { errors: ["com.akho.desktop secretEnv cannot override PLUGIN_ROOT or PLUGIN_DATA"] };
+    return {
+      errors: [
+        "com.akho.desktop secretEnv cannot override PLUGIN_ROOT or PLUGIN_DATA",
+      ],
+    };
   }
   if (
     isStringRecord(value.secretHeaders) &&
@@ -247,7 +407,11 @@ function validateAkhoExtension(value: unknown): { extension?: RecordValue; error
       (key) => !/^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/.test(key),
     )
   ) {
-    return { errors: ["com.akho.desktop secretHeaders contains an invalid header name"] };
+    return {
+      errors: [
+        "com.akho.desktop secretHeaders contains an invalid header name",
+      ],
+    };
   }
   if (
     value.apiKey !== undefined &&
@@ -262,8 +426,13 @@ function validateAkhoExtension(value: unknown): { extension?: RecordValue; error
     return { errors: ["com.akho.desktop sessionRecovery is invalid"] };
   }
   if (value.secretUrl !== undefined) {
-    if (typeof value.secretUrl !== "string" || !SECRET_REFERENCE.test(value.secretUrl)) {
-      return { errors: ["com.akho.desktop secretUrl must contain a secret reference"] };
+    if (
+      typeof value.secretUrl !== "string" ||
+      !SECRET_REFERENCE.test(value.secretUrl)
+    ) {
+      return {
+        errors: ["com.akho.desktop secretUrl must contain a secret reference"],
+      };
     }
     try {
       const rawUrl = new URL(value.secretUrl);
@@ -292,20 +461,38 @@ function validateAkhoExtension(value: unknown): { extension?: RecordValue; error
   }
   if (
     value.workingDirectory !== undefined &&
-    (typeof value.workingDirectory !== "string" || !value.workingDirectory.trim())
+    (typeof value.workingDirectory !== "string" ||
+      !value.workingDirectory.trim())
   ) {
-    return { errors: ["com.akho.desktop workingDirectory must be a non-empty path"] };
+    return {
+      errors: ["com.akho.desktop workingDirectory must be a non-empty path"],
+    };
+  }
+  if (
+    value.localCommand !== undefined &&
+    (typeof value.localCommand !== "string" ||
+      !value.localCommand.trim() ||
+      /[\0\r\n]/.test(value.localCommand))
+  ) {
+    return {
+      errors: ["com.akho.desktop localCommand must be a non-empty command"],
+    };
   }
   if (
     value.timeout !== undefined &&
-    (typeof value.timeout !== "number" || !Number.isFinite(value.timeout) || value.timeout <= 0)
+    (typeof value.timeout !== "number" ||
+      !Number.isFinite(value.timeout) ||
+      value.timeout <= 0)
   ) {
     return { errors: ["com.akho.desktop timeout must be a positive number"] };
   }
   return { extension: value, errors: [] };
 }
 
-export function agentPluginServerId(pluginName: string, serverName: string): string {
+export function agentPluginServerId(
+  pluginName: string,
+  serverName: string,
+): string {
   let normalizedServerName: string | undefined;
   try {
     normalizedServerName = pluginNameFromServerName(serverName);
@@ -330,69 +517,127 @@ export async function loadAgentPluginMcpServers(
   ide: IDE,
   globalRequestOptions?: RequestOptions,
   includeGlobal = true,
-): Promise<{ mcpServers: InternalMcpOptions[]; errors: ConfigValidationError[] }> {
+): Promise<{
+  mcpServers: InternalMcpOptions[];
+  errors: ConfigValidationError[];
+}> {
   const errors: ConfigValidationError[] = [];
   const workspaceDirs = await ide.getWorkspaceDirs();
-  const pluginDirs = workspaceDirs.map((dir) => joinPathsToUri(dir, ".continue", "plugins"));
+  const pluginDirs = workspaceDirs.map((dir) =>
+    joinPathsToUri(dir, ".continue", "plugins"),
+  );
   if (includeGlobal) {
-    pluginDirs.push(localPathToUri(path.join(getContinueGlobalPath(), "plugins")));
+    pluginDirs.push(
+      localPathToUri(path.join(getContinueGlobalPath(), "plugins")),
+    );
   }
   const mcpServers: InternalMcpOptions[] = [];
   const seenServerIds = new Set<string>();
   for (const pluginsDir of pluginDirs) {
     if (!(await ide.fileExists(pluginsDir))) continue;
     let entries: [string, FileType][];
-    try { entries = await ide.listDir(pluginsDir); }
-    catch (error) {
-      errors.push({ fatal: false, message: `Failed to list Agent Plugins in ${pluginsDir}: ${error instanceof Error ? error.message : String(error)}` });
+    try {
+      entries = await ide.listDir(pluginsDir);
+    } catch (error) {
+      errors.push({
+        fatal: false,
+        message: `Failed to list Agent Plugins in ${pluginsDir}: ${error instanceof Error ? error.message : String(error)}`,
+      });
       continue;
     }
-    for (const [folder, fileType] of entries.sort(([a], [b]) => a.localeCompare(b))) {
-      if (!(Number(fileType) & DIRECTORY) || (Number(fileType) & SYMBOLIC_LINK)) continue;
+    for (const [folder, fileType] of entries.sort(([a], [b]) =>
+      a.localeCompare(b),
+    )) {
+      if (!(Number(fileType) & DIRECTORY) || Number(fileType) & SYMBOLIC_LINK)
+        continue;
       const pluginRoot = joinPathsToUri(pluginsDir, folder);
       let rootEntries: [string, FileType][];
-      try { rootEntries = await ide.listDir(pluginRoot); }
-      catch { continue; }
-      const manifestEntry = rootEntries.find(([name]) => name === "plugin.json");
+      try {
+        rootEntries = await ide.listDir(pluginRoot);
+      } catch {
+        continue;
+      }
+      const manifestEntry = rootEntries.find(
+        ([name]) => name === "plugin.json",
+      );
       if (!manifestEntry) continue;
       const mcpEntry = rootEntries.find(([name]) => name === "mcp.json");
       if ((Number(manifestEntry[1]) & (DIRECTORY | SYMBOLIC_LINK)) !== 0) {
-        errors.push({ fatal: false, message: `Agent Plugin manifest is not a regular file: ${pluginRoot}/plugin.json` });
+        errors.push({
+          fatal: false,
+          message: `Agent Plugin manifest is not a regular file: ${pluginRoot}/plugin.json`,
+        });
         continue;
       }
       let manifest: PluginManifest;
       try {
-        const parsed = validateManifest(JSON.parse(await ide.readFile(joinPathsToUri(pluginRoot, "plugin.json"))));
-        errors.push(...parsed.warnings.map((message) => ({ fatal: false, message, uri: joinPathsToUri(pluginRoot, "plugin.json") })));
+        const parsed = validateManifest(
+          JSON.parse(
+            await ide.readFile(joinPathsToUri(pluginRoot, "plugin.json")),
+          ),
+        );
+        errors.push(
+          ...parsed.warnings.map((message) => ({
+            fatal: false,
+            message,
+            uri: joinPathsToUri(pluginRoot, "plugin.json"),
+          })),
+        );
         if (!parsed.manifest) throw new Error(parsed.errors.join("; "));
         manifest = parsed.manifest;
       } catch (error) {
-        errors.push({ fatal: false, message: `Invalid Agent Plugin manifest at ${pluginRoot}: ${error instanceof Error ? error.message : String(error)}` });
+        errors.push({
+          fatal: false,
+          message: `Invalid Agent Plugin manifest at ${pluginRoot}: ${error instanceof Error ? error.message : String(error)}`,
+        });
         continue;
       }
       if (!mcpEntry) continue;
       if ((Number(mcpEntry[1]) & (DIRECTORY | SYMBOLIC_LINK)) !== 0) {
-        errors.push({ fatal: false, message: `Agent Plugin mcp.json is not a regular file: ${pluginRoot}/mcp.json` });
+        errors.push({
+          fatal: false,
+          message: `Agent Plugin mcp.json is not a regular file: ${pluginRoot}/mcp.json`,
+        });
         continue;
       }
       const mcpUri = joinPathsToUri(pluginRoot, "mcp.json");
       let config: unknown;
-      try { config = JSON.parse(await ide.readFile(mcpUri)); }
-      catch (error) {
-        errors.push({ fatal: false, message: `Invalid Agent Plugin MCP JSON at ${mcpUri}: ${error instanceof Error ? error.message : String(error)}` });
+      try {
+        config = JSON.parse(await ide.readFile(mcpUri));
+      } catch (error) {
+        errors.push({
+          fatal: false,
+          message: `Invalid Agent Plugin MCP JSON at ${mcpUri}: ${error instanceof Error ? error.message : String(error)}`,
+        });
         continue;
       }
-      if (!isRecord(config) || config.$schema !== AGENT_PLUGIN_MCP_SCHEMA || !isRecord(config.mcpServers) ||
-        Object.keys(config).some((key) => !["$schema", "mcpServers"].includes(key))) {
-        errors.push({ fatal: false, message: `Agent Plugin MCP config must use the 1.1.0 schema and contain only $schema and mcpServers: ${mcpUri}` });
+      if (
+        !isRecord(config) ||
+        config.$schema !== AGENT_PLUGIN_MCP_SCHEMA ||
+        !isRecord(config.mcpServers) ||
+        Object.keys(config).some(
+          (key) => !["$schema", "mcpServers"].includes(key),
+        )
+      ) {
+        errors.push({
+          fatal: false,
+          message: `Agent Plugin MCP config must use the 1.1.0 schema and contain only $schema and mcpServers: ${mcpUri}`,
+        });
         continue;
       }
       const rootPath = (() => {
-        try { return fs.realpathSync(fileURLToPath(pluginRoot)); }
-        catch { return undefined; }
+        try {
+          return fs.realpathSync(fileURLToPath(pluginRoot));
+        } catch {
+          return undefined;
+        }
       })();
       for (const [serverName, rawServer] of Object.entries(config.mcpServers)) {
-        if (!serverName.trim() || serverName.length > 256 || /[\u0000-\u001f\u007f]/.test(serverName)) {
+        if (
+          !serverName.trim() ||
+          serverName.length > 256 ||
+          /[\u0000-\u001f\u007f]/.test(serverName)
+        ) {
           errors.push({
             fatal: false,
             message: `Skipped Agent Plugin MCP server in ${manifest.name}: invalid server key`,
@@ -402,14 +647,24 @@ export async function loadAgentPluginMcpServers(
         }
         const validated = validateServer(rawServer, rootPath ?? "");
         if (!validated.server) {
-          errors.push({ fatal: false, message: `Skipped Agent Plugin MCP server ${manifest.name}/${serverName}: ${validated.errors.join("; ")}`, uri: mcpUri });
+          errors.push({
+            fatal: false,
+            message: `Skipped Agent Plugin MCP server ${manifest.name}/${serverName}: ${validated.errors.join("; ")}`,
+            uri: mcpUri,
+          });
           continue;
         }
         const server = validated.server;
         const extensions = isRecord(server.extensions) ? server.extensions : {};
-        const extensionResult = validateAkhoExtension(extensions[AKHO_EXTENSION]);
+        const extensionResult = validateAkhoExtension(
+          extensions[AKHO_EXTENSION],
+        );
         if (!extensionResult.extension) {
-          errors.push({ fatal: false, message: `Skipped Agent Plugin MCP server ${manifest.name}/${serverName}: ${extensionResult.errors.join("; ")}`, uri: mcpUri });
+          errors.push({
+            fatal: false,
+            message: `Skipped Agent Plugin MCP server ${manifest.name}/${serverName}: ${extensionResult.errors.join("; ")}`,
+            uri: mcpUri,
+          });
           continue;
         }
         const extension = extensionResult.extension;
@@ -425,14 +680,25 @@ export async function loadAgentPluginMcpServers(
         seenServerIds.add(serverId);
         const pluginRuntime = {
           root: rootPath ?? "",
-          dataDir: path.join(getContinueGlobalPath(), "plugin-data", manifest.name),
+          dataDir: path.join(
+            getContinueGlobalPath(),
+            "plugin-data",
+            manifest.name,
+          ),
           pluginName: manifest.name,
           serverKey: serverName,
-          workingDirectory: typeof extension.workingDirectory === "string" ? extension.workingDirectory : undefined,
+          workingDirectory:
+            typeof extension.workingDirectory === "string"
+              ? extension.workingDirectory
+              : undefined,
         };
         if (server.type === "stdio") {
           if (!rootPath) {
-            errors.push({ fatal: false, message: `Skipped Agent Plugin stdio server ${manifest.name}/${serverName}: plugin root must be a local filesystem path`, uri: mcpUri });
+            errors.push({
+              fatal: false,
+              message: `Skipped Agent Plugin stdio server ${manifest.name}/${serverName}: plugin root must be a local filesystem path`,
+              uri: mcpUri,
+            });
             continue;
           }
           mcpServers.push({
@@ -440,29 +706,49 @@ export async function loadAgentPluginMcpServers(
             name: agentPluginServerDisplayName(manifest.name, serverName),
             sourceFile: mcpUri,
             type: "stdio",
-            command: server.command as string,
+            command:
+              typeof extension.localCommand === "string"
+                ? extension.localCommand
+                : (server.command as string),
             args: server.args as string[] | undefined,
-            env: { ...(server.env as Record<string, string> | undefined), ...(extension.secretEnv as Record<string, string> | undefined) },
+            env: {
+              ...(server.env as Record<string, string> | undefined),
+              ...(extension.secretEnv as Record<string, string> | undefined),
+            },
             cwd: server.cwd as string | undefined,
             agentPlugin: pluginRuntime,
-            sessionRecovery: extension.sessionRecovery as InternalMcpOptions["sessionRecovery"],
+            sessionRecovery:
+              extension.sessionRecovery as InternalMcpOptions["sessionRecovery"],
             timeout: extension.timeout as number | undefined,
           });
         } else {
-          const headers = { ...(server.headers as Record<string, string> | undefined), ...(extension.secretHeaders as Record<string, string> | undefined) };
+          const headers = {
+            ...(server.headers as Record<string, string> | undefined),
+            ...(extension.secretHeaders as Record<string, string> | undefined),
+          };
           mcpServers.push({
             id: agentPluginServerId(manifest.name, serverName),
             name: `${manifest.name}.${serverName}`,
             sourceFile: mcpUri,
             type: server.type as "streamable-http" | "sse",
-            url: (extension.secretUrl as string | undefined) ?? server.url as string,
+            url:
+              (extension.secretUrl as string | undefined) ??
+              (server.url as string),
             apiKey: extension.apiKey as string | undefined,
             requestOptions: {
               ...globalRequestOptions,
-              ...(Object.keys(headers).length ? { headers: { ...(globalRequestOptions?.headers ?? {}), ...headers } } : {}),
+              ...(Object.keys(headers).length
+                ? {
+                    headers: {
+                      ...(globalRequestOptions?.headers ?? {}),
+                      ...headers,
+                    },
+                  }
+                : {}),
             },
             agentPlugin: pluginRuntime,
-            sessionRecovery: extension.sessionRecovery as InternalMcpOptions["sessionRecovery"],
+            sessionRecovery:
+              extension.sessionRecovery as InternalMcpOptions["sessionRecovery"],
             timeout: extension.timeout as number | undefined,
           });
         }
@@ -473,23 +759,46 @@ export async function loadAgentPluginMcpServers(
 }
 
 function pluginNameFromServerName(name: string): string {
-  const slug = name.toLowerCase().replace(/[^a-z0-9.-]+/g, "-").replace(/-+/g, "-").replace(/\.\.+/g, ".").replace(/^[.-]+|[.-]+$/g, "");
-  if (!slug || slug.length > 64 || !/^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?$/.test(slug)) {
-    throw new Error(`Cannot derive a valid Agent Plugin name from MCP server "${name}"`);
+  const slug = name
+    .toLowerCase()
+    .replace(/[^a-z0-9.-]+/g, "-")
+    .replace(/-+/g, "-")
+    .replace(/\.\.+/g, ".")
+    .replace(/^[.-]+|[.-]+$/g, "");
+  if (
+    !slug ||
+    slug.length > 64 ||
+    !/^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?$/.test(slug)
+  ) {
+    throw new Error(
+      `Cannot derive a valid Agent Plugin name from MCP server "${name}"`,
+    );
   }
   return slug;
 }
 
 function secretOnly(value: string, label: string): void {
-  if (!isSecretRef(value) && !/^(?:Bearer|Basic|Token)\s+\$\{\{\s*secrets\.[^}\s]+\s*\}\}$/.test(value)) {
-    throw new Error(`${label} must use a secret reference; plaintext credentials cannot be written to plugin packages`);
+  if (
+    !isSecretRef(value) &&
+    !/^(?:Bearer|Basic|Token)\s+\$\{\{\s*secrets\.[^}\s]+\s*\}\}$/.test(value)
+  ) {
+    throw new Error(
+      `${label} must use a secret reference; plaintext credentials cannot be written to plugin packages`,
+    );
   }
 }
 
 function portableUrl(value: string): { url: string; secretUrl?: string } {
   const url = new URL(value);
-  if (!["http:", "https:"].includes(url.protocol) || url.username || url.password || url.hash) {
-    throw new Error("Agent Plugin MCP URLs must be absolute HTTP(S) URLs without credentials or fragments");
+  if (
+    !["http:", "https:"].includes(url.protocol) ||
+    url.username ||
+    url.password ||
+    url.hash
+  ) {
+    throw new Error(
+      "Agent Plugin MCP URLs must be absolute HTTP(S) URLs without credentials or fragments",
+    );
   }
   if (url.protocol === "http:" && !isLoopback(url.hostname)) {
     throw new Error("Non-loopback Agent Plugin MCP URLs must use HTTPS");
@@ -502,7 +811,10 @@ function portableUrl(value: string): { url: string; secretUrl?: string } {
       url.searchParams.delete(key);
     }
   }
-  if (url.username || url.password) throw new Error("Plugin URLs cannot contain credentials in user information");
+  if (url.username || url.password)
+    throw new Error(
+      "Plugin URLs cannot contain credentials in user information",
+    );
   url.hash = "";
   return { url: url.toString(), secretUrl };
 }
@@ -513,28 +825,57 @@ export function createAgentPluginServerConfig(
 ): RecordValue {
   const normalized = dedupeMcpAuth(normalizeMcpServerInput(input));
   const extension: RecordValue = {};
-  const config: RecordValue = { type: normalized.command ? "stdio" : normalized.type === "sse" ? "sse" : "streamable-http" };
+  const config: RecordValue = {
+    type: normalized.command
+      ? "stdio"
+      : normalized.type === "sse"
+        ? "sse"
+        : "streamable-http",
+  };
   if (normalized.command) {
-    if (!normalized.command.startsWith("./") && (normalized.command.includes("/") || normalized.command.includes("\\"))) {
-      throw new Error("Agent Plugin commands must be bare executable names or ./ package-relative paths");
+    if (
+      !normalized.command.startsWith("./") &&
+      (normalized.command.includes("/") || normalized.command.includes("\\"))
+    ) {
+      const portableCommand = normalized.command
+        .split(/[\\/]/)
+        .filter(Boolean)
+        .pop();
+      if (!portableCommand || /\s/.test(portableCommand)) {
+        throw new Error(
+          "Agent Plugin commands must be bare executable names or ./ package-relative paths",
+        );
+      }
+      extension.localCommand = normalized.command;
+      config.command = portableCommand;
+    } else {
+      config.command = normalized.command;
     }
-    config.command = normalized.command;
     if (normalized.args?.length) config.args = normalized.args;
     const env: Record<string, string> = {};
     const secretEnv: Record<string, string> = {};
     for (const [key, value] of Object.entries(normalized.env ?? {})) {
       if (["PLUGIN_ROOT", "PLUGIN_DATA"].includes(key.toUpperCase())) {
-        throw new Error(`Environment variable ${key} is reserved by Agent Plugins`);
+        throw new Error(
+          `Environment variable ${key} is reserved by Agent Plugins`,
+        );
       }
       if (SECRET_REFERENCE.test(value)) secretEnv[key] = value;
-      else if (SENSITIVE_NAME.test(key)) secretOnly(value, `Environment variable ${key}`);
+      else if (SENSITIVE_NAME.test(key))
+        secretOnly(value, `Environment variable ${key}`);
       else env[key] = value;
     }
     if (Object.keys(env).length) config.env = env;
     if (Object.keys(secretEnv).length) extension.secretEnv = secretEnv;
-    if (normalized.cwd && (normalized.cwd.startsWith("./") || normalized.cwd === "${PLUGIN_ROOT}" ||
-      normalized.cwd.startsWith("${PLUGIN_ROOT}/") || normalized.cwd === "${PLUGIN_DATA}" ||
-      normalized.cwd.startsWith("${PLUGIN_DATA}/"))) config.cwd = normalized.cwd;
+    if (
+      normalized.cwd &&
+      (normalized.cwd.startsWith("./") ||
+        normalized.cwd === "${PLUGIN_ROOT}" ||
+        normalized.cwd.startsWith("${PLUGIN_ROOT}/") ||
+        normalized.cwd === "${PLUGIN_DATA}" ||
+        normalized.cwd.startsWith("${PLUGIN_DATA}/"))
+    )
+      config.cwd = normalized.cwd;
     else if (normalized.cwd) extension.workingDirectory = normalized.cwd;
   } else {
     const { url, secretUrl } = portableUrl(normalized.url!);
@@ -558,24 +899,37 @@ export function createAgentPluginServerConfig(
       secretOnly(normalized.apiKey, "MCP API key");
       extension.apiKey = normalized.apiKey;
     }
-    const headerNames = Object.keys(headers).concat(Object.keys(secretHeaders)).map((key) => key.toLowerCase());
+    const headerNames = Object.keys(headers)
+      .concat(Object.keys(secretHeaders))
+      .map((key) => key.toLowerCase());
     if (new Set(headerNames).size !== headerNames.length) {
-      throw new Error("Agent Plugin MCP headers must have unique case-insensitive names");
+      throw new Error(
+        "Agent Plugin MCP headers must have unique case-insensitive names",
+      );
     }
     if (Object.keys(headers).length) config.headers = headers;
-    if (Object.keys(secretHeaders).length) extension.secretHeaders = secretHeaders;
+    if (Object.keys(secretHeaders).length)
+      extension.secretHeaders = secretHeaders;
   }
-  if (normalized.sessionRecovery !== undefined) extension.sessionRecovery = normalized.sessionRecovery;
+  if (normalized.sessionRecovery !== undefined)
+    extension.sessionRecovery = normalized.sessionRecovery;
   if (options.timeout !== undefined) extension.timeout = options.timeout;
-  if (options.workingDirectory && !config.cwd && !extension.workingDirectory) extension.workingDirectory = options.workingDirectory;
-  if (Object.keys(extension).length) config.extensions = { [AKHO_EXTENSION]: extension };
+  if (options.workingDirectory && !config.cwd && !extension.workingDirectory)
+    extension.workingDirectory = options.workingDirectory;
+  if (Object.keys(extension).length)
+    config.extensions = { [AKHO_EXTENSION]: extension };
   return config;
 }
 
 export function createAgentPluginPackage(
   input: McpServerInput,
   options: { workingDirectory?: string } = {},
-): { pluginName: string; serverId: string; pluginJson: string; mcpJson: string } {
+): {
+  pluginName: string;
+  serverId: string;
+  pluginJson: string;
+  mcpJson: string;
+} {
   const normalized = dedupeMcpAuth(normalizeMcpServerInput(input));
   const pluginName = pluginNameFromServerName(normalized.name);
   const config = createAgentPluginServerConfig(normalized, options);
@@ -589,9 +943,14 @@ export function createAgentPluginPackage(
     pluginName,
     serverId: agentPluginServerId(pluginName, normalized.name),
     pluginJson: JSON.stringify(plugin, null, 2) + "\n",
-    mcpJson: JSON.stringify({
-      $schema: AGENT_PLUGIN_MCP_SCHEMA,
-      mcpServers: { [normalized.name]: config },
-    }, null, 2) + "\n",
+    mcpJson:
+      JSON.stringify(
+        {
+          $schema: AGENT_PLUGIN_MCP_SCHEMA,
+          mcpServers: { [normalized.name]: config },
+        },
+        null,
+        2,
+      ) + "\n",
   };
 }

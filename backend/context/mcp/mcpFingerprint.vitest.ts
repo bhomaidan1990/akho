@@ -208,7 +208,9 @@ describe("mcp fingerprint stability (no re-consent)", () => {
       },
     };
     expect(mcpFingerprintFields(pluginServer).cwd).toBe("/ws");
-    expect(mcpServerFingerprint(moved)).not.toBe(mcpServerFingerprint(pluginServer));
+    expect(mcpServerFingerprint(moved)).not.toBe(
+      mcpServerFingerprint(pluginServer),
+    );
   });
 
   it("normalizes absent vs empty args/env/cwd and URL casing/default port", () => {

@@ -228,9 +228,18 @@ describe("adding a preset disabled", () => {
       disabled: blender.startDisabled,
       disabledStorePath,
     });
-    const pluginDir = path.join(workspaceDir, ".continue", "plugins", "blender-lab");
-    const manifest = JSON.parse(fs.readFileSync(path.join(pluginDir, "plugin.json"), "utf8"));
-    const content = JSON.parse(fs.readFileSync(path.join(pluginDir, "mcp.json"), "utf8"));
+    const pluginDir = path.join(
+      workspaceDir,
+      ".continue",
+      "plugins",
+      "blender-lab",
+    );
+    const manifest = JSON.parse(
+      fs.readFileSync(path.join(pluginDir, "plugin.json"), "utf8"),
+    );
+    const content = JSON.parse(
+      fs.readFileSync(path.join(pluginDir, "mcp.json"), "utf8"),
+    );
     expect(manifest).toMatchObject({
       $schema: "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
       name: "blender-lab",
@@ -242,6 +251,11 @@ describe("adding a preset disabled", () => {
           type: "stdio",
           command: "uvx",
           args: blender.server.args,
+          extensions: {
+            "com.akho.desktop": {
+              workingDirectory: pathToFileURL(workspaceDir).toString(),
+            },
+          },
         },
       },
     });
@@ -288,7 +302,13 @@ describe("adding a preset disabled", () => {
     ).rejects.toThrow();
     expect(
       fs.existsSync(
-        path.join(workspaceDir, ".continue", "plugins", "blender-lab", "mcp.json"),
+        path.join(
+          workspaceDir,
+          ".continue",
+          "plugins",
+          "blender-lab",
+          "mcp.json",
+        ),
       ),
     ).toBe(false);
   });
@@ -646,6 +666,11 @@ describe("code-review-graph preset", () => {
             type: "stdio",
             command: "code-review-graph",
             args: preset.server.args,
+            extensions: {
+              "com.akho.desktop": {
+                workingDirectory: pathToFileURL(workspaceDir).toString(),
+              },
+            },
           },
         },
       });

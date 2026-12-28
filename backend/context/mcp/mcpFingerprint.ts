@@ -292,7 +292,9 @@ export function mcpFingerprintFields(
       ? (raw.env as Record<string, unknown>)
       : {};
   const agentPlugin =
-    raw.agentPlugin && typeof raw.agentPlugin === "object" && !Array.isArray(raw.agentPlugin)
+    raw.agentPlugin &&
+    typeof raw.agentPlugin === "object" &&
+    !Array.isArray(raw.agentPlugin)
       ? (raw.agentPlugin as Record<string, unknown>)
       : {};
   const configuredWorkingDirectory =

@@ -105,12 +105,14 @@ describe("loadMarkdownSkills discovery", () => {
         mcpServers: {},
       }),
       [`${pluginRoot}/skills/review/SKILL.md`]: validSkill("review"),
-      [`${pluginRoot}/skills/group/not-discovered/SKILL.md`]: validSkill("not-discovered"),
+      [`${pluginRoot}/skills/group/not-discovered/SKILL.md`]:
+        validSkill("not-discovered"),
       [`${WS}/.continue/plugins/invalid/plugin.json`]: JSON.stringify({
         $schema: "https://example.com/plugin.schema.json",
         name: "invalid",
       }),
-      [`${WS}/.continue/plugins/invalid/skills/ignored/SKILL.md`]: validSkill("ignored"),
+      [`${WS}/.continue/plugins/invalid/skills/ignored/SKILL.md`]:
+        validSkill("ignored"),
     });
     const { skills, errors } = await loadMarkdownSkills(ide, OPTIONS);
     expect(skills.map((skill) => skill.name)).toContain("review");

@@ -175,12 +175,16 @@ async function getAgentPluginSkillDirs(
         continue;
       }
       try {
-        const validation = validateManifest(JSON.parse(await fs.readFile(manifestUri)));
-        errors.push(...validation.warnings.map((message) => ({
-          fatal: false,
-          message: `${message} (${manifestUri})`,
-          uri: manifestUri,
-        })));
+        const validation = validateManifest(
+          JSON.parse(await fs.readFile(manifestUri)),
+        );
+        errors.push(
+          ...validation.warnings.map((message) => ({
+            fatal: false,
+            message: `${message} (${manifestUri})`,
+            uri: manifestUri,
+          })),
+        );
         if (!validation.manifest) {
           throw new Error(validation.errors.join("; "));
         }
@@ -228,8 +232,14 @@ async function collectSkillDirs(
       if (!isDirectory(type) || isSymlink(type)) continue;
       const skillDir = joinPathsToUri(rootUri, name);
       const skillEntries = await listDirSorted(ide, skillDir);
-      if (skillEntries.some(([fileName, fileType]) =>
-        fileName === SKILL_FILE && !isDirectory(fileType) && !isSymlink(fileType))) {
+      if (
+        skillEntries.some(
+          ([fileName, fileType]) =>
+            fileName === SKILL_FILE &&
+            !isDirectory(fileType) &&
+            !isSymlink(fileType),
+        )
+      ) {
         skillDirs.push(skillDir);
       }
     }
@@ -538,7 +548,11 @@ export async function loadMarkdownSkills(
       options.continueGlobalSkillsDirUri ??
         localPathToUri(getGlobalFolderWithName(SKILLS_DIR)),
     );
-    const pluginSkillDirs = await getAgentPluginSkillDirs(ide, workspaceDirs, errors);
+    const pluginSkillDirs = await getAgentPluginSkillDirs(
+      ide,
+      workspaceDirs,
+      errors,
+    );
     const discoveryDirs = [
       ...configuredSkillDirs.filter((dir) => dir.scope === "workspace"),
       ...pluginSkillDirs.filter((dir) => dir.scope === "workspace"),
@@ -552,7 +566,12 @@ export async function loadMarkdownSkills(
       const fs = getSkillFs(ide, scope);
       let skillDirs: string[];
       try {
-        skillDirs = await collectSkillDirs(fs, rootUri, errors, discoveryDir.standardPlugin);
+        skillDirs = await collectSkillDirs(
+          fs,
+          rootUri,
+          errors,
+          discoveryDir.standardPlugin,
+        );
       } catch (error) {
         errors.push({
           fatal: false,

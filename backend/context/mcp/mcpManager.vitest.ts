@@ -45,7 +45,10 @@ function makeIde(workspaceDir: string): IDE {
       fs.readdirSync(new URL(uri)).map((name) => {
         const childUri = `${uri.replace(/\/$/, "")}/${name}`;
         const stat = fs.lstatSync(new URL(childUri));
-        return [name, (stat.isSymbolicLink() ? 64 : stat.isDirectory() ? 2 : 1) as FileType];
+        return [
+          name,
+          (stat.isSymbolicLink() ? 64 : stat.isDirectory() ? 2 : 1) as FileType,
+        ];
       }),
     writeFile: async (uri: string, contents: string) =>
       fs.writeFileSync(new URL(uri), contents),
@@ -175,13 +178,19 @@ describe("mcpManager", () => {
     );
     expect(written).toHaveLength(1);
     const pluginDir = path.join(workspaceDir, ".continue", "plugins", "echo");
-    const manifest = JSON.parse(fs.readFileSync(path.join(pluginDir, "plugin.json"), "utf8"));
-    const config = JSON.parse(fs.readFileSync(path.join(pluginDir, "mcp.json"), "utf8"));
+    const manifest = JSON.parse(
+      fs.readFileSync(path.join(pluginDir, "plugin.json"), "utf8"),
+    );
+    const config = JSON.parse(
+      fs.readFileSync(path.join(pluginDir, "mcp.json"), "utf8"),
+    );
     expect(manifest).toMatchObject({
       $schema: "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
       name: "echo",
     });
-    expect(config.$schema).toBe("https://agent-plugins.org/schemas/1.1.0/mcp.schema.json");
+    expect(config.$schema).toBe(
+      "https://agent-plugins.org/schemas/1.1.0/mcp.schema.json",
+    );
     expect(config.mcpServers.echo).toMatchObject({
       type: "stdio",
       command: "node",
@@ -200,11 +209,13 @@ describe("mcpManager", () => {
   it("edits and removes an MCP server inside its Agent Plugin package", async () => {
     await addMcpServers(
       ide,
-      [{
-        name: "remote-api",
-        url: "https://example.com/mcp",
-        apiKey: "${{ secrets.REMOTE_API_KEY }}",
-      }],
+      [
+        {
+          name: "remote-api",
+          url: "https://example.com/mcp",
+          apiKey: "${{ secrets.REMOTE_API_KEY }}",
+        },
+      ],
       "workspace",
     );
     const loaded = await loadAgentPluginMcpServers(ide, undefined, false);
@@ -218,14 +229,22 @@ describe("mcpManager", () => {
       url: "https://example.com/mcp",
       apiKey: "${{ secrets.REMOTE_API_KEY }}",
     });
-    const packageDir = path.join(workspaceDir, ".continue", "plugins", "remote-api");
+    const packageDir = path.join(
+      workspaceDir,
+      ".continue",
+      "plugins",
+      "remote-api",
+    );
     const configPath = path.join(packageDir, "mcp.json");
     const updated = JSON.parse(fs.readFileSync(configPath, "utf8"));
-    expect(updated.mcpServers["remote-api"].extensions["com.akho.desktop"].apiKey)
-      .toBe("${{ secrets.REMOTE_API_KEY }}");
+    expect(
+      updated.mcpServers["remote-api"].extensions["com.akho.desktop"].apiKey,
+    ).toBe("${{ secrets.REMOTE_API_KEY }}");
 
     await removeMcpServer(ide, server.id);
-    expect(JSON.parse(fs.readFileSync(configPath, "utf8")).mcpServers).toEqual({});
+    expect(JSON.parse(fs.readFileSync(configPath, "utf8")).mcpServers).toEqual(
+      {},
+    );
     expect(fs.existsSync(path.join(packageDir, "plugin.json"))).toBe(true);
   });
 
