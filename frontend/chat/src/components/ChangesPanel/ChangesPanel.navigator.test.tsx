@@ -116,7 +116,9 @@ describe("ChangesPanel navigator", () => {
     },
   );
 
-  it("uses Changes as a navigator, not a second full diff", async () => {
+  it(
+    "uses Changes as a navigator, not a second full diff",
+    async () => {
       await setup();
 
       expect(screen.getByTestId("changes-panel")).toBeVisible();
@@ -127,5 +129,6 @@ describe("ChangesPanel navigator", () => {
       expect(
         screen.queryByRole("group", { name: "Change 1 of 2" }),
       ).toBeNull();
-  });
+    },
+  );
 });
