@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import { test } from "node:test";
+import * as prettier from "prettier";
 import {
   changeAt,
   closeAllReviewTabs as closeAllReviewTabState,
@@ -245,5 +247,61 @@ test("saving an image, pdf, binary or protected plan tab never writes", async ()
     tab.savedVersion = null;
     await saveTab(tab, desktop, () => true);
     assert.deepEqual(writes, []);
+  }
+});
+
+test("temporary Prettier diagnostic", async () => {
+  const root = new URL("../../", import.meta.url);
+  const files = [
+    "frontend/chat/src/components/ChangesPanel/ChangesPanel.navigator.test.tsx",
+    "frontend/editor/review.test.ts",
+    "frontend/editor/workbench.ts",
+  ];
+
+  for (const relativePath of files) {
+    const filepath = new URL(relativePath, root);
+    const source = await readFile(filepath, "utf8");
+    const options = await prettier.resolveConfig(filepath.pathname);
+    const formatted = await prettier.format(source, {
+      ...options,
+      filepath: filepath.pathname,
+    });
+    if (source === formatted) continue;
+
+    const before = source.split("\n");
+    const after = formatted.split("\n");
+    const hunks: string[] = [];
+    let left = 0;
+    let right = 0;
+    while (left < before.length || right < after.length) {
+      if (before[left] === after[right]) {
+        left++;
+        right++;
+        continue;
+      }
+
+      let best: { left: number; right: number; score: number } | undefined;
+      for (let a = 0; a <= 12 && left + a < before.length; a++) {
+        for (let b = 0; b <= 12 && right + b < after.length; b++) {
+          if (before[left + a] !== after[right + b]) continue;
+          const score = a + b;
+          if (!best || score < best.score) best = { left: a, right: b, score };
+        }
+      }
+      const leftCount = best?.left ?? Math.min(8, before.length - left);
+      const rightCount = best?.right ?? Math.min(8, after.length - right);
+      hunks.push(
+        [
+          "BEFORE:",
+          ...before.slice(left, left + leftCount).map((line) => `-${line}`),
+          "AFTER:",
+          ...after.slice(right, right + rightCount).map((line) => `+${line}`),
+        ].join("\n"),
+      );
+      left += leftCount;
+      right += rightCount;
+      if (!best) break;
+    }
+    console.info("[PRETTIER_DEBUG]", relativePath, hunks.join("\n---\n"));
   }
 });
