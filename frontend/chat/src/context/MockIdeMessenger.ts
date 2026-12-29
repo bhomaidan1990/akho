@@ -11,6 +11,7 @@ import {
   GeneratorYieldType,
   WebviewSingleProtocolMessage,
 } from "@continuedev/shared/protocol/util";
+import { sessionChunkAt } from "@continuedev/shared/util/sessionChunks";
 import { IIdeMessenger } from "./IdeMessenger";
 
 type MockResponses = Partial<{
@@ -282,6 +283,24 @@ export class MockIdeMessenger implements IIdeMessenger {
         content,
         done: true,
       };
+    }
+    if (messageType === "history/loadChunk") {
+      const load = this.responseHandlers["history/load"];
+      const session = load
+        ? await load({ id: (data as any).id })
+        : this.responses["history/load"];
+      if (session == null) {
+        return {
+          status: "error",
+          error: "Session not found",
+          done: true,
+        } as WebviewSingleProtocolMessage<T>;
+      }
+      return {
+        status: "success",
+        content: sessionChunkAt(JSON.stringify(session), (data as any).index),
+        done: true,
+      } as WebviewSingleProtocolMessage<T>;
     }
     console.error(messageType);
     throw new Error(

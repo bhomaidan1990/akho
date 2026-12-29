@@ -151,3 +151,30 @@ test("an aborted handler answers with an error but is not reported as a failure"
     /^\[error\] \{"category":"ipc","source":"history\/list","message":"disk full","popup":true\}\n/,
   );
 });
+
+test("oversized success result answers error without failure reporting", async (t) => {
+  const warn = t.mock.method(console, "warn", () => {});
+  const frames: any[] = [];
+  const ipc = new (class extends IPCMessengerBase<any, any> {
+    _sendMsg(msg: any) {
+      if (msg.data?.status === "success") {
+        throw new Error(
+          "Result exceeds the 8388608-byte IPC limit. Use smaller batches or downscale large images before reading them.",
+        );
+      }
+      frames.push(msg);
+    }
+  })();
+  const failures: unknown[] = [];
+  ipc.onError((_msg, err) => failures.push(err));
+  ipc.on("history/load", async () => ({ history: "x".repeat(100) }));
+  (ipc as any)._handleData(
+    JSON.stringify({ messageType: "history/load", messageId: "big" }) + "\r\n",
+  );
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(frames.length, 1);
+  assert.equal(frames[0].data.status, "error");
+  assert.match(frames[0].data.error, /IPC limit/);
+  assert.deepEqual(failures, []);
+  assert.equal(warn.mock.callCount(), 0);
+});

@@ -12,6 +12,7 @@ import { Button } from "../../../components/ui";
 import { ConfigHeader } from "../components/ConfigHeader";
 import { buildRunReport } from "../../../components/PlanPanel/runReport";
 import { useAppSelector } from "../../../redux/hooks";
+import { getSession } from "../../../redux/thunks/session";
 
 // Mirrors the backend repair param validation. The backend stays
 // the safety net, this only keeps an empty or invalid target from
@@ -45,16 +46,18 @@ export function DiagnosticsSection() {
 
   const savePlanRunReport = async () => {
     if (!plan?.planningSessionId) return;
-    const planning = await ideMessenger.request("history/load", {
-      id: plan.planningSessionId,
-    });
-    if (planning.status === "error") {
-      setPlanReportError(planning.error);
+    let planning;
+    try {
+      planning = await getSession(ideMessenger, plan.planningSessionId);
+    } catch (error) {
+      setPlanReportError(
+        error instanceof Error ? error.message : String(error),
+      );
       return;
     }
     setPlanReportError(null);
     const url = URL.createObjectURL(
-      new Blob([buildRunReport(plan, history, planning.content.history)], {
+      new Blob([buildRunReport(plan, history, planning.history)], {
         type: "application/json",
       }),
     );

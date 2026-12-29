@@ -122,6 +122,8 @@ export class IPCMessengerBase<
             msg.messageId,
           );
           if (e?.name === "AbortError") return;
+          // Oversized result: caller got the error frame and owns fallback or surfacing.
+          if (/IPC limit/.test(String(e?.message ?? ""))) return;
 
           // Secret-bearing handlers: log the type only, never the error
           // (provider errors can echo credentials).
