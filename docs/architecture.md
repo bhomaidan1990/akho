@@ -24,8 +24,8 @@ Backend --> akho-plugins pinned release (skills, MCP registry, hooks)
   browser ingress on port 8090: it routes `/` to the editor, `/chat/`
   directly to the frontend, and `/api` plus `/ws` to the backend. It
   injects the token server-side, so browser JavaScript never holds it.
-  Port 8091 remains a compatibility route through the frontend's own
-  Nginx proxy, which also injects the token server-side.
+  Port 8091 remains the compatibility chat URL, served by the same Caddy
+  gateway with identical origin checks and credential injection.
 - Plugins are content, not a service. The backend image consumes the exact
   `akho-plugins` commit and release pinned in `components.yaml`. MCP
   servers from its registry start disabled unless the registry says
