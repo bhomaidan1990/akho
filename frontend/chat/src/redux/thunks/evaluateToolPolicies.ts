@@ -663,9 +663,10 @@ export async function evaluateToolPolicy(
   // Do not rely on the model's advertised tool list alone: reject
   // forged or stale write-capable calls here as well. Chat invokes no
   // MCP tools and stays non-mutating. Plan keeps built-in write tools
-  // and shell out, but every tool of a trusted, enabled, connected
-  // MCP server may run, read or write, with per-call approval
-  // preserved (Belal decision 2026-12-26). Untrusted, disabled,
+  // out, but terminal tools and every tool of a trusted, enabled,
+  // connected MCP server may run, read or write, with per-call
+  // approval preserved (Belal decisions 2026-12-26 and 2026-12-29).
+  // Untrusted, disabled,
   // disconnected, or unknown MCP targets stay blocked with the exact
   // cause. Approval, trust, and pinning still apply below.
   const wrapperArgsForGate = toolCallState.parsedArgs ?? {};
@@ -717,20 +718,21 @@ export async function evaluateToolPolicy(
           : undefined
       : undefined;
   const planMcpWriteTarget = planMcpBlockedCause !== undefined;
-  // terminal_session is action-aware like the wrapper target check:
-  // list and poll only read session state, so Plan may use them;
-  // run, interrupt, and close mutate and stay denied in Plan.
   const terminalSessionAction =
     requestedName === BuiltInToolNames.TerminalSession
       ? normalizeTerminalSessionAction(toolCallState.parsedArgs ?? {})
       : undefined;
-  const planTerminalSessionReadOnly =
+  const planTerminalTool =
     mode === "plan" &&
-    (terminalSessionAction === "list" || terminalSessionAction === "poll");
+    (requestedName === BuiltInToolNames.RunTerminalCommand ||
+      requestedName === BuiltInToolNames.TerminalSession ||
+      requestedName === BuiltInToolNames.InteractiveTerminal);
   if (
     (mode === "chat" || mode === "plan") &&
-    !planTerminalSessionReadOnly &&
+    !planTerminalTool &&
     (requestedName === BuiltInToolNames.RunTerminalCommand ||
+      requestedName === BuiltInToolNames.TerminalSession ||
+      requestedName === BuiltInToolNames.InteractiveTerminal ||
       planMcpWriteTarget ||
       (mode === "chat" &&
         (requestedName === BuiltInToolNames.SearchMcpTools ||
@@ -753,13 +755,14 @@ export async function evaluateToolPolicy(
       ),
       withLoopGuidance(
         requestedName === BuiltInToolNames.TerminalSession
-          ? `terminal_session action "${terminalSessionAction ?? "unknown"}" is write-capable and disabled in ${mode === "plan" ? "Plan" : "Chat"} mode. Read-only actions "list" and "poll" are allowed in Plan mode; approve the plan to act in a fresh Agent session for run, interrupt, or close.`
-          : requestedName === BuiltInToolNames.RunTerminalCommand
-            ? `Terminal commands are disabled in ${mode === "plan" ? "Plan" : "Chat"} mode`
+          ? `terminal_session action "${terminalSessionAction ?? "unknown"}" is disabled in Chat mode.`
+          : requestedName === BuiltInToolNames.RunTerminalCommand ||
+              requestedName === BuiltInToolNames.InteractiveTerminal
+            ? `Terminal commands are disabled in Chat mode`
             : planMcpWriteTarget
               ? `MCP tool ${planMcpServerId ?? "unknown"}/${planMcpToolName ?? "unknown"} cannot run in Plan mode: ${planMcpBlockedCause}. Trusted, enabled, connected MCP servers may run all their tools in Plan mode with per-call approval. Do not retry unchanged.`
               : mode === "plan"
-                ? "Write-capable tools are disabled in Plan mode. Investigate with read-only tools, record the plan with create_plan, then approve it to act in a fresh Agent session."
+                ? "Write-capable tools are disabled in Plan mode. Investigate with read-only or terminal tools, record the plan with create_plan, then approve it to act in a fresh Agent session."
                 : "Write-capable and MCP tools are disabled in Chat mode.",
         loop,
       ),

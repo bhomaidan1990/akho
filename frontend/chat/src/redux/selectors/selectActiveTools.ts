@@ -187,8 +187,8 @@ export const selectActiveTools = createSelector(
 
     if (mode === "chat" || mode === "plan") {
       // Chat stays non-mutating and exposes no MCP tools. Plan keeps
-      // built-in write tools and shell out, but every tool of a
-      // trusted, enabled, connected MCP server is active by default,
+      // built-in write tools out, but terminal tools and every tool of a
+      // trusted, enabled, connected MCP server are active by default,
       // read or write, direct or through search_mcp_tools plus
       // call_mcp_tool (Belal decision 2026-12-26). Per-call approval
       // still applies, and the policy gate re-checks the MCP target
@@ -214,13 +214,16 @@ export const selectActiveTools = createSelector(
           return false;
         }
       };
+      const terminalTools: string[] = [
+        BuiltInToolNames.RunTerminalCommand,
+        BuiltInToolNames.TerminalSession,
+        BuiltInToolNames.InteractiveTerminal,
+      ];
       return sentTools.filter((tool) => {
-        if (tool.function.name === BuiltInToolNames.RunTerminalCommand) {
-          return false;
-        }
         if (mode === "chat") {
           return (
             tool.readonly === true &&
+            !terminalTools.includes(tool.function.name) &&
             tool.function.name !== BuiltInToolNames.CallMcpTool &&
             tool.function.name !== BuiltInToolNames.SearchMcpTools &&
             !tool.uri?.startsWith("mcp://")
@@ -228,6 +231,7 @@ export const selectActiveTools = createSelector(
         }
         return (
           tool.readonly === true ||
+          terminalTools.includes(tool.function.name) ||
           tool.function.name === BuiltInToolNames.CreatePlan ||
           tool.function.name === BuiltInToolNames.SearchMcpTools ||
           tool.function.name === BuiltInToolNames.CallMcpTool ||
