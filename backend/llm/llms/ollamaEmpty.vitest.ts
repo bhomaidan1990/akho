@@ -508,6 +508,150 @@ describe("Ollama empty length retry", () => {
   });
 });
 
+describe("Ollama thinking cap", () => {
+  it("aborts a thinking-only stream at the budget and retries think off", async () => {
+    const ollama = makeOllama([]);
+    ollama.model = "thinking-cap-model:latest";
+    const bodies: any[] = [];
+    const signals: AbortSignal[] = [];
+    let produced = 0;
+    let call = 0;
+    ollama.fetch = vi.fn(async (_url: string, init: any) => {
+      bodies.push(JSON.parse(init.body));
+      signals.push(init.signal);
+      call += 1;
+      if (call > 1) {
+        return {
+          status: 200,
+          body: (async function* () {
+            yield new TextEncoder().encode(
+              JSON.stringify({
+                message: { role: "assistant", content: "direct reply" },
+                done: true,
+                done_reason: "stop",
+              }) + "\n",
+            );
+          })(),
+        };
+      }
+      return {
+        status: 200,
+        body: (async function* () {
+          for (let i = 0; i < 200; i++) {
+            produced += 1;
+            yield new TextEncoder().encode(
+              JSON.stringify({
+                message: {
+                  role: "assistant",
+                  content: "",
+                  thinking: "thinking ".repeat(20),
+                },
+                done: false,
+              }) + "\n",
+            );
+          }
+        })(),
+      };
+    });
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const msgs = await collect(
+        ollama._streamChat(
+          [{ role: "user", content: "hi" }],
+          new AbortController().signal,
+          {
+            stream: true,
+            reasoning: true,
+            reasoningBudgetTokens: 32,
+            maxTokens: 16384,
+          },
+        ),
+      );
+      expect(msgs.at(-1)).toEqual({
+        role: "assistant",
+        content: "direct reply",
+      });
+    } finally {
+      warn.mockRestore();
+    }
+    expect(call).toBe(2);
+    expect(bodies[1].think).toBe(false);
+    expect(signals[0].aborted).toBe(true);
+    expect(produced).toBeLessThan(50);
+  });
+
+  it("keeps a tool call that follows thinking under the cap", async () => {
+    const ollama = makeOllama([
+      JSON.stringify({
+        message: { role: "assistant", content: "", thinking: "short" },
+        done: false,
+      }) + "\n",
+      JSON.stringify({
+        message: {
+          role: "assistant",
+          content: "",
+          tool_calls: [{ function: { name: "ls", arguments: {} } }],
+        },
+        done: true,
+        done_reason: "stop",
+      }) + "\n",
+    ]);
+    const msgs = await collect(
+      ollama._streamChat(
+        [{ role: "user", content: "list" }],
+        new AbortController().signal,
+        { stream: true, reasoning: true, reasoningBudgetTokens: 32 },
+      ),
+    );
+    expect(ollama.fetch).toHaveBeenCalledTimes(1);
+    expect(msgs.find((m: any) => m.toolCalls?.length)).toBeTruthy();
+  });
+
+  it("resends only the latest prior thinking, bounded to the cap", async () => {
+    const ollama = makeOllama([
+      JSON.stringify({
+        message: { role: "assistant", content: "done" },
+        done: true,
+        done_reason: "stop",
+      }) + "\n",
+    ]);
+    await collect(
+      ollama._streamChat(
+        [
+          { role: "user", content: "first" },
+          { role: "thinking", content: "OLD_MARKER " + "old ".repeat(5000) },
+          { role: "assistant", content: "first reply" },
+          { role: "user", content: "second" },
+          {
+            role: "thinking",
+            content: "latest ".repeat(5000) + "TAIL_MARKER",
+          },
+          {
+            role: "assistant",
+            content: "",
+            toolCalls: [
+              {
+                id: "1",
+                type: "function",
+                function: { name: "ls", arguments: "{}" },
+              },
+            ],
+          },
+          { role: "tool", content: "a.txt", toolCallId: "1" },
+        ],
+        new AbortController().signal,
+        { stream: true, reasoning: true, reasoningBudgetTokens: 32 },
+      ),
+    );
+    const body = JSON.parse(ollama.fetch.mock.calls[0][1].body);
+    const sent = JSON.stringify(body.messages);
+    expect(sent).not.toContain("OLD_MARKER");
+    expect(sent).toContain("TAIL_MARKER");
+    const thinking = body.messages.find((m: any) => m.thinking)?.thinking;
+    expect(thinking.length).toBeLessThanOrEqual(32 * 4 + 16);
+  });
+});
+
 describe("Ollama learned empty length", () => {
   it("second turn skips doomed think-on attempt, warns once, generic retry prompt", async () => {
     const ollama = makeOllama([]);
