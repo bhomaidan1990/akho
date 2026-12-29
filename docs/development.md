@@ -38,7 +38,7 @@ own `devel` branch. This repo never carries component changes.
    contract hashes against the pinned backend.
 4. The smoke workflow builds the new combination and checks health plus
    Docker-to-host Ollama access. Merge only when it passes.
-4. Rollback is reverting the bump pull request.
+5. Rollback is reverting the bump pull request.
 
 For plugins, pin the release tag and its commit together. For the Chrome
 extension, the pin records the version that matches this stack; users
