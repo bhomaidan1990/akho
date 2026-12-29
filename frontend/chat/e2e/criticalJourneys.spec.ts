@@ -131,14 +131,26 @@ test.beforeEach(async ({ page }) => {
               },
             };
             break;
-          case "history/load":
-            content = hostState.savedSession ?? {
+          case "history/loadChunk": {
+            const session = hostState.savedSession ?? {
               sessionId: message.data.id,
               title: "E2E Session",
               workspaceDirectory: "",
               history: [],
             };
+            const serialized = JSON.stringify(session);
+            const chunkChars = 1_000_000;
+            content = {
+              index: message.data.index,
+              count: Math.max(1, Math.ceil(serialized.length / chunkChars)),
+              data: serialized.slice(
+                message.data.index * chunkChars,
+                (message.data.index + 1) * chunkChars,
+              ),
+              total: serialized.length,
+            };
             break;
+          }
           case "getWorkspaceDirs":
             content = ["/workspace"];
             break;
@@ -250,7 +262,7 @@ test("streams a conversation and restores it after a webview reload", async ({
         const state = (window as any).__continueE2EHostState;
         return state.messages.some(
           (message: { messageType: string; data?: { id?: string } }) =>
-            message.messageType === "history/load" &&
+            message.messageType === "history/loadChunk" &&
             message.data?.id === state.savedSession?.sessionId,
         );
       }),
