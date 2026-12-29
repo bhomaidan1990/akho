@@ -12,7 +12,8 @@ import { Card } from "../../../components/ui";
 import { IdeMessengerContext } from "../../../context/IdeMessenger";
 import { useAppDispatch, useAppSelector } from "../../../redux/hooks";
 import { setOnboardingCard } from "../../../redux/slices/uiSlice";
-import { saveCurrentSession } from "../../../redux/thunks/session";
+import { getSession, saveCurrentSession } from "../../../redux/thunks/session";
+import { SESSION_INLINE_MAX_CHARS } from "@continuedev/shared/util/sessionChunks";
 import { ROUTES } from "../../../util/navigation";
 import { ConfigHeader } from "../components/ConfigHeader";
 import { ConfigRow } from "../components/ConfigRow";
@@ -108,16 +109,28 @@ export function HelpSection() {
   const currentSession = useAppSelector((state) => state.session);
 
   const handleViewSessionData = async () => {
-    const sessionData = await ideMessenger.request("history/load", {
-      id: currentSession.id,
-    });
-
-    if (sessionData.status === "success") {
-      await ideMessenger.request("showVirtualFile", {
-        name: `${sessionData.content.title}.json`,
-        content: JSON.stringify(sessionData.content, null, 2),
-      });
+    let sessionData;
+    try {
+      sessionData = await getSession(ideMessenger, currentSession.id);
+    } catch {
+      return;
     }
+    const content = JSON.stringify(sessionData, null, 2);
+    if (content.length <= SESSION_INLINE_MAX_CHARS) {
+      await ideMessenger.request("showVirtualFile", {
+        name: `${sessionData.title}.json`,
+        content,
+      });
+      return;
+    }
+    const url = URL.createObjectURL(
+      new Blob([content], { type: "application/json" }),
+    );
+    const anchor = document.createElement("a");
+    anchor.href = url;
+    anchor.download = `${sessionData.title.replace(/[^\w.-]+/g, "_")}.json`;
+    anchor.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
 
   return (

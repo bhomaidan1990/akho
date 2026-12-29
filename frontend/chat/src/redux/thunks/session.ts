@@ -92,13 +92,6 @@ export async function getSession(
   ideMessenger: IIdeMessenger,
   id: string,
 ): Promise<Session> {
-  const result = await ideMessenger.request("history/load", { id });
-  if (result.status === "success") {
-    return result.content;
-  }
-  if (!/IPC limit/.test(result.error ?? "")) {
-    throw new Error(result.error);
-  }
   const parts: string[] = [];
   const transferId = uuidv4();
   let total = -1;

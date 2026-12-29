@@ -15,7 +15,10 @@ import {
   ThinkingChatMessage,
   AssistantChatMessage,
 } from "../../index.js";
-import { DEFAULT_MAX_TOKENS } from "@continuedev/shared/llm/constants";
+import {
+  DEFAULT_MAX_TOKENS,
+  DEFAULT_REASONING_TOKENS,
+} from "@continuedev/shared/llm/constants";
 import { parseMistralToolCalls } from "@continuedev/shared/tools/systemMessageTools/mistralToolCalls";
 import { renderChatMessage } from "@continuedev/shared/util/messageContent";
 import { getRemoteModelInfo } from "../../util/ollamaHelper.js";
@@ -227,6 +230,13 @@ export function ollamaDefaultMaxTokens(
 ): number {
   const wanted = reasoning ? 16384 : DEFAULT_MAX_TOKENS;
   return Math.min(wanted, Math.floor(effectiveContextLength / 4));
+}
+
+export function ollamaThinkingCap(options: CompletionOptions): number {
+  const budget = options.reasoningBudgetTokens;
+  return budget !== undefined && Number.isFinite(budget) && budget > 0
+    ? Math.max(1, Math.floor(budget))
+    : DEFAULT_REASONING_TOKENS;
 }
 
 /**
@@ -1229,13 +1239,35 @@ class Ollama extends BaseLLM implements ModelInstaller {
           toolNames.set(call.id, call.function.name);
       }
     }
+    const thinkingCap = ollamaThinkingCap(options);
+    const latestThinking = messages.findLastIndex(
+      (message) => message.role === "thinking",
+    );
     const ollamaMessages = this._reorderMessagesForToolCompat(
       messages.flatMap((message, index) => {
         if (message.role === "thinking") return [];
         const converted = this._convertToOllamaMessage(message, toolNames);
         const previous = messages[index - 1];
-        if (message.role === "assistant" && previous?.role === "thinking") {
-          converted.thinking = renderChatMessage(previous);
+        if (
+          message.role === "assistant" &&
+          previous?.role === "thinking" &&
+          index - 1 === latestThinking
+        ) {
+          const thinking = renderChatMessage(previous);
+          let resent = thinking;
+          if (this.countTokens(thinking) > thinkingCap) {
+            resent = thinking.slice(-thinkingCap * 4);
+            let tokens = this.countTokens(resent);
+            while (tokens > thinkingCap && resent.length > 1) {
+              const keep = Math.min(
+                resent.length - 1,
+                Math.max(1, Math.floor((resent.length * thinkingCap) / tokens)),
+              );
+              resent = resent.slice(-keep);
+              tokens = this.countTokens(resent);
+            }
+          }
+          converted.thinking = resent;
         }
         return [converted];
       }),
@@ -1274,11 +1306,12 @@ class Ollama extends BaseLLM implements ModelInstaller {
     if (this.apiKey) {
       headers.Authorization = `Bearer ${this.apiKey}`;
     }
+    const capController = new AbortController();
     const response = await this.fetch(this.getEndpoint("api/chat"), {
       method: "POST",
       headers: headers,
       body: JSON.stringify(chatOptions),
-      signal,
+      signal: AbortSignal.any([signal, capController.signal]),
     }).catch((error) => {
       if (!window?.increased || signal.aborted) throw error;
       throw new Error(
@@ -1319,6 +1352,26 @@ class Ollama extends BaseLLM implements ModelInstaller {
           reasoning: options.reasoning,
         });
       }
+    };
+
+    let thinkingText = "";
+    const checkThinkingCap = (text: string, hasReply: boolean) => {
+      if (!text || hasReply || sawContent || sawToolCalls) return;
+      thinkingText += text;
+      if (
+        thinkingText.length <= thinkingCap ||
+        this.countTokens(thinkingText) <= thinkingCap
+      )
+        return;
+      capController.abort();
+      throw emptyOllamaResponseError("length", true, {
+        title: this.title,
+        model: this._getModel(),
+        originName: this.originName,
+        contextLength: window?.contextLength,
+        maxTokens: options.maxTokens ?? window?.maxTokens,
+        reasoning: options.reasoning,
+      });
     };
 
     function convertChatMessage(res: OllamaChatResponse): ChatMessage[] {
@@ -1452,7 +1505,17 @@ class Ollama extends BaseLLM implements ModelInstaller {
         return; // Aborted by user
       }
       const json = (await response.json()) as OllamaChatResponse;
-      for (const msg of convertChatMessage(json)) {
+      const converted = convertChatMessage(json);
+      const hasReply = converted.some(
+        (msg) =>
+          msg.role === "assistant" &&
+          ((typeof msg.content === "string" && msg.content.trim()) ||
+            msg.toolCalls?.length),
+      );
+      for (const msg of converted) {
+        if (msg.role === "thinking" && typeof msg.content === "string") {
+          checkThinkingCap(msg.content, !!hasReply);
+        }
         noteMessage(msg);
         yield msg;
       }
@@ -1522,6 +1585,25 @@ class Ollama extends BaseLLM implements ModelInstaller {
           // be masked as a parse error (nor as an empty reply:
           // throwIfEmpty rethrows aborts).
           {
+            const rawThinking =
+              "message" in j && j.message?.thinking
+                ? j.message.thinking
+                : "type" in j &&
+                    j.content &&
+                    (isThinking || j.content === "<think>")
+                  ? j.content
+                  : "";
+            const rawHasReply =
+              ("message" in j &&
+                ((typeof j.message?.content === "string" &&
+                  !!j.message.content.trim()) ||
+                  !!j.message?.tool_calls?.length)) ||
+              ("type" in j &&
+                !!j.content &&
+                !isThinking &&
+                j.content !== "<think>" &&
+                j.content !== "</think>");
+            checkThinkingCap(rawThinking, !!rawHasReply);
             // Buffer raw chunk text before conversion when a tool
             // marker may be split across chunks: converting a
             // fragment first would transform half a block and lose

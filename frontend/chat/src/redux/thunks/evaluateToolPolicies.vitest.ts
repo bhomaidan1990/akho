@@ -403,7 +403,7 @@ describe("MCP invocation tool policies", () => {
     expect(result.policy).toBe("allowedWithPermission");
   });
 
-  it("denies terminal execution in Plan mode: Plan is read-only", async () => {
+  it("asks per-call approval for terminal execution in Plan mode", async () => {
     const request = vi.fn(async (method: string, params: any) => ({
       status: "success",
       content:
@@ -435,15 +435,86 @@ describe("MCP invocation tool policies", () => {
       "plan",
     );
 
-    expect(result.policy).toBe("disabled");
-    expect(result.auditEntry?.reason).toBe("plan-mode-deny");
-    expect(request).not.toHaveBeenCalledWith(
+    expect(result.policy).toBe("allowedWithPermission");
+    expect(request).toHaveBeenCalledWith(
       "tools/evaluatePolicy",
-      expect.anything(),
+      expect.objectContaining({ basePolicy: "allowedWithPermission" }),
     );
+    const disabled = await evaluateToolPolicy(
+      { request } as any,
+      [terminalTool as any],
+      {
+        toolCallId: "terminal-disabled",
+        toolCall: {
+          function: { name: BuiltInToolNames.RunTerminalCommand },
+        },
+        parsedArgs: { command: "pwd" },
+      } as any,
+      { [BuiltInToolNames.RunTerminalCommand]: "disabled" },
+      [terminalTool as any],
+      {},
+      "plan",
+    );
+    expect(disabled.policy).toBe("disabled");
+    const rememberedDeny = await evaluateToolPolicy(
+      { request } as any,
+      [terminalTool as any],
+      {
+        toolCallId: "terminal-remembered-deny",
+        toolCall: {
+          function: { name: BuiltInToolNames.RunTerminalCommand },
+        },
+        parsedArgs: { command: "pwd" },
+      } as any,
+      {},
+      [terminalTool as any],
+      {},
+      "plan",
+      {},
+      {
+        mode: "manual",
+        autonomousOptedIn: false,
+        rules: [
+          {
+            id: "deny-shell",
+            toolName: BuiltInToolNames.RunTerminalCommand,
+            decision: "deny",
+            createdAt: 0,
+          },
+        ],
+      } as any,
+    );
+    expect(rememberedDeny.policy).toBe("disabled");
+    for (const [optedIn, expected] of [
+      [false, "allowedWithPermission"],
+      [true, "allowedWithoutPermission"],
+    ] as const) {
+      const autonomous = await evaluateToolPolicy(
+        { request } as any,
+        [terminalTool as any],
+        {
+          toolCallId: "terminal-autonomous-" + optedIn,
+          toolCall: {
+            function: { name: BuiltInToolNames.RunTerminalCommand },
+          },
+          parsedArgs: { command: "pwd" },
+        } as any,
+        {},
+        [terminalTool as any],
+        {},
+        "plan",
+        {},
+        {
+          mode: "autonomous",
+          autonomousOptedIn: optedIn,
+          rules: [],
+        } as any,
+      );
+      expect(autonomous.policy).toBe(expected);
+    }
   });
 
-  it("terminal_session Plan policy is action-aware with named reasons", async () => {
+  it("terminal_session Plan policy allows every action with approval", async () => {
     const request = vi.fn(async (method: string, params: any) => ({
       status: "success",
       content:
@@ -475,23 +546,20 @@ describe("MCP invocation tool policies", () => {
         {},
         mode,
       );
-    for (const action of ["list", "poll"]) {
+    for (const action of ["list", "poll", "run", "interrupt", "close"]) {
       const result = await evaluate(action, "plan");
-      expect(result.policy).not.toBe("disabled");
+      expect(result.policy).toBe("allowedWithPermission");
     }
-    for (const action of ["run", "interrupt", "close"]) {
-      const result = await evaluate(action, "plan");
+    for (const action of ["list", "poll", "run", "interrupt", "close"]) {
+      const result = await evaluate(action, "chat");
       expect(result.policy).toBe("disabled");
-      expect(result.auditEntry?.reason).toBe("plan-mode-deny");
-      expect(result.displayValue).toContain(`action "${action}"`);
-      expect(result.displayValue).toContain("Plan mode");
-      expect(result.displayValue).not.toContain("security risk");
+      expect(result.auditEntry?.reason).toBe("chat-mode-deny");
     }
     const agent = await evaluate("run", "agent");
     expect(agent.policy).not.toBe("disabled");
   });
 
-  it("Plan denial output names the reason, never bare generic risk text", async () => {
+  it("Chat denial output names the reason, never bare generic risk text", async () => {
     const request = vi.fn(async (method: string, params: any) => ({
       status: "success",
       content:
@@ -511,7 +579,7 @@ describe("MCP invocation tool policies", () => {
       [terminalTool as any],
       [
         {
-          toolCallId: "ts-plan-run",
+          toolCallId: "ts-chat-run",
           tool: terminalTool,
           toolCall: {
             function: {
@@ -525,13 +593,13 @@ describe("MCP invocation tool policies", () => {
       {},
       [terminalTool as any],
       {},
-      "plan",
+      "chat",
     );
     expect(results[0].policy).toBe("disabled");
     const output = actions.find((action) => action.payload?.contextItems)
       ?.payload.contextItems[0];
     expect(output.content).toContain('action "run"');
-    expect(output.content).toContain("Plan mode");
+    expect(output.content).toContain("Chat mode");
     expect(output.content).not.toContain("may pose a security risk");
   });
 

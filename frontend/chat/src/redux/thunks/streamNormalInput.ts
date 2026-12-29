@@ -125,9 +125,7 @@ function buildReasoningCompletionOptions(
     reasoning: !!hasReasoningEnabled,
   };
 
-  // Add reasoning budget tokens if reasoning is enabled and provider supports it
-  if (hasReasoningEnabled && model.underlyingProviderName !== "ollama") {
-    // Ollama doesn't support limiting reasoning tokens at this point
+  if (hasReasoningEnabled) {
     reasoningOptions.reasoningBudgetTokens =
       model.completionOptions?.reasoningBudgetTokens ?? 2048;
   }

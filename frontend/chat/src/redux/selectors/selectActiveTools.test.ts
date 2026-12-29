@@ -294,7 +294,7 @@ describe("selectActiveTools with MCP discovery", () => {
     expect(names).not.toContain(BuiltInToolNames.UpdatePlan);
   });
 
-  it("limits Plan built-in tools to read-only plus create_plan, MCP wrapper stays", () => {
+  it("limits Plan built-in tools to read-only, terminal, plus create_plan, MCP wrapper stays", () => {
     const names = select("plan", true, true, [], {}, true, {
       directMcpToolsMaxTokens: 0,
     }).map((tool) => tool.function.name);
@@ -302,7 +302,7 @@ describe("selectActiveTools with MCP discovery", () => {
     expect(names).not.toContain("custom_write");
     expect(names).toContain(BuiltInToolNames.SearchMcpTools);
     expect(names).toContain(BuiltInToolNames.CallMcpTool);
-    expect(names).not.toContain(BuiltInToolNames.RunTerminalCommand);
+    expect(names).toContain(BuiltInToolNames.RunTerminalCommand);
     expect(names).toContain(BuiltInToolNames.CreatePlan);
     expect(names).toContain(BuiltInToolNames.UpdatePlan);
     // Explicit wrapper budget: direct MCP tools stay out, the wrapper
@@ -317,7 +317,37 @@ describe("selectActiveTools with MCP discovery", () => {
     expect(names).toContain("github_create_pull_request");
     expect(names).toContain(BuiltInToolNames.CreatePlan);
     expect(names).not.toContain("custom_write");
-    expect(names).not.toContain(BuiltInToolNames.RunTerminalCommand);
+    expect(names).toContain(BuiltInToolNames.RunTerminalCommand);
+  });
+
+  it("offers terminal trio in Plan, none in Chat, disabled policy still drops it", () => {
+    const trio = [
+      BuiltInToolNames.TerminalSession,
+      BuiltInToolNames.InteractiveTerminal,
+    ].map((name) => ({
+      type: "function" as const,
+      function: { name },
+      displayTitle: name,
+      readonly: false,
+      group: "Built-in",
+    }));
+    const plan = select("plan", true, true, trio).map(
+      (tool) => tool.function.name,
+    );
+    expect(plan).toContain(BuiltInToolNames.RunTerminalCommand);
+    expect(plan).toContain(BuiltInToolNames.TerminalSession);
+    expect(plan).toContain(BuiltInToolNames.InteractiveTerminal);
+    const chat = select("chat", true, true, trio).map(
+      (tool) => tool.function.name,
+    );
+    expect(chat).not.toContain(BuiltInToolNames.RunTerminalCommand);
+    expect(chat).not.toContain(BuiltInToolNames.TerminalSession);
+    expect(chat).not.toContain(BuiltInToolNames.InteractiveTerminal);
+    const disabled = select("plan", true, true, trio, {
+      [BuiltInToolNames.RunTerminalCommand]: "disabled",
+    }).map((tool) => tool.function.name);
+    expect(disabled).not.toContain(BuiltInToolNames.RunTerminalCommand);
+    expect(disabled).toContain(BuiltInToolNames.TerminalSession);
   });
 
   it("Plan direct MCP offering follows trust, enabled, and connected status", () => {
@@ -499,14 +529,13 @@ describe("Screen and Shell policies", () => {
       (tool) => tool.function.name,
     );
 
-  it("offers Screen in every mode and Shell only in Agent by default", () => {
+  it("offers Screen in every mode and Shell in Agent and Plan by default", () => {
     expect(names("agent")).toContain(BuiltInToolNames.TakeScreenshot);
     expect(names("agent")).toContain(BuiltInToolNames.RunTerminalCommand);
-    // Plan is read-only: no shell, no write tools, create_plan only.
-    for (const mode of ["plan", "chat"]) {
-      expect(names(mode)).toContain(BuiltInToolNames.TakeScreenshot);
-      expect(names(mode)).not.toContain(BuiltInToolNames.RunTerminalCommand);
-    }
+    expect(names("plan")).toContain(BuiltInToolNames.TakeScreenshot);
+    expect(names("plan")).toContain(BuiltInToolNames.RunTerminalCommand);
+    expect(names("chat")).toContain(BuiltInToolNames.TakeScreenshot);
+    expect(names("chat")).not.toContain(BuiltInToolNames.RunTerminalCommand);
     expect(names("plan")).toContain(BuiltInToolNames.CreatePlan);
     expect(names("plan")).not.toContain(BuiltInToolNames.MultiEdit);
   });
