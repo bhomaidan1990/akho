@@ -20,6 +20,10 @@ components:
     ref: 455e63da2443849fd49534bededbeaf64a18641a
     release: 0.1.1
     role: skills, MCP registry, and hooks; consumed by the backend
+  gateway:
+    image: caddy:2.11.9-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
+    version: 2.11.9
+    role: browser ingress and server-side authentication injection
   extension:
     repo: bhomaidan1990/akho-chrome-extension
     ref: 0ce9e26734ee3e9f0ec121cad5d5319fd1eb2b90
