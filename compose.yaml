@@ -47,7 +47,7 @@ services:
   # Single browser ingress: Caddy routes editor, chat, API, and WebSocket
   # traffic and injects the backend token only on backend-bound requests.
   gateway:
-    image: caddy:2-alpine
+    image: caddy:2.11.9-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
     restart: unless-stopped
     environment:
       AKHO_TOKEN: ${AKHO_TOKEN:?set AKHO_TOKEN in .env}
