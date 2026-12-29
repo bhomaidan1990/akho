@@ -21,8 +21,8 @@ services:
 
   frontend:
     build:
-      context: https://github.com/bhomaidan1990/akho-frontend.git#99ad0fb0fbae4e4c584fb8d65c3b44073409c496
-    image: akho-frontend:99ad0fb
+      context: https://github.com/bhomaidan1990/akho-frontend.git#bf6b8eb287f95df6d44b46c3dcee691701756b44
+    image: akho-frontend:bf6b8eb
     restart: unless-stopped
     environment:
       AKHO_BACKEND_URL: http://backend:8080
