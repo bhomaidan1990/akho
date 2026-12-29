@@ -14,7 +14,6 @@ from pathlib import Path
 import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
-OWNER = "bhomaidan1990"
 API = "https://api.github.com"
 
 
@@ -67,6 +66,10 @@ def main():
         expected_context = f"https://github.com/{item['repo']}.git#{item['ref']}"
         check(service["build"]["context"] == expected_context, f"Compose {name} build context matches components.yaml")
         check(service["image"].endswith(f":{item['ref'][:7]}"), f"Compose {name} image tag matches its pinned SHA")
+
+    gateway_image = components["gateway"]["image"]
+    check(bool(re.fullmatch(r"caddy:[A-Za-z0-9_.-]+@sha256:[0-9a-f]{64}", gateway_image)), "gateway image is pinned by digest")
+    check(compose["services"]["gateway"]["image"] == gateway_image, "Compose gateway image matches components.yaml")
 
     plugins = components["plugins"]
     plugin_manifest = json.loads(remote_file(plugins["repo"], "plugin.json", plugins["ref"]))
