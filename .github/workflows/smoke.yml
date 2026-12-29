@@ -56,6 +56,8 @@ jobs:
             sleep 1
           done
           exit 1
+      - name: Validate Compose configuration
+        run: docker compose config -q
       - name: Build and start the pinned stack
         run: docker compose up -d --build
       - name: Wait for backend health through the gateway
