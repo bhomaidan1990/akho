@@ -663,11 +663,9 @@ export async function evaluateToolPolicy(
   // Do not rely on the model's advertised tool list alone: reject
   // forged or stale write-capable calls here as well. Chat invokes no
   // MCP tools and stays non-mutating. Plan keeps built-in write tools
-  // out, but terminal tools and every tool of a trusted, enabled,
-  // connected MCP server may run, read or write, with per-call
-  // approval preserved (Belal decisions 2026-12-26 and 2026-12-29).
-  // Untrusted, disabled, disconnected, or unknown MCP targets stay
-  // blocked with the exact
+  // out, but terminal tools and trusted MCP tools may run, read or
+  // write, with per-call approval. Untrusted, disabled,
+  // disconnected, or unknown MCP targets stay blocked with the exact
   // cause. Approval, trust, and pinning still apply below.
   const wrapperArgsForGate = toolCallState.parsedArgs ?? {};
   const gateServerId =

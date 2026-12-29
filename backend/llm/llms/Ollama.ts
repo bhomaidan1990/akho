@@ -235,7 +235,7 @@ export function ollamaDefaultMaxTokens(
 export function ollamaThinkingCap(options: CompletionOptions): number {
   const budget = options.reasoningBudgetTokens;
   return budget !== undefined && Number.isFinite(budget) && budget > 0
-    ? Math.floor(budget)
+    ? Math.max(1, Math.floor(budget))
     : DEFAULT_REASONING_TOKENS;
 }
 
@@ -1254,11 +1254,20 @@ class Ollama extends BaseLLM implements ModelInstaller {
           index - 1 === latestThinking
         ) {
           const thinking = renderChatMessage(previous);
-          converted.thinking =
-            thinking.length > thinkingCap * 4 &&
-            this.countTokens(thinking) > thinkingCap
-              ? thinking.slice(-thinkingCap * 4)
-              : thinking;
+          let resent = thinking;
+          if (this.countTokens(thinking) > thinkingCap) {
+            resent = thinking.slice(-thinkingCap * 4);
+            let tokens = this.countTokens(resent);
+            while (tokens > thinkingCap && resent.length > 1) {
+              const keep = Math.min(
+                resent.length - 1,
+                Math.max(1, Math.floor((resent.length * thinkingCap) / tokens)),
+              );
+              resent = resent.slice(-keep);
+              tokens = this.countTokens(resent);
+            }
+          }
+          converted.thinking = resent;
         }
         return [converted];
       }),

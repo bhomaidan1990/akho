@@ -624,7 +624,7 @@ describe("Ollama thinking cap", () => {
           { role: "user", content: "second" },
           {
             role: "thinking",
-            content: "latest ".repeat(5000) + "TAIL_MARKER",
+            content: "\u754c".repeat(5000) + "TAIL_MARKER",
           },
           {
             role: "assistant",
@@ -648,7 +648,7 @@ describe("Ollama thinking cap", () => {
     expect(sent).not.toContain("OLD_MARKER");
     expect(sent).toContain("TAIL_MARKER");
     const thinking = body.messages.find((m: any) => m.thinking)?.thinking;
-    expect(thinking.length).toBeLessThanOrEqual(32 * 4 + 16);
+    expect(thinking.length).toBeLessThanOrEqual(64);
   });
 });
 
