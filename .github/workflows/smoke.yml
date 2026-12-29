@@ -78,6 +78,8 @@ jobs:
           curl -fsS http://127.0.0.1:8090/api/ollama/health | grep -q '"ok":true'
           test "$(curl -s -o /dev/null -w '%{http_code}' -X POST -H 'Origin: https://evil.example' http://127.0.0.1:8090/api/workspaces)" = "403"
           curl -fsS -X POST -H 'Origin: http://127.0.0.1:8090' -H 'Content-Type: application/json' -d '{"path":"/workspace"}' http://127.0.0.1:8090/api/workspaces > /dev/null
+          curl -fsS -H 'Origin: http://127.0.0.1:8091' http://127.0.0.1:8091/api/workspaces > /dev/null
+          test "$(curl -s -o /dev/null -w '%{http_code}' -X POST -H 'Origin: https://evil.example' http://127.0.0.1:8091/api/workspaces)" = "403"
       - name: Logs on failure
         if: failure()
         run: docker compose logs
