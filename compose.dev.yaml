@@ -1,0 +1,16 @@
+# Developer override: build from sibling checkouts instead of the pinned
+# commits. Expected layout next to this repo: akho-backend, akho-frontend,
+# akho-code-editor (see docs/development.md).
+services:
+  backend:
+    build:
+      context: ../akho-backend
+    image: akho-backend:dev
+  frontend:
+    build:
+      context: ../akho-frontend
+    image: akho-frontend:dev
+  editor:
+    build:
+      context: ../akho-code-editor
+    image: akho-code-editor:dev

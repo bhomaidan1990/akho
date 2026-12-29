@@ -1,0 +1,27 @@
+# Pinned component versions for the Akho stack.
+# This file is the single source of truth. compose.yaml builds from these
+# exact commits; bump a pin only in a pull request after that component's
+# own CI passes at the new commit. Never pin a branch name or "latest".
+components:
+  backend:
+    repo: bhomaidan1990/akho-backend
+    ref: 353b79bb1277fb913a8633521e534d343393f394
+    role: agent core, host services, HTTP and WebSocket API
+  frontend:
+    repo: bhomaidan1990/akho-frontend
+    ref: c0f603e7afc040770c321096fe4a1ecee6b9eeb6
+    role: chat UI
+  editor:
+    repo: bhomaidan1990/akho-code-editor
+    ref: bc9d2083cd0c34a96a556406e5ab0686a29f70b0
+    role: Monaco code editor in the browser
+  plugins:
+    repo: bhomaidan1990/akho-plugins
+    ref: c5b42206441e57e205810b1f7203ba52054f5c96
+    release: v0.1.0
+    role: skills, MCP registry, and hooks; consumed by the backend
+  extension:
+    repo: bhomaidan1990/akho-chrome-extension
+    ref: 0ce9e26734ee3e9f0ec121cad5d5319fd1eb2b90
+    optional: true
+    role: real-Chrome control; installed in Chrome, not in Compose

@@ -1,0 +1,43 @@
+name: smoke
+
+on:
+  push:
+    branches: [test]
+  pull_request:
+    branches: [test]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  compose-smoke:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Prepare environment
+        run: |
+          cp .env.example .env
+          mkdir -p workspace
+      - name: Build and start the pinned stack
+        run: docker compose up -d --build
+      - name: Wait for backend health through the gateway
+        run: |
+          for i in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:8090/healthz; then
+              exit 0
+            fi
+            sleep 5
+          done
+          echo "backend did not become healthy"
+          exit 1
+      - name: Check editor and frontend answer
+        run: |
+          curl -fsS http://127.0.0.1:8090/ > /dev/null
+          curl -fsS http://127.0.0.1:8091/ > /dev/null
+      - name: Logs on failure
+        if: failure()
+        run: docker compose logs
+      - name: Stop the stack
+        if: always()
+        run: docker compose down -v
