@@ -29,12 +29,17 @@ own `devel` branch. This repo never carries component changes.
 
 1. Land the change in the component repo and wait for its CI to pass at
    the exact commit you want to pin.
-2. Open a pull request here updating that component's `ref` in
+2. Open a pull request here updating the component's `ref` in
    `components.yaml` and, for backend, frontend, and editor, the build
-   context and image tag in `compose.yaml` in the same commit.
-3. The smoke workflow builds the new combination and checks health. Merge
-   only when it passes.
-4. Rollback is reverting the bump pull request.
+   context and image tag in `compose.yaml` in the same commit. Update the
+   gateway image digest in both files when its version changes. This is the
+   only authoritative component pin manifest.
+3. CI verifies every remote commit, Compose context and image tag, the
+   backend's plugin commit/release consumption, and the frontend's protocol
+   contract hashes against the pinned backend.
+4. The smoke workflow builds the new combination and checks health plus
+   Docker-to-host Ollama access. Merge only when it passes.
+5. Rollback is reverting the bump pull request.
 
 For plugins, pin the release tag and its commit together. For the Chrome
 extension, the pin records the version that matches this stack; users

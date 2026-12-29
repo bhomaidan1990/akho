@@ -3,8 +3,8 @@
 services:
   backend:
     build:
-      context: https://github.com/bhomaidan1990/akho-backend.git#353b79bb1277fb913a8633521e534d343393f394
-    image: akho-backend:353b79b
+      context: https://github.com/bhomaidan1990/akho-backend.git#002defd3fc42471ffa2c31aba175eeb3d638325a
+    image: akho-backend:002defd
     init: true
     restart: unless-stopped
     cap_drop: [ALL]
@@ -12,6 +12,7 @@ services:
     environment:
       AKHO_TOKEN: ${AKHO_TOKEN:?set AKHO_TOKEN in .env}
       OLLAMA_URL: ${OLLAMA_URL:-http://host.docker.internal:11434}
+      AKHO_ALLOWED_ORIGINS: ${AKHO_ALLOWED_ORIGINS:-http://127.0.0.1:8090,http://127.0.0.1:8091}
     volumes:
       - ${WORKSPACE_DIR:-./workspace}:/workspace
       - akho-data:/data
@@ -20,22 +21,14 @@ services:
 
   frontend:
     build:
-      context: https://github.com/bhomaidan1990/akho-frontend.git#c0f603e7afc040770c321096fe4a1ecee6b9eeb6
-    image: akho-frontend:c0f603e
+      context: https://github.com/bhomaidan1990/akho-frontend.git#78bf69091cce69226d497ba0ae7532960bec535c
+    image: akho-frontend:78bf690
     restart: unless-stopped
-    environment:
-      AKHO_BACKEND_URL: http://backend:8080
-      AKHO_TOKEN: ${AKHO_TOKEN:?set AKHO_TOKEN in .env}
-    ports:
-      - "127.0.0.1:${AKHO_FRONTEND_PORT:-8091}:80"
-    depends_on:
-      backend:
-        condition: service_healthy
 
   editor:
     build:
-      context: https://github.com/bhomaidan1990/akho-code-editor.git#bc9d2083cd0c34a96a556406e5ab0686a29f70b0
-    image: akho-code-editor:bc9d208
+      context: https://github.com/bhomaidan1990/akho-code-editor.git#8625cacc3e39aabb79272107137cd77ea68aa7b9
+    image: akho-code-editor:8625cac
     restart: unless-stopped
     expose:
       - "3001"
@@ -43,11 +36,10 @@ services:
       backend:
         condition: service_healthy
 
-  # Single entry point for the editor. The editor image proxies /api and
-  # /ws without a token, so the gateway intercepts those paths, injects
-  # the token, and sends everything else to the editor.
+  # Single browser ingress: Caddy routes editor, chat, API, and WebSocket
+  # traffic and injects the backend token only on backend-bound requests.
   gateway:
-    image: caddy:2-alpine
+    image: caddy:2.11.9-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
     restart: unless-stopped
     environment:
       AKHO_TOKEN: ${AKHO_TOKEN:?set AKHO_TOKEN in .env}
@@ -55,9 +47,11 @@ services:
       - ./gateway/Caddyfile:/etc/caddy/Caddyfile:ro
     ports:
       - "127.0.0.1:${AKHO_PORT:-8090}:8090"
+      - "127.0.0.1:${AKHO_FRONTEND_PORT:-8091}:8091"
     depends_on:
       - backend
       - editor
+      - frontend
 
 volumes:
   akho-data:

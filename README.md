@@ -46,10 +46,13 @@ Then open:
 - Editor: http://127.0.0.1:8090
 - Chat frontend: http://127.0.0.1:8091
 
-The backend is not published on a host port. The editor gateway and the
-frontend proxy `/api` and `/ws` to it and inject the token, so the browser
-never holds it. Everything binds to `127.0.0.1` only. Workspace access is
-equivalent to shell access: do not expose these ports publicly.
+The backend is not published on a host port. Caddy is the single ingress
+for the editor (`/`), chat (`/chat/`), API (`/api/`), and WebSocket (`/ws`)
+on port 8090; it injects the backend token server-side. Port 8091 remains
+the compatibility entry point for the chat frontend, now served by the same
+Caddy gateway with identical origin checks and credential injection. Browser
+JavaScript never receives the backend token. Everything binds to `127.0.0.1` only. Workspace access
+is equivalent to shell access: do not expose these ports publicly.
 
 Useful commands:
 
@@ -64,10 +67,11 @@ Or the same through `make up`, `make logs`, `make down`, `make smoke`.
 ## Plugins
 
 `akho-plugins` is a content package (skills, MCP registry, hooks), not a
-service, so Compose does not run it as a container. Its pinned release is
-recorded in `components.yaml` and consumed by the backend. Until the
-backend pin moves to a release with plugin consumption merged, the plugins
-pin documents the matching version but is not mounted into the stack.
+service, so Compose does not run it as a container. Its exact commit and
+release are recorded in `components.yaml`; the pinned backend Dockerfile
+fetches that commit, verifies its SHA and manifest versions, and copies it
+into the backend image. CI rejects any mismatch between the component
+manifest, backend Dockerfile, and plugin package.
 
 ## Chrome extension
 

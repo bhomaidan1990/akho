@@ -5,21 +5,25 @@
 components:
   backend:
     repo: bhomaidan1990/akho-backend
-    ref: 353b79bb1277fb913a8633521e534d343393f394
+    ref: 002defd3fc42471ffa2c31aba175eeb3d638325a
     role: agent core, host services, HTTP and WebSocket API
   frontend:
     repo: bhomaidan1990/akho-frontend
-    ref: c0f603e7afc040770c321096fe4a1ecee6b9eeb6
+    ref: 78bf69091cce69226d497ba0ae7532960bec535c
     role: chat UI
   editor:
     repo: bhomaidan1990/akho-code-editor
-    ref: bc9d2083cd0c34a96a556406e5ab0686a29f70b0
+    ref: 8625cacc3e39aabb79272107137cd77ea68aa7b9
     role: Monaco code editor in the browser
   plugins:
     repo: bhomaidan1990/akho-plugins
-    ref: c5b42206441e57e205810b1f7203ba52054f5c96
-    release: v0.1.0
+    ref: 455e63da2443849fd49534bededbeaf64a18641a
+    release: 0.1.1
     role: skills, MCP registry, and hooks; consumed by the backend
+  gateway:
+    image: caddy:2.11.9-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
+    version: 2.11.9
+    role: browser ingress and server-side authentication injection
   extension:
     repo: bhomaidan1990/akho-chrome-extension
     ref: 0ce9e26734ee3e9f0ec121cad5d5319fd1eb2b90

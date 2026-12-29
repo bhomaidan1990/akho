@@ -15,10 +15,49 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Validate component pins and protocol contracts
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          python3 -m pip install --disable-pip-version-check pyyaml
+          python3 scripts/check-component-pins.py --verify-remote
       - name: Prepare environment
         run: |
           cp .env.example .env
           mkdir -p workspace
+      - name: Start host-gateway Ollama fixture
+        run: |
+          GATEWAY_IP="$(ip -4 -o addr show docker0 | awk '{split($4, a, "/"); print a[1]}')"
+          test -n "$GATEWAY_IP"
+          cat > /tmp/ollama-fixture.py <<'PY'
+          import json
+          import sys
+          from http.server import BaseHTTPRequestHandler, HTTPServer
+          class Handler(BaseHTTPRequestHandler):
+              def do_GET(self):
+                  if self.path != "/api/tags":
+                      self.send_response(404)
+                      self.end_headers()
+                      return
+                  body = json.dumps({"models": [{"name": "ci-fixture"}]}).encode()
+                  self.send_response(200)
+                  self.send_header("Content-Type", "application/json")
+                  self.send_header("Content-Length", str(len(body)))
+                  self.end_headers()
+                  self.wfile.write(body)
+              def log_message(self, *_args):
+                  pass
+          HTTPServer((sys.argv[1], 11434), Handler).serve_forever()
+          PY
+          python3 /tmp/ollama-fixture.py "$GATEWAY_IP" &
+          echo $! > /tmp/ollama-fixture.pid
+          for i in $(seq 1 20); do
+            if curl -fsS "http://$GATEWAY_IP:11434/api/tags" >/dev/null; then exit 0; fi
+            sleep 1
+          done
+          exit 1
+      - name: Validate Compose configuration
+        run: docker compose config -q
       - name: Build and start the pinned stack
         run: docker compose up -d --build
       - name: Wait for backend health through the gateway
@@ -34,7 +73,13 @@ jobs:
       - name: Check editor and frontend answer
         run: |
           curl -fsS http://127.0.0.1:8090/ > /dev/null
+          curl -fsS http://127.0.0.1:8090/chat/ > /dev/null
           curl -fsS http://127.0.0.1:8091/ > /dev/null
+          curl -fsS http://127.0.0.1:8090/api/ollama/health | grep -q '"ok":true'
+          test "$(curl -s -o /dev/null -w '%{http_code}' -X POST -H 'Origin: https://evil.example' http://127.0.0.1:8090/api/workspaces)" = "403"
+          curl -fsS -X POST -H 'Origin: http://127.0.0.1:8090' -H 'Content-Type: application/json' -d '{"path":"/workspace"}' http://127.0.0.1:8090/api/workspaces > /dev/null
+          curl -fsS -H 'Origin: http://127.0.0.1:8091' http://127.0.0.1:8091/api/workspaces > /dev/null
+          test "$(curl -s -o /dev/null -w '%{http_code}' -X POST -H 'Origin: https://evil.example' http://127.0.0.1:8091/api/workspaces)" = "403"
       - name: Logs on failure
         if: failure()
         run: docker compose logs
