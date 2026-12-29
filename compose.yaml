@@ -44,9 +44,8 @@ services:
       backend:
         condition: service_healthy
 
-  # Single entry point for the editor. The editor image proxies /api and
-  # /ws without a token, so the gateway intercepts those paths, injects
-  # the token, and sends everything else to the editor.
+  # Single browser ingress: Caddy routes editor, chat, API, and WebSocket
+  # traffic and injects the backend token only on backend-bound requests.
   gateway:
     image: caddy:2-alpine
     restart: unless-stopped
