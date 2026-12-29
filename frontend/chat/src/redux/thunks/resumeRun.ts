@@ -54,7 +54,7 @@ export const resumeRun = pinnedThunk(
       );
       return;
     }
-    if (needsPlanApproval(getState().session.plan)) {
+    if (needsPlanApproval(getState().session.plan, getState().session.id)) {
       dispatch(setUserNotice({ message: PLAN_APPROVAL_NOTICE }));
       return;
     }

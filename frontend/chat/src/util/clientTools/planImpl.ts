@@ -449,7 +449,7 @@ export const updatePlanImpl: ClientToolImpl = async (
     );
   }
 
-  if (needsPlanApproval(currentPlan)) {
+  if (needsPlanApproval(currentPlan, extras.getState().session.id)) {
     return {
       respondImmediately: false,
       output: [
