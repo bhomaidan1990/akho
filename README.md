@@ -49,9 +49,9 @@ Then open:
 The backend is not published on a host port. Caddy is the single ingress
 for the editor (`/`), chat (`/chat/`), API (`/api/`), and WebSocket (`/ws`)
 on port 8090; it injects the backend token server-side. Port 8091 remains
-a compatibility entry point for the standalone chat frontend, whose Nginx
-proxy also injects the token server-side. Browser JavaScript never receives
-the backend token. Everything binds to `127.0.0.1` only. Workspace access
+the compatibility entry point for the chat frontend, now served by the same
+Caddy gateway with identical origin checks and credential injection. Browser
+JavaScript never receives the backend token. Everything binds to `127.0.0.1` only. Workspace access
 is equivalent to shell access: do not expose these ports publicly.
 
 Useful commands:
