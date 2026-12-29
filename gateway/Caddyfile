@@ -1,4 +1,10 @@
 :8090 {
+	header {
+		X-Content-Type-Options nosniff
+		Referrer-Policy no-referrer
+		X-Frame-Options SAMEORIGIN
+	}
+
 	handle /api/* {
 		reverse_proxy backend:8080 {
 			header_up Authorization "Bearer {$AKHO_TOKEN}"
@@ -11,6 +17,9 @@
 	}
 	handle /healthz {
 		reverse_proxy backend:8080
+	}
+	handle_path /chat/* {
+		reverse_proxy frontend:80
 	}
 	handle {
 		reverse_proxy editor:3001
