@@ -69,6 +69,7 @@ def main():
 
     gateway_image = components["gateway"]["image"]
     check(bool(re.fullmatch(r"caddy:[A-Za-z0-9_.-]+@sha256:[0-9a-f]{64}", gateway_image)), "gateway image is pinned by digest")
+    check(gateway_image.startswith("caddy:" + components["gateway"]["version"] + "-alpine@sha256:"), "gateway image tag matches its declared version")
     check(compose["services"]["gateway"]["image"] == gateway_image, "Compose gateway image matches components.yaml")
 
     plugins = components["plugins"]
