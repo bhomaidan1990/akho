@@ -96,7 +96,9 @@ export const streamResponseAfterToolCall = pinnedThunk(
               state.config.config.ui?.continueAfterToolRejection,
             )
           ) {
-            if (needsPlanApproval(getState().session.plan)) {
+            if (
+              needsPlanApproval(getState().session.plan, getState().session.id)
+            ) {
               dispatch(setUserNotice({ message: PLAN_APPROVAL_NOTICE }));
               dispatch(setInactive());
               return;

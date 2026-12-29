@@ -71,8 +71,13 @@ export async function snapshotPlanWorkspace(
   return result.status === "success" ? result.content : undefined;
 }
 
-export const needsPlanApproval = (plan: PlanDocument | undefined) =>
-  !!plan?.planningSessionId && plan.status === "draft";
+export const needsPlanApproval = (
+  plan: PlanDocument | undefined,
+  sessionId?: string,
+) =>
+  !!plan?.planningSessionId &&
+  plan.planningSessionId !== sessionId &&
+  plan.status === "draft";
 
 export function waitsForUser(task: PlanTask, maxAttempts: number): boolean {
   return !!task.checkResult?.review || isOutOfAttempts(task, maxAttempts);

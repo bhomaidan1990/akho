@@ -482,7 +482,7 @@ function ParallelListeners() {
         if (action === "acceptReview" && taskId) {
           dispatch(setPlan(acceptPlanReview(currentPlan, taskId, snapshot)));
         } else if (action === "start") {
-          if (needsPlanApproval(currentPlan)) {
+          if (needsPlanApproval(currentPlan, state.session.id)) {
             await dispatch(approveChangedPlan());
           } else {
             await dispatch(startPlanImplementation()).unwrap();
