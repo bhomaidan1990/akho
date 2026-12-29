@@ -12,6 +12,7 @@ services:
     environment:
       AKHO_TOKEN: ${AKHO_TOKEN:?set AKHO_TOKEN in .env}
       OLLAMA_URL: ${OLLAMA_URL:-http://host.docker.internal:11434}
+      AKHO_ALLOWED_ORIGINS: ${AKHO_ALLOWED_ORIGINS:-http://127.0.0.1:8090,http://127.0.0.1:8091}
     volumes:
       - ${WORKSPACE_DIR:-./workspace}:/workspace
       - akho-data:/data
