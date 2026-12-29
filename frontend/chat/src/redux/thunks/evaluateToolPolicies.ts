@@ -666,8 +666,8 @@ export async function evaluateToolPolicy(
   // out, but terminal tools and every tool of a trusted, enabled,
   // connected MCP server may run, read or write, with per-call
   // approval preserved (Belal decisions 2026-12-26 and 2026-12-29).
-  // Untrusted, disabled,
-  // disconnected, or unknown MCP targets stay blocked with the exact
+  // Untrusted, disabled, disconnected, or unknown MCP targets stay
+  // blocked with the exact
   // cause. Approval, trust, and pinning still apply below.
   const wrapperArgsForGate = toolCallState.parsedArgs ?? {};
   const gateServerId =

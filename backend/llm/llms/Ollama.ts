@@ -232,12 +232,6 @@ export function ollamaDefaultMaxTokens(
   return Math.min(wanted, Math.floor(effectiveContextLength / 4));
 }
 
-/**
- * A thinking model can burn its whole output budget on reasoning and
- * return empty content with done_reason "length". Surfacing that as an
- * empty assistant reply looks like a silent failure in the GUI, so turn
- * it into a clear, actionable error instead.
- */
 export function ollamaThinkingCap(options: CompletionOptions): number {
   const budget = options.reasoningBudgetTokens;
   return budget !== undefined && Number.isFinite(budget) && budget > 0
@@ -245,6 +239,12 @@ export function ollamaThinkingCap(options: CompletionOptions): number {
     : DEFAULT_REASONING_TOKENS;
 }
 
+/**
+ * A thinking model can burn its whole output budget on reasoning and
+ * return empty content with done_reason "length". Surfacing that as an
+ * empty assistant reply looks like a silent failure in the GUI, so turn
+ * it into a clear, actionable error instead.
+ */
 export function emptyOllamaResponseError(
   doneReason: string | undefined,
   sawThinking: boolean,

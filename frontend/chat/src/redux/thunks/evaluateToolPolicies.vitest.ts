@@ -485,6 +485,33 @@ describe("MCP invocation tool policies", () => {
       } as any,
     );
     expect(rememberedDeny.policy).toBe("disabled");
+    for (const [optedIn, expected] of [
+      [false, "allowedWithPermission"],
+      [true, "allowedWithoutPermission"],
+    ] as const) {
+      const autonomous = await evaluateToolPolicy(
+        { request } as any,
+        [terminalTool as any],
+        {
+          toolCallId: "terminal-autonomous-" + optedIn,
+          toolCall: {
+            function: { name: BuiltInToolNames.RunTerminalCommand },
+          },
+          parsedArgs: { command: "pwd" },
+        } as any,
+        {},
+        [terminalTool as any],
+        {},
+        "plan",
+        {},
+        {
+          mode: "autonomous",
+          autonomousOptedIn: optedIn,
+          rules: [],
+        } as any,
+      );
+      expect(autonomous.policy).toBe(expected);
+    }
   });
 
   it("terminal_session Plan policy allows every action with approval", async () => {
