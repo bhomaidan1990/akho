@@ -71,6 +71,7 @@ jobs:
       - name: Check editor and frontend answer
         run: |
           curl -fsS http://127.0.0.1:8090/ > /dev/null
+          curl -fsS http://127.0.0.1:8090/chat/ > /dev/null
           curl -fsS http://127.0.0.1:8091/ > /dev/null
           curl -fsS http://127.0.0.1:8090/api/ollama/health | grep -q '"ok":true'
           test "$(curl -s -o /dev/null -w '%{http_code}' -X POST -H 'Origin: https://evil.example' http://127.0.0.1:8090/api/workspaces)" = "403"
