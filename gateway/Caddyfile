@@ -1,19 +1,25 @@
-:8090 {
+(security_headers) {
 	header {
 		X-Content-Type-Options nosniff
 		Referrer-Policy no-referrer
 		X-Frame-Options SAMEORIGIN
 	}
+}
+
+(backend) {
+	reverse_proxy backend:8080 {
+		header_up Authorization "Bearer {$AKHO_TOKEN}"
+	}
+}
+
+:8090 {
+	import security_headers
 
 	handle /api/* {
-		reverse_proxy backend:8080 {
-			header_up Authorization "Bearer {$AKHO_TOKEN}"
-		}
+		import backend
 	}
 	handle /ws {
-		reverse_proxy backend:8080 {
-			header_up Authorization "Bearer {$AKHO_TOKEN}"
-		}
+		import backend
 	}
 	handle /healthz {
 		reverse_proxy backend:8080
@@ -23,5 +29,22 @@
 	}
 	handle {
 		reverse_proxy editor:3001
+	}
+}
+
+:8091 {
+	import security_headers
+
+	handle /api/* {
+		import backend
+	}
+	handle /ws {
+		import backend
+	}
+	handle /healthz {
+		reverse_proxy backend:8080
+	}
+	handle {
+		reverse_proxy frontend:80
 	}
 }
