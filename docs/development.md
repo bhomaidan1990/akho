@@ -31,7 +31,8 @@ own `devel` branch. This repo never carries component changes.
    the exact commit you want to pin.
 2. Open a pull request here updating the component's `ref` in
    `components.yaml` and, for backend, frontend, and editor, the build
-   context and image tag in `compose.yaml` in the same commit. This is the
+   context and image tag in `compose.yaml` in the same commit. Update the
+   gateway image digest in both files when its version changes. This is the
    only authoritative component pin manifest.
 3. CI verifies every remote commit, Compose context and image tag, the
    backend's plugin commit/release consumption, and the frontend's protocol
