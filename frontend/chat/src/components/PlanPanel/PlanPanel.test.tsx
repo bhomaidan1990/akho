@@ -261,6 +261,20 @@ it("builds bottom panel state scoped to the session", () => {
     "in_progress",
     "pending",
   ]);
+  expect(
+    buildPlanPanelState(
+      "planning",
+      plan({ status: "draft", planningSessionId: "planning" }),
+      false,
+    ),
+  ).toMatchObject({ showAction: true, actionLabel: "Start" });
+  expect(
+    buildPlanPanelState(
+      "task",
+      plan({ status: "draft", planningSessionId: "planning" }),
+      false,
+    ),
+  ).toMatchObject({ showAction: true, actionLabel: "Continue" });
   expect(buildPlanPanelState("session-b", undefined, false)).toMatchObject({
     sessionId: "session-b",
     completed: 0,

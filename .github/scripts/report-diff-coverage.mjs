@@ -7,9 +7,14 @@ const baseRef = process.env.GITHUB_BASE_REF || "devel";
 const localBaseRef = process.env.COVERAGE_DIFF_BASE_REF;
 
 function runGit(args) {
-  const result = spawnSync("git", args, { encoding: "utf8" });
+  const result = spawnSync("git", args, {
+    encoding: "utf8",
+    maxBuffer: 64 * 1024 * 1024,
+  });
   if (result.status !== 0) {
-    throw new Error(result.stderr || "git command failed");
+    throw new Error(
+      result.stderr || result.error?.message || "git command failed",
+    );
   }
   return result.stdout;
 }

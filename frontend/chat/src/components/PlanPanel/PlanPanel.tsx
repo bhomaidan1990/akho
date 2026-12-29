@@ -68,7 +68,7 @@ export function buildPlanPanelState(
       running: isStreaming,
     };
   }
-  const waitsForApproval = needsPlanApproval(plan);
+  const waitsForApproval = needsPlanApproval(plan, sessionId);
   const canStartImplementation =
     !isStreaming &&
     !isStarting &&
@@ -78,7 +78,7 @@ export function buildPlanPanelState(
     !!plan.summary.trim() &&
     plan.tasks.every((task) => task.title.trim() && task.description.trim());
   const showAction =
-    (waitsForApproval || !plan.planningSessionId) &&
+    (waitsForApproval || plan.status === "draft") &&
     !isStreaming &&
     !isStarting;
   return {
@@ -143,6 +143,7 @@ export function acceptPlanReview(
 export function PlanPanel() {
   const dispatch = useAppDispatch();
   const plan = useAppSelector((state) => state.session.plan);
+  const sessionId = useAppSelector((state) => state.session.id);
   const isStreaming = useAppSelector((state) => state.session.isStreaming);
   const ideMessenger = useContext(IdeMessengerContext);
   const [isStarting, setIsStarting] = useState(false);
@@ -154,7 +155,7 @@ export function PlanPanel() {
   const completedTasks = plan.tasks.filter(
     (task) => task.status === "completed",
   ).length;
-  const waitsForApproval = needsPlanApproval(plan);
+  const waitsForApproval = needsPlanApproval(plan, sessionId);
   const canStartImplementation =
     !isStreaming &&
     !isStarting &&
@@ -163,7 +164,7 @@ export function PlanPanel() {
     !!plan.objective.trim() &&
     !!plan.summary.trim() &&
     plan.tasks.every((task) => task.title.trim() && task.description.trim());
-  const showAction = waitsForApproval || !plan.planningSessionId;
+  const showAction = waitsForApproval || plan.status === "draft";
 
   const run = async (start: () => Promise<void>) => {
     setIsStarting(true);

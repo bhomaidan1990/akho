@@ -381,6 +381,7 @@ export const createPlanImpl: ClientToolImpl = async (
   }
   const plan: PlanDocument = {
     ...buildPlanDocument(args),
+    planningSessionId: session.id,
     // Capture the verbatim request now, while the planning history is
     // present, so every fresh task packet carries its constraints.
     originalRequest: originalRequestFromHistory(
@@ -448,7 +449,7 @@ export const updatePlanImpl: ClientToolImpl = async (
     );
   }
 
-  if (needsPlanApproval(currentPlan)) {
+  if (needsPlanApproval(currentPlan, extras.getState().session.id)) {
     return {
       respondImmediately: false,
       output: [
