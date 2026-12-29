@@ -58,6 +58,7 @@ services:
     depends_on:
       - backend
       - editor
+      - frontend
 
 volumes:
   akho-data:
