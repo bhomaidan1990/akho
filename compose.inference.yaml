@@ -1,0 +1,16 @@
+# Opt-in: attach only the backend to the independently managed
+# akho-inference network (LlamaRack inference, local-swarm-mcp bounded
+# execution). Start akho-inference first; if the external network is
+# absent Compose fails with a clear error and the base stack is
+# unaffected. Usage:
+#   docker compose -f compose.yaml -f compose.inference.yaml up -d
+services:
+  backend:
+    networks:
+      - default
+      - akho-inference
+
+networks:
+  akho-inference:
+    external: true
+    name: ${AKHO_INFERENCE_NETWORK:-akho-inference}

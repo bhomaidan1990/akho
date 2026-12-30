@@ -72,6 +72,29 @@ on every API request.
 
 Useful commands: `make ps`, `make logs`, `make smoke`, `make down`.
 
+## Optional local inference
+
+The separate akho-inference deployment owns LlamaRack (inference and GPU
+lifecycle) and local-swarm-mcp (bounded delegated execution only). Akho
+retains planning, dispatch, scheduling, persistence, cancellation and
+result acceptance. Start akho-inference first so its external
+akho-inference Docker network exists, then attach only the backend:
+
+```bash
+docker compose -f compose.yaml -f compose.inference.yaml up -d
+```
+
+The backend then reaches http://llamarack:8000/v1 and
+http://local-swarm-mcp:8090/mcp on the private network. Without the
+override the base stack starts unchanged and Ollama or cloud providers
+keep working. With the override but no inference network, Compose
+fails clearly instead of silently starting disconnected. Set
+AKHO_INFERENCE_NETWORK only if the inference deployment uses a
+different network name, for example
+AKHO_INFERENCE_NETWORK=custom-inference docker compose -f compose.yaml -f compose.inference.yaml up -d.
+Run make validate-inference to render base and override Compose
+config and verify only the backend joins the external network. No inference or MCP port is published.
+
 ## Plugins
 
 `akho-plugins` is a content package (skills, MCP registry, hooks), not a
