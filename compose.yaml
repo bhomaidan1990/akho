@@ -11,12 +11,16 @@ services:
     security_opt: ["no-new-privileges:true"]
     environment:
       AKHO_TOKEN: ${AKHO_TOKEN:?set AKHO_TOKEN in .env}
-      AKHO_WORKSPACE_ROOT: /workspaces
+      AKHO_HOST_ROOT: /host
+      AKHO_HOST_PATH: ${AKHO_HOST_MOUNT:-/}
+      AKHO_SSH_CONFIG: /akho-home/.ssh/config
+      HOME: /akho-home
       OLLAMA_URL: ${OLLAMA_URL:-http://host.docker.internal:11434}
       AKHO_ALLOWED_ORIGINS: ${AKHO_ALLOWED_ORIGINS:-http://127.0.0.1:${AKHO_PORT:-8090},http://localhost:${AKHO_PORT:-8090},http://127.0.0.1:${AKHO_FRONTEND_PORT:-8091},http://localhost:${AKHO_FRONTEND_PORT:-8091}}
     volumes:
       - ${WORKSPACE_DIR:-./workspace}:/workspace
-      - ${WORKSPACES_ROOT:-${HOME}/workspace}:/workspaces
+      - ${AKHO_HOST_MOUNT:-/}:/host
+      - ${HOME}/.ssh:/akho-home/.ssh:ro
       - akho-data:/data
     extra_hosts:
       - host.docker.internal:host-gateway

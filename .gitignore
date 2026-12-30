@@ -2,3 +2,5 @@
 workspace/
 data/
 .components/
+.akho-ollama-forwarder.pid
+.akho-ollama-forwarder.log

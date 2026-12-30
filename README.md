@@ -25,44 +25,49 @@ rollback is reverting that bump.
 
 ## Quickstart
 
-Requirements: Docker with the Compose plugin, and a local model endpoint
-(Ollama on the host by default).
+Requirements: Docker with the Compose plugin. Ollama on the host is
+optional and discovered live when it runs, no model names are hardcoded.
 
 ```bash
 git clone https://github.com/bhomaidan1990/akho.git
 cd akho
-cp .env.example .env
-# Edit .env: set AKHO_TOKEN to a long random value and WORKSPACE_DIR
-# to the folder Akho may read and edit.
-docker compose up -d --build
+make up
 ```
 
-Compose builds the backend, frontend, and editor images directly from the
-pinned commits in `components.yaml`, so the first start takes a while.
-Later starts reuse the built images.
+That is the whole setup. `make up` generates `.env` with a random
+`AKHO_TOKEN` when missing, builds the pinned components, binds
+`127.0.0.1:8090` and `127.0.0.1:8091`, allows the localhost and
+127.0.0.1 browser origins for those ports, defaults the model endpoint
+to `http://host.docker.internal:11434`, and on Linux forwards a
+loopback-only host Ollama to the Compose bridge gateway so local models
+appear with no manual `OLLAMA_URL`, origin, or port configuration.
+`make down` stops the stack and the forwarder. Every value can still be
+overridden in `.env`, see `.env.example`, but none has to be.
 
 Then open:
 
 - Editor: http://127.0.0.1:8090
 - Chat frontend: http://127.0.0.1:8091
 
-The backend is not published on a host port. Caddy is the single ingress
-for the editor (`/`), chat (`/chat/`), API (`/api/`), and WebSocket (`/ws`)
-on port 8090; it injects the backend token server-side. Port 8091 remains
-the compatibility entry point for the chat frontend, now served by the same
-Caddy gateway with identical origin checks and credential injection. Browser
-JavaScript never receives the backend token. Everything binds to `127.0.0.1` only. Workspace access
-is equivalent to shell access: do not expose these ports publicly.
+Open Folder browses the whole host filesystem: Compose mounts the host
+root at `/host` in the backend (`AKHO_HOST_MOUNT`, default `/`, narrow
+it in `.env` to reduce exposure) and the SSH config read-only, so SSH
+machines from your SSH config are listed in Settings, disconnected
+machines publish no models, and connecting tunnels that machine's
+loopback Ollama only on your click. Cloud provider keys entered in
+Settings are stored encrypted in the backend data volume and never
+returned by the API.
 
-Useful commands:
+Warning: workspace access is equivalent to shell access. Opening a
+folder makes it writable by the agent wherever your OS user permissions
+allow, including system folders and SSH keys under your home. Only open
+folders you trust the agent to modify, and never expose these loopback
+ports publicly. The backend is not published on a host port: Caddy is
+the single ingress and injects the backend token server-side, browser
+JavaScript never receives it, and the backend rejects untrusted origins
+on every API request.
 
-```bash
-docker compose ps
-docker compose logs -f
-docker compose down
-```
-
-Or the same through `make up`, `make logs`, `make down`, `make smoke`.
+Useful commands: `make ps`, `make logs`, `make smoke`, `make down`.
 
 ## Plugins
 
