@@ -17,7 +17,7 @@ components:
     role: Monaco code editor in the browser
   plugins:
     repo: bhomaidan1990/akho-plugins
-    ref: 0f5af6ba64ef974cade1924bdf5542868f287d99
+    ref: 455e63da2443849fd49534bededbeaf64a18641a
     release: 0.1.1
     role: skills, MCP registry, and hooks; consumed by the backend
   gateway:
