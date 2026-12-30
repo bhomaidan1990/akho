@@ -3,32 +3,39 @@
 services:
   backend:
     build:
-      context: https://github.com/bhomaidan1990/akho-backend.git#002defd3fc42471ffa2c31aba175eeb3d638325a
-    image: akho-backend:002defd
+      context: https://github.com/bhomaidan1990/akho-backend.git#ca30af036f718c7d733455e922bcd8a8bf19891e
+    image: akho-backend:ca30af0
     init: true
     restart: unless-stopped
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     environment:
       AKHO_TOKEN: ${AKHO_TOKEN:?set AKHO_TOKEN in .env}
+      AKHO_HOST_ROOT: /host
+      AKHO_HOST_PATH: ${AKHO_HOST_MOUNT:-/}
+      AKHO_HOST_WORKSPACE: ${WORKSPACE_DIR:-${HOME}/workspace}
+      AKHO_SSH_CONFIG: /akho-home/.ssh/config
+      HOME: /akho-home
       OLLAMA_URL: ${OLLAMA_URL:-http://host.docker.internal:11434}
-      AKHO_ALLOWED_ORIGINS: ${AKHO_ALLOWED_ORIGINS:-http://127.0.0.1:8090,http://127.0.0.1:8091}
+      AKHO_ALLOWED_ORIGINS: ${AKHO_ALLOWED_ORIGINS:-http://127.0.0.1:${AKHO_PORT:-8090},http://localhost:${AKHO_PORT:-8090},http://127.0.0.1:${AKHO_FRONTEND_PORT:-8091},http://localhost:${AKHO_FRONTEND_PORT:-8091}}
     volumes:
-      - ${WORKSPACE_DIR:-./workspace}:/workspace
+      - ${WORKSPACE_DIR:-${HOME}/workspace}:/workspace
+      - ${AKHO_HOST_MOUNT:-/}:/host
+      - ${HOME}/.ssh:/akho-home/.ssh:ro
       - akho-data:/data
     extra_hosts:
       - host.docker.internal:host-gateway
 
   frontend:
     build:
-      context: https://github.com/bhomaidan1990/akho-frontend.git#78bf69091cce69226d497ba0ae7532960bec535c
-    image: akho-frontend:78bf690
+      context: https://github.com/bhomaidan1990/akho-frontend.git#fe402b52d390b2d68e8f05dbfb3f60f092fdc7f1
+    image: akho-frontend:fe402b5
     restart: unless-stopped
 
   editor:
     build:
-      context: https://github.com/bhomaidan1990/akho-code-editor.git#5fc0329c678dce4f147261142d953d0b720a2758
-    image: akho-code-editor:5fc0329
+      context: https://github.com/bhomaidan1990/akho-code-editor.git#5f0c77c8e17e3b028ec0e463fa676c5e513525d1
+    image: akho-code-editor:5f0c77c
     restart: unless-stopped
     expose:
       - "3001"

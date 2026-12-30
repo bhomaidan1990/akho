@@ -21,10 +21,6 @@ jobs:
         run: |
           python3 -m pip install --disable-pip-version-check pyyaml
           python3 scripts/check-component-pins.py --verify-remote
-      - name: Prepare environment
-        run: |
-          cp .env.example .env
-          mkdir -p workspace
       - name: Start host-gateway Ollama fixture
         run: |
           GATEWAY_IP="$(ip -4 -o addr show docker0 | awk '{split($4, a, "/"); print a[1]}')"
@@ -57,9 +53,11 @@ jobs:
           done
           exit 1
       - name: Validate Compose configuration
-        run: docker compose config -q
-      - name: Build and start the pinned stack
-        run: docker compose up -d --build
+        # Zero-config: scripts/up.sh generates the real AKHO_TOKEN in .env;
+        # a throwaway value here only satisfies interpolation for validation.
+        run: AKHO_TOKEN=ci-validate-only docker compose config -q
+      - name: Build and start the pinned stack with zero-config make up
+        run: ./scripts/up.sh
       - name: Wait for backend health through the gateway
         run: |
           for i in $(seq 1 60); do
@@ -79,10 +77,16 @@ jobs:
           test "$(curl -s -o /dev/null -w '%{http_code}' -X POST -H 'Origin: https://evil.example' http://127.0.0.1:8090/api/workspaces)" = "403"
           curl -fsS -X POST -H 'Origin: http://127.0.0.1:8090' -H 'Content-Type: application/json' -d '{"path":"/workspace"}' http://127.0.0.1:8090/api/workspaces > /dev/null
           curl -fsS -H 'Origin: http://127.0.0.1:8091' http://127.0.0.1:8091/api/workspaces > /dev/null
+          curl -fsS -H 'Origin: http://127.0.0.1:8090' 'http://127.0.0.1:8090/api/folders?path=/etc' | grep -q '"name":"passwd"'
+          test "$(curl -s -o /dev/null -w '%{http_code}' -H 'Origin: https://evil.example' 'http://127.0.0.1:8090/api/folders?path=/etc')" = "403"
+          curl -fsS -X POST -H 'Origin: http://127.0.0.1:8090' -H 'Content-Type: application/json' -d '{"path":"/tmp"}' http://127.0.0.1:8090/api/workspaces | grep -q '"hostPath":"/tmp"'
+          curl -fsS -H 'Origin: http://127.0.0.1:8090' http://127.0.0.1:8090/api/ollama/health | grep -q '"models"'
+          curl -fsS -H 'Origin: http://127.0.0.1:8090' http://127.0.0.1:8090/api/ssh/status | grep -q '"hosts"'
+          curl -fsS -H 'Origin: http://127.0.0.1:8090' http://127.0.0.1:8090/api/secrets | grep -q '"names"'
           test "$(curl -s -o /dev/null -w '%{http_code}' -X POST -H 'Origin: https://evil.example' http://127.0.0.1:8091/api/workspaces)" = "403"
       - name: Logs on failure
         if: failure()
-        run: docker compose logs
+        run: if [ -f .env ]; then docker compose logs; else echo "no .env yet, stack never started"; fi
       - name: Stop the stack
         if: always()
-        run: docker compose down -v
+        run: ./scripts/down.sh -v
