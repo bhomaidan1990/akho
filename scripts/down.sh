@@ -18,5 +18,7 @@ for arg in "$@"; do
     *) args="$args $arg" ;;
   esac
 done
+profile=""
+if [ "$(uname -s)" = "Linux" ]; then profile="--profile linux"; fi
 # shellcheck disable=SC2086
-docker compose $args down $volumes
+docker compose $args $profile down $volumes

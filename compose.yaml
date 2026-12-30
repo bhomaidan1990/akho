@@ -17,15 +17,49 @@ services:
       AKHO_HOST_HOME: ${HOME}
       AKHO_SSH_CONFIG: /akho-home/.ssh/config
       HOME: /akho-home
-      OLLAMA_URL: ${OLLAMA_URL:-http://host.docker.internal:11434}
+      OLLAMA_URL: ${OLLAMA_URL:-http://host.docker.internal:${AKHO_OLLAMA_PORT:-11434}}
       AKHO_ALLOWED_ORIGINS: ${AKHO_ALLOWED_ORIGINS:-http://127.0.0.1:${AKHO_PORT:-8090},http://localhost:${AKHO_PORT:-8090},http://127.0.0.1:${AKHO_FRONTEND_PORT:-8091},http://localhost:${AKHO_FRONTEND_PORT:-8091}}
     volumes:
       - ${WORKSPACE_DIR:-${HOME}/workspace}:/workspace
       - ${AKHO_HOST_MOUNT:-/}:/host
       - ${HOME}/.ssh:/akho-home/.ssh:ro
+      - ${AKHO_GH_CONFIG:-${HOME}/.config/gh}:/akho-home/.config/gh:ro
       - akho-data:/data
     extra_hosts:
       - host.docker.internal:host-gateway
+
+  # Durable host Ollama forwarder (Linux, enabled by make up through the
+  # linux profile): host networking only so it can bind the Compose
+  # bridge gateway address that host.docker.internal resolves to, and
+  # nothing else. It forwards that one address to loopback Ollama, so
+  # Ollama stays unreachable from the LAN. restart unless-stopped makes
+  # it survive host reboots and Docker restarts with no host process,
+  # pid file, or manual step. make up sets AKHO_OLLAMA_FORWARD_BIND to
+  # the bridge gateway; the loopback default binds nothing new.
+  ollama-forwarder:
+    image: python:3.13-alpine@sha256:2dafa4c95926379dcc636436837cce19e084c7c42cf65f141e011529febca06e
+    profiles: ["linux"]
+    network_mode: host
+    restart: unless-stopped
+    init: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    read_only: true
+    user: "65534:65534"
+    entrypoint: ["python3", "/ollama-forwarder.py"]
+    command: ["${AKHO_OLLAMA_FORWARD_BIND:-127.0.0.1}", "${AKHO_OLLAMA_PORT:-11434}", "127.0.0.1", "${AKHO_OLLAMA_PORT:-11434}"]
+    environment:
+      AKHO_FORWARDER_READY_FILE: /tmp/ollama-forwarder.ready
+    tmpfs:
+      - /tmp
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import pathlib,socket; host,port=pathlib.Path('/tmp/ollama-forwarder.ready').read_text().strip().rsplit(':',1); socket.create_connection((host,int(port)),2).close()"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+      start_period: 5s
+    volumes:
+      - ./scripts/ollama-forwarder.py:/ollama-forwarder.py:ro
 
   frontend:
     build:

@@ -38,10 +38,13 @@ That is the whole setup. `make up` generates `.env` with a random
 `AKHO_TOKEN` when missing, builds the pinned components, binds
 `127.0.0.1:8090` and `127.0.0.1:8091`, allows the localhost and
 127.0.0.1 browser origins for those ports, defaults the model endpoint
-to `http://host.docker.internal:11434`, and on Linux forwards a
-loopback-only host Ollama to the Compose bridge gateway so local models
-appear with no manual `OLLAMA_URL`, origin, or port configuration.
-`make down` stops the stack and the forwarder. Every value can still be
+to `http://host.docker.internal:11434`, and on Linux runs a durable
+`ollama-forwarder` Compose service (host networking, restart
+unless-stopped) that binds only the Compose bridge gateway address and
+forwards it to loopback Ollama, so local models appear with no manual
+`OLLAMA_URL`, origin, or port configuration and keep working after a
+reboot. Ollama itself stays unreachable from the LAN. `make down`
+stops the stack and the forwarder. Every value can still be
 overridden in `.env`, see `.env.example`, but none has to be.
 
 Then open:
