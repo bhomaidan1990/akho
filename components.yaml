@@ -13,11 +13,11 @@ components:
     role: chat UI
   editor:
     repo: bhomaidan1990/akho-code-editor
-    ref: 8625cacc3e39aabb79272107137cd77ea68aa7b9
+    ref: 5fc0329c678dce4f147261142d953d0b720a2758
     role: Monaco code editor in the browser
   plugins:
     repo: bhomaidan1990/akho-plugins
-    ref: 455e63da2443849fd49534bededbeaf64a18641a
+    ref: 0f5af6ba64ef974cade1924bdf5542868f287d99
     release: 0.1.1
     role: skills, MCP registry, and hooks; consumed by the backend
   gateway:
