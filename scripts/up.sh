@@ -16,7 +16,7 @@ if [ ! -f .env ] || ! grep -q '^AKHO_TOKEN=.' .env; then
   printf 'AKHO_TOKEN=%s\n' "$token" >> .env
   echo "generated AKHO_TOKEN in .env"
 fi
-mkdir -p workspace
+mkdir -p "${WORKSPACE_DIR:-$HOME/workspace}"
 
 # shellcheck disable=SC2086
 docker compose "$@" up -d --build
