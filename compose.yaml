@@ -27,8 +27,8 @@ services:
 
   frontend:
     build:
-      context: https://github.com/bhomaidan1990/akho-frontend.git#07fe786f28d49e6fef0f41678e078997e7ef38b9
-    image: akho-frontend:07fe786
+      context: https://github.com/bhomaidan1990/akho-frontend.git#46cd178ecd41525322973fb05b5ca262eac487c3
+    image: akho-frontend:46cd178
     restart: unless-stopped
 
   editor:
