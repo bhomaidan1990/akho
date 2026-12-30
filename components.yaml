@@ -9,7 +9,7 @@ components:
     role: agent core, host services, HTTP and WebSocket API
   frontend:
     repo: bhomaidan1990/akho-frontend
-    ref: e8734bbcf63161e51d19300962b70db5f85869e0
+    ref: 3feed49a720d76ab964255e41150798e00a71a73
     role: chat UI
   editor:
     repo: bhomaidan1990/akho-code-editor
