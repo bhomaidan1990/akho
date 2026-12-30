@@ -27,8 +27,8 @@ services:
 
   editor:
     build:
-      context: https://github.com/bhomaidan1990/akho-code-editor.git#8625cacc3e39aabb79272107137cd77ea68aa7b9
-    image: akho-code-editor:8625cac
+      context: https://github.com/bhomaidan1990/akho-code-editor.git#5fc0329c678dce4f147261142d953d0b720a2758
+    image: akho-code-editor:5fc0329
     restart: unless-stopped
     expose:
       - "3001"
