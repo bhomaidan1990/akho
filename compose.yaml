@@ -3,8 +3,8 @@
 services:
   backend:
     build:
-      context: https://github.com/bhomaidan1990/akho-backend.git#9fa4a1500c37294766f157ddc48911c2444b463a
-    image: akho-backend:9fa4a15
+      context: https://github.com/bhomaidan1990/akho-backend.git#fe04417f5844ab7c0ad63103f75c1e9d7717c2e3
+    image: akho-backend:fe04417
     init: true
     restart: unless-stopped
     cap_drop: [ALL]
@@ -28,8 +28,8 @@ services:
 
   frontend:
     build:
-      context: https://github.com/bhomaidan1990/akho-frontend.git#21330df941c52670f3ebe9615258ad03828afcee
-    image: akho-frontend:21330df
+      context: https://github.com/bhomaidan1990/akho-frontend.git#7351e7c0132af05e5b473205f087ac23f287b723
+    image: akho-frontend:7351e7c
     restart: unless-stopped
 
   editor:
