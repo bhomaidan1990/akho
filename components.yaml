@@ -13,7 +13,7 @@ components:
     role: chat UI
   editor:
     repo: bhomaidan1990/akho-code-editor
-    ref: 2e9ca39d2b6d32590f5bb14fd19968c320c47479
+    ref: 54ad253e02e037a1c4b7408bdf2ffa009364bef8
     role: Monaco code editor in the browser
   plugins:
     repo: bhomaidan1990/akho-plugins
