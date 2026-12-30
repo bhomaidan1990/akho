@@ -10,7 +10,7 @@ import sys
 import threading
 
 
-def pump(src, dst):
+def pump(src, dst, done):
     try:
         while True:
             data = src.recv(65536)
@@ -23,6 +23,18 @@ def pump(src, dst):
         dst.shutdown(socket.SHUT_WR)
     except OSError:
         pass
+    # Close both sockets once both directions finish, otherwise every
+    # forwarded connection leaks two file descriptors until accept
+    # fails with EMFILE and local models disappear.
+    with done["lock"]:
+        done["count"] += 1
+        last = done["count"] == 2
+    if last:
+        for sock in (src, dst):
+            try:
+                sock.close()
+            except OSError:
+                pass
 
 
 def main():
@@ -39,8 +51,13 @@ def main():
         except OSError:
             client.close()
             continue
-        threading.Thread(target=pump, args=(client, upstream), daemon=True).start()
-        threading.Thread(target=pump, args=(upstream, client), daemon=True).start()
+        done = {"count": 0, "lock": threading.Lock()}
+        threading.Thread(
+            target=pump, args=(client, upstream, done), daemon=True
+        ).start()
+        threading.Thread(
+            target=pump, args=(upstream, client, done), daemon=True
+        ).start()
 
 
 if __name__ == "__main__":
