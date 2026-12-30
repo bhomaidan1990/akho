@@ -17,7 +17,7 @@ services:
       AKHO_HOST_HOME: ${HOME}
       AKHO_SSH_CONFIG: /akho-home/.ssh/config
       HOME: /akho-home
-      OLLAMA_URL: ${OLLAMA_URL:-http://host.docker.internal:11434}
+      OLLAMA_URL: ${OLLAMA_URL:-http://host.docker.internal:${AKHO_OLLAMA_PORT:-11434}}
       AKHO_ALLOWED_ORIGINS: ${AKHO_ALLOWED_ORIGINS:-http://127.0.0.1:${AKHO_PORT:-8090},http://localhost:${AKHO_PORT:-8090},http://127.0.0.1:${AKHO_FRONTEND_PORT:-8091},http://localhost:${AKHO_FRONTEND_PORT:-8091}}
     volumes:
       - ${WORKSPACE_DIR:-${HOME}/workspace}:/workspace
@@ -47,7 +47,17 @@ services:
     read_only: true
     user: "65534:65534"
     entrypoint: ["python3", "/ollama-forwarder.py"]
-    command: ["${AKHO_OLLAMA_FORWARD_BIND:-127.0.0.1}", "11434", "127.0.0.1", "11434"]
+    command: ["${AKHO_OLLAMA_FORWARD_BIND:-127.0.0.1}", "${AKHO_OLLAMA_PORT:-11434}", "127.0.0.1", "${AKHO_OLLAMA_PORT:-11434}"]
+    environment:
+      AKHO_FORWARDER_READY_FILE: /tmp/ollama-forwarder.ready
+    tmpfs:
+      - /tmp
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import pathlib,socket; host,port=pathlib.Path('/tmp/ollama-forwarder.ready').read_text().strip().rsplit(':',1); socket.create_connection((host,int(port)),2).close()"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+      start_period: 5s
     volumes:
       - ./scripts/ollama-forwarder.py:/ollama-forwarder.py:ro
 

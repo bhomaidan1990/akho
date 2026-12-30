@@ -18,6 +18,7 @@ if [ ! -f .env ] || ! grep -q '^AKHO_TOKEN=.' .env; then
   echo "generated AKHO_TOKEN in .env"
 fi
 mkdir -p "${WORKSPACE_DIR:-$HOME/workspace}"
+mkdir -p "${AKHO_GH_CONFIG:-$HOME/.config/gh}"
 
 # On Linux the ollama-forwarder Compose service forwards host loopback
 # Ollama to the bridge gateway only, with restart unless-stopped, so it
@@ -47,9 +48,9 @@ if [ "$(uname -s)" = "Linux" ]; then
   export AKHO_OLLAMA_FORWARD_BIND
   # shellcheck disable=SC2086
   docker compose "$@" --profile linux up -d --build
-  echo "forwarding host Ollama 127.0.0.1:11434 to Compose bridge $gateway:11434 (ollama-forwarder service, restart unless-stopped)"
-  if ! curl -fsS --max-time 2 http://127.0.0.1:11434/api/tags >/dev/null 2>&1; then
-    echo "note: no Ollama answering on host 127.0.0.1:11434, local models will be empty until it runs"
+  echo "forwarding host Ollama 127.0.0.1:${AKHO_OLLAMA_PORT:-11434} to Compose bridge $gateway:${AKHO_OLLAMA_PORT:-11434} (ollama-forwarder service, restart unless-stopped)"
+  if ! curl -fsS --max-time 2 "http://127.0.0.1:${AKHO_OLLAMA_PORT:-11434}/api/tags" >/dev/null 2>&1; then
+    echo "note: no Ollama answering on host 127.0.0.1:${AKHO_OLLAMA_PORT:-11434}, local models will be empty until it runs"
   fi
 else
   # shellcheck disable=SC2086

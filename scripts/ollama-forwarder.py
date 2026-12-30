@@ -5,10 +5,13 @@ Consumer: the ollama-forwarder Compose service. Binds only the bridge gateway ad
 argv[1], so Ollama stays unreachable from the LAN while containers on
 the Compose bridge can use the default host.docker.internal endpoint.
 """
+import ipaddress
+import os
 import socket
 import sys
 import threading
 import time
+from pathlib import Path
 
 
 def pump(src, dst, done):
@@ -39,8 +42,18 @@ def pump(src, dst, done):
 
 
 def main():
+    if len(sys.argv) != 5:
+        raise SystemExit("usage: ollama-forwarder.py BIND_HOST BIND_PORT TARGET_HOST TARGET_PORT")
     bind_host, bind_port = sys.argv[1], int(sys.argv[2])
     target_host, target_port = sys.argv[3], int(sys.argv[4])
+    bind_ip = ipaddress.ip_address(bind_host)
+    target_ip = ipaddress.ip_address(target_host)
+    if bind_ip.is_unspecified or not (bind_ip.is_private or bind_ip.is_loopback):
+        raise SystemExit(f"refusing non-private bind address: {bind_host}")
+    if not target_ip.is_loopback:
+        raise SystemExit(f"refusing non-loopback target address: {target_host}")
+    if not (1 <= bind_port <= 65535 and 1 <= target_port <= 65535):
+        raise SystemExit("ports must be between 1 and 65535")
     # After a reboot this container can start before the bridge gateway
     # address exists, and a legacy host forwarder may still hold the
     # port during migration. Retry the bind instead of exiting, so the
@@ -62,6 +75,9 @@ def main():
                     flush=True,
                 )
             time.sleep(2)
+    ready_file = os.environ.get("AKHO_FORWARDER_READY_FILE")
+    if ready_file:
+        Path(ready_file).write_text(f"{bind_host}:{bind_port}\n")
     print(
         f"forwarding {bind_host}:{bind_port} to {target_host}:{target_port}",
         flush=True,
