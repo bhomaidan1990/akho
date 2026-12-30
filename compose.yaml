@@ -23,6 +23,7 @@ services:
       - ${WORKSPACE_DIR:-${HOME}/workspace}:/workspace
       - ${AKHO_HOST_MOUNT:-/}:/host
       - ${HOME}/.ssh:/akho-home/.ssh:ro
+      - ${AKHO_GH_CONFIG:-${HOME}/.config/gh}:/akho-home/.config/gh:ro
       - akho-data:/data
     extra_hosts:
       - host.docker.internal:host-gateway
