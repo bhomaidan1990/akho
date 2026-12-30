@@ -5,15 +5,15 @@
 components:
   backend:
     repo: bhomaidan1990/akho-backend
-    ref: c966ff13ebf89ab9df031e26d9f20c66307b5c80
+    ref: a36f41be815af8fd2cc16de22fe985774c4f9d52
     role: agent core, host services, HTTP and WebSocket API
   frontend:
     repo: bhomaidan1990/akho-frontend
-    ref: f12aaf813d2246cf1e46b7783154512a68529d40
+    ref: 32ad759b470db16732ac0b107bbcab859948cd5e
     role: chat UI
   editor:
     repo: bhomaidan1990/akho-code-editor
-    ref: 54ad253e02e037a1c4b7408bdf2ffa009364bef8
+    ref: f074264dbf2809941c8b72d37d306dbc118852f2
     role: Monaco code editor in the browser
   plugins:
     repo: bhomaidan1990/akho-plugins
