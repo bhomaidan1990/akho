@@ -53,7 +53,9 @@ jobs:
           done
           exit 1
       - name: Validate Compose configuration
-        run: docker compose config -q
+        # Zero-config: scripts/up.sh generates the real AKHO_TOKEN in .env;
+        # a throwaway value here only satisfies interpolation for validation.
+        run: AKHO_TOKEN=ci-validate-only docker compose config -q
       - name: Build and start the pinned stack with zero-config make up
         run: ./scripts/up.sh
       - name: Wait for backend health through the gateway
@@ -84,7 +86,7 @@ jobs:
           test "$(curl -s -o /dev/null -w '%{http_code}' -X POST -H 'Origin: https://evil.example' http://127.0.0.1:8091/api/workspaces)" = "403"
       - name: Logs on failure
         if: failure()
-        run: docker compose logs
+        run: if [ -f .env ]; then docker compose logs; else echo "no .env yet, stack never started"; fi
       - name: Stop the stack
         if: always()
-        run: docker compose down -v
+        run: ./scripts/down.sh -v
