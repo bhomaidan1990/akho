@@ -27,14 +27,14 @@ services:
 
   frontend:
     build:
-      context: https://github.com/bhomaidan1990/akho-frontend.git#32ad759b470db16732ac0b107bbcab859948cd5e
-    image: akho-frontend:32ad759
+      context: https://github.com/bhomaidan1990/akho-frontend.git#07fe786f28d49e6fef0f41678e078997e7ef38b9
+    image: akho-frontend:07fe786
     restart: unless-stopped
 
   editor:
     build:
-      context: https://github.com/bhomaidan1990/akho-code-editor.git#931d6dac8e90ba7f5ff56b5631589929453527d2
-    image: akho-code-editor:931d6da
+      context: https://github.com/bhomaidan1990/akho-code-editor.git#6f8b4b488abbe91e4f7267ff6199d4b3f59c7cee
+    image: akho-code-editor:6f8b4b4
     restart: unless-stopped
     expose:
       - "3001"

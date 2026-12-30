@@ -9,11 +9,11 @@ components:
     role: agent core, host services, HTTP and WebSocket API
   frontend:
     repo: bhomaidan1990/akho-frontend
-    ref: 32ad759b470db16732ac0b107bbcab859948cd5e
+    ref: 07fe786f28d49e6fef0f41678e078997e7ef38b9
     role: chat UI
   editor:
     repo: bhomaidan1990/akho-code-editor
-    ref: 931d6dac8e90ba7f5ff56b5631589929453527d2
+    ref: 6f8b4b488abbe91e4f7267ff6199d4b3f59c7cee
     role: Monaco code editor in the browser
   plugins:
     repo: bhomaidan1990/akho-plugins
