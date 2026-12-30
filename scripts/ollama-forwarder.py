@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
 """Forward the Compose bridge gateway port to host loopback Ollama.
 
-Consumer: scripts/up.sh. Binds only the bridge gateway address given as
+Consumer: the ollama-forwarder Compose service. Binds only the bridge gateway address given as
 argv[1], so Ollama stays unreachable from the LAN while containers on
 the Compose bridge can use the default host.docker.internal endpoint.
 """
 import socket
 import sys
 import threading
+import time
 
 
 def pump(src, dst, done):
@@ -40,10 +41,31 @@ def pump(src, dst, done):
 def main():
     bind_host, bind_port = sys.argv[1], int(sys.argv[2])
     target_host, target_port = sys.argv[3], int(sys.argv[4])
-    server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-    server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-    server.bind((bind_host, bind_port))
-    server.listen(64)
+    # After a reboot this container can start before the bridge gateway
+    # address exists, and a legacy host forwarder may still hold the
+    # port during migration. Retry the bind instead of exiting, so the
+    # restart policy is a backstop, not the mechanism.
+    last_error = None
+    while True:
+        server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        try:
+            server.bind((bind_host, bind_port))
+            server.listen(64)
+            break
+        except OSError as error:
+            server.close()
+            if str(error) != last_error:
+                last_error = str(error)
+                print(
+                    f"waiting to bind {bind_host}:{bind_port}: {error}",
+                    flush=True,
+                )
+            time.sleep(2)
+    print(
+        f"forwarding {bind_host}:{bind_port} to {target_host}:{target_port}",
+        flush=True,
+    )
     while True:
         client, _ = server.accept()
         try:

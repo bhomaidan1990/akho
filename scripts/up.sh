@@ -1,8 +1,9 @@
 #!/bin/sh
 # One-command zero-config bringup: generate the token env file when
-# missing, start the pinned stack, and forward a loopback-only host
-# Ollama to the Compose bridge gateway on Linux so the backend default
-# http://host.docker.internal:11434 works with no manual configuration.
+# missing, start the pinned stack, and on Linux start the durable
+# ollama-forwarder Compose service so the backend default
+# http://host.docker.internal:11434 works with no manual configuration
+# and survives reboots.
 set -eu
 cd "$(dirname "$0")/.."
 
@@ -18,25 +19,41 @@ if [ ! -f .env ] || ! grep -q '^AKHO_TOKEN=.' .env; then
 fi
 mkdir -p "${WORKSPACE_DIR:-$HOME/workspace}"
 
-# shellcheck disable=SC2086
-docker compose "$@" up -d --build
-
-# Forward host loopback Ollama to the bridge gateway only. The bind
-# address is the Compose network gateway, not a LAN address.
-if [ "$(uname -s)" = "Linux" ] && command -v python3 >/dev/null 2>&1; then
-  if curl -fsS --max-time 2 http://127.0.0.1:11434/api/tags >/dev/null 2>&1; then
-    gateway=$(docker compose "$@" exec -T backend getent hosts host.docker.internal | awk '{print $1; exit}')
-    if [ -n "$gateway" ] && ! curl -fsS --max-time 2 "http://$gateway:11434/api/tags" >/dev/null 2>&1; then
-      if [ -f .akho-ollama-forwarder.pid ] && kill -0 "$(cat .akho-ollama-forwarder.pid)" 2>/dev/null; then
-        kill "$(cat .akho-ollama-forwarder.pid)" || true
-      fi
-      nohup python3 scripts/ollama-forwarder.py "$gateway" 11434 127.0.0.1 11434 >.akho-ollama-forwarder.log 2>&1 &
-      echo $! > .akho-ollama-forwarder.pid
-      echo "forwarding host Ollama 127.0.0.1:11434 to Compose bridge $gateway:11434"
-    fi
-  else
+# On Linux the ollama-forwarder Compose service forwards host loopback
+# Ollama to the bridge gateway only, with restart unless-stopped, so it
+# survives reboots. Start the backend first to create the network and
+# learn the gateway address host.docker.internal resolves to, then start
+# the whole stack with the linux profile and that one bind address.
+if [ "$(uname -s)" = "Linux" ]; then
+  # Migration: stop the legacy host-process forwarder, if any, so the
+  # Compose service can bind the gateway port.
+  if [ -f .akho-ollama-forwarder.pid ]; then
+    kill "$(cat .akho-ollama-forwarder.pid)" 2>/dev/null || true
+    rm -f .akho-ollama-forwarder.pid .akho-ollama-forwarder.log
+  fi
+  # shellcheck disable=SC2086
+  docker compose "$@" up -d --build backend
+  gateway=""
+  for i in $(seq 1 30); do
+    gateway=$(docker compose "$@" exec -T backend getent hosts host.docker.internal 2>/dev/null | awk '{print $1; exit}') || true
+    if [ -n "$gateway" ]; then break; fi
+    sleep 2
+  done
+  if [ -z "$gateway" ]; then
+    echo "could not resolve host.docker.internal in the backend container" >&2
+    exit 1
+  fi
+  AKHO_OLLAMA_FORWARD_BIND=$gateway
+  export AKHO_OLLAMA_FORWARD_BIND
+  # shellcheck disable=SC2086
+  docker compose "$@" --profile linux up -d --build
+  echo "forwarding host Ollama 127.0.0.1:11434 to Compose bridge $gateway:11434 (ollama-forwarder service, restart unless-stopped)"
+  if ! curl -fsS --max-time 2 http://127.0.0.1:11434/api/tags >/dev/null 2>&1; then
     echo "note: no Ollama answering on host 127.0.0.1:11434, local models will be empty until it runs"
   fi
+else
+  # shellcheck disable=SC2086
+  docker compose "$@" up -d --build
 fi
 
 port=${AKHO_PORT:-8090}
