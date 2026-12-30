@@ -13,4 +13,4 @@ services:
 networks:
   akho-inference:
     external: true
-    name: akho-inference
+    name: ${AKHO_INFERENCE_NETWORK:-akho-inference}

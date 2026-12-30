@@ -87,7 +87,10 @@ override the base stack starts unchanged and Ollama or cloud providers
 keep working. With the override but no inference network, Compose
 fails clearly instead of silently starting disconnected. Set
 AKHO_INFERENCE_NETWORK only if the inference deployment uses a
-different network name. No inference or MCP port is published.
+different network name, for example
+AKHO_INFERENCE_NETWORK=custom-inference docker compose -f compose.yaml -f compose.inference.yaml up -d.
+Run make validate-inference to render base and override Compose
+config and verify only the backend joins the external network. No inference or MCP port is published.
 
 ## Plugins
 
