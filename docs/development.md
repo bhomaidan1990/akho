@@ -49,10 +49,19 @@ target `devel`.
    Canonical deployment is `compose.yaml` alone: no temporary compose
    override, and the dev override above is for local development only,
    never for canonical validation.
-4. The smoke workflow builds the new combination and checks health,
-   the default akho-inference network attachment, and that no legacy
-   Ollama forwarder runs. Merge only when it passes.
-5. Rollback is reverting the bump pull request.
+4. The GitHub smoke workflow builds the pinned stack, checks health and
+   browser-facing routes, verifies the default inference-network attachment,
+   and confirms the legacy Ollama forwarder stays absent. It also
+   syntax-checks the authenticated inference smoke client.
+5. For live inference qualification, start akho-inference with its local
+   `.env`, export the three required values, then run
+   `make validate-inference-auth` from this repository root. This check
+   joins the private Docker network and verifies authenticated LlamaRack
+   model discovery plus local-swarm-mcp initialization and tool listing.
+   It is read-only: it does not generate model output or create delegated
+   tasks. The hosted CI runner cannot run this check because it has neither
+   access to the private network nor the deployment's local credentials.
+6. Rollback is reverting the bump pull request.
 
 For plugins, pin the release tag and its commit together. For the Chrome
 extension, the pin records the version that matches this stack; users
