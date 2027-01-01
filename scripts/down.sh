@@ -2,7 +2,28 @@
 set -eu
 cd "$(dirname "$0")/.."
 if [ -f .akho-ollama-forwarder.pid ]; then
-  kill "$(cat .akho-ollama-forwarder.pid)" 2>/dev/null || true
+  forwarder_pid=$(cat .akho-ollama-forwarder.pid 2>/dev/null || true)
+  case "$forwarder_pid" in
+    ''|*[!0-9]*)
+      echo "warning: ignoring invalid legacy ollama-forwarder pid file, not killing any process" >&2
+      ;;
+    *)
+      forwarder_cmdline=$(tr '\0' ' ' < "/proc/$forwarder_pid/cmdline" 2>/dev/null || true)
+      case "$forwarder_cmdline" in
+        *ollama-forwarder*)
+          kill "$forwarder_pid" 2>/dev/null || true
+          echo "stopped verified legacy ollama-forwarder host process $forwarder_pid"
+          ;;
+        *)
+          if kill -0 "$forwarder_pid" 2>/dev/null; then
+            echo "warning: legacy ollama-forwarder pid $forwarder_pid is not a verified ollama-forwarder process, not killing it" >&2
+          else
+            echo "removed stale legacy ollama-forwarder pid file for dead process $forwarder_pid"
+          fi
+          ;;
+      esac
+      ;;
+  esac
   rm -f .akho-ollama-forwarder.pid
 fi
 # Compose interpolates AKHO_TOKEN even for down; when up never ran there

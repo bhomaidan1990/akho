@@ -127,6 +127,18 @@ Ollama, so Ollama stays unreachable from the LAN. `make down` stops
 the forwarder too. Remove `AKHO_LEGACY_OLLAMA` and any `OLLAMA_URL`
 from `.env` to return to the LlamaRack default.
 
+If a legacy forwarder from an earlier explicit run is still running
+during a later default `make up`, startup loads no Ollama (the backend
+`OLLAMA_URL` stays empty) and does not stop that container silently.
+It warns with the container and Compose project name and leaves it
+running. A stopped forwarder orphan from this Compose project is
+removed and reported; forwarders belonging to other Compose projects
+are ignored and never touched. To stop a running one explicitly, run
+`AKHO_STOP_LEGACY_OLLAMA_FORWARDER=1 make up` or `make down`. A stale
+host-process pid file is likewise never killed blindly: only a process
+whose command line verifies as the ollama-forwarder is stopped, any
+other live pid is warned about and left alone.
+
 ## Plugins
 
 `akho-plugins` is a content package (skills, MCP registry, hooks), not a
