@@ -17,7 +17,14 @@ services:
       AKHO_HOST_HOME: ${HOME}
       AKHO_SSH_CONFIG: /akho-home/.ssh/config
       HOME: /akho-home
-      OLLAMA_URL: ${OLLAMA_URL:-http://host.docker.internal:${AKHO_OLLAMA_PORT:-11434}}
+      # Local inference default: LlamaRack (llama.cpp) on the private
+      # akho-inference network below. No model name is stored here;
+      # discovery is live from the provider endpoint.
+      AKHO_LLAMARACK_URL: ${AKHO_LLAMARACK_URL:-http://llamarack:8000/v1}
+      # Ollama is deprecated legacy, explicit only: empty by default.
+      # scripts/up.sh ignores a stale OLLAMA_URL with a warning unless
+      # AKHO_LEGACY_OLLAMA=1, so it never reaches the backend by default.
+      OLLAMA_URL: ${OLLAMA_URL:-}
       AKHO_ALLOWED_ORIGINS: ${AKHO_ALLOWED_ORIGINS:-http://127.0.0.1:${AKHO_PORT:-8090},http://localhost:${AKHO_PORT:-8090},http://127.0.0.1:${AKHO_FRONTEND_PORT:-8091},http://localhost:${AKHO_FRONTEND_PORT:-8091}}
     volumes:
       - ${WORKSPACE_DIR:-${HOME}/workspace}:/workspace
@@ -27,9 +34,14 @@ services:
       - akho-data:/data
     extra_hosts:
       - host.docker.internal:host-gateway
+    networks:
+      - default
+      - akho-inference
 
-  # Durable host Ollama forwarder (Linux, enabled by make up through the
-  # linux profile): host networking only so it can bind the Compose
+  # Deprecated legacy Ollama forwarder, explicit only through the
+  # legacy-ollama profile (AKHO_LEGACY_OLLAMA=1 make up on Linux).
+  # It is never started by the default stack. Host networking only so
+  # it can bind the Compose
   # bridge gateway address that host.docker.internal resolves to, and
   # nothing else. It forwards that one address to loopback Ollama, so
   # Ollama stays unreachable from the LAN. restart unless-stopped makes
@@ -38,7 +50,7 @@ services:
   # the bridge gateway; the loopback default binds nothing new.
   ollama-forwarder:
     image: python:3.13-alpine@sha256:2dafa4c95926379dcc636436837cce19e084c7c42cf65f141e011529febca06e
-    profiles: ["linux"]
+    profiles: ["legacy-ollama"]
     network_mode: host
     restart: unless-stopped
     init: true
@@ -97,3 +109,14 @@ services:
 
 volumes:
   akho-data:
+
+# Private inference network shared with the akho-inference deployment
+# (LlamaRack llama.cpp inference, local-swarm-mcp). External so the
+# inference stack owns its lifecycle; scripts/up.sh creates the empty
+# network when absent so the default stack connects and discovery
+# starts working as soon as akho-inference joins it. Only the backend
+# joins this network; no inference or MCP port is published here.
+networks:
+  akho-inference:
+    external: true
+    name: ${AKHO_INFERENCE_NETWORK:-akho-inference}
