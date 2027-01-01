@@ -105,6 +105,26 @@ only the backend joins the external network, the LlamaRack endpoint
 is the default, and no legacy Ollama service or URL is present. No
 inference or MCP port is published by this stack.
 
+For a live, authenticated, read-only qualification of both services,
+start akho-inference and run this from the Akho repository root:
+
+```bash
+set -a
+. ../akho-inference/.env
+set +a
+make validate-inference-auth
+```
+
+The check runs in a short-lived container on the private inference
+network. It verifies that the configured LlamaRack Instance appears in
+authenticated `/v1/models` discovery and that local-swarm-mcp accepts
+MCP initialization and `tools/list` with its bearer key, including the
+required delegation tools and withheld-tool policy. It does not generate
+tokens, spawn tasks, or invoke tools. Credentials are forwarded only to
+that temporary container and are never printed or committed. This live
+check is intentionally separate from GitHub Actions: hosted runners do
+not have access to the private network or local `.env` credentials.
+
 Migration from Ollama: pull or create the model as a LlamaRack
 Instance in akho-inference (Ollama blobs are not assumed compatible,
 use official GGUF), save the LlamaRack inference key in Akho secret
@@ -158,8 +178,8 @@ Akho works without it; you only lose control of your real browser.
 To install it, clone
 [akho-chrome-extension](https://github.com/bhomaidan1990/akho-chrome-extension),
 build it there, and load it as an unpacked extension from
-`chrome://extensions` with Developer mode enabled. The matching extension
-version for this stack is pinned in `components.yaml`.
+`chrome://extensions` with Developer mode enabled. The matching
+extension version for this stack is pinned in `components.yaml`.
 
 Status at the pinned version: WebSocket pairing to the backend is not
 implemented yet, and the extension still carries its extracted native
