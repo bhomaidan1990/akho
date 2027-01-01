@@ -7,6 +7,38 @@
 set -eu
 cd "$(dirname "$0")/.."
 
+env_file=${AKHO_ENV_FILE:-.env}
+env_value() {
+  [ -f "$env_file" ] || return 0
+  sed -n "s/^$1=//p" "$env_file" | tail -n 1 | tr -d '\r' | sed -e 's/^"//' -e 's/"$//' -e "s/^'//" -e "s/'$//"
+}
+legacy_ollama=${AKHO_LEGACY_OLLAMA:-$(env_value AKHO_LEGACY_OLLAMA)}
+ollama_url_input=${OLLAMA_URL:-$(env_value OLLAMA_URL)}
+if [ "$legacy_ollama" = "1" ]; then
+  AKHO_LEGACY_OLLAMA=1
+  export AKHO_LEGACY_OLLAMA
+  if [ -n "$ollama_url_input" ]; then
+    OLLAMA_URL=$ollama_url_input
+    export OLLAMA_URL
+  fi
+else
+  AKHO_LEGACY_OLLAMA=
+  export AKHO_LEGACY_OLLAMA
+  if [ -n "$ollama_url_input" ]; then
+    echo "warning: ignoring stale OLLAMA_URL because AKHO_LEGACY_OLLAMA is not 1; Ollama is deprecated legacy, prefer LlamaRack (llama.cpp). Set AKHO_LEGACY_OLLAMA=1 in the environment or .env to enable it explicitly." >&2
+  fi
+  OLLAMA_URL=
+  export OLLAMA_URL
+fi
+if [ "${AKHO_UP_VALIDATE_ENV:-}" = "1" ]; then
+  if [ "$legacy_ollama" = "1" ]; then
+    echo "legacy_ollama=1 ollama_url_set=$([ -n "${OLLAMA_URL:-}" ] && echo 1 || echo 0)"
+  else
+    echo "legacy_ollama=0 ollama_url_set=0"
+  fi
+  exit 0
+fi
+
 if [ ! -f .env ] || ! grep -q '^AKHO_TOKEN=.' .env; then
   umask 077
   if command -v openssl >/dev/null 2>&1; then
@@ -32,7 +64,7 @@ if ! docker network inspect "$inference_network" >/dev/null 2>&1; then
 fi
 echo "backend inference endpoint http://llamarack:8000/v1 on network $inference_network"
 
-if [ "${AKHO_LEGACY_OLLAMA:-}" = "1" ]; then
+if [ "$legacy_ollama" = "1" ]; then
   # Deprecated legacy Ollama, explicit only. On Linux the
   # ollama-forwarder profile service forwards host loopback Ollama to
   # the bridge gateway only, with restart unless-stopped.
@@ -66,6 +98,19 @@ if [ "${AKHO_LEGACY_OLLAMA:-}" = "1" ]; then
     docker compose "$@" --profile legacy-ollama up -d --build
   fi
 else
+  for forwarder_id in $(docker ps -aq --filter label=com.docker.compose.service=ollama-forwarder 2>/dev/null || true); do
+    forwarder_name=$(docker inspect -f '{{.Name}}' "$forwarder_id" 2>/dev/null | sed 's|^/||' || true)
+    case "$forwarder_name" in
+      *ollama-forwarder*)
+        if [ "$(docker inspect -f '{{.State.Running}}' "$forwarder_id" 2>/dev/null || true)" = "true" ]; then
+          echo "warning: legacy ollama-forwarder container $forwarder_name is still running without AKHO_LEGACY_OLLAMA=1; not stopping it in default up" >&2
+        else
+          docker rm "$forwarder_id" >/dev/null
+          echo "removed stopped legacy ollama-forwarder orphan $forwarder_name"
+        fi
+        ;;
+    esac
+  done
   # shellcheck disable=SC2086
   docker compose "$@" up -d --build
 fi

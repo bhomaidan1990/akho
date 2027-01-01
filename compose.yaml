@@ -21,8 +21,9 @@ services:
       # akho-inference network below. No model name is stored here;
       # discovery is live from the provider endpoint.
       AKHO_LLAMARACK_URL: ${AKHO_LLAMARACK_URL:-http://llamarack:8000/v1}
-      # Ollama is deprecated legacy, explicit only: empty by default,
-      # set OLLAMA_URL only together with the legacy-ollama profile.
+      # Ollama is deprecated legacy, explicit only: empty by default.
+      # scripts/up.sh ignores a stale OLLAMA_URL with a warning unless
+      # AKHO_LEGACY_OLLAMA=1, so it never reaches the backend by default.
       OLLAMA_URL: ${OLLAMA_URL:-}
       AKHO_ALLOWED_ORIGINS: ${AKHO_ALLOWED_ORIGINS:-http://127.0.0.1:${AKHO_PORT:-8090},http://localhost:${AKHO_PORT:-8090},http://127.0.0.1:${AKHO_FRONTEND_PORT:-8091},http://localhost:${AKHO_FRONTEND_PORT:-8091}}
     volumes:
