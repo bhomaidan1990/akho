@@ -49,7 +49,7 @@ def main():
     manifest = yaml.safe_load((ROOT / "components.yaml").read_text())
     compose = yaml.safe_load((ROOT / "compose.yaml").read_text())
     components = manifest.get("components", {})
-    required = ("backend", "frontend", "editor", "plugins", "extension")
+    required = ("backend", "frontend", "editor", "plugins", "extension", "inference")
     for name in required:
         item = components.get(name, {})
         repo = item.get("repo", "")

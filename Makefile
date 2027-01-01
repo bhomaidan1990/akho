@@ -1,4 +1,4 @@
-.PHONY: up install down logs ps smoke validate-inference
+.PHONY: up install down logs ps smoke validate-inference validate-inference-auth
 
 up:
 	./scripts/up.sh $(COMPOSE_ARGS)
@@ -23,3 +23,9 @@ smoke:
 
 validate-inference:
 	python3 scripts/validate-inference-compose.py
+
+# Requires the inference deployment and its credentials in the caller's environment.
+# The check runs in a short-lived container on the private network; it makes no
+# inference or delegation requests and never prints credentials.
+validate-inference-auth:
+	sh scripts/validate-inference-auth.sh

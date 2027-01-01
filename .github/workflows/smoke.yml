@@ -21,6 +21,8 @@ jobs:
         run: |
           python3 -m pip install --disable-pip-version-check pyyaml
           python3 scripts/check-component-pins.py --verify-remote
+      - name: Syntax-check authenticated inference smoke
+        run: python3 -m py_compile scripts/check-inference-auth.py
       - name: Validate Compose configuration
         # Zero-config: scripts/up.sh generates the real AKHO_TOKEN in .env;
         # a throwaway value here only satisfies interpolation for validation.

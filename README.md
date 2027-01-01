@@ -64,7 +64,8 @@ root at `/host` in the backend (`AKHO_HOST_MOUNT`, default `/`, narrow
 it in `.env` to reduce exposure) and the SSH config read-only, so SSH
 machines from your SSH config are listed in Settings, disconnected
 machines publish no models, and connecting tunnels that machine's
-loopback legacy Ollama only on your explicit click. Cloud provider keys entered in
+loopback LlamaRack / llama.cpp server (remote port 8888 by default)
+only on your explicit click. Cloud provider keys entered in
 Settings are stored encrypted in the backend data volume and never
 returned by the API.
 
@@ -90,8 +91,8 @@ reaches http://llamarack:8000/v1 and http://local-swarm-mcp:8090/mcp
 on that private network. `make up` creates the network empty when
 absent, so start akho-inference from its own repo, with its own local
 `.env` secrets, to populate it; secrets never belong in this repo.
-`compose.inference.yaml` is kept only so old command lines keep
-working and changes nothing. The network name is fixed to
+Canonical deployment is `compose.yaml` alone, with no temporary
+compose override. The network name is fixed to
 `akho-inference` in the akho-inference deployment, and its verify
 script rejects a rename. This stack also accepts
 AKHO_INFERENCE_NETWORK from the environment or `.env` (environment
@@ -103,6 +104,26 @@ and discovery finds nothing. Run
 only the backend joins the external network, the LlamaRack endpoint
 is the default, and no legacy Ollama service or URL is present. No
 inference or MCP port is published by this stack.
+
+For a live, authenticated, read-only qualification of both services,
+start akho-inference and run this from the Akho repository root:
+
+```bash
+set -a
+. ../akho-inference/.env
+set +a
+make validate-inference-auth
+```
+
+The check runs in a short-lived container on the private inference
+network. It verifies that the configured LlamaRack Instance appears in
+authenticated `/v1/models` discovery and that local-swarm-mcp accepts
+MCP initialization and `tools/list` with its bearer key, including the
+required delegation tools and withheld-tool policy. It does not generate
+tokens, spawn tasks, or invoke tools. Credentials are forwarded only to
+that temporary container and are never printed or committed. This live
+check is intentionally separate from GitHub Actions: hosted runners do
+not have access to the private network or local `.env` credentials.
 
 Migration from Ollama: pull or create the model as a LlamaRack
 Instance in akho-inference (Ollama blobs are not assumed compatible,
@@ -157,8 +178,8 @@ Akho works without it; you only lose control of your real browser.
 To install it, clone
 [akho-chrome-extension](https://github.com/bhomaidan1990/akho-chrome-extension),
 build it there, and load it as an unpacked extension from
-`chrome://extensions` with Developer mode enabled. The matching extension
-version for this stack is pinned in `components.yaml`.
+`chrome://extensions` with Developer mode enabled. The matching
+extension version for this stack is pinned in `components.yaml`.
 
 Status at the pinned version: WebSocket pairing to the backend is not
 implemented yet, and the extension still carries its extracted native
