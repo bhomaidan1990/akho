@@ -24,7 +24,10 @@ docker compose -f compose.yaml -f compose.dev.yaml up -d --build
 ```
 
 Each component is developed, tested, and reviewed in its own repo on its
-own `devel` branch. This repo never carries component changes.
+own `devel` branch. This repo never carries component changes. Pull
+requests here intentionally target `test`, the meta-repo default branch,
+while component pull requests, including akho-inference, intentionally
+target `devel`.
 
 ## Bumping a pin
 

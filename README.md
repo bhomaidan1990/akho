@@ -7,6 +7,10 @@ that are known to work together and starts them as one stack.
 
 The previous desktop application remains on the `devel` and `main` branches
 of this repository. Check those out explicitly if you want the old app.
+Pull requests to this meta-repo intentionally target `test`, its default
+branch. Component repositories, including akho-inference, intentionally
+target their own `devel` branch. The different bases are by design, not a
+branch mistake to normalize.
 
 ## Components
 
@@ -87,8 +91,14 @@ on that private network. `make up` creates the network empty when
 absent, so start akho-inference from its own repo, with its own local
 `.env` secrets, to populate it; secrets never belong in this repo.
 `compose.inference.yaml` is kept only so old command lines keep
-working and changes nothing. Set AKHO_INFERENCE_NETWORK only if the
-inference deployment uses a different network name. Run
+working and changes nothing. The network name is fixed to
+`akho-inference` in the akho-inference deployment, and its verify
+script rejects a rename. This stack also accepts
+AKHO_INFERENCE_NETWORK from the environment or `.env` (environment
+wins, `make up` creates that name), but that alone does not move
+LlamaRack or local-swarm-mcp: a custom name works only with a matching
+change in akho-inference, otherwise the backend joins an empty network
+and discovery finds nothing. Run
 `make validate-inference` to render the Compose config and verify
 only the backend joins the external network, the LlamaRack endpoint
 is the default, and no legacy Ollama service or URL is present. No

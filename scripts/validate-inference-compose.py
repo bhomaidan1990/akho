@@ -42,7 +42,7 @@ def check(condition, message):
 
 def validate_env(env_file, extra_env=None):
     env = {**os.environ, "AKHO_UP_VALIDATE_ENV": "1", "AKHO_ENV_FILE": str(env_file)}
-    for key in ("OLLAMA_URL", "AKHO_LEGACY_OLLAMA"):
+    for key in ("OLLAMA_URL", "AKHO_LEGACY_OLLAMA", "AKHO_INFERENCE_NETWORK"):
         env.pop(key, None)
     if extra_env:
         env.update(extra_env)
@@ -76,18 +76,26 @@ def main():
         stale = Path(tmp) / "stale.env"
         stale.write_text("AKHO_TOKEN=validate-only\nOLLAMA_URL=http://host.docker.internal:11434\n")
         result = validate_env(stale)
-        check(result.stdout.strip() == "legacy_ollama=0 ollama_url_set=0", "stale OLLAMA_URL in .env ignored without legacy flag")
+        check(result.stdout.strip() == "legacy_ollama=0 ollama_url_set=0 inference_network=akho-inference", "stale OLLAMA_URL in .env ignored without legacy flag, default network")
         check("ignoring stale OLLAMA_URL" in result.stderr, "stale OLLAMA_URL warning is clear")
         rendered = render(["compose.yaml"], env_file=str(stale), extra_env={"OLLAMA_URL": ""})
         check(not rendered["services"]["backend"]["environment"].get("OLLAMA_URL"), "stale OLLAMA_URL does not reach backend render")
         legacy_env = Path(tmp) / "legacy.env"
         legacy_env.write_text("AKHO_TOKEN=validate-only\nAKHO_LEGACY_OLLAMA=1\nOLLAMA_URL=http://host.docker.internal:11434\n")
         result = validate_env(legacy_env)
-        check(result.stdout.strip() == "legacy_ollama=1 ollama_url_set=1", ".env legacy flag is deliberate and honored")
+        check(result.stdout.strip() == "legacy_ollama=1 ollama_url_set=1 inference_network=akho-inference", ".env legacy flag is deliberate and honored")
         check("ignoring stale" not in result.stderr, "legacy .env has no stale warning")
         result = validate_env(legacy_env, {"AKHO_LEGACY_OLLAMA": "0"})
-        check(result.stdout.strip() == "legacy_ollama=0 ollama_url_set=0", "environment legacy flag wins over .env")
+        check(result.stdout.strip() == "legacy_ollama=0 ollama_url_set=0 inference_network=akho-inference", "environment legacy flag wins over .env")
         check("ignoring stale OLLAMA_URL" in result.stderr, "environment legacy off warns on stale URL")
+        custom_env = Path(tmp) / "custom-network.env"
+        custom_env.write_text("AKHO_INFERENCE_NETWORK=custom-from-env\n")
+        result = validate_env(custom_env)
+        check(result.stdout.strip().endswith("inference_network=custom-from-env"), "up.sh reads custom AKHO_INFERENCE_NETWORK from .env, not only exported")
+        result = validate_env(custom_env, {"AKHO_INFERENCE_NETWORK": "custom-from-export"})
+        check(result.stdout.strip().endswith("inference_network=custom-from-export"), "exported AKHO_INFERENCE_NETWORK wins over .env")
+        rendered = render(["compose.yaml"], env_file=str(custom_env))
+        check(rendered["networks"]["akho-inference"].get("name") == "custom-from-env", "compose renders .env custom network that up.sh creates")
     legacy = render(["compose.yaml"], profile="legacy-ollama")
     check("ollama-forwarder" in legacy["services"], "legacy-ollama profile explicitly adds ollama-forwarder")
     print("PASS absent external network is created empty by scripts/up.sh, config render stays isolated")

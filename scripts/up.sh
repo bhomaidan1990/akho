@@ -14,6 +14,10 @@ env_value() {
 }
 legacy_ollama=${AKHO_LEGACY_OLLAMA:-$(env_value AKHO_LEGACY_OLLAMA)}
 ollama_url_input=${OLLAMA_URL:-$(env_value OLLAMA_URL)}
+inference_network=${AKHO_INFERENCE_NETWORK:-$(env_value AKHO_INFERENCE_NETWORK)}
+inference_network=${inference_network:-akho-inference}
+AKHO_INFERENCE_NETWORK=$inference_network
+export AKHO_INFERENCE_NETWORK
 if [ "$legacy_ollama" = "1" ]; then
   AKHO_LEGACY_OLLAMA=1
   export AKHO_LEGACY_OLLAMA
@@ -32,9 +36,9 @@ else
 fi
 if [ "${AKHO_UP_VALIDATE_ENV:-}" = "1" ]; then
   if [ "$legacy_ollama" = "1" ]; then
-    echo "legacy_ollama=1 ollama_url_set=$([ -n "${OLLAMA_URL:-}" ] && echo 1 || echo 0)"
+    echo "legacy_ollama=1 ollama_url_set=$([ -n "${OLLAMA_URL:-}" ] && echo 1 || echo 0) inference_network=$inference_network"
   else
-    echo "legacy_ollama=0 ollama_url_set=0"
+    echo "legacy_ollama=0 ollama_url_set=0 inference_network=$inference_network"
   fi
   exit 0
 fi
@@ -57,7 +61,9 @@ mkdir -p "${AKHO_GH_CONFIG:-$HOME/.config/gh}"
 # not started yet, so the backend connects now and live discovery
 # finds LlamaRack models as soon as akho-inference joins the network.
 # The network is external and shared: make down never removes it.
-inference_network=${AKHO_INFERENCE_NETWORK:-akho-inference}
+if [ "$inference_network" != "akho-inference" ]; then
+  echo "warning: custom inference network $inference_network; akho-inference is fixed to akho-inference by default and its verify script rejects a rename, so LlamaRack and local-swarm-mcp join this network only after a matching change in that deployment" >&2
+fi
 if ! docker network inspect "$inference_network" >/dev/null 2>&1; then
   docker network create "$inference_network" >/dev/null
   echo "created inference network $inference_network (start akho-inference so LlamaRack joins it)"
