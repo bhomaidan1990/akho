@@ -90,8 +90,8 @@ reaches http://llamarack:8000/v1 and http://local-swarm-mcp:8090/mcp
 on that private network. `make up` creates the network empty when
 absent, so start akho-inference from its own repo, with its own local
 `.env` secrets, to populate it; secrets never belong in this repo.
-`compose.inference.yaml` is kept only so old command lines keep
-working and changes nothing. The network name is fixed to
+Canonical deployment is `compose.yaml` alone, with no temporary
+compose override. The network name is fixed to
 `akho-inference` in the akho-inference deployment, and its verify
 script rejects a rename. This stack also accepts
 AKHO_INFERENCE_NETWORK from the environment or `.env` (environment

@@ -193,7 +193,13 @@ def validate_forwarder_orphans(tmp):
 
 
 def main():
-    for files in (["compose.yaml"], ["compose.yaml", "compose.inference.yaml"]):
+    check(not (ROOT / "compose.inference.yaml").exists(),
+          "temporary compose.inference.yaml override is gone, canonical compose.yaml stands alone")
+    for doc in ("README.md", "docs/architecture.md", "docs/development.md",
+                "compose.yaml", "Makefile", "scripts/up.sh", "scripts/down.sh"):
+        check("compose.inference.yaml" not in (ROOT / doc).read_text(),
+              f"{doc} does not rely on a temporary compose override")
+    for files in (["compose.yaml"],):
         for network in (None, "custom-inference"):
             expected = network or "akho-inference"
             merged = render(files, network)

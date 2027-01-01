@@ -35,12 +35,20 @@ target `devel`.
    the exact commit you want to pin.
 2. Open a pull request here updating the component's `ref` in
    `components.yaml` and, for backend, frontend, and editor, the build
-   context and image tag in `compose.yaml` in the same commit. Update the
+   context and image tag in `compose.yaml` in the same commit. Inference
+   and extension pins live only in `components.yaml`. Update the
    gateway image digest in both files when its version changes. This is the
-   only authoritative component pin manifest.
-3. CI verifies every remote commit, Compose context and image tag, the
-   backend's plugin commit/release consumption, and the frontend's protocol
-   contract hashes against the pinned backend.
+   only authoritative component pin manifest. Pin only merged commits
+   whose own CI passed; a component with no CI checks must be called out
+   explicitly as a no-check component in the pull request. The plugins
+   pin moves only together with a backend whose Dockerfile consumes that
+   exact plugin commit and release.
+3. CI verifies every remote commit (including inference), Compose context
+   and image tag, the backend's plugin commit/release consumption, and
+   the frontend's protocol contract hashes against the pinned backend.
+   Canonical deployment is `compose.yaml` alone: no temporary compose
+   override, and the dev override above is for local development only,
+   never for canonical validation.
 4. The smoke workflow builds the new combination and checks health,
    the default akho-inference network attachment, and that no legacy
    Ollama forwarder runs. Merge only when it passes.
