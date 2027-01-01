@@ -64,7 +64,8 @@ root at `/host` in the backend (`AKHO_HOST_MOUNT`, default `/`, narrow
 it in `.env` to reduce exposure) and the SSH config read-only, so SSH
 machines from your SSH config are listed in Settings, disconnected
 machines publish no models, and connecting tunnels that machine's
-loopback legacy Ollama only on your explicit click. Cloud provider keys entered in
+loopback LlamaRack / llama.cpp server (remote port 8888 by default)
+only on your explicit click. Cloud provider keys entered in
 Settings are stored encrypted in the backend data volume and never
 returned by the API.
 
