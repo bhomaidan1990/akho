@@ -18,7 +18,9 @@ for arg in "$@"; do
     *) args="$args $arg" ;;
   esac
 done
-profile=""
-if [ "$(uname -s)" = "Linux" ]; then profile="--profile linux"; fi
+# Always include the legacy profile so an explicitly started legacy
+# Ollama forwarder stops too. The external akho-inference network is
+# shared with the inference deployment and is never removed here.
+profile="--profile legacy-ollama"
 # shellcheck disable=SC2086
 docker compose $args $profile down $volumes

@@ -13,7 +13,7 @@ Browser
   |
 Chrome extension (optional, in real Chrome) --> backend (pairing pending)
 
-Backend --> workspace volume, data volume, model endpoint (Ollama)
+Backend --> workspace volume, data volume, LlamaRack (llama.cpp) on akho-inference network
 Backend --> akho-plugins pinned release (skills, MCP registry, hooks)
 ```
 
@@ -33,13 +33,19 @@ Backend --> akho-plugins pinned release (skills, MCP registry, hooks)
 - The Chrome extension runs inside the user's real Chrome and is the only
   part Compose cannot start. It is optional: without it, Akho loses
   real-browser control and nothing else.
-- Model access is external. The backend reaches Ollama (or another
-  configured endpoint) through `OLLAMA_URL`; no model is baked into an
-  image and no model name is hardcoded here.
+- Model access is external. By default only the backend joins the
+  private external `akho-inference` network and reaches LlamaRack
+  (llama.cpp) at `http://llamarack:8000/v1` and local-swarm-mcp at
+  `http://local-swarm-mcp:8090/mcp`. `scripts/up.sh` creates that
+  network empty when absent; the akho-inference deployment populates
+  it. Ollama is deprecated legacy, explicit only through
+  `AKHO_LEGACY_OLLAMA=1` and the `legacy-ollama` profile, with no
+  default `OLLAMA_URL`. No model is baked into an image and no model
+  name is hardcoded here.
 
 Version coherence is this repo's job: `components.yaml` is authoritative.
 CI verifies every pinned repository commit, Compose build context and image
 tag, the backend's consumed plugin commit and release, and the frontend's
 vendored protocol files against the pinned backend. The smoke workflow then
-builds and exercises the pinned combination, including Docker-to-host
-Ollama connectivity.
+builds and exercises the pinned combination on the default inference
+network, with no legacy Ollama forwarder running.

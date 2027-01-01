@@ -12,6 +12,7 @@ workspace/
   akho-code-editor/
   akho-plugins/
   akho-chrome-extension/
+  akho-inference/
 ```
 
 Build and run from your local checkouts instead of the pinned commits:
@@ -37,8 +38,9 @@ own `devel` branch. This repo never carries component changes.
 3. CI verifies every remote commit, Compose context and image tag, the
    backend's plugin commit/release consumption, and the frontend's protocol
    contract hashes against the pinned backend.
-4. The smoke workflow builds the new combination and checks health plus
-   Docker-to-host Ollama access. Merge only when it passes.
+4. The smoke workflow builds the new combination and checks health,
+   the default akho-inference network attachment, and that no legacy
+   Ollama forwarder runs. Merge only when it passes.
 5. Rollback is reverting the bump pull request.
 
 For plugins, pin the release tag and its commit together. For the Chrome

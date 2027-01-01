@@ -29,3 +29,7 @@ components:
     ref: 0ce9e26734ee3e9f0ec121cad5d5319fd1eb2b90
     optional: true
     role: real-Chrome control; installed in Chrome, not in Compose
+  inference:
+    repo: bhomaidan1990/akho-inference
+    ref: e5f69edb1be32f2b48bd36704e91f87ba9dbf50f
+    role: LlamaRack (llama.cpp) and local-swarm-mcp deployment on the private akho-inference network; started from its own repo, backend joins its network by default

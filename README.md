@@ -17,6 +17,7 @@ of this repository. Check those out explicitly if you want the old app.
 | Code editor | [akho-code-editor](https://github.com/bhomaidan1990/akho-code-editor) | Monaco workbench in the browser |
 | Plugins | [akho-plugins](https://github.com/bhomaidan1990/akho-plugins) | Skills, MCP registry, and hooks per Agent Plugins |
 | Chrome extension | [akho-chrome-extension](https://github.com/bhomaidan1990/akho-chrome-extension) | Optional real-Chrome control, installed separately |
+| Inference | [akho-inference](https://github.com/bhomaidan1990/akho-inference) | LlamaRack (llama.cpp) local inference and local-swarm-mcp, private Docker network |
 
 Exact pinned versions live in [components.yaml](components.yaml). Nothing
 here tracks a floating branch: a component update lands by bumping its pin
@@ -25,8 +26,10 @@ rollback is reverting that bump.
 
 ## Quickstart
 
-Requirements: Docker with the Compose plugin. Ollama on the host is
-optional and discovered live when it runs, no model names are hardcoded.
+Requirements: Docker with the Compose plugin. Local inference is
+LlamaRack (llama.cpp) from the akho-inference deployment, discovered
+live on the private akho-inference network, no model names are
+hardcoded. Ollama is deprecated legacy and explicit only, see below.
 
 ```bash
 git clone https://github.com/bhomaidan1990/akho.git
@@ -37,15 +40,15 @@ make up
 That is the whole setup. `make up` generates `.env` with a random
 `AKHO_TOKEN` when missing, builds the pinned components, binds
 `127.0.0.1:8090` and `127.0.0.1:8091`, allows the localhost and
-127.0.0.1 browser origins for those ports, defaults the model endpoint
-to `http://host.docker.internal:11434`, and on Linux runs a durable
-`ollama-forwarder` Compose service (host networking, restart
-unless-stopped) that binds only the Compose bridge gateway address and
-forwards it to loopback Ollama, so local models appear with no manual
-`OLLAMA_URL`, origin, or port configuration and keep working after a
-reboot. Ollama itself stays unreachable from the LAN. `make down`
-stops the stack and the forwarder. Every value can still be
-overridden in `.env`, see `.env.example`, but none has to be.
+127.0.0.1 browser origins for those ports, and connects only the
+backend to the private `akho-inference` Docker network, creating that
+external network empty when the inference deployment has not started
+yet. Start akho-inference (pinned in `components.yaml`) so LlamaRack
+joins the network at `http://llamarack:8000/v1` and local models are
+discovered live. No Ollama forwarder runs by default. `make down`
+stops this stack and never removes the shared inference network.
+Every value can still be overridden in `.env`, see `.env.example`,
+but none has to be.
 
 Then open:
 
@@ -57,7 +60,7 @@ root at `/host` in the backend (`AKHO_HOST_MOUNT`, default `/`, narrow
 it in `.env` to reduce exposure) and the SSH config read-only, so SSH
 machines from your SSH config are listed in Settings, disconnected
 machines publish no models, and connecting tunnels that machine's
-loopback Ollama only on your click. Cloud provider keys entered in
+loopback legacy Ollama only on your explicit click. Cloud provider keys entered in
 Settings are stored encrypted in the backend data volume and never
 returned by the API.
 
@@ -72,28 +75,47 @@ on every API request.
 
 Useful commands: `make ps`, `make logs`, `make smoke`, `make down`.
 
-## Optional local inference
+## Local inference (default)
 
-The separate akho-inference deployment owns LlamaRack (inference and GPU
-lifecycle) and local-swarm-mcp (bounded delegated execution only). Akho
-retains planning, dispatch, scheduling, persistence, cancellation and
-result acceptance. Start akho-inference first so its external
-akho-inference Docker network exists, then attach only the backend:
+The separate akho-inference deployment owns LlamaRack (llama.cpp
+inference and GPU lifecycle) and local-swarm-mcp (bounded delegated
+execution only). Akho retains planning, dispatch, scheduling,
+persistence, cancellation and result acceptance. The backend joins
+the external akho-inference network by default in `compose.yaml` and
+reaches http://llamarack:8000/v1 and http://local-swarm-mcp:8090/mcp
+on that private network. `make up` creates the network empty when
+absent, so start akho-inference from its own repo, with its own local
+`.env` secrets, to populate it; secrets never belong in this repo.
+`compose.inference.yaml` is kept only so old command lines keep
+working and changes nothing. Set AKHO_INFERENCE_NETWORK only if the
+inference deployment uses a different network name. Run
+`make validate-inference` to render the Compose config and verify
+only the backend joins the external network, the LlamaRack endpoint
+is the default, and no legacy Ollama service or URL is present. No
+inference or MCP port is published by this stack.
+
+Migration from Ollama: pull or create the model as a LlamaRack
+Instance in akho-inference (Ollama blobs are not assumed compatible,
+use official GGUF), save the LlamaRack inference key in Akho secret
+storage, then restart with `make up`. Model names are discovered
+live, never hardcoded here.
+
+## Legacy Ollama (deprecated, explicit only)
+
+Ollama is deprecated in favor of LlamaRack and never starts, is
+never auto-selected, and has no default URL in this stack. Only if
+you explicitly need it on Linux:
 
 ```bash
-docker compose -f compose.yaml -f compose.inference.yaml up -d
+AKHO_LEGACY_OLLAMA=1 make up
 ```
 
-The backend then reaches http://llamarack:8000/v1 and
-http://local-swarm-mcp:8090/mcp on the private network. Without the
-override the base stack starts unchanged and Ollama or cloud providers
-keep working. With the override but no inference network, Compose
-fails clearly instead of silently starting disconnected. Set
-AKHO_INFERENCE_NETWORK only if the inference deployment uses a
-different network name, for example
-AKHO_INFERENCE_NETWORK=custom-inference docker compose -f compose.yaml -f compose.inference.yaml up -d.
-Run make validate-inference to render base and override Compose
-config and verify only the backend joins the external network. No inference or MCP port is published.
+That sets `OLLAMA_URL` to the host gateway and enables the
+`legacy-ollama` Compose profile, whose `ollama-forwarder` service
+binds only the Compose bridge gateway and forwards to loopback
+Ollama, so Ollama stays unreachable from the LAN. `make down` stops
+the forwarder too. Remove `AKHO_LEGACY_OLLAMA` and any `OLLAMA_URL`
+from `.env` to return to the LlamaRack default.
 
 ## Plugins
 
