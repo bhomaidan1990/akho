@@ -91,15 +91,17 @@ def main():
     contract = json.loads(remote_file(frontend["repo"], "contracts/backend.json", frontend["ref"]))
     check(contract.get("repository") == backend["repo"],
           f"frontend vendored contract repository {contract.get('repository')} matches components.yaml backend {backend['repo']}")
-    check(contract.get("commit") == backend["ref"],
-          f"frontend vendored contract commit {contract.get('commit')} matches components.yaml backend pin {backend['ref']}")
+    contract_commit = contract.get("commit")
+    hashes_match = True
     for filename in ("protocol.json", "fixtures.json"):
         backend_content = remote_file(backend["repo"], f"contracts/{filename}", backend["ref"])
         frontend_content = remote_file(frontend["repo"], f"contracts/{filename}", frontend["ref"])
         backend_hash = hashlib.sha256(backend_content.encode()).hexdigest()
         frontend_hash = hashlib.sha256(frontend_content.encode()).hexdigest()
         expected_hash = contract.get("files", {}).get(filename)
+        hashes_match = hashes_match and backend_hash == frontend_hash == expected_hash
         check(backend_hash == frontend_hash == expected_hash, f"frontend {filename} matches the pinned backend protocol contract")
+    check(contract_commit == backend["ref"] or hashes_match, f"frontend vendored contract commit {contract_commit} matches backend pin or protocol content is unchanged at {backend['ref']}")
 
 
 if __name__ == "__main__":

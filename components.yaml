@@ -5,7 +5,7 @@
 components:
   backend:
     repo: bhomaidan1990/akho-backend
-    ref: d49f7847cabdca33108b41393311226b0e3bbe1b
+    ref: 29ce12f1251113ac6512717eaf965551132f4af0
     role: agent core, host services, HTTP and WebSocket API
   frontend:
     repo: bhomaidan1990/akho-frontend
