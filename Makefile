@@ -1,6 +1,6 @@
 AKHO_PORT ?= 8090
 AKHO_FRONTEND_PORT ?= 8091
-.PHONY: up install down logs ps smoke validate-inference validate-inference-auth check-pins bump-pins verify-slug
+.PHONY: up install down logs ps smoke validate-inference validate-inference-auth check-pins bump-pins verify-slug check-parents
 
 up:
 	./scripts/up.sh $(COMPOSE_ARGS)
@@ -42,3 +42,6 @@ bump-pins:
 # Usage: make verify-slug NEW=<slug> OLD=<slug> [DISCOVERY=models.json] [DISCOVERY_URL=url] [UUID=uuid] [ENDPOINT=url]
 verify-slug:
 	python3 scripts/verify-instance-slug.py --new-slug $(NEW) --old-slug $(OLD) $(if $(DISCOVERY),--discovery-json $(DISCOVERY),) $(if $(DISCOVERY_URL),--discovery-url $(DISCOVERY_URL),) $(if $(UUID),--expected-uuid $(UUID),) $(if $(ENDPOINT),--expected-endpoint $(ENDPOINT),)
+
+check-parents:
+	python3 scripts/check-parent-programmes.py $(ARGS)
