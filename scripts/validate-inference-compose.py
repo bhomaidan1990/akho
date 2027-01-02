@@ -64,7 +64,9 @@ case "$1" in
     case "$2" in
       inspect)
         case "$*" in
-          *Containers*) echo "${STUB_NETWORK_CONTAINERS:-0}" ;;
+          *Containers*)
+            if [ "${STUB_NETWORK_UNKNOWN:-}" = "1" ]; then exit 1; fi
+            echo "${STUB_NETWORK_CONTAINERS:-0}" ;;
         esac
         exit 0 ;;
       *) exit 0 ;;
@@ -190,6 +192,14 @@ def validate_forwarder_orphans(tmp):
     result, calls = run_up_fixture(tmp, [], {"STUB_NETWORK_CONTAINERS": "2"})
     check("inference_network_state=populated" in result.stdout,
           "populated inference network state is reported")
+    result, calls = run_up_fixture(tmp, [], {"STUB_NETWORK_UNKNOWN": "1"})
+    check("inference_network_state=unknown" in result.stderr,
+          "uninspectable inference network fails loudly as unknown")
+    result, calls = run_up_fixture(
+        tmp, [], {"AKHO_INFERENCE_NETWORK": "custom-inference", "STUB_NETWORK_CONTAINERS": "2"})
+    check("inference_network_state=populated network=custom-inference" in result.stdout
+          and "custom inference network custom-inference" in result.stderr,
+          "custom inference network name works from one setting and warns on matching deployment")
     sleeper = subprocess.Popen(["sleep", "30"])
     try:
         result, calls = run_up_fixture(
@@ -294,6 +304,85 @@ def main():
                                    "--dry-run", "backend=latest"],
                                   text=True, capture_output=True)
         check(bump_bad.returncode == 1, "pin bump rejects floating refs")
+        # Slug rename, UUID and endpoint identity, then rollback fixture.
+        slug_cfg = Path(tmp) / "slug-fixture"
+        (slug_cfg / "docs").mkdir(parents=True)
+        (slug_cfg / "docs" / "consumer.md").write_text("slug: new-slug\n")
+        slug_models = slug_cfg / "models.json"
+        slug_models.write_text(json.dumps({"data": [{
+            "id": "new-slug", "instanceUuid": "uuid-1",
+            "endpoint": "http://llamarack:8000/v1"}]}))
+        slug_ok = subprocess.run(
+            [sys.executable, str(ROOT / "scripts" / "verify-instance-slug.py"),
+             "--new-slug", "new-slug", "--old-slug", "old-slug",
+             "--discovery-json", str(slug_models), "--config-root", str(slug_cfg),
+             "--expected-uuid", "uuid-1",
+             "--expected-endpoint", "http://llamarack:8000/v1"],
+            text=True, capture_output=True)
+        check(slug_ok.returncode == 0 and "UUID survived" in slug_ok.stdout
+              and "endpoint agrees" in slug_ok.stdout,
+              "slug verification proves UUID and endpoint identity after rename")
+        (slug_cfg / "docs" / "consumer.md").write_text("slug: old-slug\n")
+        slug_models.write_text(json.dumps({"data": [{
+            "id": "old-slug", "instanceUuid": "uuid-1",
+            "endpoint": "http://llamarack:8000/v1"}]}))
+        rollback = subprocess.run(
+            [sys.executable, str(ROOT / "scripts" / "verify-instance-slug.py"),
+             "--new-slug", "old-slug", "--old-slug", "new-slug",
+             "--discovery-json", str(slug_models), "--config-root", str(slug_cfg),
+             "--expected-uuid", "uuid-1"],
+            text=True, capture_output=True)
+        check(rollback.returncode == 0, "slug rollback fixture restores verification with same UUID")
+        # Pin surfaces: aligned fixture, bump all surfaces, mismatch each surface.
+        pin_root = Path(tmp) / "pin-fixture"
+        (pin_root / "frontend" / "contracts").mkdir(parents=True)
+        (pin_root / "backend").mkdir()
+        shutil.copy(ROOT / "components.yaml", pin_root / "components.yaml")
+        shutil.copy(ROOT / "compose.yaml", pin_root / "compose.yaml")
+        manifest_text = (pin_root / "components.yaml").read_text()
+        import re as _re
+        backend_sha = _re.search(r"  backend:\n(?:.*\n)*?    ref: ([0-9a-f]{40})", manifest_text).group(1)
+        plugins_sha = _re.search(r"  plugins:\n(?:.*\n)*?    ref: ([0-9a-f]{40})", manifest_text).group(1)
+        contract_path = pin_root / "frontend" / "contracts" / "backend.json"
+        contract_path.write_text(json.dumps({"commit": backend_sha}))
+        dockerfile_path = pin_root / "backend" / "Dockerfile"
+        dockerfile_path.write_text(f"ARG AKHO_PLUGINS_SHA={plugins_sha}\n")
+        def pin_check():
+            return subprocess.run(
+                [sys.executable, str(ROOT / "scripts" / "check-component-pins.py"),
+                 "--root", str(pin_root)], text=True, capture_output=True)
+        check(pin_check().returncode == 0, "pin check PASS on aligned fixture surfaces")
+        new_backend, new_plugins = "b" * 40, "c" * 40
+        bump_all = subprocess.run(
+            [sys.executable, str(ROOT / "scripts" / "bump-component-pins.py"),
+             "--root", str(pin_root), f"backend={new_backend}", f"plugins={new_plugins}"],
+            text=True, capture_output=True)
+        check(bump_all.returncode == 0
+              and new_backend in contract_path.read_text()
+              and new_plugins in dockerfile_path.read_text()
+              and pin_check().returncode == 0,
+              "pin bump updates components, compose, frontend contract and backend plugins surfaces in one run")
+        surfaces = [
+            ("components.yaml", pin_root / "components.yaml", new_backend, "d" * 40),
+            ("compose.yaml", pin_root / "compose.yaml", new_backend, "d" * 40),
+            ("frontend contract", contract_path, new_backend, "d" * 40),
+            ("backend Dockerfile", dockerfile_path, new_plugins, "e" * 40),
+        ]
+        for label, path, good, bad_sha in surfaces:
+            original = path.read_text()
+            path.write_text(original.replace(good, bad_sha, 1))
+            failed = pin_check()
+            check(failed.returncode == 1 and "FAIL" in failed.stderr,
+                  f"pin check FAILS closed on mismatched {label} surface")
+            path.write_text(original)
+        check(pin_check().returncode == 0, "pin check PASS again after fixture surfaces restored")
+    legacy_text = "\n".join(
+        (ROOT / name).read_text() for name in
+        ("compose.yaml", "scripts/up.sh", "scripts/down.sh", "scripts/legacy-ollama-pid.sh"))
+    check('profiles: ["legacy-ollama"]' in legacy_text
+          and "AKHO_LEGACY_OLLAMA=1" in legacy_text
+          and "OLLAMA_URL: ${OLLAMA_URL:-}" in legacy_text,
+          "Ollama inventory: explicit legacy profile and flag only, empty default URL")
     print("PASS absent external network is created empty by scripts/up.sh, config render stays isolated")
 
 
