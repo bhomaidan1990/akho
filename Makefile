@@ -1,4 +1,4 @@
-.PHONY: up install down logs ps smoke validate-inference validate-inference-auth
+.PHONY: up install down logs ps smoke validate-inference validate-inference-auth check-pins bump-pins verify-slug
 
 up:
 	./scripts/up.sh $(COMPOSE_ARGS)
@@ -29,3 +29,14 @@ validate-inference:
 # inference or delegation requests and never prints credentials.
 validate-inference-auth:
 	sh scripts/validate-inference-auth.sh
+
+check-pins:
+	python3 scripts/check-component-pins.py --verify-remote
+
+# Usage: make bump-pins PINS="backend=<sha> frontend=<sha>"
+bump-pins:
+	python3 scripts/bump-component-pins.py $(PINS)
+
+# Usage: make verify-slug NEW=<slug> OLD=<slug> [DISCOVERY=models.json]
+verify-slug:
+	python3 scripts/verify-instance-slug.py --new-slug $(NEW) --old-slug $(OLD) $(if $(DISCOVERY),--discovery-json $(DISCOVERY),)

@@ -60,7 +60,15 @@ def validate_env(env_file, extra_env=None):
 STUB_DOCKER = """#!/bin/sh
 printf 'docker %s OLLAMA_URL=%s\n' "$*" "${OLLAMA_URL-unset}" >> "$STUB_CALLS"
 case "$1" in
-  network) exit 0 ;;
+  network)
+    case "$2" in
+      inspect)
+        case "$*" in
+          *Containers*) echo "${STUB_NETWORK_CONTAINERS:-0}" ;;
+        esac
+        exit 0 ;;
+      *) exit 0 ;;
+    esac ;;
   ps) cut -d'|' -f1 "$STUB_CONTAINERS" ;;
   inspect)
     for last; do :; done
@@ -88,6 +96,7 @@ def run_up_fixture(tmp, containers, extra_env=None, pid_file=None):
     (fixture / "scripts").mkdir(parents=True)
     (fixture / "bin").mkdir()
     shutil.copy(ROOT / "scripts" / "up.sh", fixture / "scripts" / "up.sh")
+    shutil.copy(ROOT / "scripts" / "legacy-ollama-pid.sh", fixture / "scripts" / "legacy-ollama-pid.sh")
     (fixture / ".env").write_text("AKHO_TOKEN=validate-only\n")
     if pid_file is not None:
         (fixture / ".akho-ollama-forwarder.pid").write_text(str(pid_file))
@@ -163,8 +172,24 @@ def validate_forwarder_orphans(tmp):
           "orphan handling follows the effective Compose project, not a hardcoded name")
     for script in ("up.sh", "down.sh"):
         text = (ROOT / "scripts" / script).read_text()
-        check('kill "$(cat' not in text and "not a verified ollama-forwarder" in text,
-              f"{script} never kills a pid file process without verification")
+        check('kill "$(cat' not in text and "legacy-ollama-pid.sh" in text,
+              f"{script} uses the shared verified legacy pid cleanup, never kills blindly")
+    shared = (ROOT / "scripts" / "legacy-ollama-pid.sh").read_text()
+    check("not a verified ollama-forwarder" in shared,
+          "shared pid cleanup verifies the process before any kill")
+    result, calls = run_up_fixture(tmp, [], {"AKHO_LEGACY_OLLAMA": "1"}, pid_file="not-a-pid")
+    check("ignoring invalid legacy ollama-forwarder pid file" in result.stderr,
+          "invalid pid file is ignored, no process killed")
+    result, calls = run_up_fixture(tmp, [], {"AKHO_LEGACY_OLLAMA": "1"}, pid_file=999999)
+    check("removed stale legacy ollama-forwarder pid file for dead process 999999" in result.stdout,
+          "dead pid file is removed and reported")
+    result, calls = run_up_fixture(tmp, [], {"STUB_NETWORK_CONTAINERS": "0"})
+    check("inference_network_state=empty" in result.stderr
+          and "model discovery will find no models" in result.stderr,
+          "empty inference network fails loudly, not silently")
+    result, calls = run_up_fixture(tmp, [], {"STUB_NETWORK_CONTAINERS": "2"})
+    check("inference_network_state=populated" in result.stdout,
+          "populated inference network state is reported")
     sleeper = subprocess.Popen(["sleep", "30"])
     try:
         result, calls = run_up_fixture(
@@ -243,6 +268,32 @@ def main():
         validate_forwarder_orphans(tmp)
     legacy = render(["compose.yaml"], profile="legacy-ollama")
     check("ollama-forwarder" in legacy["services"], "legacy-ollama profile explicitly adds ollama-forwarder")
+    with tempfile.TemporaryDirectory() as tmp:
+        cfg = Path(tmp)
+        (cfg / "compose.yaml").write_text("slug: new-slug\n")
+        models = cfg / "models.json"
+        models.write_text(json.dumps({"data": [{"id": "new-slug"}]}))
+        ok = subprocess.run([sys.executable, str(ROOT / "scripts" / "verify-instance-slug.py"),
+                             "--new-slug", "new-slug", "--old-slug", "old-slug",
+                             "--discovery-json", str(models), "--config-root", str(cfg)],
+                            text=True, capture_output=True)
+        check(ok.returncode == 0 and "PASS discovery lists new slug" in ok.stdout,
+              "slug verification passes after rename with clean config")
+        (cfg / "compose.yaml").write_text("slug: old-slug\n")
+        bad = subprocess.run([sys.executable, str(ROOT / "scripts" / "verify-instance-slug.py"),
+                              "--new-slug", "new-slug", "--old-slug", "old-slug",
+                              "--config-root", str(cfg)], text=True, capture_output=True)
+        check(bad.returncode == 1 and "still configured" in bad.stderr,
+              "slug verification fails while old slug remains configured")
+        bump = subprocess.run([sys.executable, str(ROOT / "scripts" / "bump-component-pins.py"),
+                               "--dry-run", "backend=" + "a" * 40],
+                              text=True, capture_output=True)
+        check(bump.returncode == 0 and "dry-run" in bump.stdout,
+              "pin bump dry-run validates a full SHA without writing")
+        bump_bad = subprocess.run([sys.executable, str(ROOT / "scripts" / "bump-component-pins.py"),
+                                   "--dry-run", "backend=latest"],
+                                  text=True, capture_output=True)
+        check(bump_bad.returncode == 1, "pin bump rejects floating refs")
     print("PASS absent external network is created empty by scripts/up.sh, config render stays isolated")
 
 
