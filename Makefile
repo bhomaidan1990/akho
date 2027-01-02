@@ -1,3 +1,5 @@
+AKHO_PORT ?= 8090
+AKHO_FRONTEND_PORT ?= 8091
 .PHONY: up install down logs ps smoke validate-inference validate-inference-auth check-pins bump-pins verify-slug
 
 up:
@@ -15,10 +17,10 @@ ps:
 	docker compose $(COMPOSE_ARGS) ps
 
 smoke:
-	curl -fsS http://127.0.0.1:$${AKHO_PORT:-8090}/healthz
-	curl -fsS http://127.0.0.1:$${AKHO_PORT:-8090}/ > /dev/null
-	curl -fsS http://127.0.0.1:$${AKHO_FRONTEND_PORT:-8091}/ > /dev/null
-	curl -fsS -H 'Origin: http://127.0.0.1:8090' 'http://127.0.0.1:$${AKHO_PORT:-8090}/api/folders?path=/etc' | grep -q '"name":"passwd"'
+	curl -fsS http://127.0.0.1:$(AKHO_PORT)/healthz
+	curl -fsS http://127.0.0.1:$(AKHO_PORT)/ > /dev/null
+	curl -fsS http://127.0.0.1:$(AKHO_FRONTEND_PORT)/ > /dev/null
+	curl -fsS -H 'Origin: http://127.0.0.1:$(AKHO_PORT)' 'http://127.0.0.1:$(AKHO_PORT)/api/folders?path=/etc' | grep -q '"name":"passwd"'
 	@echo smoke-ok
 
 validate-inference:
@@ -37,6 +39,6 @@ check-pins:
 bump-pins:
 	python3 scripts/bump-component-pins.py $(PINS)
 
-# Usage: make verify-slug NEW=<slug> OLD=<slug> [DISCOVERY=models.json]
+# Usage: make verify-slug NEW=<slug> OLD=<slug> [DISCOVERY=models.json] [DISCOVERY_URL=url] [UUID=uuid] [ENDPOINT=url]
 verify-slug:
-	python3 scripts/verify-instance-slug.py --new-slug $(NEW) --old-slug $(OLD) $(if $(DISCOVERY),--discovery-json $(DISCOVERY),)
+	python3 scripts/verify-instance-slug.py --new-slug $(NEW) --old-slug $(OLD) $(if $(DISCOVERY),--discovery-json $(DISCOVERY),) $(if $(DISCOVERY_URL),--discovery-url $(DISCOVERY_URL),) $(if $(UUID),--expected-uuid $(UUID),) $(if $(ENDPOINT),--expected-endpoint $(ENDPOINT),)

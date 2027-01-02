@@ -108,24 +108,30 @@ inference or MCP port is published by this stack.
 `make up` reports the inference network state before starting:
 `inference_network_state=empty` means akho-inference is not running or
 joined a different network and model discovery will find no models,
-`populated` means containers already joined it. The network name has
+`populated` means containers already joined it, and `unknown` means Docker could not inspect it. Empty and unknown are loud warnings, never silent no-model states, and no placeholder model or Ollama fallback is published. The network name has
 one precedence everywhere, environment then `.env` then
 `akho-inference`, in `scripts/up.sh`, Compose, and
 `scripts/validate-inference-auth.sh`.
 
 After renaming a LlamaRack Instance slug in akho-inference, restart
-consumers that cache the slug, then verify no old slug remains in
-deployment config or discovery:
-`make verify-slug NEW=<new-slug> OLD=<old-slug> DISCOVERY=models.json`
-where models.json is a saved `/v1/models` response. Rollback is the
-same check with NEW and OLD swapped after renaming back and restarting
-the same consumers.
+consumers that cache the slug: recreate local-swarm-mcp with the new
+`LLAMARACK_INSTANCE_SLUG`, then restart the Akho backend with
+`make up`. Verify no old slug remains in any deployment config file
+or discovery, and that the Instance UUID and endpoint survived:
+`make verify-slug NEW=<new-slug> OLD=<old-slug> DISCOVERY=models.json UUID=<instance-uuid> ENDPOINT=<endpoint>`
+where models.json is a saved `/v1/models` response, or use
+`DISCOVERY_URL=<live-models-url>` instead of `DISCOVERY`. Rollback is
+renaming back in akho-inference, restarting the same consumers in the
+same order, and running the same check with NEW and OLD swapped.
 
 Component pins move together in one run:
-`make bump-pins PINS="backend=<sha> frontend=<sha>"` updates
-`components.yaml` and `compose.yaml` together and rejects floating
-refs, then `make check-pins` verifies every surface, including that
-the frontend vendored contract commit equals the backend pin.
+`make bump-pins PINS="backend=<sha> frontend=<sha> plugins=<sha>"`
+updates `components.yaml` and `compose.yaml` together and rejects
+floating refs. When sibling `frontend/contracts/backend.json` and
+`backend/Dockerfile` surfaces are present in the fixture or coordinated
+checkout layout, the same run updates the frontend vendored contract
+commit and the backend plugins pin too. Then `make check-pins` verifies
+every surface and fails closed naming the mismatched surface and values.
 
 For a live, authenticated, read-only qualification of both services,
 start akho-inference and run this from the Akho repository root:

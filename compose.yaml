@@ -3,8 +3,8 @@
 services:
   backend:
     build:
-      context: https://github.com/bhomaidan1990/akho-backend.git#d49f7847cabdca33108b41393311226b0e3bbe1b
-    image: akho-backend:d49f784
+      context: https://github.com/bhomaidan1990/akho-backend.git#29ce12f1251113ac6512717eaf965551132f4af0
+    image: akho-backend:29ce12f
     init: true
     restart: unless-stopped
     cap_drop: [ALL]
