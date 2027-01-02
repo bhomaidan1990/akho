@@ -44,10 +44,12 @@ def check(condition, message):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--verify-remote", action="store_true")
+    parser.add_argument("--root", default=str(ROOT), help="meta checkout or fixture root")
     args = parser.parse_args()
 
-    manifest = yaml.safe_load((ROOT / "components.yaml").read_text())
-    compose = yaml.safe_load((ROOT / "compose.yaml").read_text())
+    root = Path(args.root)
+    manifest = yaml.safe_load((root / "components.yaml").read_text())
+    compose = yaml.safe_load((root / "compose.yaml").read_text())
     components = manifest.get("components", {})
     required = ("backend", "frontend", "editor", "plugins", "extension", "inference")
     for name in required:
@@ -71,6 +73,21 @@ def main():
     check(bool(re.fullmatch(r"caddy:[A-Za-z0-9_.-]+@sha256:[0-9a-f]{64}", gateway_image)), "gateway image is pinned by digest")
     check(gateway_image.startswith("caddy:" + components["gateway"]["version"] + "-alpine@sha256:"), "gateway image tag matches its declared version")
     check(compose["services"]["gateway"]["image"] == gateway_image, "Compose gateway image matches components.yaml")
+
+    contract_path = root / "frontend" / "contracts" / "backend.json"
+    if contract_path.exists():
+        local_contract = json.loads(contract_path.read_text())
+        check(local_contract.get("commit") == components["backend"]["ref"],
+              f"frontend vendored contract commit {local_contract.get('commit')} matches components.yaml backend pin {components['backend']['ref']}")
+    dockerfile_path = root / "backend" / "Dockerfile"
+    if dockerfile_path.exists():
+        local_dockerfile = dockerfile_path.read_text()
+        local_shas = re.findall(r"^ARG AKHO_PLUGINS_SHA=(.+)$", local_dockerfile, re.MULTILINE)
+        check(bool(local_shas) and set(local_shas) == {components["plugins"]["ref"]},
+              f"backend Dockerfile plugins pin {local_shas} matches components.yaml plugins pin {components['plugins']['ref']}")
+    if not args.verify_remote:
+        print("PASS all local pin surfaces agree")
+        return 0
 
     plugins = components["plugins"]
     plugin_manifest = json.loads(remote_file(plugins["repo"], "plugin.json", plugins["ref"]))
