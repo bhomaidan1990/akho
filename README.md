@@ -188,7 +188,8 @@ removed and reported; forwarders belonging to other Compose projects
 are ignored and never touched. To stop a running one explicitly, run
 `AKHO_STOP_LEGACY_OLLAMA_FORWARDER=1 make up` or `make down`. A stale
 host-process pid file is likewise never killed blindly: only a process
-whose command line verifies as the ollama-forwarder is stopped, any
+whose command line contains the exact `ollama-forwarder.py` script
+token is stopped, any
 other live pid is warned about and left alone.
 
 ## Plugins

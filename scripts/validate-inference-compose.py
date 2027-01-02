@@ -210,8 +210,23 @@ def validate_forwarder_orphans(tmp):
     finally:
         sleeper.kill()
         sleeper.wait()
-    verified = subprocess.Popen(
-        ["bash", "-c", "exec -a ollama-forwarder-fixture sleep 30"])
+    foreign = subprocess.Popen(
+        ["bash", "-c", "exec -a editor-ollama-forwarder-notes sleep 30"])
+    try:
+        result, calls = run_up_fixture(
+            tmp, [], {"AKHO_LEGACY_OLLAMA": "1"}, pid_file=foreign.pid)
+        check(foreign.poll() is None
+              and "not a verified ollama-forwarder process, not killing it" in result.stderr,
+              "legacy up leaves a foreign process mentioning ollama-forwarder alive")
+    finally:
+        foreign.kill()
+        foreign.wait()
+    forwarder_script = Path(tmp) / "ollama-forwarder.py"
+    forwarder_script.write_text(
+        "import signal, time\n"
+        "signal.signal(signal.SIGTERM, signal.SIG_IGN)\n"
+        "time.sleep(30)\n")
+    verified = subprocess.Popen([sys.executable, str(forwarder_script)])
     try:
         result, calls = run_up_fixture(
             tmp, [], {"AKHO_LEGACY_OLLAMA": "1"}, pid_file=verified.pid)
@@ -220,7 +235,7 @@ def validate_forwarder_orphans(tmp):
             time.sleep(0.1)
         check(verified.poll() is not None
               and "stopped verified legacy ollama-forwarder host process" in result.stdout,
-              "legacy up stops only a verified ollama-forwarder host process")
+              "legacy up stops only a verified ollama-forwarder.py host process, escalating after TERM is ignored")
     finally:
         if verified.poll() is None:
             verified.kill()
@@ -409,7 +424,8 @@ def main():
         check(pin_check().returncode == 0, "pin check PASS again after fixture surfaces restored")
     legacy_text = "\n".join(
         (ROOT / name).read_text() for name in
-        ("compose.yaml", "scripts/up.sh", "scripts/down.sh", "scripts/legacy-ollama-pid.sh"))
+        ("compose.yaml", "scripts/up.sh", "scripts/down.sh", "scripts/legacy-ollama-pid.sh",
+         "README.md", ".env.example", ".gitignore", ".github/workflows/smoke.yml"))
     check('profiles: ["legacy-ollama"]' in legacy_text
           and "AKHO_LEGACY_OLLAMA=1" in legacy_text
           and "OLLAMA_URL: ${OLLAMA_URL:-}" in legacy_text,
