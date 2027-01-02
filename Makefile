@@ -20,7 +20,7 @@ smoke:
 	curl -fsS http://127.0.0.1:$(AKHO_PORT)/healthz
 	curl -fsS http://127.0.0.1:$(AKHO_PORT)/ > /dev/null
 	curl -fsS http://127.0.0.1:$(AKHO_FRONTEND_PORT)/ > /dev/null
-	curl -fsS -H 'Origin: http://127.0.0.1:8090' 'http://127.0.0.1:$(AKHO_PORT)/api/folders?path=/etc' | grep -q '"name":"passwd"'
+	curl -fsS -H 'Origin: http://127.0.0.1:$(AKHO_PORT)' 'http://127.0.0.1:$(AKHO_PORT)/api/folders?path=/etc' | grep -q '"name":"passwd"'
 	@echo smoke-ok
 
 validate-inference:
