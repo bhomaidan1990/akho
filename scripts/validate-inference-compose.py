@@ -333,6 +333,37 @@ def main():
              "--expected-uuid", "uuid-1"],
             text=True, capture_output=True)
         check(rollback.returncode == 0, "slug rollback fixture restores verification with same UUID")
+        (slug_cfg / ".env").write_text("LLAMARACK_INSTANCE_SLUG=old-slug\n")
+        env_stale = subprocess.run(
+            [sys.executable, str(ROOT / "scripts" / "verify-instance-slug.py"),
+             "--new-slug", "new-slug", "--old-slug", "old-slug",
+             "--config-root", str(slug_cfg)], text=True, capture_output=True)
+        check(env_stale.returncode == 1 and ".env" in env_stale.stderr,
+              "slug verification scans .env consumer config, old slug fails closed")
+        (slug_cfg / "docs" / "consumer.md").write_text("slug: new-slug\n")
+        slug_models.unlink()
+        (slug_cfg / ".env").write_text("LLAMARACK_INSTANCE_SLUG=new-slug\nNOTE=old-slug-extra\n")
+        env_ok = subprocess.run(
+            [sys.executable, str(ROOT / "scripts" / "verify-instance-slug.py"),
+             "--new-slug", "new-slug", "--old-slug", "old-slug",
+             "--config-root", str(slug_cfg)], text=True, capture_output=True)
+        check(env_ok.returncode == 0 and "consumer LLAMARACK_INSTANCE_SLUG agrees" in env_ok.stdout,
+              "slug verification accepts agreeing .env consumer and ignores longer slug names")
+        no_discovery = subprocess.run(
+            [sys.executable, str(ROOT / "scripts" / "verify-instance-slug.py"),
+             "--new-slug", "new-slug", "--old-slug", "old-slug",
+             "--config-root", str(slug_cfg), "--expected-uuid", "uuid-1"],
+            text=True, capture_output=True)
+        check(no_discovery.returncode == 1 and "requires discovery" in no_discovery.stderr,
+              "slug UUID check without discovery fails closed")
+        slug_models.write_text(json.dumps({"data": [{"id": "new-slug"}, {"id": "new-slug"}]}))
+        duplicate = subprocess.run(
+            [sys.executable, str(ROOT / "scripts" / "verify-instance-slug.py"),
+             "--new-slug", "new-slug", "--old-slug", "old-slug",
+             "--discovery-json", str(slug_models), "--config-root", str(slug_cfg)],
+            text=True, capture_output=True)
+        check(duplicate.returncode == 1 and "exactly once" in duplicate.stderr,
+              "slug discovery duplicate identity fails closed")
         # Pin surfaces: aligned fixture, bump all surfaces, mismatch each surface.
         pin_root = Path(tmp) / "pin-fixture"
         (pin_root / "frontend" / "contracts").mkdir(parents=True)

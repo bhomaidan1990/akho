@@ -120,7 +120,10 @@ consumers that cache the slug: recreate local-swarm-mcp with the new
 or discovery, and that the Instance UUID and endpoint survived:
 `make verify-slug NEW=<new-slug> OLD=<old-slug> DISCOVERY=models.json UUID=<instance-uuid> ENDPOINT=<endpoint>`
 where models.json is a saved `/v1/models` response, or use
-`DISCOVERY_URL=<live-models-url>` instead of `DISCOVERY`. Rollback is
+`DISCOVERY_URL=<live-models-url>` instead of `DISCOVERY`, with
+`LLAMARACK_INFERENCE_API_KEY` in the environment for authenticated
+live discovery. The scan includes `.env` consumer config and never
+prints its contents. Rollback is
 renaming back in akho-inference, restarting the same consumers in the
 same order, and running the same check with NEW and OLD swapped.
 
