@@ -5,19 +5,19 @@
 components:
   backend:
     repo: bhomaidan1990/akho-backend
-    ref: 29ce12f1251113ac6512717eaf965551132f4af0
+    ref: 2e51b12d10df7c942cebb552cc550ed612c2b3f6
     role: agent core, host services, HTTP and WebSocket API
   frontend:
     repo: bhomaidan1990/akho-frontend
-    ref: 8777ee09bc2842249a77f59a35d632b6e4187e40
+    ref: 545da46572e1b43459552d3cbe440605a00d97b7
     role: chat UI
   editor:
     repo: bhomaidan1990/akho-code-editor
-    ref: 5387d156ee59c7170fdd5118763d9f205c369409
+    ref: 5efd1a0552962f1e7e2ba78de955c7be07cf81e0
     role: Monaco code editor in the browser
   plugins:
     repo: bhomaidan1990/akho-plugins
-    ref: dd964bfb2269dc8b1507907a9c1ebe61832114ae
+    ref: d622f671cb8dc0f1d7907bbce912d742c2e11c90
     release: 0.1.1
     role: skills, MCP registry, and hooks; consumed by the backend
   gateway:
@@ -26,10 +26,10 @@ components:
     role: browser ingress and server-side authentication injection
   extension:
     repo: bhomaidan1990/akho-chrome-extension
-    ref: 9cb953fb189559f812399ff8b2cda30ee85835ed
+    ref: 3bb60e7b03aa332959d6a9cf23f8ff4b2a7246d2
     optional: true
     role: real-Chrome control; installed in Chrome, not in Compose
   inference:
     repo: bhomaidan1990/akho-inference
-    ref: 9fd2d38b14ee14741de02ac4ce28927ce09e9c97
+    ref: 7a9b432befe2832567815793c03f5e75fe4abc50
     role: LlamaRack (llama.cpp) and local-swarm-mcp deployment on the private akho-inference network; started from its own repo, backend joins its network by default
