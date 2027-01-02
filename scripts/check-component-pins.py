@@ -89,6 +89,10 @@ def main():
 
     frontend = components["frontend"]
     contract = json.loads(remote_file(frontend["repo"], "contracts/backend.json", frontend["ref"]))
+    check(contract.get("repository") == backend["repo"],
+          f"frontend vendored contract repository {contract.get('repository')} matches components.yaml backend {backend['repo']}")
+    check(contract.get("commit") == backend["ref"],
+          f"frontend vendored contract commit {contract.get('commit')} matches components.yaml backend pin {backend['ref']}")
     for filename in ("protocol.json", "fixtures.json"):
         backend_content = remote_file(backend["repo"], f"contracts/{filename}", backend["ref"])
         frontend_content = remote_file(frontend["repo"], f"contracts/{filename}", frontend["ref"])

@@ -105,6 +105,28 @@ only the backend joins the external network, the LlamaRack endpoint
 is the default, and no legacy Ollama service or URL is present. No
 inference or MCP port is published by this stack.
 
+`make up` reports the inference network state before starting:
+`inference_network_state=empty` means akho-inference is not running or
+joined a different network and model discovery will find no models,
+`populated` means containers already joined it. The network name has
+one precedence everywhere, environment then `.env` then
+`akho-inference`, in `scripts/up.sh`, Compose, and
+`scripts/validate-inference-auth.sh`.
+
+After renaming a LlamaRack Instance slug in akho-inference, restart
+consumers that cache the slug, then verify no old slug remains in
+deployment config or discovery:
+`make verify-slug NEW=<new-slug> OLD=<old-slug> DISCOVERY=models.json`
+where models.json is a saved `/v1/models` response. Rollback is the
+same check with NEW and OLD swapped after renaming back and restarting
+the same consumers.
+
+Component pins move together in one run:
+`make bump-pins PINS="backend=<sha> frontend=<sha>"` updates
+`components.yaml` and `compose.yaml` together and rejects floating
+refs, then `make check-pins` verifies every surface, including that
+the frontend vendored contract commit equals the backend pin.
+
 For a live, authenticated, read-only qualification of both services,
 start akho-inference and run this from the Akho repository root:
 
