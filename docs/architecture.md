@@ -33,12 +33,14 @@ Backend --> akho-plugins pinned release (skills, MCP registry, hooks)
 - The Chrome extension runs inside the user's real Chrome and is the only
   part Compose cannot start. It is optional: without it, Akho loses
   real-browser control and nothing else.
-- Model access is external. By default only the backend joins the
-  private external `akho-inference` network and reaches LlamaRack
-  (llama.cpp) at `http://llamarack:8000/v1` and local-swarm-mcp at
-  `http://local-swarm-mcp:8090/mcp`. `scripts/up.sh` creates that
-  network empty when absent; the akho-inference deployment populates
-  it. Ollama is deprecated legacy, explicit only through
+- Model access is local by default. Only the backend and LlamaRack
+  join the private external `akho-inference` network; the backend
+  reaches LlamaRack (llama.cpp) at `http://llamarack:8000/v1` and,
+  when an external akho-inference deployment provides it,
+  local-swarm-mcp at `http://local-swarm-mcp:8090/mcp`.
+  `scripts/up.sh` creates the network when absent and starts bundled
+  LlamaRack unless an external one already holds the alias there.
+  Ollama is deprecated legacy, explicit only through
   `AKHO_LEGACY_OLLAMA=1` and the `legacy-ollama` profile, with no
   default `OLLAMA_URL`. No model is baked into an image and no model
   name is hardcoded here.

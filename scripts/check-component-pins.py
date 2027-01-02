@@ -69,6 +69,13 @@ def main():
         check(service["build"]["context"] == expected_context, f"Compose {name} build context matches components.yaml")
         check(service["image"].endswith(f":{item['ref'][:7]}"), f"Compose {name} image tag matches its pinned SHA")
 
+    llamarack_image = components["inference"].get("llamarack_image", "")
+    check(bool(re.fullmatch(r"ghcr\.io/brantje/llamarack:[A-Za-z0-9_.-]+@sha256:[0-9a-f]{64}", llamarack_image)), "bundled LlamaRack image is pinned by digest")
+    check(compose["services"]["llamarack"]["image"] == llamarack_image, "Compose bundled LlamaRack image matches components.yaml")
+    if args.verify_remote:
+        inference_compose = remote_file(components["inference"]["repo"], "docker-compose.yml", components["inference"]["ref"])
+        check(llamarack_image in inference_compose, "bundled LlamaRack image matches the pinned akho-inference deployment")
+
     gateway_image = components["gateway"]["image"]
     check(bool(re.fullmatch(r"caddy:[A-Za-z0-9_.-]+@sha256:[0-9a-f]{64}", gateway_image)), "gateway image is pinned by digest")
     check(gateway_image.startswith("caddy:" + components["gateway"]["version"] + "-alpine@sha256:"), "gateway image tag matches its declared version")

@@ -1,8 +1,9 @@
 #!/bin/sh
 # One-command zero-config bringup: generate the token env file when
-# missing, connect the backend to the private akho-inference network
-# (LlamaRack llama.cpp inference, local-swarm-mcp), and start the
-# pinned stack. Ollama is deprecated legacy and starts only when
+# missing, start bundled LlamaRack (llama.cpp) unless an external one
+# already serves the private akho-inference network, connect the
+# backend to that network, and start the pinned stack. Ollama is
+# deprecated legacy and starts only when
 # AKHO_LEGACY_OLLAMA=1 is set explicitly. Default up never stops a
 # running legacy forwarder silently; see the orphan handling below.
 set -eu
@@ -75,29 +76,85 @@ mkdir -p "${WORKSPACE_DIR:-$HOME/workspace}"
 mkdir -p "${AKHO_GH_CONFIG:-$HOME/.config/gh}"
 
 # Default local inference: LlamaRack on the external akho-inference
-# network. Create the empty network when the inference deployment has
-# not started yet, so the backend connects now and live discovery
-# finds LlamaRack models as soon as akho-inference joins the network.
-# The network is external and shared: make down never removes it.
-if [ "$inference_network" != "akho-inference" ]; then
-  echo "warning: custom inference network $inference_network; akho-inference is fixed to akho-inference by default and its verify script rejects a rename, so LlamaRack and local-swarm-mcp join this network only after a matching change in that deployment" >&2
-fi
+# network. Create the network when absent, then reuse an external
+# LlamaRack that already holds the llamarack alias on it, or start
+# the bundled one through its Compose profile. The network is
+# external and shared: make down never removes it.
 if ! docker network inspect "$inference_network" >/dev/null 2>&1; then
   docker network create "$inference_network" >/dev/null
-  echo "created inference network $inference_network (start akho-inference so LlamaRack joins it)"
+  echo "created inference network $inference_network"
 fi
-inference_containers=$(docker network inspect -f '{{len .Containers}}' "$inference_network" 2>/dev/null || echo unknown)
-case "$inference_containers" in
-  0)
-    echo "warning: inference_network_state=empty network=$inference_network; akho-inference is not running or joined a different network, model discovery will find no models until LlamaRack joins $inference_network. No placeholder models are published and Ollama is not used as a fallback." >&2
-    ;;
-  unknown|'')
-    echo "warning: inference_network_state=unknown network=$inference_network; could not inspect the inference network, model discovery may find no models" >&2
-    ;;
-  *)
-    echo "inference_network_state=populated network=$inference_network containers=$inference_containers"
-    ;;
-esac
+llamarack_profile=""
+llamarack_service=""
+llamarack_container=""
+external_llamarack=""
+own_llamarack_service=""
+for container_id in $(docker ps -q --filter "network=$inference_network" 2>/dev/null || true); do
+  container_info=$(docker inspect -f '{{index .Config.Labels "com.docker.compose.project"}}|{{index .Config.Labels "com.docker.compose.service"}}|{{range $name, $net := .NetworkSettings.Networks}}{{$name}}:{{range $net.Aliases}}{{.}} {{end}};{{end}}' "$container_id" 2>/dev/null || true)
+  container_project=${container_info%%|*}
+  container_rest=${container_info#*|}
+  container_service=${container_rest%%|*}
+  container_networks=${container_rest#*|}
+  is_llamarack=""
+  case ";$container_networks" in
+    *";$inference_network:"*" llamarack "*|*";$inference_network:llamarack "*) is_llamarack=1 ;;
+  esac
+  case "$container_service" in
+    llamarack|llamarack-gpu)
+      case ";$container_networks" in
+        *";$inference_network:"*) is_llamarack=1 ;;
+      esac
+      ;;
+  esac
+  if [ -n "$is_llamarack" ]; then
+    if [ "$container_project" = "$compose_project" ]; then
+      own_llamarack_service=$container_service
+      llamarack_container=$container_id
+    else
+      external_llamarack=1
+      llamarack_container=$container_id
+    fi
+  fi
+done
+if [ -n "$external_llamarack" ]; then
+  echo "reusing external LlamaRack on network $inference_network"
+else
+  if [ -z "$own_llamarack_service" ]; then
+    for stopped_service in llamarack-gpu llamarack; do
+      if [ -n "$(docker ps -aq --filter "label=com.docker.compose.project=$compose_project" --filter "label=com.docker.compose.service=$stopped_service" 2>/dev/null || true)" ]; then
+        own_llamarack_service=$stopped_service
+        break
+      fi
+    done
+  fi
+  case "$own_llamarack_service" in
+    llamarack-gpu)
+      llamarack_service=llamarack-gpu
+      llamarack_profile="--profile bundled-llamarack-gpu"
+      ;;
+    llamarack)
+      llamarack_service=llamarack
+      llamarack_profile="--profile bundled-llamarack"
+      ;;
+    *)
+      if docker info --format '{{json .Runtimes}}' 2>/dev/null | grep -q '"nvidia"'; then
+        llamarack_service=llamarack-gpu
+        llamarack_profile="--profile bundled-llamarack-gpu"
+      else
+        llamarack_service=llamarack
+        llamarack_profile="--profile bundled-llamarack"
+      fi
+      ;;
+  esac
+  echo "starting bundled LlamaRack ($llamarack_service) on network $inference_network"
+fi
+compose_up() {
+  # shellcheck disable=SC2086
+  if ! docker compose "$@"; then
+    echo "error: Akho stack failed to start; see the Docker output above, then: docker compose $llamarack_profile logs $llamarack_service" >&2
+    exit 1
+  fi
+}
 echo "backend inference endpoint http://llamarack:8000/v1 on network $inference_network"
 
 if [ "$legacy_ollama" = "1" ]; then
@@ -110,7 +167,7 @@ if [ "$legacy_ollama" = "1" ]; then
   if [ "$(uname -s)" = "Linux" ]; then
     stop_stale_forwarder_pid
     # shellcheck disable=SC2086
-    docker compose "$@" up -d --build backend
+    compose_up "$@" $llamarack_profile up -d --build backend
     gateway=""
     for i in $(seq 1 30); do
       gateway=$(docker compose "$@" exec -T backend getent hosts host.docker.internal 2>/dev/null | awk '{print $1; exit}') || true
@@ -124,11 +181,11 @@ if [ "$legacy_ollama" = "1" ]; then
     AKHO_OLLAMA_FORWARD_BIND=$gateway
     export AKHO_OLLAMA_FORWARD_BIND
     # shellcheck disable=SC2086
-    docker compose "$@" --profile legacy-ollama up -d --build
+    compose_up "$@" $llamarack_profile --profile legacy-ollama up -d --build
     echo "forwarding host Ollama 127.0.0.1:${AKHO_OLLAMA_PORT:-11434} to Compose bridge $gateway:${AKHO_OLLAMA_PORT:-11434} (legacy ollama-forwarder service)"
   else
     # shellcheck disable=SC2086
-    docker compose "$@" --profile legacy-ollama up -d --build
+    compose_up "$@" $llamarack_profile --profile legacy-ollama up -d --build
   fi
 else
   # Already-running legacy forwarder decision: default up loads no
@@ -162,17 +219,36 @@ else
     fi
   done
   # shellcheck disable=SC2086
-  docker compose "$@" up -d --build
+  compose_up "$@" $llamarack_profile up -d --build
 fi
 
+if [ -n "$llamarack_service" ]; then
+  # shellcheck disable=SC2086
+  llamarack_container=$(docker compose "$@" $llamarack_profile ps -q "$llamarack_service" 2>/dev/null || true)
+fi
 port=${AKHO_PORT:-8090}
-for i in $(seq 1 60); do
-  if curl -fsS "http://127.0.0.1:$port/healthz" >/dev/null 2>&1; then
+for i in $(seq 1 90); do
+  llamarack_ready=1
+  if [ -n "$llamarack_container" ]; then
+    llamarack_health=$(docker inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' "$llamarack_container" 2>/dev/null || echo missing)
+    case "$llamarack_health" in
+      healthy|running) ;;
+      unhealthy|exited|dead|missing)
+        echo "error: LlamaRack is $llamarack_health; see: docker compose $llamarack_profile logs $llamarack_service" >&2
+        exit 1
+        ;;
+      *) llamarack_ready="" ;;
+    esac
+  fi
+  if [ -n "$llamarack_ready" ] && curl -fsS "http://127.0.0.1:$port/healthz" >/dev/null 2>&1; then
     echo "Akho ready: http://127.0.0.1:$port (chat http://127.0.0.1:${AKHO_FRONTEND_PORT:-8091})"
+    if [ -n "$llamarack_service" ]; then
+      echo "LlamaRack management: http://127.0.0.1:${LLAMARACK_MANAGEMENT_PORT:-8888}"
+    fi
     echo "warning: Open Folder can browse the whole host filesystem, and opening a folder makes it writable by the agent wherever your OS user permissions allow."
     exit 0
   fi
   sleep 2
 done
-echo "backend did not become healthy, see: docker compose logs" >&2
+echo "error: Akho did not become healthy; see: docker compose $llamarack_profile logs $llamarack_service backend" >&2
 exit 1

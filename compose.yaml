@@ -38,6 +38,56 @@ services:
       - default
       - akho-inference
 
+  # Bundled LlamaRack (llama.cpp), started by scripts/up.sh through a
+  # profile only when no external LlamaRack already holds the llamarack
+  # alias on the inference network. Image digest matches the pinned
+  # akho-inference deployment in components.yaml. Management binds
+  # loopback only; inference stays on the private network. The GPU
+  # variant is selected when the Docker NVIDIA runtime is available;
+  # the plain service is the CPU-only path. Only one variant runs.
+  llamarack: &llamarack
+    image: ghcr.io/brantje/llamarack:v1.0.3-cuda@sha256:eea4d16c1b0116428357c2cb14e999d53318b70beb950c96e769a0fde836c0a1
+    profiles: ["bundled-llamarack"]
+    user: "${PUID:-1000}:${PGID:-1000}"
+    restart: unless-stopped
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    environment:
+      NVIDIA_VISIBLE_DEVICES: ${NVIDIA_VISIBLE_DEVICES:-all}
+      NVIDIA_DRIVER_CAPABILITIES: ${NVIDIA_DRIVER_CAPABILITIES:-compute,utility}
+      LLAMARACK_LISTEN_ADDR: :8000
+      LLAMARACK_DATA_DIR: /config
+      LLAMARACK_MODELS_DIR: /models
+      LLAMARACK_LLAMA_SERVER: /app/llama-server
+      LLAMARACK_HOST_PROC: /host/proc
+      LLAMARACK_ALWAYS_ON_RECONCILE_SECONDS: ${LLAMARACK_ALWAYS_ON_RECONCILE_SECONDS:-15}
+    volumes:
+      - llamarack-config:/config
+      - llamarack-models:/models
+      - /proc:/host/proc:ro
+    ports:
+      - "127.0.0.1:${LLAMARACK_MANAGEMENT_PORT:-8888}:8000"
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/llamarack", "healthcheck"]
+      interval: 10s
+      timeout: 3s
+      retries: 12
+      start_period: 20s
+    networks:
+      akho-inference:
+        aliases: [llamarack]
+
+  llamarack-gpu:
+    <<: *llamarack
+    profiles: ["bundled-llamarack-gpu"]
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+
   # Deprecated legacy Ollama forwarder, explicit only through the
   # legacy-ollama profile (AKHO_LEGACY_OLLAMA=1 make up on Linux).
   # It is never started by the default stack. Host networking only so
@@ -109,13 +159,14 @@ services:
 
 volumes:
   akho-data:
+  llamarack-config:
+  llamarack-models:
 
-# Private inference network shared with the akho-inference deployment
-# (LlamaRack llama.cpp inference, local-swarm-mcp). External so the
-# inference stack owns its lifecycle; scripts/up.sh creates the empty
-# network when absent so the default stack connects and discovery
-# starts working as soon as akho-inference joins it. Only the backend
-# joins this network; no inference or MCP port is published here.
+# Private inference network shared with the bundled LlamaRack above
+# and with an external akho-inference deployment when one is already
+# running. External so make down never removes it and an external
+# deployment keeps its lifecycle; scripts/up.sh creates it when
+# absent. Only the backend and LlamaRack join this network.
 networks:
   akho-inference:
     external: true

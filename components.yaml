@@ -32,4 +32,5 @@ components:
   inference:
     repo: bhomaidan1990/akho-inference
     ref: 7a9b432befe2832567815793c03f5e75fe4abc50
-    role: LlamaRack (llama.cpp) and local-swarm-mcp deployment on the private akho-inference network; started from its own repo, backend joins its network by default
+    llamarack_image: ghcr.io/brantje/llamarack:v1.0.3-cuda@sha256:eea4d16c1b0116428357c2cb14e999d53318b70beb950c96e769a0fde836c0a1
+    role: LlamaRack (llama.cpp) and local-swarm-mcp deployment on the private akho-inference network; make up starts bundled LlamaRack at the same pinned image digest when no external deployment is running, and reuses the external one when present
