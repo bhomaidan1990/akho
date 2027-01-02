@@ -5,7 +5,7 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-COMPOSE_SERVICES = ("backend", "frontend", "editor")
+COMPOSE_IMAGES = {"backend": "akho-backend", "frontend": "akho-frontend", "editor": "akho-code-editor"}
 
 
 def main():
@@ -27,12 +27,12 @@ def main():
             return 1
         old = match.group(2)
         components = components[:match.start(2)] + sha + components[match.end(2):]
-        if name in COMPOSE_SERVICES:
+        if name in COMPOSE_IMAGES:
             if old not in compose:
                 print(f"FAIL {name}: compose.yaml does not carry components.yaml pin {old}", file=sys.stderr)
                 return 1
             compose = compose.replace(old, sha)
-            compose = re.sub(r"(image: akho-" + re.escape(name) + r":)[0-9a-f]{7}",
+            compose = re.sub(r"(image: " + re.escape(COMPOSE_IMAGES[name]) + r":)[0-9a-f]{7}",
                              r"\g<1>" + sha[:7], compose)
         print(f"{name}: {old} -> {sha}")
     if args.dry_run:
