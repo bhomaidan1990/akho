@@ -31,9 +31,9 @@ rollback is reverting that bump.
 ## Quickstart
 
 Requirements: Docker with the Compose plugin. Local inference is
-LlamaRack (llama.cpp) from the akho-inference deployment, discovered
-live on the private akho-inference network, no model names are
-hardcoded. Ollama is deprecated legacy and explicit only, see below.
+LlamaRack (llama.cpp), started by `make up` and discovered live on
+the private akho-inference network, no model names are hardcoded.
+Ollama is deprecated legacy and explicit only, see below.
 
 ```bash
 git clone https://github.com/bhomaidan1990/akho.git
@@ -44,15 +44,17 @@ make up
 That is the whole setup. `make up` generates `.env` with a random
 `AKHO_TOKEN` when missing, builds the pinned components, binds
 `127.0.0.1:8090` and `127.0.0.1:8091`, allows the localhost and
-127.0.0.1 browser origins for those ports, and connects only the
-backend to the private `akho-inference` Docker network, creating that
-external network empty when the inference deployment has not started
-yet. Start akho-inference (pinned in `components.yaml`) so LlamaRack
-joins the network at `http://llamarack:8000/v1` and local models are
-discovered live. No Ollama forwarder runs by default. `make down`
-stops this stack and never removes the shared inference network.
-Every value can still be overridden in `.env`, see `.env.example`,
-but none has to be.
+127.0.0.1 browser origins for those ports, and starts bundled
+LlamaRack on the private `akho-inference` Docker network unless an
+external LlamaRack already serves that network, in which case it is
+reused. Only the backend and LlamaRack join the inference network,
+and local models are discovered live at `http://llamarack:8000/v1`.
+Register models in the LlamaRack management UI at
+http://127.0.0.1:8888. No Ollama forwarder runs by default.
+`make down` stops this stack, including the bundled LlamaRack it
+started, and never removes the shared inference network or the
+LlamaRack config and models volumes. Every value can still be
+overridden in `.env`, see `.env.example`, but none has to be.
 
 Then open:
 
@@ -82,36 +84,34 @@ Useful commands: `make ps`, `make logs`, `make smoke`, `make down`.
 
 ## Local inference (default)
 
-The separate akho-inference deployment owns LlamaRack (llama.cpp
-inference and GPU lifecycle) and local-swarm-mcp (bounded delegated
-execution only). Akho retains planning, dispatch, scheduling,
-persistence, cancellation and result acceptance. The backend joins
-the external akho-inference network by default in `compose.yaml` and
-reaches http://llamarack:8000/v1 and http://local-swarm-mcp:8090/mcp
-on that private network. `make up` creates the network empty when
-absent, so start akho-inference from its own repo, with its own local
-`.env` secrets, to populate it; secrets never belong in this repo.
+`make up` starts bundled LlamaRack (llama.cpp inference and GPU
+lifecycle) at the image digest pinned in `components.yaml`, which
+matches the pinned akho-inference deployment. If an external
+akho-inference deployment is already running and its LlamaRack holds
+the `llamarack` alias on the effective inference network, `make up`
+reuses it and starts no duplicate; local-swarm-mcp from that
+deployment stays reachable at http://local-swarm-mcp:8090/mcp. The
+backend joins the external akho-inference network by default in
+`compose.yaml` and reaches http://llamarack:8000/v1 on that private
+network. Bundled LlamaRack config and models persist in the
+`llamarack-config` and `llamarack-models` volumes across
+`make down` and `make up`; volumes are deleted only by an explicit
+`make down COMPOSE_ARGS=-v` style volume removal. Management binds
+`127.0.0.1:8888` only and no inference port is published on the LAN.
+When the Docker NVIDIA runtime is available the GPU variant runs,
+otherwise the CPU variant runs and up does not hard-fail. A short
+actionable error is printed only if LlamaRack start or health fails.
 Canonical deployment is `compose.yaml` alone, with no temporary
-compose override. The network name is fixed to
-`akho-inference` in the akho-inference deployment, and its verify
-script rejects a rename. This stack also accepts
-AKHO_INFERENCE_NETWORK from the environment or `.env` (environment
-wins, `make up` creates that name), but that alone does not move
-LlamaRack or local-swarm-mcp: a custom name works only with a matching
-change in akho-inference, otherwise the backend joins an empty network
-and discovery finds nothing. Run
-`make validate-inference` to render the Compose config and verify
-only the backend joins the external network, the LlamaRack endpoint
-is the default, and no legacy Ollama service or URL is present. No
-inference or MCP port is published by this stack.
-
-`make up` reports the inference network state before starting:
-`inference_network_state=empty` means akho-inference is not running or
-joined a different network and model discovery will find no models,
-`populated` means containers already joined it, and `unknown` means Docker could not inspect it. Empty and unknown are loud warnings, never silent no-model states, and no placeholder model or Ollama fallback is published. The network name has
-one precedence everywhere, environment then `.env` then
-`akho-inference`, in `scripts/up.sh`, Compose, and
-`scripts/validate-inference-auth.sh`.
+compose override. `AKHO_INFERENCE_NETWORK` from the environment or
+`.env` (environment wins) names the effective network; bundled
+LlamaRack joins that name, while an external akho-inference
+deployment is fixed to `akho-inference` by its own verify script.
+Run `make validate-inference` to render the Compose config and
+verify only the backend and LlamaRack join the external network,
+the LlamaRack endpoint is the default, and no legacy Ollama service
+or URL is present. The network name has one precedence everywhere,
+environment then `.env` then `akho-inference`, in `scripts/up.sh`,
+Compose, and `scripts/validate-inference-auth.sh`.
 
 After renaming a LlamaRack Instance slug in akho-inference, restart
 consumers that cache the slug: recreate local-swarm-mcp with the new
@@ -136,8 +136,9 @@ checkout layout, the same run updates the frontend vendored contract
 commit and the backend plugins pin too. Then `make check-pins` verifies
 every surface and fails closed naming the mismatched surface and values.
 
-For a live, authenticated, read-only qualification of both services,
-start akho-inference and run this from the Akho repository root:
+For a live, authenticated, read-only qualification of an external
+akho-inference deployment (LlamaRack plus local-swarm-mcp), start
+that deployment and run this from the Akho repository root:
 
 ```bash
 set -a
@@ -157,7 +158,7 @@ check is intentionally separate from GitHub Actions: hosted runners do
 not have access to the private network or local `.env` credentials.
 
 Migration from Ollama: pull or create the model as a LlamaRack
-Instance in akho-inference (Ollama blobs are not assumed compatible,
+Instance in the management UI (Ollama blobs are not assumed compatible,
 use official GGUF), save the LlamaRack inference key in Akho secret
 storage, then restart with `make up`. Model names are discovered
 live, never hardcoded here.

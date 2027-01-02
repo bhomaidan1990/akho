@@ -57,41 +57,70 @@ def validate_env(env_file, extra_env=None):
     return result
 
 
-STUB_DOCKER = """#!/bin/sh
-printf 'docker %s OLLAMA_URL=%s\n' "$*" "${OLLAMA_URL-unset}" >> "$STUB_CALLS"
-case "$1" in
-  network)
-    case "$2" in
-      inspect)
-        case "$*" in
-          *Containers*)
-            if [ "${STUB_NETWORK_UNKNOWN:-}" = "1" ]; then exit 1; fi
-            echo "${STUB_NETWORK_CONTAINERS:-0}" ;;
-        esac
-        exit 0 ;;
-      *) exit 0 ;;
-    esac ;;
-  ps) cut -d'|' -f1 "$STUB_CONTAINERS" ;;
-  inspect)
-    for last; do :; done
-    while IFS='|' read -r cid name project running; do
-      if [ "$cid" = "$last" ]; then
-        printf '/%s|%s|%s\n' "$name" "$project" "$running"
-      fi
-    done < "$STUB_CONTAINERS"
-    ;;
-  compose)
-    case "$*" in
-      *"exec -T backend"*) echo "172.17.0.1 host.docker.internal" ;;
-    esac
-    exit 0
-    ;;
-esac
-exit 0
+STUB_DOCKER = """#!/usr/bin/env python3
+import os
+import sys
+
+args = sys.argv[1:]
+with open(os.environ["STUB_CALLS"], "a") as calls:
+    calls.write("docker %s OLLAMA_URL=%s\\n" % (" ".join(args), os.environ.get("OLLAMA_URL", "unset")))
+containers = []
+for line in open(os.environ["STUB_CONTAINERS"]):
+    parts = line.rstrip("\\n").split("|")
+    if len(parts) == 6:
+        containers.append(parts)
+if not args:
+    sys.exit(0)
+cmd = args[0]
+if cmd == "network":
+    sys.exit(0)
+if cmd == "info":
+    print('{"nvidia":{}}' if os.environ.get("STUB_NVIDIA") == "1" else '{"runc":{}}')
+    sys.exit(0)
+if cmd == "ps":
+    joined = " ".join(args)
+    for cid, name, project, service, running, networks in containers:
+        if "network=" in joined:
+            wanted = joined.split("network=", 1)[1].split()[0]
+            if running == "true" and (wanted + ":") in networks:
+                print(cid)
+        elif "label=com.docker.compose.service=" in joined:
+            wanted_service = joined.split("label=com.docker.compose.service=", 1)[1].split()[0]
+            wanted_project = None
+            if "label=com.docker.compose.project=" in joined:
+                wanted_project = joined.split("label=com.docker.compose.project=", 1)[1].split()[0]
+            if service == wanted_service and (wanted_project is None or project == wanted_project):
+                print(cid)
+        else:
+            print(cid)
+    sys.exit(0)
+if cmd == "inspect":
+    fmt = args[args.index("-f") + 1] if "-f" in args else ""
+    target = args[-1]
+    if "State.Health" in fmt:
+        print(os.environ.get("STUB_LLAMARACK_HEALTH", "healthy"))
+        sys.exit(0)
+    for cid, name, project, service, running, networks in containers:
+        if cid == target:
+            if "NetworkSettings" in fmt:
+                print("%s|%s|%s" % (project, service, networks))
+            else:
+                print("/%s|%s|%s" % (name, project, running))
+    sys.exit(0)
+if cmd == "compose":
+    joined = " ".join(args)
+    if "exec -T backend" in joined:
+        print("172.17.0.1 host.docker.internal")
+    if " ps -q " in joined:
+        print("stub-llamarack-id")
+    if os.environ.get("STUB_COMPOSE_FAIL") == "1" and " up " in joined:
+        sys.exit(1)
+    sys.exit(0)
+sys.exit(0)
 """
 
 
-def run_up_fixture(tmp, containers, extra_env=None, pid_file=None):
+def run_up_fixture(tmp, containers, extra_env=None, pid_file=None, expect_fail=False):
     fixture = Path(tmp) / "akho"
     if fixture.exists():
         shutil.rmtree(fixture)
@@ -103,9 +132,17 @@ def run_up_fixture(tmp, containers, extra_env=None, pid_file=None):
     if pid_file is not None:
         (fixture / ".akho-ollama-forwarder.pid").write_text(str(pid_file))
     containers_file = Path(tmp) / "containers.txt"
+    rows = []
+    for row in containers:
+        if len(row) == 4:
+            cid, name, project, running = row
+            service = "ollama-forwarder" if "ollama-forwarder" in name else name
+            rows.append((cid, name, project, service, running, ""))
+        else:
+            rows.append(row)
     containers_file.write_text("".join(
-        f"{cid}|{name}|{project}|{running}\n"
-        for cid, name, project, running in containers
+        f"{cid}|{name}|{project}|{service}|{running}|{networks}\n"
+        for cid, name, project, service, running, networks in rows
     ))
     calls_file = Path(tmp) / "calls.log"
     calls_file.write_text("")
@@ -133,7 +170,7 @@ def run_up_fixture(tmp, containers, extra_env=None, pid_file=None):
         ["sh", "scripts/up.sh"], cwd=fixture, env=env, text=True,
         capture_output=True, check=False, timeout=60,
     )
-    if result.returncode:
+    if result.returncode and not expect_fail:
         raise RuntimeError(result.stderr.strip() or "up.sh fixture failed")
     return result, calls_file.read_text()
 
@@ -146,7 +183,7 @@ def validate_forwarder_orphans(tmp):
           "default up warns on running legacy forwarder and does not stop it silently")
     check("docker stop" not in calls and "docker rm" not in calls,
           "default up issues no stop or rm for a running legacy forwarder")
-    check("docker compose up -d --build OLLAMA_URL=\n" in calls
+    check("docker compose --profile bundled-llamarack up -d --build OLLAMA_URL=\n" in calls
           and "legacy-ollama" not in calls,
           "default up loads no Ollama and starts no legacy profile")
     result, calls = run_up_fixture(
@@ -185,21 +222,51 @@ def validate_forwarder_orphans(tmp):
     result, calls = run_up_fixture(tmp, [], {"AKHO_LEGACY_OLLAMA": "1"}, pid_file=999999)
     check("removed stale legacy ollama-forwarder pid file for dead process 999999" in result.stdout,
           "dead pid file is removed and reported")
-    result, calls = run_up_fixture(tmp, [], {"STUB_NETWORK_CONTAINERS": "0"})
-    check("inference_network_state=empty" in result.stderr
-          and "model discovery will find no models" in result.stderr,
-          "empty inference network fails loudly, not silently")
-    result, calls = run_up_fixture(tmp, [], {"STUB_NETWORK_CONTAINERS": "2"})
-    check("inference_network_state=populated" in result.stdout,
-          "populated inference network state is reported")
-    result, calls = run_up_fixture(tmp, [], {"STUB_NETWORK_UNKNOWN": "1"})
-    check("inference_network_state=unknown" in result.stderr,
-          "uninspectable inference network fails loudly as unknown")
+    result, calls = run_up_fixture(tmp, [])
+    check("starting bundled LlamaRack (llamarack) on network akho-inference" in result.stdout
+          and "inference_network_state" not in result.stdout + result.stderr
+          and "--profile bundled-llamarack up" in calls,
+          "empty inference network starts bundled LlamaRack, no empty warning")
+    result, calls = run_up_fixture(tmp, [], {"STUB_NVIDIA": "1"})
+    check("starting bundled LlamaRack (llamarack-gpu)" in result.stdout
+          and "--profile bundled-llamarack-gpu up" in calls,
+          "NVIDIA runtime selects the GPU LlamaRack variant")
+    external = [("ext1", "akho-inference-llamarack-1", "akho-inference",
+                 "llamarack", "true", "akho-inference:llamarack ;")]
+    result, calls = run_up_fixture(tmp, external, {"STUB_NVIDIA": "1"})
+    check("reusing external LlamaRack on network akho-inference" in result.stdout
+          and "bundled-llamarack" not in calls,
+          "external LlamaRack on the network is reused, no duplicate alias")
+    backend_only = [("be1", "akho-backend-1", "akho", "backend", "true",
+                     "akho-inference:backend ;default:backend ;")]
+    result, calls = run_up_fixture(tmp, backend_only)
+    check("starting bundled LlamaRack" in result.stdout
+          and "--profile bundled-llamarack up" in calls,
+          "backend alone on the network does not count as LlamaRack")
+    own_gpu = [("own1", "akho-llamarack-gpu-1", "akho", "llamarack-gpu",
+                "true", "akho-inference:llamarack ;")]
+    result, calls = run_up_fixture(tmp, own_gpu)
+    check("starting bundled LlamaRack (llamarack-gpu)" in result.stdout
+          and "reusing external" not in result.stdout,
+          "own running GPU LlamaRack is reconciled, not treated as external")
     result, calls = run_up_fixture(
-        tmp, [], {"AKHO_INFERENCE_NETWORK": "custom-inference", "STUB_NETWORK_CONTAINERS": "2"})
-    check("inference_network_state=populated network=custom-inference" in result.stdout
-          and "custom inference network custom-inference" in result.stderr,
-          "custom inference network name works from one setting and warns on matching deployment")
+        tmp, [], {"AKHO_INFERENCE_NETWORK": "custom-inference"})
+    check("starting bundled LlamaRack (llamarack) on network custom-inference" in result.stdout
+          and "custom inference network" not in result.stderr,
+          "bundled LlamaRack joins the custom effective inference network")
+    result, calls = run_up_fixture(
+        tmp, [], {"STUB_COMPOSE_FAIL": "1"}, expect_fail=True)
+    check(result.returncode != 0
+          and "error: Akho stack failed to start" in result.stderr
+          and "logs llamarack" in result.stderr
+          and "inference_network_state" not in result.stderr,
+          "compose start failure is short and actionable, no old warning")
+    result, calls = run_up_fixture(
+        tmp, [], {"STUB_LLAMARACK_HEALTH": "unhealthy"}, expect_fail=True)
+    check(result.returncode != 0
+          and "error: LlamaRack is unhealthy" in result.stderr
+          and "logs llamarack" in result.stderr,
+          "unhealthy LlamaRack fails up with a short actionable error")
     sleeper = subprocess.Popen(["sleep", "30"])
     try:
         result, calls = run_up_fixture(
@@ -262,6 +329,39 @@ def main():
                 if name != "backend":
                     check("akho-inference" not in service.get("networks", {}), f"{name} stays off inference network")
             check("ollama-forwarder" not in merged["services"], "legacy ollama-forwarder absent by default")
+            check("llamarack" not in merged["services"] and "llamarack-gpu" not in merged["services"],
+                  "bundled LlamaRack is profile gated, up.sh selects it only when absent externally")
+            for profile, svc in (("bundled-llamarack", "llamarack"),
+                                 ("bundled-llamarack-gpu", "llamarack-gpu")):
+                bundled = render(files, network, profile=profile)
+                check(svc in bundled["services"], f"{profile} renders {svc}")
+                other = "llamarack-gpu" if svc == "llamarack" else "llamarack"
+                check(other not in bundled["services"], f"{profile} renders only one LlamaRack variant")
+                for name, service in bundled["services"].items():
+                    if name not in ("backend", svc):
+                        check("akho-inference" not in service.get("networks", {}),
+                              f"{name} stays off inference network with {profile}")
+                rack = bundled["services"][svc]
+                rack_net = rack.get("networks", {}).get("akho-inference", {})
+                check("llamarack" in (rack_net.get("aliases") or []),
+                      f"{svc} holds the llamarack alias on {expected}")
+                check("@sha256:" in rack.get("image", ""), f"{svc} image is pinned by digest")
+                ports = rack.get("ports") or []
+                check(len(ports) == 1 and ports[0].get("host_ip") == "127.0.0.1"
+                      and str(ports[0].get("published")) == "8888"
+                      and ports[0].get("target") == 8000,
+                      f"{svc} management port is loopback 8888 only, no LAN inference port")
+                vols = {v.get("target"): v.get("source") for v in rack.get("volumes") or []}
+                check(vols.get("/config") == "llamarack-config"
+                      and vols.get("/models") == "llamarack-models",
+                      f"{svc} config and models persist in named volumes")
+                devices = (((rack.get("deploy") or {}).get("resources") or {})
+                           .get("reservations") or {}).get("devices") or []
+                if svc == "llamarack-gpu":
+                    check(any(d.get("driver") == "nvidia" for d in devices),
+                          "llamarack-gpu reserves NVIDIA GPUs generically")
+                else:
+                    check(not devices, "llamarack CPU variant reserves no GPU, CPU-only does not hard-fail")
             env = merged["services"]["backend"].get("environment", {})
             check(env.get("AKHO_LLAMARACK_URL") == "http://llamarack:8000/v1", "LlamaRack endpoint is the default")
             check(not env.get("OLLAMA_URL"), "OLLAMA_URL empty by default, legacy explicit only")
@@ -430,7 +530,7 @@ def main():
           and "AKHO_LEGACY_OLLAMA=1" in legacy_text
           and "OLLAMA_URL: ${OLLAMA_URL:-}" in legacy_text,
           "Ollama inventory: explicit legacy profile and flag only, empty default URL")
-    print("PASS absent external network is created empty by scripts/up.sh, config render stays isolated")
+    print("PASS absent inference network is created by scripts/up.sh and bundled LlamaRack joins it, config render stays isolated")
 
 
 if __name__ == "__main__":

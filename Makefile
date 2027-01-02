@@ -11,10 +11,10 @@ down:
 	./scripts/down.sh $(COMPOSE_ARGS)
 
 logs:
-	docker compose $(COMPOSE_ARGS) logs -f
+	docker compose $(COMPOSE_ARGS) --profile legacy-ollama --profile bundled-llamarack --profile bundled-llamarack-gpu logs -f
 
 ps:
-	docker compose $(COMPOSE_ARGS) ps
+	docker compose $(COMPOSE_ARGS) --profile legacy-ollama --profile bundled-llamarack --profile bundled-llamarack-gpu ps
 
 smoke:
 	curl -fsS http://127.0.0.1:$(AKHO_PORT)/healthz

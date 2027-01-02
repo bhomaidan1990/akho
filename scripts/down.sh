@@ -16,9 +16,11 @@ for arg in "$@"; do
     *) args="$args $arg" ;;
   esac
 done
-# Always include the legacy profile so an explicitly started legacy
-# Ollama forwarder stops too. The external akho-inference network is
-# shared with the inference deployment and is never removed here.
-profile="--profile legacy-ollama"
+# Always include the legacy and bundled LlamaRack profiles so the
+# containers this stack started stop too. Compose down only touches
+# this project, so an external akho-inference deployment is never
+# stopped, the shared external network is never removed, and data
+# volumes are deleted only with explicit -v.
+profile="--profile legacy-ollama --profile bundled-llamarack --profile bundled-llamarack-gpu"
 # shellcheck disable=SC2086
 docker compose $args $profile down $volumes
